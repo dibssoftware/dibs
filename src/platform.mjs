@@ -334,6 +334,15 @@ export function stopTree(id, signal = 'SIGTERM') {
 // never landing (2026-11-03). One ps call for all of them. Windows can't stop a
 // tree, so there's nothing to check.
 export const inKernelOrStopped = stat => /[TZDU]/.test(stat || '');
+// Every process in the groups that a stop hasn't reached yet: not stopped or a zombie. A stop
+// reaches a thread when it next runs, so this is what's still starved of a core (R) or
+// waiting in the kernel (D, or U: macOS's throttled writes) as well as what really runs.
+export function unstoppedIn(groups) {
+  if (WIN || !groups.length) return [];
+  const want = new Set(groups.map(Number));
+  return run('ps', ['-A', '-o', 'pid=,pgid=,stat=']).split('\n').map(l => l.trim().split(/\s+/))
+    .filter(([pid, pgid, stat]) => pid && want.has(Number(pgid)) && !/[TZ]/.test(stat || '')).map(([pid]) => Number(pid));
+}
 export function runningIn(groups) {
   if (WIN || !groups.length) return [];
   const want = new Set(groups.map(Number));

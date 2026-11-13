@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 // helpers first: it points DIBS_HOME at a temp folder before any src module loads.
-import { HOME, G, tmp, sync as dibs, bg as spawnDibs, until, board, track, wait, flat, allStopped, noneStopped, groupTree, posixOnly } from './helpers.mjs';
+import { HOME, G, tmp, sync as dibs, bg as spawnDibs, until, board, track, wait, flat, allStopped, noneStopped, allLow, groupTree, posixOnly } from './helpers.mjs';
 import { pausable, preempt, pressureStep, flush, diskStep, diskPausesPerPass } from '../src/preempt.mjs';
 import { pstart } from '../src/proc.mjs';
 import { pressureOnce, diskOnce } from '../src/cool.mjs';
@@ -43,10 +43,14 @@ const stopped = pgid => allStopped(pgid);
 // Paused: every process in its group stopped. Running again: none stopped.
 // Watching the counter instead failed under the full suite's load, where a low
 // job at background priority can go 30 seconds without a core (helpers.mjs).
-// A stop sent to a process waiting for a core lands when it next runs, so a job at background
-// priority that the load starves reads as running until then: under a full suite with other work
-// on the machine, more than 10 s (2026-11-03). 45 s is past the longest such starving seen in a suite.
-const paused = p => until(() => allStopped(p.lease()?.pgid), 45e3);
+// A stop lands when a process next runs. dibs raises what the first stop didn't reach out of
+// background priority (src/preempt.mjs sync), so a starved low job takes it in moments; before
+// that, a full suite left one reading as running past 45 s (2026-11-13). The limit only catches
+// a stop that never lands, and the failure shows the group's processes.
+async function paused(p) {
+  const pgid = p.lease()?.pgid;
+  try { await until(() => allStopped(pgid), 45e3); } catch { throw new Error(`${p.agent} isn't stopped after 45 s:\n${groupTree(pgid)}`); }
+}
 async function runs(p, ms = 30e3) {
   const pgid = p.lease()?.pgid;
   try { await until(() => noneStopped(pgid), ms); } catch { throw new Error(`${p.agent} is still stopped after ${ms}ms:\n${groupTree(pgid)}`); }
@@ -133,6 +137,8 @@ test('an urgent waiter pauses a low job, borrows its slot, and resumes it when d
   await until(() => !low.lease().pausedAt);
   assert.equal(stopped(pgid), false);
   await runs(low);
+  // Whatever the stop raised out of background priority to make it land is low work again.
+  await until(() => allLow(pgid));
   assert.equal(low.lease().id, l.id, 'same lease throughout');
   await until(() => /resumed your job/.test(low.err));
   assert.match(low.err, /paused your job for boss \(urgent: "prod is down"\)/);

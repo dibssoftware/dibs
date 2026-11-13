@@ -35,7 +35,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { resCfg, HOME } from './config.mjs';
 import { makeAlive, pstart, tag, isMine } from './proc.mjs';
-import { descendants, stopTree, runningIn, OS } from './platform.mjs';
+import { descendants, stopTree, runningIn, unstoppedIn, pidsIn, raise, lower, OS } from './platform.mjs';
 import { verdict, used, holdsOf, lent, coveredNow, overBy, BACKGROUND, swapGrowing, diskDraining, working, remaining, typical, pausedFor } from './schedule.mjs';
 import { pressureVictim, pausedLine } from './overlap.mjs';
 import { tellOverAsk } from './measure.mjs';
@@ -143,6 +143,13 @@ function sync(l) {
     }
     l.stopped = [...groups];
     l.pausedAt = now();
+    // A stop lands when the process next runs, and a low job at background priority on a loaded
+    // Mac can go 45 s without a core, or with its writes throttled behind others' (U): the urgent
+    // job got the slot, but the low one read as running all that time (preempt.test, full suite,
+    // 2026-11-13). So what the first stop didn't reach is raised out of background, which lets it
+    // take the stop at once, and lowered again when it resumes.
+    const bg = OS === 'macos' && (l.background ?? BACKGROUND.has(l.prio)) && !l.lifted;
+    if (bg) l.raisedToStop = true;
     const { stopped } = l;
     // A child forked while the stop goes out isn't in the group yet and runs on
     // while the job reads as paused: 1 pause in 30 left one running on
@@ -151,6 +158,12 @@ function sync(l) {
     // STOP_ROUNDS, rather than call it paused. The usual cost is one ps call.
     queued.push(() => {
       for (const g of stopped) stopTree(g, 'SIGSTOP');
+      if (bg) {
+        sleepSync(STOP_GAP);
+        const slow = unstoppedIn(stopped);
+        for (const pid of slow) raise(pid);
+        if (slow.length) for (const g of stopped) stopTree(g, 'SIGSTOP');
+      }
       let left = [];
       for (let i = 0; i < STOP_ROUNDS; i++) {
         sleepSync(STOP_GAP);
@@ -166,7 +179,13 @@ function sync(l) {
     tell(l);
   } else if (!l.pauses?.length && l.pausedAt) {
     const groups = new Set([l.pgid, ...(l.stopped || []), ...(l.groups || [])]);
-    queued.push(() => { for (const g of groups) if (g) stopTree(g, 'SIGCONT'); });
+    // Back to background first, while still stopped, if the stop raised any of it and it's still low work.
+    const lowerAgain = l.raisedToStop && (l.background ?? BACKGROUND.has(l.prio)) && !l.lifted;
+    queued.push(() => {
+      if (lowerAgain) for (const pid of pidsIn([...groups].filter(Boolean))) lower(pid);
+      for (const g of groups) if (g) stopTree(g, 'SIGCONT');
+    });
+    delete l.raisedToStop;
     l.pausedMs = (l.pausedMs || 0) + now() - l.pausedAt;
     delete l.pausedAt; delete l.stopped; delete l.pauses;
     tell(l);
