@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 // helpers first: it points DIBS_HOME at a temp folder before any src module loads.
-import { HOME, G, tmp, sync as dibs, bg as spawnDibs, until, board, track, wait, flat, allStopped, noneStopped, allLow, groupTree, posixOnly } from './helpers.mjs';
+import { HOME, G, tmp, sync as dibs, bg as spawnDibs, until, board, track, wait, flat, allStopped, noneStopped, allLow, noneLow, groupTree, posixOnly } from './helpers.mjs';
 import { pausable, preempt, pressureStep, flush, diskStep, diskPausesPerPass } from '../src/preempt.mjs';
 import { pstart } from '../src/proc.mjs';
 import { pressureOnce, diskOnce } from '../src/cool.mjs';
@@ -113,6 +113,27 @@ test('pressure: two critical readings in a row pause, six normal ones resume, a 
 test('a process in the kernel counts as stopped: a stop already sent takes it as it leaves (D on Linux, U on macOS)', () => {
   for (const st of ['T', 'T+', 'Z', 'D', 'U', 'UN', 'Us']) assert.equal(inKernelOrStopped(st), true, st);
   for (const st of ['R', 'S', 'Ss', 'SN', 'R+', 'I']) assert.equal(inKernelOrStopped(st), false, st);
+});
+
+// What a loaded Mac does to a pause, made to happen on cue: DIBS_FAKE_UNSTOPPED reports the job as not
+// stopped after the first stop, as when a starved low job hasn't had a core to take it (2026-11-13).
+test('a low job the first stop missed is raised out of background, stopped again, and lowered when it resumes', { skip: process.platform !== 'darwin' && 'raising a priority back up needs root on Linux, and Windows never pauses' }, async t => {
+  const h = home(tmp(t));
+  const env = { DIBS_FAKE_UNSTOPPED: '1' };
+  const low = spawnDibs(t, h, ['t', '-p', 'low', '--', 'sh', '-c', 'while :; do sleep 0.05; done'], { agent: 'lo', env });
+  low.lease = () => board(h).held.find(l => l.who === 'lo');
+  low.agent = 'lo';
+  await until(() => low.lease()?.pgid);
+  const pgid = low.lease().pgid;
+  await until(() => allLow(pgid));
+  const gate = path.join(h, 'urgent-may-finish');
+  const urgent = spawnDibs(t, h, ['t', '-p', 'urgent', '-m', 'prod is down', '--', 'sh', '-c', `while [ ! -f '${gate}' ]; do sleep 0.1; done`], { agent: 'boss', env });
+  await paused(low);
+  assert.ok(noneLow(pgid), `raised out of background to take the stop:\n${groupTree(pgid)}`);
+  fs.writeFileSync(gate, '');
+  assert.equal(await urgent.done, 0);
+  await runs(low);
+  await until(() => allLow(pgid));
 });
 
 test('an urgent waiter pauses a low job, borrows its slot, and resumes it when done', { skip: posixOnly("pausing needs SIGSTOP, which Windows doesn't have") }, async t => {
