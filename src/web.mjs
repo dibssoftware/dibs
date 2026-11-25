@@ -308,6 +308,10 @@ export function snapshot(j, t = now()) {
       job: a.job ?? null, who: a.who || null, since: a.since, resolvedAt: a.resolvedAt || null, dismissed: !!a.dismissed })),
     // Agents waiting on dibs listen: a message to them wakes them within seconds.
     listening: Array.isArray(j.listening) ? j.listening : [],
+    // dibs halt: no new job starts until it lifts (null when none is on).
+    halt: j.halt ? { at: j.halt.at, until: j.halt.until ?? null, reason: j.halt.reason || null, by: j.halt.by || null } : null,
+    // Tasks agents handed to each other (src/handoffs.mjs), open or taken: names only, never sessions.
+    handoffs: (j.handoffs || []).map(x => ({ id: x.id, title: x.title, context: x.context, from: x.from, to: x.to, state: x.state, at: x.at, taker: x.taker, takenAt: x.takenAt })),
   };
 }
 
@@ -581,6 +585,15 @@ export async function api({ method = 'GET', path: where = '/', body = null, sess
     const qa = route.match(/^\/api\/questions\/([^/]+)\/(answer|dismiss)$/);
     if (qa) return qa[2] === 'answer' ? act(['answer', qidOf(qa[1]), words(textOf(a.text, MAX_MESSAGE, 'the answer'))]) : act(['questions', 'dismiss', qidOf(qa[1])]);
     if (route === '/api/tell') return act(['tell', nameOf(a.to), words(textOf(a.text, MAX_MESSAGE, 'the message'))]);
+    // Every agent running here, as dibs tell --all: local only, like every message to agents.
+    if (route === '/api/tell/all') return act(['tell', '--all', words(textOf(a.text, MAX_MESSAGE, 'the message'))]);
+    // dibs halt: every running agent is told, in the person's words, so it's local only too.
+    if (route === '/api/halt') {
+      const span = a.for == null || a.for === '' ? null : /^\d{1,4}[smh]$/.test(String(a.for)) ? String(a.for) : bad('for is how long, like 10m or 1h');
+      if (!span && !a.reason) bad('say how long, or why: it holds until lifted');
+      return act(['halt', ...(span ? ['--for', span] : []), ...reasonOf(a.reason)]);
+    }
+    if (route === '/api/halt/off') return act(['halt', 'off']);
     if (route === '/api/read') return act(['threads', 'read', nameOf(a.to)]);
     const lc = route.match(/^\/api\/later\/([^/]+)\/cancel$/);
     if (lc) return act(['later', 'cancel', laterOf(lc[1])]);

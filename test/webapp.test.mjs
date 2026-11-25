@@ -123,6 +123,34 @@ test('questions and messages from the page: answer, dismiss, tell and read, each
   assert.equal((await w.post('/api/tell', { to: 'nobody-here', text: 'hi' })).status, 404);
 });
 
+test('message everyone and hold every new job from the page, each the person\'s, with the hold and its lift on the board', async t => {
+  // No Claude Code sessions but the ones the test makes: none.
+  const sessions = tmp(t, 'sessions');
+  const w = await server(t, { DIBS_SESSIONS: sessions });
+  assert.equal((await w.post('/api/tell/all', { text: 'anyone?' })).status, 404, 'nobody running: the CLI\'s exit 1');
+  const ear = bg(t, w.home, ['listen'], { agent: 'a1', env: { DIBS_SESSIONS: sessions } });
+  await until(async () => (await w.get('/api/board')).json.listening.includes('a1'));
+  const all = await w.post('/api/tell/all', { text: '-stop for ten minutes' });
+  assert.equal(all.status, 200, JSON.stringify(all.json));
+  assert.match(all.json.said, /Sent to 1 agent: a1\./);
+  assert.equal(await ear.done, 0, ear.err);
+  assert.match(ear.out, /Message from the person to every agent: -stop for ten minutes/);
+
+  assert.equal((await w.post('/api/halt', {})).status, 400, 'how long, or why');
+  assert.equal((await w.post('/api/halt', { for: 'soon' })).status, 400);
+  const h = await w.post('/api/halt', { for: '10m', reason: 'restarting the mini' });
+  assert.equal(h.status, 200, JSON.stringify(h.json));
+  let b = (await w.get('/api/board')).json;
+  assert.equal(b.halt.reason, 'restarting the mini');
+  assert.equal(b.halt.by, null, 'the person');
+  assert.ok(b.halt.until > Date.now() + 9 * 6e4);
+  assert.match(b.hold, /the hold on new jobs lifts/);
+  assert.equal((await w.post('/api/halt/off')).status, 200);
+  b = (await w.get('/api/board')).json;
+  assert.equal(b.halt, null);
+  assert.deepEqual(['halt', 'halt off'].map(a => overrides(w.home, a)[0]?.by), ['the person', 'the person']);
+});
+
 test('cap, pace, hours, the hook and a scheduled run from the page', async t => {
   const settings = path.join(tmp(t, 'claude'), 'settings.json');
   const w = await server(t, { DIBS_CLAUDE_SETTINGS: settings });

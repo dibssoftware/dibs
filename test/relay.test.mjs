@@ -378,7 +378,7 @@ test('a device paired with --allow-actions can change things', async () => {
 });
 
 test('messages to agents, answers, the hook and the hours never go through a paired browser, with or without actions, however the path is spelled', async () => {
-  const paths = ['/api/tell', '/api/read', '/api/questions/3/answer', '/api/questions/q-1/dismiss', '/api/hook', '/api/hours', '/api/pair', '/api/paired', '/api/pair/revoke', '/api/pair/remote',
+  const paths = ['/api/tell', '/api/tell/all', '/api/halt', '/api/halt/off', '/api/read', '/api/questions/3/answer', '/api/questions/q-1/dismiss', '/api/hook', '/api/hours', '/api/pair', '/api/paired', '/api/pair/revoke', '/api/pair/remote',
     '/api/hours?x=1', '/api/x/../hook', '/api/./tell', '/api/hook#frag', '/api/questions/3/../3/answer',
     // Not on the allow-list, so local-only by default: a route added later, a read as a write, a write as a read.
     '/api/some-new-route', '/api/settings/../secrets', '/api/jobs/1/boost/extra'];

@@ -372,7 +372,13 @@
       $('asks').append(el('span', 'asks-text', text), button('btn primary', remote() ? 'See it' : 'Answer', () => go('questions')));
     }
     $('hold').hidden = !data.hold || view !== 'now';
-    $('hold').textContent = data.hold ? `Nothing new starts right now: ${data.hold}` : '';
+    $('hold').replaceChildren();
+    // dibs halt: someone held every new job. Said in full, with the way to lift it here.
+    const h = data.halt;
+    if (h) {
+      $('hold').append(el('span', 'asks-text', `No new dibs job starts ${h.until ? `until ${clock(h.until)}` : "until it's lifted"} (set by ${h.by || 'you'}${h.reason ? `: "${h.reason}"` : ''}). Jobs already running go on.`));
+      if (!remote()) $('hold').append(button('btn', 'Lift it now', () => post('/api/halt/off', {}, 'halt')));
+    } else if (data.hold) $('hold').textContent = `Nothing new starts right now: ${data.hold}`;
     document.title = running ? `dibs (${running} running)` : 'dibs';
     renderView();
   }
@@ -463,6 +469,7 @@
     alertsSection(alerts, t);
     needsSection(needs, t);
     schedule(pick, t);
+    handoffs(t);
     fileLocks(pick, t);
     todayChart($('today'));
   }
@@ -822,6 +829,21 @@
       if (a.job != null) acts.append(button('link', 'See the queue', () => go('queues', '')));
       card.append(acts);
       return card;
+    }));
+  }
+  // Tasks agents handed to each other (dibs handoff): open ones and who has the taken ones.
+  function handoffs(now) {
+    const list = (data.handoffs || []).filter(x => !chosen || [x.from, x.to, x.taker].includes(chosen));
+    $('handoffs-sec').hidden = !list.length;
+    if (!list.length) return;
+    const open = list.filter(x => x.state === 'open').length;
+    $('handoffs-note').textContent = open ? `${open} not taken yet` : 'All taken';
+    $('handoffs').replaceChildren(...list.map(x => {
+      const row = el('div', 'row');
+      const where = x.state === 'taken' ? `${x.taker} took it ${ago(now - x.takenAt)}` : x.to ? `for ${x.to}, not taken yet` : 'for any agent, not taken yet';
+      row.append(el('b', null, x.title), el('span', 'sec-note', ` from ${x.from}, ${where}`));
+      if (x.context) row.title = x.context;
+      return row;
     }));
   }
   // The clock today; with the weekday within a week, the date further off, so yesterday's 6:40 PM doesn't read as later today.
@@ -1423,7 +1445,7 @@
   const nameOfThread = to => (to === DESK ? 'dibs' : to);
   // The left list's two streams, picked like a thread.
   const BETWEEN = '#between', DIBS = '#dibs', NEW = '#new';
-  let streamFor = '', picked = new Set(), openAsk = null;
+  let streamFor = '', picked = new Set(), openAsk = null, everyone = false;
   const narrow = () => matchMedia('(max-width: 760px)').matches;
   // A thread's conversation with the person: no receipts (they go under the message they're
   // about) and no other agent's messages (those are in Between agents).
@@ -1622,12 +1644,24 @@
     for (const a of data.agents) if (!live.has(a.who)) live.set(a.who, a.listening ? 'listening' : 'working');
     const list = el('fieldset', 'pick-to');
     list.append(el('legend', null, 'To'));
+    // Everyone running now (dibs tell --all), including agents that start after this list was drawn.
+    const allRow = el('label', 'pick-row');
+    const every = el('input');
+    every.type = 'checkbox';
+    every.checked = everyone;
+    const boxes = [];
+    const ready = () => { sendBtn.textContent = label(); sendBtn.disabled = !(everyone || picked.size); for (const b of boxes) b.disabled = everyone; };
+    every.addEventListener('change', () => { everyone = every.checked; ready(); });
+    allRow.append(every, el('b', null, 'Everyone running'), el('span', 'sec-note', 'one message to every agent here now'));
+    if (live.size) list.append(allRow);
     for (const [to, reach] of live) {
       const l = el('label', 'pick-row');
       const c = el('input');
       c.type = 'checkbox';
       c.checked = picked.has(to);
-      c.addEventListener('change', () => { c.checked ? picked.add(to) : picked.delete(to); sendBtn.textContent = label(); sendBtn.disabled = !picked.size; });
+      c.disabled = everyone;
+      boxes.push(c);
+      c.addEventListener('change', () => { c.checked ? picked.add(to) : picked.delete(to); ready(); });
       l.append(c, el('span', null, to), el('span', 'sec-note', REACH_SHORT[reach]));
       list.append(l);
     }
@@ -1639,16 +1673,22 @@
     input.placeholder = 'Message';
     input.dataset.keep = 'tell-new';
     input.setAttribute('aria-label', 'Message');
-    const label = () => (picked.size > 1 ? `Send to ${picked.size}` : 'Send');
+    const label = () => (everyone ? 'Send to everyone' : picked.size > 1 ? `Send to ${picked.size}` : 'Send');
     const sendBtn = el('button', 'btn', label());
     sendBtn.type = 'submit';
-    sendBtn.disabled = !picked.size || busy.has('tell-new');
+    sendBtn.disabled = !(everyone || picked.size) || busy.has('tell-new');
     const row = el('div', 'compose-row');
     row.append(input, sendBtn);
     form.append(row);
     form.addEventListener('submit', async e => {
       e.preventDefault();
       const text = input.value.trim();
+      if (text && everyone) {
+        const r = await post('/api/tell/all', { text }, 'tell-new');
+        if (r && !r.error) { input.value = ''; forget('tell-new'); everyone = false; }
+        load();
+        return refresh(view, true);
+      }
       if (!text || !picked.size) return;
       busy.add('tell-new');
       sendBtn.disabled = true;
@@ -2647,6 +2687,13 @@
     for (const q of (side.questions?.questions || []).filter(x => x.state === 'open')) out.push({ group: 'Answer', label: `${q.agent || q.who}: ${q.text}`, run: () => go('questions') });
     for (const t of side.threads?.threads || data.agents.map(a => ({ to: a.who }))) out.push({ group: 'Message', label: t.to === side.threads?.desk ? 'dibs' : t.to, run: () => { thread = t.to; go('messages', ''); } });
     if (canAct()) for (const p of ['quiet', 'normal', 'max', 'off']) out.push({ group: 'Speed', label: NAMES[p], hint: data.machine?.pace === p ? 'now' : '', run: () => post('/api/pace', { pace: p }, 'pace') });
+    // dibs halt: every running agent is told, in your words, so only on the Mac itself.
+    if (!remote()) {
+      if (data.halt) out.push({ group: 'Hold', label: 'Let new jobs start again', run: () => post('/api/halt/off', {}, 'halt') });
+      for (const [span, label] of [['10m', '10 minutes'], ['30m', '30 minutes'], ['1h', 'an hour']])
+        out.push({ group: 'Hold', label: `Hold every new job for ${label}`, hint: 'running ones go on', words: 'pause everyone stop halt', run: () => post('/api/halt', { for: span }, 'halt') });
+      out.push({ group: 'Message', label: 'Everyone running', words: 'all agents', run: () => { thread = NEW; everyone = true; go('messages', ''); } });
+    }
     if (!T.remote) out.push({ group: 'Pair', label: 'Pair a browser or Claude', run: () => go('settings') }, { group: 'Pair', label: 'Pair a phone', run: () => go('settings') });
     return out;
   }
