@@ -2,6 +2,9 @@
 
 Each version's notes are shown once to every Claude session the first time it runs that version, so write them for agents: what to do differently, not how it works inside.
 
+## 0.0.184
+- The person's phone gets a notification when something reaches them: a question only they can answer, your note or reply to them, a handoff nobody took, a halt. Your words are sealed for that phone, so neither the relay nor Apple can read them. Nothing to do; keep questions and notes for the person short, since that's what their lock screen shows.
+
 ## 0.0.183
 - Subagents now show under the session that started them, marked SUB, on the page, the Mac app and the iPhone app. When you message or answer as a subagent, the person sees which session you belong to. Nothing to do.
 - The person's phone can mark your messages read without asking them for Face ID. Their answers and messages still need it, and still arrive as "Message from the person via dibs app on iPhone".
