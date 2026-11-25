@@ -42,6 +42,7 @@ dibs sims               # the private simulator pool
 dibs setup scratch      # the admin commands for a capped scratch volume for build output (macOS)
 dibs changes            # what changed in recent versions
 dibs question "Ship 123 now?" --options yes,no --recommend yes -m "tests pass" --one-way "testers get it at once" --wait   # only one-way doors reach the person
+dibs question "Sign in to GitHub?" --needs-you "sign in to GitHub in the bison tab" --options done,cant --recommend done -m "the push needs a login" --wait   # what only the person can do also reaches them
 dibs questions          # what agents are asking you, with what they recommend; dibs answer <id> <option, or your own words>
 dibs hours 09:00-23:00  # outside your hours, questions below urgent wait for the morning
 dibs threads            # one thread per agent: its notes and questions, your messages; dibs threads read <agent>

@@ -112,6 +112,8 @@ work with other agents
 
 ask the person (one-way doors only)
   dibs question "..." --recommend <option> -m why [--options a,b] [--one-way "what can't be undone"] [--wait]
+  dibs question "..." --needs-you "sign in to GitHub in the bison tab" --options done,cant --recommend done -m why --wait
+                                           what only the person can do (a login, a captcha, a code on their phone) reaches them too
                                            without --one-way: decided at once with your recommendation (printed on
                                            stdout, logged, shown to the person as done). With it: queued for the person;
                                            --wait prints only the answer; --timeout 1m caps the wait (exit 75: no answer

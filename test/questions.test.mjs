@@ -180,3 +180,20 @@ test('dibs hours sets, shows and clears the working hours; an agent may set them
   assert.equal(sync(h, 'a', ['hours', 'off'], { env: { CLAUDE_CODE_CHILD_SESSION: '1' } }).code, 0);
   assert.equal(show(), null);
 });
+
+// bison's handoff (2026-11-25): an agent stuck at a login had to ask --one-way, so the person read
+// "Can't be undone" on a sign-in request. What only the person can do reaches them as that.
+test('a question only the person can act on reaches them, labelled as such, without claiming it cannot be undone', async t => {
+  const h = tmp(t);
+  const args = ['question', 'Sign in to GitHub in Chrome?', '--needs-you', 'sign in to GitHub in the bison tab', '--options', 'done,cant', '--recommend', 'done', '-m', 'the push needs a login'];
+  const p = bg(t, h, [...args, '--wait'], { agent: 'pusher' });
+  await until(() => list(h).questions[0]?.waiting);
+  const q = list(h).questions[0];
+  assert.deepEqual([q.state, q.oneWay, q.needsYou, q.cantUndo], ['open', true, 'sign in to GitHub in the bison tab', null]);
+  assert.equal(sync(h, 'person', ['answer', String(q.id), 'done'], owner).code, 0);
+  assert.equal(await p.done, 0, p.err);
+  assert.equal(p.out, 'done\n');
+  const vague = sync(h, 'pusher', ['question', 'Sign in to GitHub please?', '--needs-you', 'login', '--recommend', 'done', '-m', 'needs it']);
+  assert.equal(vague.code, 2);
+  assert.match(vague.err, /--needs-you says what only the person can do/);
+});

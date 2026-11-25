@@ -70,9 +70,11 @@ struct Question: Decodable, Sendable, Identifiable, Hashable {
     var recommend: String?
     var why: String?
     var cantUndo: String?
+    // What only the person can do (a login, a captcha), for a question asked with --needs-you.
+    var needsYou: String?
 
     enum CodingKeys: String, CodingKey {
-        case id, who, agent, text, purpose, waiting, held, options, prio, asked, due, state, answer, answeredAt, answeredBy, oneWay, recommend, why, cantUndo
+        case id, who, agent, text, purpose, waiting, held, options, prio, asked, due, state, answer, answeredAt, answeredBy, oneWay, recommend, why, cantUndo, needsYou
     }
 
     init(from decoder: Decoder) throws {
@@ -98,6 +100,7 @@ struct Question: Decodable, Sendable, Identifiable, Hashable {
         recommend = c.lenient(.recommend)
         why = c.lenient(.why)
         cantUndo = c.lenient(.cantUndo)
+        needsYou = c.lenient(.needsYou)
     }
 
     var askedDate: Date { Date(ms: asked) }

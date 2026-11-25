@@ -8,7 +8,9 @@
 // undone", it's a two-way door: dibs answers at once with the recommendation,
 // logs the decision, and shows it to the person as done, to overrule with a
 // message if they like. The person's standing rule: walk through two-way
-// doors, bring them only what can't be undone.
+// doors, bring them only what can't be undone. And --needs-you "what only the
+// person can do" (a login, a captcha, a code on their phone) reaches them too: no
+// agent can walk through that door, whether or not it can be undone.
 //
 // Questions keep their own file and lock, not state.json's: the Mac app polls
 // them often, and they never decide who runs next, so there's no reason to
@@ -127,7 +129,7 @@ function ordered(list, cfg, t) {
 const shown = (q, cfg, t) => ({
   id: q.id, who: q.who, agent: q.agent, session: q.session, text: q.text, options: q.options, prio: q.prio, purpose: q.purpose,
   asked: q.asked, due: q.due, state: q.state, answer: q.answer, answeredAt: q.answeredAt, answeredBy: q.answeredBy, waiting: !!q.pid, held: held(q, cfg, t),
-  recommend: q.recommend ?? null, why: q.purpose || null, oneWay: !!q.oneWay, cantUndo: q.cantUndo ?? null, freeText: !!q.freeText,
+  recommend: q.recommend ?? null, why: q.purpose || null, oneWay: !!q.oneWay, cantUndo: q.cantUndo ?? null, needsYou: q.needsYou ?? null, freeText: !!q.freeText,
 });
 
 // What `dibs questions --json` prints. dibs web reads it without the lock, as forYou does.
@@ -157,6 +159,7 @@ function parseAsk(args) {
     else if (a === '-m' || a === '--msg') o.purpose = next();
     else if (a === '--recommend') o.recommend = next().trim();
     else if (a === '--one-way') o.oneWay = next().trim();
+    else if (a === '--needs-you') o.needsYou = next().trim();
     else if (a === '--timeout') o.timeout = ms(next());
     else if (a === '--wait') o.wait = true;
     else if (a === '--as') o.as = next();
@@ -184,11 +187,13 @@ function junk(o) {
     if (seen.size !== o.options.length) return `--options has the same choice twice (${o.options.join(', ')}). Nothing was asked.`;
     if (!seen.has(o.recommend.toLowerCase())) return `--recommend ${o.recommend} isn't one of the --options (${o.options.join(', ')}). Nothing was asked.`;
   }
+  if (o.needsYou != null && !realWords(o.needsYou)) return `--needs-you says what only the person can do, in a short sentence ("sign in to GitHub in the bison tab"), not "${o.needsYou}". Nothing was asked.`;
+  if (o.oneWay != null && o.needsYou != null) return 'a question is --one-way or --needs-you, not both. Nothing was asked.';
   if (o.oneWay != null && !realWords(o.oneWay)) return `--one-way says what can't be undone, in a short sentence ("deleting the branch loses 3 unmerged commits"), not "${o.oneWay}". Nothing was asked.`;
   return null;
 }
 
-// dibs question "text" --recommend <option> -m why [--one-way "what can't be undone"] [--options a,b] [-p prio] [--wait] [--timeout 2h]
+// dibs question "text" --recommend <option> -m why [--one-way "what can't be undone" | --needs-you "what only the person can do"] [--options a,b] [-p prio] [--wait] [--timeout 2h]
 export async function question(args, cfg) {
   const o = parseAsk(args);
   const bad = junk(o);
@@ -210,7 +215,7 @@ export async function question(args, cfg) {
             agentId: by?.agentId || null,
             spid: id.spid, sstart: id.sstart, text: o.text, options: o.options || null, prio: o.prio || 'normal', purpose: o.purpose || '',
             asked: t, due, state: OPEN, answer: null, answeredAt: null, waits: !!o.wait, recommend: o.recommend,
-            oneWay: o.oneWay != null, cantUndo: o.oneWay ?? null };
+            oneWay: o.oneWay != null || o.needsYou != null, cantUndo: o.oneWay ?? null, ...(o.needsYou != null && { needsYou: o.needsYou }) };
       // A two-way door: nobody is asked. The recommendation is the answer, now.
       if (!q.oneWay) Object.assign(q, { state: DECIDED, answer: o.recommend, answeredAt: t, decidedBy: id.agent || id.who, collected: true });
       s.questions.push(q);

@@ -667,8 +667,8 @@ struct AskCard: View {
                     .foregroundStyle(Palette.ink2)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if let cant = q?.cantUndo {
-                Text("Can't be undone: \(cant)")
+            if let door = q?.needsYou.map({ "Only you can: \($0)" }) ?? q?.cantUndo.map({ "Can't be undone: \($0)" }) {
+                Text(door)
                     .font(Typeface.body.weight(.medium))
                     .foregroundStyle(Palette.accentInk)
                     .lineLimit(short ? 1 : nil)

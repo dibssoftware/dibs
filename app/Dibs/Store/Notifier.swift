@@ -98,7 +98,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
             guard enabled else { continue }
             let content = UNMutableNotificationContent()
             content.title = "\(name) is asking"
-            content.body = [item.text, q.cantUndo.map { "Can't be undone: \($0)" }, q.recommend.map { "Recommends: \($0)" }]
+            content.body = [item.text, q.needsYou.map { "Only you can: \($0)" } ?? q.cantUndo.map { "Can't be undone: \($0)" }, q.recommend.map { "Recommends: \($0)" }]
                 .compactMap { $0 }.joined(separator: "\n")
             content.sound = .default
             content.categoryIdentifier = Self.askPrefix + q.id

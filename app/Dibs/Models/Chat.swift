@@ -51,6 +51,8 @@ struct ChatQuestion: Sendable, Hashable {
     var why: String?
     // What can't be undone once it's done.
     var cantUndo: String?
+    // What only the person can do, for a --needs-you question.
+    var needsYou: String? = nil
     var open: Bool
     var answer: String?
     var state: String
@@ -80,7 +82,7 @@ enum Chat {
                 if m.kind == "question" {
                     let open = (q?.state ?? Question.State(rawValue: m.state ?? "") ?? .expired) == .open
                     item.question = ChatQuestion(id: m.questionId ?? m.id, options: q?.options ?? m.options ?? [],
-                                                 recommend: q?.recommend, why: q?.why, cantUndo: q?.cantUndo,
+                                                 recommend: q?.recommend, why: q?.why, cantUndo: q?.cantUndo, needsYou: q?.needsYou,
                                                  open: open, answer: q?.answer, state: q?.state.rawValue ?? m.state ?? "")
                 }
                 out.append(item)
@@ -92,7 +94,7 @@ enum Chat {
         for q in questions where q.state == .open && q.oneWay && !shown.contains(q.id) {
             out.append(ChatItem(id: "q-\(q.id)", kind: .ask, at: q.asked, to: q.agent ?? q.who, agent: q.agent ?? q.who, label: nil, text: q.text,
                                 question: ChatQuestion(id: q.id, options: q.options ?? [], recommend: q.recommend, why: q.why,
-                                                       cantUndo: q.cantUndo, open: true, answer: nil, state: "open")))
+                                                       cantUndo: q.cantUndo, needsYou: q.needsYou, open: true, answer: nil, state: "open")))
         }
         let waiting = { (i: ChatItem) in i.kind == .ask && i.question?.open == true }
         return out.filter { !waiting($0) }.sorted { $0.at < $1.at } + out.filter(waiting).sorted { $0.at < $1.at }

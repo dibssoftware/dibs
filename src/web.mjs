@@ -728,7 +728,7 @@ async function callTool(name, a = {}) {
     if (!qs.length) return { text: 'No open questions.', data: [] };
     return { text: qs.map(q => `#${q.id} from ${oneLine(q.who)} (${q.prio}), asked ${when(q.asked, t)}: ${oneLine(q.text)}`
       + `${q.options?.length ? ` Options: ${q.options.map(oneLine).join(', ')}.` : ''}${q.recommend ? ` Recommended: ${oneLine(q.recommend)}.` : ''}`
-      + `${q.why ? ` Why: ${oneLine(q.why)}.` : ''}${q.oneWay ? ` Can't be undone: ${oneLine(q.cantUndo || 'yes')}.` : ''}`).join('\n'), data: qs };
+      + `${q.why ? ` Why: ${oneLine(q.why)}.` : ''}${q.needsYou ? ` Only you can: ${oneLine(q.needsYou)}.` : q.oneWay ? ` Can't be undone: ${oneLine(q.cantUndo || 'yes')}.` : ''}`).join('\n'), data: qs };
   }
   if (name === 'history') {
     const since = spanOf(a.since);

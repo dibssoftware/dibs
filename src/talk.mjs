@@ -680,7 +680,7 @@ function view(s, t = now()) {
     }
     const th = byKey.get(key);
     th.last = Math.max(th.last, q.answeredAt || q.asked);
-    const about = { recommend: q.recommend ?? null, why: q.purpose || null, oneWay: !!q.oneWay, cantUndo: q.cantUndo ?? null };
+    const about = { recommend: q.recommend ?? null, why: q.purpose || null, oneWay: !!q.oneWay, cantUndo: q.cantUndo ?? null, needsYou: q.needsYou ?? null };
     // A two-way door the agent walked through itself: shown as done, not asked.
     if (q.state === 'decided') { lines.get(key).push({ id: `q${q.id}`, at: q.asked, from: 'agent', kind: 'decided', text: q.text, options: q.options, questionId: q.id, state: q.state, answer: q.answer, ...about }); continue; }
     lines.get(key).push({ id: `q${q.id}`, at: q.asked, from: 'agent', kind: 'question', text: q.text, options: q.options, questionId: q.id, state: q.state, ...about });

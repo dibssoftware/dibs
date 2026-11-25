@@ -1419,7 +1419,8 @@
     if (x.held) head.append(el('span', 'pill done', 'held for your hours'));
     card.append(head, el('p', 'ask-text', x.text));
     if (x.why) card.append(el('p', 'ask-why', x.why));
-    if (x.cantUndo) card.append(el('p', 'ask-undo', `Can't be undone: ${x.cantUndo}`));
+    if (x.needsYou) card.append(el('p', 'ask-undo', `Only you can: ${x.needsYou}`));
+    else if (x.cantUndo) card.append(el('p', 'ask-undo', `Can't be undone: ${x.cantUndo}`));
     const row = el('div', 'ask-opts');
     for (const o of x.options || []) {
       const b = button(`btn${o === x.recommend ? ' primary' : ''}`, o === x.recommend ? `${o} (recommended)` : o, () => post(`/api/questions/${x.id}/answer`, { text: o }, key));
