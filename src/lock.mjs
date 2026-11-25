@@ -35,6 +35,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { isMainThread, threadId, workerData } from 'node:worker_threads';
 import { sleepSync } from './util.mjs';
 
 const WIN = process.platform === 'win32';
@@ -57,8 +58,18 @@ const CLAIM_TRIES = 200;
 // debugger): waiters keep waiting, but say so once each (onStuck), so the person hears of it.
 export const STUCK_AFTER = 60e3;
 
+// The resident guard (src/guardd.mjs) answers hook calls in worker threads of one process, so a pid
+// alone doesn't name a holder there: two calls at once each took the other's lock for its own dead
+// one, and both wrote messages.json.<pid>.tmp (ENOENT on the rename, 2026-11-24). A worker's owner
+// names its thread, and the guard keeps a shared list of the threads still running (THREADS).
+const THREADS = workerData?.threads;
+const TAG = isMainThread ? '' : `t${threadId}-`;
 let made = 0;
-const nonce = () => `${process.pid}.${START}.${(++made).toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+const nonce = () => `${process.pid}.${START}.${TAG}${(++made).toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+const threadOf = name => Number(name?.split('.')[3]?.match(/^t(\d+)-/)?.[1]) || 0;
+// Whether the thread of this process that holds a lock is still running. Without the guard's list
+// (a thread nothing keeps a list for), it's taken for gone, as any lock of this pid once was.
+const threadRuns = id => !!THREADS && (id === 0 || THREADS.includes(id));
 
 export class LostLock extends Error {
   constructor(lock) { super(`${lock} was taken over while this process held it`); this.code = 'ELOSTLOCK'; }
@@ -155,7 +166,7 @@ const answers = pid => { try { process.kill(pid, 0); return true; } catch (e) { 
 
 function stale(o, seen) {
   if (!o.pid) return o.age > PIDLESS_STALE;
-  if (o.pid === process.pid) return true;   // single-threaded: not a lock this process is in
+  if (o.pid === process.pid) return threadOf(o.name) === threadId || !threadRuns(threadOf(o.name));
   if (!answers(o.pid)) return true;
   const t = Date.now();
   if (WIN || t - seen.since < ASK_AFTER || t - seen.asked < seen.gap) return false;
@@ -226,7 +237,7 @@ export const sweepLock = (lock, files = []) => sweep(lock, files);
 function sweep(lock, files) {
   const dir = path.dirname(lock), base = path.basename(lock);
   const dibsMade = [new RegExp(`^${re(base)}\\.(?:new|gone)\\.(\\d+)\\.`), new RegExp(`^${re(base)}\\.stale-(\\d+)-`),
-    ...files.filter(f => path.dirname(f) === dir).map(f => new RegExp(`^${re(path.basename(f))}\\.(\\d+)\\.tmp$`))];
+    ...files.filter(f => path.dirname(f) === dir).map(f => new RegExp(`^${re(path.basename(f))}\\.(\\d+)(?:\\.t\\d+)?\\.tmp$`))];
   let names = [];
   try { names = fs.readdirSync(dir); } catch { return; }
   for (const n of names) {
@@ -271,7 +282,7 @@ export function commitAll(h, files) {
   const tmps = [];
   try {
     for (const [file, text, { mode, fake } = {}] of files) {
-      const tmp = `${file}.${process.pid}.tmp`;
+      const tmp = `${file}.${process.pid}${isMainThread ? '' : `.t${threadId}`}.tmp`;
       tmps.push(tmp);
       fake?.();
       fs.writeFileSync(tmp, text, mode ? { mode } : undefined);

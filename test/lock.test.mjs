@@ -260,3 +260,34 @@ test('a plain file where the lock goes: dibs gives up with 75 naming it, instead
   assert.match(r.stderr.replace(/\n +/g, ' '), new RegExp(`${lock.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} is in the way.*rm -rf`));
   assert.ok(Date.now() - t0 < 30e3, `took ${Date.now() - t0} ms`);
 });
+
+// The resident guard runs hook calls as threads of one process. Two at once each took the other's
+// lock for a dead one's and wrote the same temporary file (ENOENT, hook failure, 2026-11-24).
+test('threads of one process, as the resident guard runs hook calls: every change lands, and a lock left by a thread that ended holds nobody up', { timeout: 110e3 }, async t => {
+  const home = tmp(t);
+  const body = path.join(home, 'thread.mjs');
+  fs.writeFileSync(body, `import { withState } from ${JSON.stringify(STATE)};
+for (let i = 0; i < 40; i++) withState(s => { s.hammer = (s.hammer || 0) + 1; });`);
+  // The resident guard's list of running threads, kept as src/guardd.mjs keeps it, and a lock
+  // left by thread 999 of this process, which isn't running.
+  const js = `import fs from 'node:fs';
+import { Worker } from 'node:worker_threads';
+fs.mkdirSync(${JSON.stringify(path.join(home, 'lock'))});
+fs.writeFileSync(${JSON.stringify(path.join(home, 'lock'))} + '/owner.' + process.pid + '.0.t999-ab', '');
+const threads = new Int32Array(new SharedArrayBuffer(4 * 64));
+const errors = [];
+const ws = Array.from({ length: 5 }, () => {
+  const w = new Worker(${JSON.stringify(body)}, { execArgv: [], workerData: { threads } });
+  const slot = threads.indexOf(0);
+  Atomics.store(threads, slot, w.threadId);
+  w.once('exit', () => Atomics.store(threads, slot, 0));
+  w.on('error', e => errors.push(e.stack));
+  return w;
+});
+await Promise.all(ws.map(w => new Promise(r => w.once('exit', r))));
+if (errors.length) { console.error(errors.join('\\n')); process.exit(1); }`;
+  const r = spawnSync(process.execPath, ['--input-type=module', '-e', js], { env: env(home), encoding: 'utf8', timeout: 100e3 });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(state(home).hammer, 200, `changes landed: ${state(home).hammer} of 200`);
+  assert.deepEqual(leftovers(home), [], 'nothing left beside it');
+});

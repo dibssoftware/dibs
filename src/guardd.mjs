@@ -33,6 +33,9 @@ const READY = 2;
 // client that gets no answer then starts Node, which must still fit in Claude
 // Code's 5 s hook timeout.
 const CALL_LIMIT = 1500;
+// Slots in the list of running workers that src/lock.mjs reads to tell a sibling's lock from a dead
+// one's. Two wait loaded, and each call holds one for at most CALL_LIMIT: more than enough.
+const THREAD_SLOTS = 64;
 // No hook input comes near this; a client sending more is cut off.
 const MAX_FRAME = 8 * 1024 ** 2;
 
@@ -50,8 +53,12 @@ export function frame(buf) {
 export async function serveGuard() {
   await singleInstance(PIDFILE, 'a resident guard is already running here');
   const ready = [], waiting = [];
+  const threads = new Int32Array(new SharedArrayBuffer(4 * THREAD_SLOTS));
   const warm = () => {
-    const w = new Worker(WORKER, { execArgv: [] });
+    const w = new Worker(WORKER, { execArgv: [], workerData: { threads } });
+    const slot = threads.indexOf(0);
+    if (slot >= 0) Atomics.store(threads, slot, w.threadId);
+    w.once('exit', () => { if (slot >= 0) Atomics.store(threads, slot, 0); });
     w.once('message', () => { const next = waiting.shift(); next ? next(w) : ready.push(w); });
     w.once('error', e => log(`a guard worker failed to load: ${e.message}`));
   };
