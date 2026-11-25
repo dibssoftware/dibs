@@ -177,6 +177,17 @@ test('the page pairs another browser as the Mac app does: a new code signs in on
   assert.equal((await w.get('/api/board')).status, 401, 'this one too');
 });
 
+test('dismissing an alert that is already gone, or signing out an id the list no longer has, is not done: 404 with the CLI\'s words', async t => {
+  const w = await server(t);
+  const d = await w.post('/api/alerts/dismiss', { id: 'disk' });
+  assert.equal(d.status, 404, JSON.stringify(d.json));
+  assert.match(d.json.error, /No open alert matches disk/);
+  const r = await w.post('/api/pair/revoke', { id: 'deadbeef' });
+  assert.equal(r.status, 404, JSON.stringify(r.json));
+  assert.match(r.json.error, /Nothing matched deadbeef/);
+  assert.equal((await w.get('/api/board')).status, 200, 'this browser is still signed in');
+});
+
 test('the page refuses what the CLI would misread: bad ids, priorities, names, spans and oversized text', async t => {
   const w = await server(t);
   const cases = [

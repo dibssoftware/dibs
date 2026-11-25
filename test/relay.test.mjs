@@ -412,6 +412,19 @@ test('api() itself refuses the local-only routes for a remote session, as a seco
   assert.match(look.json.error, /can only look.*--allow-actions/);
 });
 
+test('the board says who is looking: the Mac\'s own page can do everything, a paired browser is remote and acts only with --allow-actions', async () => {
+  const session = { kind: 'remote', device: 'AAAAAAAAAAAAAAAAAAAAAA', name: 'Safari on iPhone' };
+  const look = (await web.api({ path: '/api/board?posts=0', session })).json;
+  assert.equal(look.remote, true);
+  assert.equal(look.canAct, false);
+  const acts = (await web.api({ path: '/api/board', session: { ...session, act: true } })).json;
+  assert.equal(acts.remote, true);
+  assert.equal(acts.canAct, true);
+  const local = (await web.api({ path: '/api/board', session: { kind: 'session' } })).json;
+  assert.equal(local.remote, false);
+  assert.equal(local.canAct, true);
+});
+
 test('a remote action is on the record as the person via that device', async () => {
   const r = await web.api({ method: 'POST', path: '/api/pace', body: { pace: 'quiet' }, session: { kind: 'remote', device: 'Bd3fXk9QAAAAAAAAAAAAAA', name: 'Safari on iPhone', act: true } });
   assert.equal(r.status, 200, JSON.stringify(r.json));

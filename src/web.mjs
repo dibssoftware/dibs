@@ -366,6 +366,9 @@ async function actAs(args, via) {
   return { status: r.code === 1 ? 404 : 409, json: { error: r.err || `dibs exited ${r.code}`, code: r.code } };
 }
 
+// A CLI answer that ran fine but changed nothing (its words match none): 404 with those words, as exit 1 would be.
+const gone = (r, none) => (r.status === 200 && none.test(r.json.said) ? { status: 404, json: { error: r.json.said } } : r);
+
 // What the CLI's JSON carries that the page never needs: session ids, pids,
 // the folder and environment a scheduled run keeps (which can hold secrets).
 const PRIVATE = new Set(['session', 'sessionId', 'spid', 'sstart', 'pid', 'pstart', 'pgid', 'env', 'cwd', 'agentId', 'sender']);
@@ -514,11 +517,13 @@ export async function api({ method = 'GET', path: where = '/', body = null, sess
         const b = await board();
         const t = now();
         const posts = readPosts({ since: t - DAY, limit: POSTS_SHOWN }).map(shown);
+        // Who's looking: the page hides what this caller would only be refused (remoteAccess).
+        const caller = { remote, canAct: !remote || session.act === true };
         // ?posts=0: the day's posts (most of the board's bytes) stay apart, at GET /api/posts, for
         // the one view that lists them; the agents still carry each one's tasks and last post.
         // The page's first paint through the relay waits on a third of the bytes.
-        if (q.get('posts') === '0') return ok({ ...b, agents: people(b, posts), posts: [], postsApart: true, now: t });
-        return ok({ ...b, agents: people(b, posts), posts, now: t });
+        if (q.get('posts') === '0') return ok({ ...b, agents: people(b, posts), posts: [], postsApart: true, now: t, ...caller });
+        return ok({ ...b, agents: people(b, posts), posts, now: t, ...caller });
       }
       if (route === '/api/posts') return ok(readPosts({ since: now() - DAY, limit: POSTS_SHOWN }).map(shown));
       if (route === '/api/questions') return ok(scrub(fresh('questions', () => questionsJson(loadConfig()))));
@@ -571,7 +576,8 @@ export async function api({ method = 'GET', path: where = '/', body = null, sess
       if (!(await known()).has(who)) return { status: 404, json: { error: `dibs hasn't seen an agent called ${who} in the last 30 days.` } };
       return act(['cap', who, prioOf(a.prio, ['off'])]);
     }
-    if (route === '/api/alerts/dismiss') return act(['alerts', 'dismiss', /^[\w:#.-]{1,80}$/.test(String(a.id)) ? String(a.id) : bad('dismiss an alert by its id')]);
+    // The CLI says so and exits 0 when nothing matched; the page shows that as not done.
+    if (route === '/api/alerts/dismiss') return gone(await act(['alerts', 'dismiss', /^[\w:#.-]{1,80}$/.test(String(a.id)) ? String(a.id) : bad('dismiss an alert by its id')]), /^No open alert matches/);
     const qa = route.match(/^\/api\/questions\/([^/]+)\/(answer|dismiss)$/);
     if (qa) return qa[2] === 'answer' ? act(['answer', qidOf(qa[1]), words(textOf(a.text, MAX_MESSAGE, 'the answer'))]) : act(['questions', 'dismiss', qidOf(qa[1])]);
     if (route === '/api/tell') return act(['tell', nameOf(a.to), words(textOf(a.text, MAX_MESSAGE, 'the message'))]);
@@ -624,7 +630,7 @@ export async function api({ method = 'GET', path: where = '/', body = null, sess
       if (!link) return r.status === 200 ? { status: 502, json: { error: 'dibs connect --account printed no link' } } : r;
       return ok({ link, qr: qr(link).map(row => row.map(Boolean)) });
     }
-    if (route === '/api/pair/revoke') return act(['pair', '--revoke', a.id === 'all' || /^[0-9a-f]{8}$/.test(a.id) ? a.id : bad('sign out an id from the list, or all')]);
+    if (route === '/api/pair/revoke') return gone(await act(['pair', '--revoke', a.id === 'all' || /^[0-9a-f]{8}$/.test(a.id) ? a.id : bad('sign out an id from the list, or all')]), /^Nothing matched/);
     return { status: 404, json: { error: 'not here' } };
   } catch (e) {
     // A read that couldn't be done is on the record, so the next one can be traced.
