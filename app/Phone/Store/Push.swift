@@ -30,17 +30,22 @@ enum Push {
         return true
     }
 
-    // The sign-up a Mac should get, or nil when it already has this token and key. A Mac paired
-    // again gives this phone a new id there, and so a new key.
+    // The sign-up a Mac should get, or nil when it already has this token and key today. A Mac
+    // paired again gives this phone a new id there, and so a new key. Once a day it goes again
+    // anyway: a Mac that was told the token is dead has forgotten it.
     static func signUp(mid: String, did: String) -> JS? {
         guard let token, let k = PushBox.keyMaking(for: mid, did: did) else { return nil }
-        guard UserDefaults.standard.string(forKey: "push.\(mid)") != "\(token) \(did)" else { return nil }
+        guard UserDefaults.standard.string(forKey: "push.\(mid)") != marker(token, did) else { return nil }
         return .object([("token", .string(token)), ("key", .string(PushBox.b64u(k.key)))])
     }
 
     static func signedUp(mid: String, did: String) {
         guard let token else { return }
-        UserDefaults.standard.set("\(token) \(did)", forKey: "push.\(mid)")
+        UserDefaults.standard.set(marker(token, did), forKey: "push.\(mid)")
+    }
+
+    private static func marker(_ token: String, _ did: String) -> String {
+        "\(token) \(did) \(Int(Date().timeIntervalSince1970 / 86400))"
     }
 
     // A forgotten Mac's key goes, so its boxes no longer open here.
