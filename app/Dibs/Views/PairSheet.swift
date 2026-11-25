@@ -276,6 +276,7 @@ struct PhonePairing: View {
                                 .foregroundStyle(Palette.ink2)
                                 .fixedSize(horizontal: false, vertical: true)
                             Text("Good until \(Format.clock(p.at.addingTimeInterval(10 * 60))).").font(Typeface.small).foregroundStyle(Palette.ink3)
+                            if let note = p.note { RelayNote(note: note) }
                             Text(p.link).font(.system(size: 11, design: .monospaced)).foregroundStyle(Palette.ink3).lineLimit(2).copyable(p.link)
                         }
                     }
@@ -283,6 +284,27 @@ struct PhonePairing: View {
                     .background(TicketShape(corner: 12, notch: 9).fill(Palette.surface))
                     .overlay(TicketShape(corner: 12, notch: 9).stroke(Palette.hairline))
                 }
+            }
+        }
+    }
+}
+
+// What dibs warned about a link through the relay, in its words, with the way to start the
+// relay when that's the trouble.
+struct RelayNote: View {
+    @Environment(Store.self) private var store
+    let note: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.s) {
+            Text(note)
+                .font(Typeface.small.weight(.medium))
+                .foregroundStyle(Palette.accentInk)
+                .fixedSize(horizontal: false, vertical: true)
+            if store.relayService?.running != true && note.contains("relay") {
+                Button("Start the relay") { Task { await store.setRelayService(on: true) } }
+                    .buttonStyle(InkButton(prominent: true))
+                    .disabled(store.running.contains("relay-service"))
             }
         }
     }

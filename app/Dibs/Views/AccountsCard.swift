@@ -17,7 +17,7 @@ struct AccountsCard: View {
                     join(first: list.accounts.isEmpty)
                 }
                 .card()
-                if let j = store.accountJoin { JoinLink(link: j.link, at: j.at) }
+                if let j = store.accountJoin { JoinLink(link: j.link, at: j.at, note: j.note) }
             }
             .sheet(item: Bindable(store).approving) { ApproveSheet(browser: $0) }
             .confirmationDialog("Take this Mac off that dibs account?", isPresented: Binding(get: { leaving != nil }, set: { if !$0 { leaving = nil } }),
@@ -110,6 +110,7 @@ struct AccountsCard: View {
 private struct JoinLink: View {
     let link: String
     let at: Date
+    let note: String?
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 30)) { context in
@@ -123,6 +124,7 @@ private struct JoinLink: View {
                         Text("Or scan it with a phone that's signed in. Good once, until \(Format.clock(at.addingTimeInterval(10 * 60))).")
                             .font(Typeface.small).foregroundStyle(Palette.ink3)
                             .fixedSize(horizontal: false, vertical: true)
+                        if let note { RelayNote(note: note) }
                     }
                 }
                 .padding(Space.l)

@@ -76,5 +76,8 @@ struct ProgressTests {
         #expect(!stuck.running && stuck.installed && stuck.detail == "installed, not running (last exit 78)")
         let none = ServiceState(output: "web       \("not installed".padding(toLength: 28, withPad: " ", startingAt: 0)) \(what)")
         #expect(!none.running && !none.installed)
+        let relay = ServiceState(output: "relay     installed, not running (last exit 1) reach the page from any browser through the encrypted relay (dibs pair --remote)",
+                                 name: "relay", start: " reach the page")
+        #expect(!relay.running && relay.installed && relay.detail == "installed, not running (last exit 1)")
     }
 }

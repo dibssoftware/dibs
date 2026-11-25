@@ -44,18 +44,19 @@ struct PairedClient: Sendable, Hashable, Identifiable {
 }
 
 // A line of `dibs service status web`: "web       running (pid 812)   the page ...".
+// The relay's line is the same, and `start` is where its description begins.
 struct ServiceState: Sendable, Equatable {
     var installed: Bool
     var running: Bool
     var detail: String
 
-    init(output: String) {
-        let line = output.split(whereSeparator: \.isNewline).first { $0.hasPrefix("web ") }.map(String.init) ?? ""
-        let rest = line.dropFirst(3).trimmingCharacters(in: .whitespaces)
+    init(output: String, name: String = "web", start: String = " the page") {
+        let line = output.split(whereSeparator: \.isNewline).first { $0.hasPrefix("\(name) ") }.map(String.init) ?? ""
+        let rest = line.dropFirst(name.count).trimmingCharacters(in: .whitespaces)
         // The state is padded to 28 characters; a longer one ("installed, not
         // running (last exit 1)") runs into the description with one space.
         let state = rest.components(separatedBy: "  ").first ?? ""
-        detail = (state.range(of: " the page").map { String(state[..<$0.lowerBound]) } ?? state).trimmingCharacters(in: .whitespaces)
+        detail = (state.range(of: start).map { String(state[..<$0.lowerBound]) } ?? state).trimmingCharacters(in: .whitespaces)
         installed = !detail.isEmpty && !detail.hasPrefix("not installed")
         running = detail.hasPrefix("running") || detail == "active"
     }

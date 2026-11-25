@@ -254,6 +254,24 @@ struct SettingsView: View {
             }
             .padding(.horizontal, Space.l)
             .padding(.vertical, Space.m)
+            if let relay = store.relayService {
+                HStack(spacing: Space.m) {
+                    Circle().fill(relay.running ? Palette.working : Palette.ink3.opacity(0.5))
+                        .frame(width: 8, height: 8)
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("The relay").foregroundStyle(Palette.ink)
+                        Text(relayLine(relay)).font(Typeface.small).foregroundStyle(Palette.ink3)
+                    }
+                    Spacer()
+                    Button(relay.installed ? "Stop" : "Start") { Task { await store.setRelayService(on: !relay.installed) } }
+                        .buttonStyle(InkButton())
+                        .disabled(store.running.contains("relay-service"))
+                }
+                .padding(.horizontal, Space.l)
+                .padding(.vertical, Space.m)
+                .overlay(alignment: .top) { Rectangle().fill(Palette.hairline).frame(height: 1) }
+            }
             HStack {
                 Text("A one-time code signs in a browser or Claude.").foregroundStyle(Palette.ink)
                 Spacer()
@@ -272,6 +290,13 @@ struct SettingsView: View {
         if state.running { return "Running, and starts again when you log in" }
         if state.installed { return "Set up, but not running. Its log is ~/.dibs/web.log." }
         return "Not running"
+    }
+
+    // Phones and dibs accounts reach this Mac through it.
+    private func relayLine(_ relay: ServiceState) -> String {
+        if relay.running { return "Running. Phones and your dibs account can reach this Mac." }
+        if relay.installed { return "Set up, but not running. Phones can't reach this Mac." }
+        return "Not running. Phones and your dibs account can't reach this Mac."
     }
 
     private func toggle(_ label: String, _ kind: Alert.Kind, first: Bool = false) -> some View {
