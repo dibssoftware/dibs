@@ -42,7 +42,25 @@ struct HomeView: View {
                 }
                 StaleNote()
                 if chosen == nil { AsksNote() }
-                if let hold = store.board?.hold {
+                if let h = store.board?.halt {
+                    let until = h.until.map { "until \(Date(timeIntervalSince1970: $0 / 1000).formatted(date: .omitted, time: .shortened))" } ?? "until it's lifted"
+                    HStack(alignment: .firstTextBaseline, spacing: Space.m) {
+                        Text("No new dibs job starts \(until) (set by \(h.by ?? "you")\(h.reason.map { ": \"\($0)\"" } ?? "")). Jobs already running go on.")
+                            .font(Typeface.body)
+                            .foregroundStyle(Palette.ink)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer()
+                        if store.ownerActions {
+                            Button("Lift it now") { Task { await store.liftHalt() } }
+                                .buttonStyle(InkButton(prominent: true))
+                                .disabled(store.running.contains("halt"))
+                        }
+                    }
+                    .padding(.horizontal, Space.l)
+                    .padding(.vertical, Space.m)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Palette.yellow.opacity(0.16), in: .rect(cornerRadius: 10, style: .continuous))
+                } else if let hold = store.board?.hold {
                     // The reason without dibs's numbers, which are on hover.
                     let short = hold.components(separatedBy: " (").first ?? hold
                     Text("Nothing new starts right now: \(short.hasSuffix(".") ? String(short.dropLast()) : short). Jobs already running carry on.")
@@ -56,6 +74,18 @@ struct HomeView: View {
                         .help(hold)
                 }
                 if let who = chosen, store.ownerActions { CapRow(who: who) }
+            }
+            let handoffs = (store.board?.handoffs ?? []).filter { chosen == nil || [$0.from, $0.to, $0.taker].contains(chosen) }
+            if !handoffs.isEmpty {
+                PageSection("Handoffs", note: "Work agents handed to each other") {
+                    VStack(alignment: .leading, spacing: Space.s) {
+                        ForEach(handoffs) { x in
+                            Text("\(x.title)").font(Typeface.body).foregroundStyle(Palette.ink)
+                                + Text("  from \(x.from), \(x.state == "taken" ? "taken by \(x.taker ?? "an agent")" : x.to.map { "for \($0), not taken yet" } ?? "for any agent, not taken yet")")
+                                .font(Typeface.small).foregroundStyle(Palette.ink3)
+                        }
+                    }
+                }
             }
             let alerts = store.dibsAlerts.filter { chosen == nil || $0.who == nil || $0.who == chosen }
             if !alerts.isEmpty {

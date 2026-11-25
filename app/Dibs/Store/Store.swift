@@ -811,6 +811,22 @@ final class Store {
         return failed.isEmpty
     }
 
+    // One message to every agent running now: dibs tell --all.
+    func tellAll(_ text: String) async -> Bool {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return false }
+        if case .failed(let e) = await act(["tell", "--all", Self.words(text)], key: "tell-new", done: "Sent to every agent running.") {
+            actionError = plain(e, who: "every agent")
+            return false
+        }
+        return true
+    }
+
+    // dibs halt off: new jobs start again, and every running agent is told.
+    func liftHalt() async {
+        if case .failed(let e) = await act(["halt", "off"], key: "halt", done: "New jobs start again.") { actionError = plain(e, who: "dibs") }
+    }
+
     // Reading the chat reads every thread in it.
     func markAllRead() async {
         for t in threadList?.threads ?? [] where t.unread > 0 { await markRead(t) }

@@ -379,13 +379,14 @@ private struct StreamList<Content: View>: View {
 private struct NewMessagePane: View {
     @Environment(Store.self) private var store
     @State private var to: Set<String> = []
+    @State private var everyone = false
     @State private var draft = ""
 
     var body: some View {
         let reach = Dictionary(store.threads.map { ($0.to, $0.reach) }, uniquingKeysWith: { a, _ in a })
         var names = store.threads.filter { !$0.isSub && $0.reach != .ended && !Chat.isDesk($0, store.threadList?.desk) }.map(\.to)
         for a in store.agentRows where !names.contains(a.who) { names.append(a.who) }
-        let ready = !to.isEmpty && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let ready = (everyone || !to.isEmpty) && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         return VStack(alignment: .leading, spacing: 0) {
             StreamHead(title: "New message", note: "Each agent gets its own copy.")
             ScrollView {
@@ -396,6 +397,13 @@ private struct NewMessagePane: View {
                         .padding(.bottom, Space.xs)
                     if names.isEmpty {
                         Text("No agent is running.").foregroundStyle(Palette.ink3)
+                    } else {
+                        // dibs tell --all: every agent running now, ones that start after this list was drawn too.
+                        Toggle(isOn: $everyone) {
+                            Text("Everyone running").font(Typeface.body).bold().foregroundStyle(Palette.ink)
+                        }
+                        .toggleStyle(.checkbox)
+                        .padding(.vertical, Space.xs + 1)
                     }
                     ForEach(names, id: \.self) { n in
                         Toggle(isOn: Binding(get: { to.contains(n) }, set: { on in if on { to.insert(n) } else { to.remove(n) } })) {
@@ -409,6 +417,7 @@ private struct NewMessagePane: View {
                         }
                         .toggleStyle(.checkbox)
                         .padding(.vertical, Space.xs + 1)
+                        .disabled(everyone)
                     }
                 }
                 .padding(.horizontal, Space.l + 2)
@@ -422,9 +431,10 @@ private struct NewMessagePane: View {
                     .padding(.horizontal, Space.m)
                     .padding(.vertical, Space.s + 1)
                     .background(Palette.sunken, in: .rect(cornerRadius: 10, style: .continuous))
-                Button(to.count > 1 ? "Send to \(to.count)" : "Send") {
+                Button(everyone ? "Send to everyone" : to.count > 1 ? "Send to \(to.count)" : "Send") {
                     let names = Array(to), text = draft
-                    Task { if await store.tell(names, text) { draft = ""; to = [] } }
+                    if everyone { Task { if await store.tellAll(text) { draft = ""; everyone = false } } }
+                    else { Task { if await store.tell(names, text) { draft = ""; to = [] } } }
                 }
                 .buttonStyle(InkButton(prominent: ready))
                 .disabled(!ready || store.running.contains("tell-new"))

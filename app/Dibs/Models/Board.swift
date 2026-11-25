@@ -25,11 +25,25 @@ struct Board: Decodable, Sendable {
     var alerts: [DibsAlert]?
     // Agents waiting on dibs listen (0.0.179 and newer): a message wakes them within seconds.
     var listening: [String]
+    // dibs halt: no new job starts until it lifts. nil when none is on, or from an older dibs.
+    var halt: Halt?
+    // Tasks agents handed to each other (dibs handoff), open or taken.
+    var handoffs: [Handoff]
 
     struct Cap: Decodable, Sendable { var prio: String; var at: Double? }
+    struct Halt: Decodable, Sendable { var until: Double?; var reason: String?; var by: String? }
+    struct Handoff: Decodable, Sendable, Identifiable {
+        var id: String
+        var title: String
+        var from: String
+        var to: String?
+        var state: String
+        var taker: String?
+        var takenAt: Double?
+    }
     struct Me: Decodable, Sendable { var name: String }
 
-    enum CodingKeys: String, CodingKey { case machine, held, waiting, quotas, agents, elsewhere, me, caps, lines, hold, limits, alerts, listening }
+    enum CodingKeys: String, CodingKey { case machine, held, waiting, quotas, agents, elsewhere, me, caps, lines, hold, limits, alerts, listening, halt, handoffs }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -44,6 +58,8 @@ struct Board: Decodable, Sendable {
         lines = c.lenient(.lines)
         alerts = c.lenient(.alerts)
         listening = c.lenient(.listening) ?? []
+        halt = c.lenient(.halt)
+        handoffs = c.lenient(.handoffs) ?? []
         hold = (c.lenient(.hold) as String?).flatMap { $0.isEmpty ? nil : $0 }
         limits = (c.lenient(.limits) as String?).flatMap { $0.isEmpty ? nil : $0 }
     }
