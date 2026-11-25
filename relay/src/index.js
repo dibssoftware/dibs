@@ -19,9 +19,14 @@
 //                 with the ticket the link derives, from a small pool with a deadline.
 //                 Then binary messages go to the Mac tagged with the tab's channel id;
 //                 the relay's own notes ({t:'mac', up}) are text.
+//
+// The one thing a machine's object stores: the APNs token of each dibs iPhone app paired with
+// that Mac that asked for notifications, under its relay token's hash (push.js), so the Mac can
+// have the relay notify it with words sealed for that phone alone.
 import { DurableObject } from 'cloudflare:workers';
 import { CodeBook, MAX_CODES, MAX_DROPS } from './codebook.js';
 import { accountRoute } from './accounts.js';
+import { bind, prune, deliver, items as pushItems, helloToken } from './push.js';
 export { Accounts } from './accounts.js';
 
 const MID = /^[A-Za-z0-9_-]{22}$/;
@@ -63,6 +68,13 @@ const BROWSER_IDLE = 10 * 60e3;
 // The Mac pings every 25 s. Twice that and a bit with no ping means it's gone.
 const MAC_IDLE = 90e3;
 const SWEEP_EVERY = 60e3;
+// Notifications a Mac may have sent a minute, one per phone each: it gathers what happened into
+// one per phone at most every 30 seconds (src/push.mjs), so this is only reached by a Mac gone wrong.
+const PUSH_RATE = { perMin: 40, burst: 20 };
+// A push message: at most 8 phones, each with a sealed box of 3000 characters.
+const MAX_PUSH_MSG = 32 * 1024;
+// A tab's first message: its relay token or pairing ticket, and a phone's APNs token.
+const MAX_FIRST = 512;
 
 
 const b64u = b => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
@@ -557,7 +569,7 @@ export class Machine extends DurableObject {
   // A new tab's first message: its relay token, or a request to pair.
   async prove(ws, a, msg) {
     let m = null;
-    if (typeof msg === 'string' && msg.length <= 256) { try { m = JSON.parse(msg); } catch {} }
+    if (typeof msg === 'string' && msg.length <= MAX_FIRST) { try { m = JSON.parse(msg); } catch {} }
     const mac = this.mac();
     if (!mac) { ws.send(JSON.stringify({ t: 'mac', up: false })); return ws.close(4408, 'mac offline'); }
     const ma = mac.deserializeAttachment();
@@ -568,6 +580,10 @@ export class Machine extends DurableObject {
       const ok = this.tabs('ok');
       if (ok.length >= MAX_BROWSERS || ok.filter(w => w.deserializeAttachment().ip === a.ip).length >= MAX_TABS_PER_IP) return ws.close(4429, 'too many tabs');
       Object.assign(a, { st: 'ok', h: await tokenHash(rt), heard: Date.now() });
+      // The dibs app asks for notifications by saying its APNs token here, as a proven tab: so only a
+      // phone paired with this Mac can be reached through it.
+      const apns = helloToken(m);
+      if (apns) await bind(this.ctx.storage, a.h, apns);
     } else if (m?.t === 'pair') {
       // One answer for a wrong ticket and for no open link, so asking reveals nothing.
       const ticket = unb64u(m.ticket, 32);
@@ -615,6 +631,10 @@ export class Machine extends DurableObject {
         if (done && Number.isInteger(m.status) && m.status >= 100 && m.status < 600 && typeof m.body === 'string') done({ status: m.status, headers: m.headers || {}, body: m.body });
         return;
       }
+      if (m?.t === 'push') {
+        if (msg.length > MAX_PUSH_MSG) return ws.close(1009, 'too big');
+        return this.push(ws, m);
+      }
       if (msg.length > 4096) return ws.close(1009, 'too big');
       // An account this Mac holds the key of: browsers waiting for it, and its sealed answer to one.
       if ((m?.t === 'acct-pending' || m?.t === 'acct-answer') && typeof m.aid === 'string' && typeof m.secret === 'string') {
@@ -630,8 +650,9 @@ export class Machine extends DurableObject {
         a.hashes = m.h;
         a.tickets = m.p;
         ws.serializeAttachment(a);
-        // A revoked device's tabs go now.
+        // A revoked device's tabs go now, and so does its APNs token.
         for (const b of this.tabs('ok')) if (!registered(a.hashes, b.deserializeAttachment().h)) b.close(4403, 'not paired');
+        await prune(this.ctx.storage, h => registered(a.hashes, h));
         // Live sign-in codes for https://mcp.dibs.cc, by hash, to the code index; an empty list clears this machine's.
         const codes = Array.isArray(m.c) ? m.c.filter(x => typeof x?.h === 'string' && unb64u(x.h, 32) && Number.isFinite(x.exp)).slice(0, MAX_CODES) : [];
         const key = JSON.stringify(codes);
@@ -671,6 +692,25 @@ export class Machine extends DurableObject {
     ws.serializeAttachment(a);
     const ch = b64u(new Uint8Array(msg, 0, 16));
     for (const b of this.ctx.getWebSockets(`ch:${ch}`)) if (b.deserializeAttachment()?.st !== 'new') b.send(msg.slice(16));
+  }
+
+  // A push message from the authenticated Mac: { t: 'push', id, n: [{ h, tok, d }] }. Answered with
+  // { t: 'push-res', id, r: [{ h, status, reason?, gone? }] }. Nothing about it is logged or kept.
+  async push(ws, m) {
+    const id = typeof m.id === 'string' ? m.id.slice(0, 32) : null;
+    const list = pushItems(m);
+    if (!list) return ws.send(JSON.stringify({ t: 'push-res', id, r: [], error: 'bad push' }));
+    // The budget is spent before anything is awaited, and kept on the socket, so it survives the
+    // object sleeping and no later message's changes to the attachment are written over.
+    const a = ws.deserializeAttachment();
+    const t = Date.now();
+    a.pb = Math.min(PUSH_RATE.burst, (a.pb ?? PUSH_RATE.burst) + ((t - (a.pl ?? t)) / 60e3) * PUSH_RATE.perMin);
+    a.pl = t;
+    const n = Math.min(list.length, Math.floor(a.pb));
+    a.pb -= n;
+    ws.serializeAttachment(a);
+    const r = await deliver({ env: this.env, storage: this.ctx.storage, mid: a.mid, list, isRegistered: h => registered(a.hashes, h), allow: () => n });
+    try { ws.send(JSON.stringify({ t: 'push-res', id, r })); } catch {}
   }
 
   async webSocketClose(ws) { this.closed(ws); }
