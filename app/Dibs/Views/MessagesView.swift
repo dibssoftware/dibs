@@ -164,11 +164,14 @@ struct MessagesView: View {
                             .fixedSize()
                     }
                 }
-                Text(last.map { "\($0.kind == .mine ? "You: " : "")\($0.text)" } ?? t.reach.short)
-                    .font(Typeface.small)
-                    .foregroundStyle(Palette.ink3)
-                    .lineLimit(1)
-                    .padding(.leading, 17)
+                Group {
+                    AgentRowLines(facts: AgentFacts(thread: t, now: .now))
+                    Text(last.map { "\($0.kind == .mine ? "You: " : "")\($0.text)" } ?? t.reach.short)
+                        .font(Typeface.small)
+                        .foregroundStyle(Palette.ink3)
+                        .lineLimit(1)
+                }
+                .padding(.leading, 17)
             }
             .padding(.horizontal, Space.s + 2)
             .padding(.vertical, nested ? Space.xs + 2 : Space.s)
@@ -224,6 +227,7 @@ struct MessagesView: View {
         let items = store.chat.filter { $0.to == t.to }
         let desk = Chat.isDesk(t, store.threadList?.desk)
         let others = (store.threadList?.between ?? []).filter { $0.to == t.to || $0.from == t.to || $0.from == t.agent }.count
+        let facts = AgentFacts(thread: t, now: .now)
         return VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .top, spacing: Space.m) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -256,7 +260,14 @@ struct MessagesView: View {
                 }
             }
             .padding(.horizontal, Space.l + 2)
-            .padding(.vertical, Space.m + 2)
+            .padding(.top, Space.m + 2)
+            .padding(.bottom, AgentAboutCard.shows(facts) ? Space.s : Space.m + 2)
+            if AgentAboutCard.shows(facts) {
+                AgentAboutCard(facts: facts)
+                    .id(t.to)
+                    .padding(.horizontal, Space.l + 2)
+                    .padding(.bottom, Space.m + 2)
+            }
             Rectangle().fill(Palette.hairline).frame(height: 1)
             if items.isEmpty {
                 Text("Nothing between you and \(name(t)) yet.")

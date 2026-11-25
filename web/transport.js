@@ -118,7 +118,7 @@
   // Talking from this browser (docs/relay.md, "Talking from a phone"): messages to agents and
   // answers to their questions go only with a fresh signature from a WebAuthn credential that
   // needs Face ID (or the device's passcode), made at pairing. These are the calls that need one.
-  const TALK = [/^\/api\/questions\/[^/]+\/(answer|dismiss)$/, /^\/api\/tell$/, /^\/api\/read$/];
+  const TALK = [/^\/api\/questions\/[^/]+\/(answer|dismiss)$/, /^\/api\/tell(\/all)?$/, /^\/api\/halt(\/off)?$/, /^\/api\/pair\/revoke$/, /^\/api\/read$/];
   const talkCall = (method, path) => method === 'POST' && TALK.some(r => r.test(path.split(/[?#]/)[0]));
   // The body as signed, as src/relay.mjs bodyBytes writes it: fields sorted, each text or true/false.
   function bodyBytes(body) {

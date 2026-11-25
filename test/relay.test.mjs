@@ -369,18 +369,18 @@ test('a device paired with --allow-actions can change things', async () => {
   assert.equal(relay.devices().find(d => d.id === rec.did).act, true);
   const w = wire();
   const s = await B.open(w.chan, rec);
-  for (const p of ['/api/jobs/12/boost', '/api/jobs/12/pause', '/api/jobs/12/resume', '/api/jobs/12/stop', '/api/cap', '/api/pace', '/api/later/7/cancel', '/api/read']) {
+  for (const p of ['/api/jobs/12/boost', '/api/jobs/12/pause', '/api/jobs/12/resume', '/api/jobs/12/stop', '/api/cap', '/api/pace', '/api/later/7/cancel', '/api/read', '/api/alerts/dismiss', '/api/hours']) {
     assert.equal((await s.request('POST', p, { prio: 'low' })).status, 200, p);
   }
-  assert.equal(w.calls.length, 8);
+  assert.equal(w.calls.length, 10);
   assert.deepEqual(w.calls[0].body, { prio: 'low' });
   assert.equal(w.calls[0].session.device, rec.did);
 });
 
-test('messages to agents and answers need --allow-talk, and the hook and the hours never go through a paired browser, with or without actions, however the path is spelled', async () => {
-  const talks = new Set(['/api/tell', '/api/questions/3/answer', '/api/questions/q-1/dismiss', '/api/./tell', '/api/questions/3/../3/answer']);
-  const paths = ['/api/tell', '/api/tell/all', '/api/halt', '/api/halt/off', '/api/questions/3/answer', '/api/questions/q-1/dismiss', '/api/hook', '/api/hours', '/api/pair', '/api/paired', '/api/pair/revoke', '/api/pair/remote',
-    '/api/hours?x=1', '/api/x/../hook', '/api/./tell', '/api/hook#frag', '/api/questions/3/../3/answer',
+test('messages to agents, answers, halts and signing a device out need --allow-talk, and the hook and pairing never go through a paired browser, with or without actions, however the path is spelled', async () => {
+  const talks = new Set(['/api/tell', '/api/tell/all', '/api/halt', '/api/halt/off', '/api/pair/revoke', '/api/questions/3/answer', '/api/questions/q-1/dismiss', '/api/./tell', '/api/questions/3/../3/answer']);
+  const paths = ['/api/tell', '/api/tell/all', '/api/halt', '/api/halt/off', '/api/questions/3/answer', '/api/questions/q-1/dismiss', '/api/hook', '/api/pair', '/api/pair/revoke', '/api/pair/remote',
+    '/api/x/../hook', '/api/./tell', '/api/hook#frag', '/api/questions/3/../3/answer',
     // Not on the allow-list, so local-only by default: a route added later, a read as a write, a write as a read.
     '/api/some-new-route', '/api/settings/../secrets', '/api/jobs/1/boost/extra'];
   for (const act of [false, true]) {
@@ -401,12 +401,12 @@ test('messages to agents and answers need --allow-talk, and the hook and the hou
 
 test('api() itself refuses the local-only routes for a remote session, as a second lock', async () => {
   const session = { kind: 'remote', device: 'AAAAAAAAAAAAAAAAAAAAAA', name: 'Safari on iPhone' };
-  for (const p of ['/api/tell', '/api/questions/1/answer', '/api/questions/1/dismiss', '/api/hook', '/api/hours', '/api/settings', '/api/pair', '/api/pair/revoke', '/api/pair/remote', '/api/whatever']) {
+  for (const p of ['/api/tell', '/api/tell/all', '/api/halt', '/api/questions/1/answer', '/api/questions/1/dismiss', '/api/hook', '/api/settings', '/api/pair', '/api/pair/revoke', '/api/pair/remote', '/api/whatever']) {
     const r = await web.api({ method: 'POST', path: p, body: { to: 'a', text: 'b' }, session: { ...session, act: true } });
     assert.equal(r.status, 403, p);
-    assert.match(r.json.error, /^\/api\/(tell|questions)/.test(p) ? /can't message agents/ : /only works on the Mac itself/, p);
+    assert.match(r.json.error, /^\/api\/(tell|questions|halt|pair\/revoke)/.test(p) ? /can't message agents/ : /only works on the Mac itself/, p);
   }
-  for (const [method, p] of [['DELETE', '/api/board'], ['GET', '/api/whatever'], ['GET', '/api/paired'], ['PUT', '/api/pace']]) assert.equal((await web.api({ method, path: p, session: { ...session, act: true } })).status, 403, p);
+  for (const [method, p] of [['DELETE', '/api/board'], ['GET', '/api/whatever'], ['POST', '/api/paired'], ['PUT', '/api/pace']]) assert.equal((await web.api({ method, path: p, session: { ...session, act: true } })).status, 403, p);
   // Look-only: an allowed action needs --allow-actions.
   const look = await web.api({ method: 'POST', path: '/api/jobs/1/stop', body: {}, session });
   assert.equal(look.status, 403);
@@ -793,6 +793,25 @@ test('a phone paired with --allow-talk answers a question after Face ID, and the
   assert.equal(said.code, 0, said.err);
   assert.match(said.out, new RegExp(`Message from the person via ${via.replace(/[()]/g, '\\$&')}: \\(answering your question #${id}\\) yes, but only the internal group`));
   assert.doesNotMatch(said.out, /another agent/);
+});
+
+test('a phone paired with --allow-talk holds new jobs and lifts the hold after Face ID, and the record names that phone', async t => {
+  const { key, rec } = await talker();
+  // Its message goes to every agent running here: none, in this test, rather than this Mac's real sessions.
+  const was = process.env.DIBS_SESSIONS;
+  process.env.DIBS_SESSIONS = fs.mkdtempSync(path.join(HOME, 'sessions-'));
+  t.after(() => { if (was === undefined) delete process.env.DIBS_SESSIONS; else process.env.DIBS_SESSIONS = was; });
+  const w = wire({ call: r => web.api(r) });
+  const s = await B.open(w.chan, rec);
+  const signed = (p, body) => s.request('POST', p, { ...body, uv: rawUv(key, rec.did, 'POST', p, body) });
+  const on = await signed('/api/halt', { for: '10m', reason: 'swapping the disk' });
+  assert.equal(on.status, 200, JSON.stringify(on.json));
+  const halt = (await s.request('GET', '/api/board?posts=0')).json.halt;
+  assert.equal(halt.reason, 'swapping the disk');
+  assert.match(halt.by, new RegExp(`the person via dibs app on iPhone \\(remote ${rec.did.slice(0, 8)}\\)`));
+  assert.equal((await s.request('POST', '/api/halt/off', {})).status, 403, 'unsigned: refused');
+  assert.equal((await signed('/api/halt/off', {})).status, 200);
+  assert.equal((await s.request('GET', '/api/board?posts=0')).json.halt, null);
 });
 
 test('a talk call without a fresh signature from the phone\'s own key is refused, and api() never runs', async () => {

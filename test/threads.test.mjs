@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 vm.runInThisContext(fs.readFileSync(path.join(ROOT, 'web', 'threads.js'), 'utf8'), { filename: 'threads.js' });
-const { groupThreads, ownName } = globalThis.dibsThreads;
+const { groupThreads, ownName, describe } = globalThis.dibsThreads;
 const th = (to, agent, session, last, extra = {}) => ({ to, agent, session, last, agentId: to === agent ? 'main' : 'x', ...extra });
 
 test('subagents go under the main agent of their session, even when two sessions share a name', () => {
@@ -47,4 +47,35 @@ test('a subagent\'s own name drops its session\'s, and keeps the tag that tells 
   assert.deepEqual(ownName(th('web-app/general-purpose#a5d81d', 'web-app', 's', 1)), { name: 'general-purpose', tag: 'a5d81d' });
   assert.deepEqual(ownName(th('web-app/tests', 'web-app', 's', 1)), { name: 'tests', tag: null });
   assert.deepEqual(ownName(th('web-app', 'web-app', 's', 1)), { name: 'web-app', tag: null });
+});
+
+test('what a row says about an agent: its title, facts and live step; a subagent falls back to its brief and says what its kind can do', () => {
+  const now = 1_000_000_000;
+  const main = describe(th('web', 'web', 's', 1, { alive: true, reach: 'working',
+    about: { title: 'Safari login fix', project: 'shop', branch: 'login', model: 'Opus 5.5', started: now - 3600e3, now: { text: 'Run the login tests', at: now - 60e3 } } }), now);
+  assert.equal(main.title, 'Safari login fix');
+  assert.deepEqual(main.facts, ['shop on login', 'Opus 5.5']);
+  assert.deepEqual(describe(th('w', 'w', 's', 1, { about: { project: 'shop', branch: 'main' } }), now).facts, ['shop'], 'the main branch goes without saying');
+  assert.equal(main.doing.text, 'Run the login tests');
+  const sub = describe(th('web/Explore#ab12', 'web', 's', 1, { alive: true, reach: 'working', about: { kind: 'Explore', brief: 'Find the login form', lead: 'Safari login fix' } }), now);
+  assert.equal(sub.title, 'Find the login form');
+  assert.equal(sub.brief, '', 'the brief is not said twice');
+  assert.equal(sub.kindWords, 'Explorer: searches the code, changes nothing');
+  assert.equal(sub.lead, 'Safari login fix');
+});
+
+test('what an agent\'s screens leave out: missing fields, a stale or ended agent\'s step, and a task past its due time reads overdue', () => {
+  const now = 1_000_000_000;
+  const bare = describe(th('api', 'api', 's', 1), now);
+  assert.deepEqual([bare.title, bare.facts, bare.doing, bare.task, bare.kind, bare.asked], ['', [], null, null, '', '']);
+  const stale = describe(th('api', 'api', 's', 1, { alive: true, reach: 'working', about: { now: { text: 'Editing a.js', at: now - 3600e3 } } }), now);
+  assert.equal(stale.doing, null, 'an hour-old step is not what it is doing now');
+  const ended = describe(th('api', 'api', 's', 1, { alive: false, reach: 'ended', about: { now: { text: 'Editing a.js', at: now } } }), now);
+  assert.equal(ended.doing, null);
+  const custom = describe(th('api/nuts-sheet', 'api', 's', 1, { about: { kind: 'nuts-sheet' } }), now);
+  assert.equal(custom.kindWords, 'Nuts sheet agent', 'a kind dibs has no words for is said by its name');
+  const task = state => describe(th('api', 'api', 's', 1, { task: { name: 'login', text: 'tests pass', state, eta: now - 60e3 } }), now).taskDue;
+  assert.equal(task('doing'), 'overdue', 'past its eta');
+  assert.equal(task('overdue'), 'overdue');
+  assert.equal(task('done'), 'done');
 });

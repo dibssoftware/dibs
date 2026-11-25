@@ -30,7 +30,7 @@ import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { HOME, PACES, loadConfig } from './config.mjs';
 import { read as readPosts, tasks as taskList } from './progress.mjs';
-import { readEvents } from './events.mjs';
+import { readEvents, EVENTS } from './events.mjs';
 import { summarize, verdict, span } from './history.mjs';
 import { collect, readRuns, text as statsText } from './stats.mjs';
 import { AGENT_ENV, logChange } from './owner.mjs';
@@ -110,6 +110,7 @@ const STATIC = {
   '/web/authorize.js': ['authorize.js', 'text/javascript; charset=utf-8'],
   '/web/transport.js': ['transport.js', 'text/javascript; charset=utf-8'],
   '/web/dither.js': ['dither.js', 'text/javascript; charset=utf-8'],
+  '/web/threads.js': ['threads.js', 'text/javascript; charset=utf-8'],
   '/web/logo.png': ['logo.png', 'image/png'],
   '/web/SchibstedGrotesk.woff2': ['SchibstedGrotesk.woff2', 'font/woff2'],
 };
@@ -316,6 +317,31 @@ export function snapshot(j, t = now()) {
 }
 
 // The agents, merged from their jobs and their progress posts.
+// The last runs that ended today, newest first, for the phone's Jobs screen: what ran, for
+// whom, how long, and whether it worked. Read from the event log's tail only: the whole log
+// is up to 20 MB and the phone asks every few seconds.
+const RECENT_SHOWN = 15;
+const RECENT_TAIL = 512 * 1024;
+function recentRuns(t = now()) {
+  let text = '';
+  try {
+    const size = fs.statSync(EVENTS).size, from = Math.max(0, size - RECENT_TAIL);
+    const fd = fs.openSync(EVENTS, 'r');
+    try { const buf = Buffer.alloc(size - from); fs.readSync(fd, buf, 0, buf.length, from); text = buf.toString('utf8'); } finally { fs.closeSync(fd); }
+    if (from > 0) text = text.slice(text.indexOf('\n') + 1);
+  } catch { return []; }
+  const out = [];
+  for (const line of text.split('\n').reverse()) {
+    if (out.length >= RECENT_SHOWN) break;
+    if (!line.includes('"kind":"end"')) continue;
+    let e;
+    try { e = JSON.parse(line); } catch { continue; }
+    if (e.kind !== 'end' || t - e.at > DAY || !Array.isArray(e.res)) continue;
+    out.push({ id: e.id, res: e.res, who: e.who, ...(e.label && { label: e.label }), purpose: e.purpose || null, code: e.code ?? null, ms: e.ms || 0, at: e.at, type: e.type || 'run' });
+  }
+  return out;
+}
+
 function people(b, posts) {
   const ts = taskList(posts);
   const names = new Set([...b.jobs.map(x => x.who), ...b.later.map(x => x.who), ...ts.map(x => x.who), ...(b.listening || [])]);
@@ -483,14 +509,23 @@ function historyOf(since, b, t = now()) {
 // gets asked. Telling an agent something or answering its question arrives as "Message
 // from the person", which agents act on, shell commands included, so those (REMOTE_TALK)
 // go only from a phone paired with --allow-talk, each call signed after Face ID.
-const REMOTE_READ = new Set(['/api/board', '/api/posts', '/api/questions', '/api/threads', '/api/later', '/api/history', '/api/stats', '/api/settings', '/api/machines']);
-// Only for a device paired with --allow-actions.
-const REMOTE_ACT = [/^\/api\/jobs\/[^/]+\/(boost|pause|resume|stop)$/, /^\/api\/cap$/, /^\/api\/pace$/, /^\/api\/later\/[^/]+\/cancel$/];
+// The paired devices list (/api/paired) is here so the dibs app can show who else can reach
+// this Mac; signing one out is a talk call.
+const REMOTE_READ = new Set(['/api/board', '/api/posts', '/api/questions', '/api/threads', '/api/later', '/api/history', '/api/stats', '/api/settings', '/api/machines', '/api/paired']);
+// Only for a device paired with --allow-actions. Marking a thread read (/api/read) is here, not
+// with the talk calls: it tells no agent anything, so a phone can do it on opening a thread
+// without asking for Face ID.
+// Dismissing an alert and setting the hours change what the person is shown and when, and
+// tell no agent anything.
+const REMOTE_ACT = [/^\/api\/jobs\/[^/]+\/(boost|pause|resume|stop)$/, /^\/api\/cap$/, /^\/api\/pace$/, /^\/api\/later\/[^/]+\/cancel$/, /^\/api\/read$/,
+  /^\/api\/alerts\/dismiss$/, /^\/api\/hours$/];
 // Any paired device, about itself only: the dibs app signing up for notifications (src/relay.mjs
 // registerPush, which handles it before api(), on the session's own device record).
 const REMOTE_SELF = new Set(['/api/push']);
 // Only for a phone paired with --allow-talk, and only with a signature src/relay.mjs checked (checkTalk).
-const REMOTE_TALK = [/^\/api\/questions\/[^/]+\/(answer|dismiss)$/, /^\/api\/tell$/, /^\/api\/read$/];
+// A message to every agent and a halt reach agents in the person's words, so they're talk calls
+// too; so is signing a device out, which a stolen phone mustn't do without Face ID.
+const REMOTE_TALK = [/^\/api\/questions\/[^/]+\/(answer|dismiss)$/, /^\/api\/tell$/, /^\/api\/tell\/all$/, /^\/api\/halt$/, /^\/api\/halt\/off$/, /^\/api\/pair\/revoke$/];
 export const talkRoute = (method, route) => method === 'POST' && REMOTE_TALK.some(r => r.test(route));
 // null when a remote device may make this call, else 'look' (it needs --allow-actions), 'talk'
 // (it needs --allow-talk and a signed call: signed) or 'local' (never remotely).
@@ -524,8 +559,9 @@ export async function api({ method = 'GET', path: where = '/', body = null, sess
   const via = remote ? `${label} (remote ${String(session.device || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 8)})` : null;
   const act = args => actAs(args, via);
   const given = body && typeof body === 'object' && !Array.isArray(body) ? body : {};
-  // A reason travels to the job's agent as the person's words; from a paired browser the action runs, the words don't.
-  const a = remote ? { ...given, reason: undefined } : given;
+  // A reason travels to the job's agent as the person's words; from a paired browser the action runs, the words
+  // don't, unless the call was signed after Face ID (a talk call: a halt's reason, say).
+  const a = remote && session.uv !== true ? { ...given, reason: undefined } : given;
   const ok = json => ({ status: 200, json });
   try {
     if (method === 'GET') {
@@ -538,13 +574,13 @@ export async function api({ method = 'GET', path: where = '/', body = null, sess
         // ?posts=0: the day's posts (most of the board's bytes) stay apart, at GET /api/posts, for
         // the one view that lists them; the agents still carry each one's tasks and last post.
         // The page's first paint through the relay waits on a third of the bytes.
-        if (q.get('posts') === '0') return ok({ ...b, agents: people(b, posts), posts: [], postsApart: true, now: t, ...caller });
+        if (q.get('posts') === '0') return ok({ ...b, agents: people(b, posts), posts: [], postsApart: true, recent: fresh('recent', () => recentRuns(t), EVENTS_FRESH), now: t, ...caller });
         return ok({ ...b, agents: people(b, posts), posts, now: t, ...caller });
       }
       if (route === '/api/posts') return ok(readPosts({ since: now() - DAY, limit: POSTS_SHOWN }).map(shown));
       if (route === '/api/questions') return ok(scrub(fresh('questions', () => questionsJson(loadConfig()))));
       if (route === '/api/threads') {
-        const j = fresh('threads', () => threadsJson());
+        const j = fresh('threads', () => threadsJson(now(), null, { described: true }));
         return ok(scrub({ ...j, threads: j.threads.map(th => ({ ...th, messages: th.messages.slice(-THREAD_SHOWN) })) }));
       }
       if (route === '/api/later') return ok(scrub(fresh('later', () => laterJson()).jobs));
@@ -599,9 +635,9 @@ export async function api({ method = 'GET', path: where = '/', body = null, sess
     // The relay connector signs a phone up for notifications itself; nothing else may.
     if (route === '/api/push') return { status: 403, json: { error: 'Only the dibs app on a paired phone signs up for notifications, and it does that itself.' } };
     if (route === '/api/tell') return act(['tell', nameOf(a.to), words(textOf(a.text, MAX_MESSAGE, 'the message'))]);
-    // Every agent running here, as dibs tell --all: local only, like every message to agents.
+    // Every agent running here, as dibs tell --all.
     if (route === '/api/tell/all') return act(['tell', '--all', words(textOf(a.text, MAX_MESSAGE, 'the message'))]);
-    // dibs halt: every running agent is told, in the person's words, so it's local only too.
+    // dibs halt: every running agent is told, in the person's words.
     if (route === '/api/halt') {
       const span = a.for == null || a.for === '' ? null : /^\d{1,4}[smh]$/.test(String(a.for)) ? String(a.for) : bad('for is how long, like 10m or 1h');
       if (!span && !a.reason) bad('say how long, or why: it holds until lifted');

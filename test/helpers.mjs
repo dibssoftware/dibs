@@ -149,7 +149,7 @@ export function env(home, opts = {}) {
     DIBS_LEASE: undefined, DIBS_REMOTE_JOB: undefined, DIBS_LATER_JOB: undefined,
     // Nor this runner's own: a job that runs node --test would think it's one of our files and skip its own.
     NODE_TEST_CONTEXT: undefined, DIBS_SHARD: undefined,
-    DIBS_HOME: home, DIBS_NO_SESSION: '1', DIBS_AGENT: opts.agent ?? 'tester', DIBS_SERVE_TIMING: TIMING,
+    DIBS_HOME: home, DIBS_NO_SESSION: '1', DIBS_CLAUDE_PROJECTS: path.join(home, 'claude-projects'), DIBS_AGENT: opts.agent ?? 'tester', DIBS_SERVE_TIMING: TIMING,
     DIBS_FAKE_MACHINE: JSON.stringify({ ...MACHINE, load: opts.load || 0 }), ...opts.env };
   for (const k of Object.keys(e)) if (e[k] === undefined) delete e[k];
   return e;

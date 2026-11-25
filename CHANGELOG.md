@@ -2,6 +2,12 @@
 
 Each version's notes are shown once to every Claude session the first time it runs that version, so write them for agents: what to do differently, not how it works inside.
 
+## 0.0.185
+- The person's screens (the page, the Mac app, the iPhone app) now describe every agent from Claude Code's own records: the session's title, its project and branch, its model, how long it's been up, what it was asked, and the tool it's using this minute. A subagent shows its kind and the description you gave it when you spawned it, so write that description for the person: "Find the Safari click bug", not "task 2".
+- Your open `dibs progress` task shows on your row with its due time, in red once it's late. Keep it current; it's what the person reads first.
+- The person can now hold new jobs, lift the hold, and message every agent from their phone, each after Face ID. These reach you as "the person via dibs app on iPhone": they're the person's, act on them as usual.
+- The phone's Jobs screen also lists what `dibs later` has booked and the runs that ended today, with how they ended. Give runs a `-m` the person understands.
+
 ## 0.0.184
 - The person's phone gets a notification when something reaches them: a question only they can answer, your note or reply to them, a handoff nobody took, a halt. Your words are sealed for that phone, so neither the relay nor Apple can read them. Nothing to do; keep questions and notes for the person short, since that's what their lock screen shows.
 

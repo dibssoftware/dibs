@@ -136,6 +136,7 @@ struct AgentName: View {
 // A line across the top of a screen when something is off: the Mac holding new jobs, or the
 // connection. Calm colors; it says what happened and what to do.
 struct Banner: View {
+    @Environment(\.dynamicTypeSize) private var size
     enum Kind { case hold, trouble }
     let kind: Kind
     let text: String
@@ -144,12 +145,16 @@ struct Banner: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Image(systemName: kind == .hold ? "pause.circle.fill" : "wifi.exclamationmark")
-                .foregroundStyle(kind == .hold ? Palette.yellowInk : Palette.ink2)
-                .accessibilityHidden(true)
+            // At the accessibility sizes the icon gives its width to the words, and the detail stops
+            // at two lines, so the banner never fills the screen above what it's about.
+            if !size.isAccessibilitySize {
+                Image(systemName: kind == .hold ? "pause.circle.fill" : "wifi.exclamationmark")
+                    .foregroundStyle(kind == .hold ? Palette.yellowInk : Palette.ink2)
+                    .accessibilityHidden(true)
+            }
             VStack(alignment: .leading, spacing: 4) {
                 Text(text).font(Typeface.callout.weight(.medium)).foregroundStyle(Palette.ink)
-                if let detail { Text(detail).font(Typeface.footnote).foregroundStyle(Palette.ink2) }
+                if let detail { Text(detail).font(Typeface.footnote).foregroundStyle(Palette.ink2).lineLimit(size.isAccessibilitySize ? 2 : nil) }
                 if let retry {
                     Button("Try again") { Task { await retry() } }
                         .font(Typeface.footnote.weight(.semibold))

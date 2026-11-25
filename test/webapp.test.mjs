@@ -344,6 +344,16 @@ test('the board can leave the posts apart for the Progress view: ?posts=0 carrie
   assert.equal(remoteAccess('GET', '/api/posts', false), null, 'a look-only paired browser may read them');
 });
 
+test("the board carries the day's finished runs for the phone, newest first, with what they were for and how they ended, never the command", async t => {
+  const w = await server(t);
+  assert.equal(sync(w.home, ['run', 'test', '-m', 'login tests', '--', 'node', '-e', 'process.exit(0)'], { agent: 'a1' }).code, 0);
+  assert.equal(sync(w.home, ['run', 'deploy', '-m', 'ship the docs', '--', 'node', '-e', 'process.exit(3)', 'TOKEN=abc123'], { agent: 'a2' }).code, 3);
+  const recent = (await w.get('/api/board?posts=0')).json.recent;
+  assert.deepEqual(recent.map(r => [r.who, r.res, r.purpose, r.code]), [['a2', ['deploy'], 'ship the docs', 3], ['a1', ['test'], 'login tests', 0]]);
+  assert.ok(recent.every(r => typeof r.ms === 'number' && r.at > Date.now() - 60e3));
+  assert.doesNotMatch(JSON.stringify(recent), /abc123/, 'a command line can carry a token');
+});
+
 // 2026-11-02: once, /api/threads answered 502, which reads as a proxy failing and names nothing to do.
 test('a read the page can\'t do answers 500 with what went wrong, a busy lock 503 with a time to retry, and the next read after the fix works', async t => {
   const w = await server(t);

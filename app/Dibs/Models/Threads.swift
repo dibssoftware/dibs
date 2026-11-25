@@ -62,6 +62,9 @@ struct AgentThread: Decodable, Sendable, Identifiable {
     var messages: [ThreadMessage]
     // The desk's own thread: its replies speak for dibs.
     var desk = false
+    // What the agent is and the progress task it has open (0.0.185); nil from older dibs.
+    var about: AgentAbout?
+    var task: AgentTask?
     // How a message sent now would reach it (Reach), from 0.0.180; guessed for older dibs.
     var reach: Reach { reachRaw.flatMap(Reach.init(rawValue:)) ?? (!alive ? .ended : working == "listening" ? .listening : .working) }
     var reachRaw: String?
@@ -127,7 +130,7 @@ struct AgentThread: Decodable, Sendable, Identifiable {
         self.messages = messages
     }
 
-    enum CodingKeys: String, CodingKey { case agent, label, agentId, session, to, alive, working, unread, last, messages, desk, reachRaw = "reach" }
+    enum CodingKeys: String, CodingKey { case agent, label, agentId, session, to, alive, working, unread, last, messages, desk, about, task, reachRaw = "reach" }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -142,6 +145,8 @@ struct AgentThread: Decodable, Sendable, Identifiable {
         last = c.lenient(.last) ?? 0
         desk = c.lenient(.desk) ?? false
         reachRaw = c.lenient(.reachRaw)
+        about = c.lenient(.about)
+        task = c.lenient(.task)
         messages = ((c.lenient(.messages) as [Lenient<ThreadMessage>]?)?.compactMap(\.value) ?? []).sorted { $0.at < $1.at }
     }
 }

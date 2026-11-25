@@ -240,7 +240,9 @@ struct Sidebar: View {
                         }
                     } action: { pick(a.who) }
                     .padding(.leading, parent == nil ? 0 : 14)
-                    .help(parent.map { "A subagent of \(store.displayName($0))" } ?? store.displayName(a.who))
+                    // What it's for (its session's title or its brief) under who it is.
+                    .help([parent.map { "A subagent of \(store.displayName($0))" } ?? store.displayName(a.who),
+                           store.threads.first { $0.to == a.who }?.about?.headline].compactMap { $0 }.joined(separator: "\n"))
                 }
             }
         }

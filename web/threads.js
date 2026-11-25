@@ -30,5 +30,54 @@
     return { name, tag: tag || null };
   }
 
-  root.dibsThreads = { groupThreads, ownName, isSub };
+  // A subagent's kind in plain words, so the person knows what it may do: AgentAbout.kindLine in
+  // app/Dibs/Models/AgentAbout.swift, which the apps use.
+  const KIND = {
+    Explore: 'Explorer: searches the code, changes nothing',
+    Plan: 'Planner: works out the steps, changes nothing',
+    'general-purpose': 'Helper: can read, edit and run anything',
+    claude: 'Helper: can read, edit and run anything',
+    'statusline-setup': "Sets up Claude Code's status line",
+    fork: 'A copy of its lead, working on one part',
+  };
+  function kindLine(kind) {
+    if (!kind) return '';
+    if (KIND[kind]) return KIND[kind];
+    // Plugin agents read "plugin:name".
+    const name = kind.split(':').pop().replace(/-/g, ' ');
+    return `${name.charAt(0).toUpperCase()}${name.slice(1)} agent`;
+  }
+  // "dibs on about", or just "dibs" on its main branch (AgentAbout.place in the apps).
+  const place = a => (!a.project ? a.branch : a.branch && !['main', 'master'].includes(a.branch) ? `${a.project} on ${a.branch}` : a.project);
+  // A "now" line older than this is from a turn that stopped; it no longer says what the agent is doing.
+  const LIVE_MS = 10 * 60e3;
+
+  // What the person's screens say about an agent, from the thread's about and task (dibs threads
+  // --json). Anything the thread doesn't carry comes back empty, so its line just isn't drawn.
+  function describe(t, now) {
+    const a = t.about || {};
+    const sub = isSub(t);
+    const live = t.alive !== false && t.reach !== 'ended' && !a.finished;
+    const title = a.title || (sub && a.brief) || '';
+    const task = t.task && t.task.name ? t.task : null;
+    return {
+      title,
+      // The brief, when the title line isn't already it.
+      brief: sub && a.brief && a.brief !== title ? a.brief : '',
+      facts: [place(a), a.model].filter(Boolean),
+      started: a.started || null,
+      live,
+      finished: !!a.finished,
+      kind: sub && a.kind ? a.kind : '',
+      kindWords: sub ? kindLine(a.kind) : '',
+      lead: sub ? a.lead || '' : '',
+      asked: a.asked || '',
+      doing: live && a.now && a.now.text && now - a.now.at < LIVE_MS ? a.now : null,
+      task,
+      // How the task stands against its due time: due (with time left), overdue, done, or open with no due time.
+      taskDue: !task ? '' : task.state === 'done' ? 'done' : task.state === 'overdue' || (task.eta && task.eta < now) ? 'overdue' : task.eta ? 'due' : 'open',
+    };
+  }
+
+  root.dibsThreads = { groupThreads, ownName, isSub, describe };
 })(typeof window !== 'undefined' ? window : globalThis);

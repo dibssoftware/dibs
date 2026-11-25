@@ -1,136 +1,124 @@
 import SwiftUI
 
-// What the Mac is running and who's in line, like the counter at a deli: running jobs, then
-// each waiter with its number. A phone that can act opens a job to move, pause or stop it.
+// What the Mac is doing, by resource, like the counter at a deli: who has the simulator, the
+// builds, the tests, who's next, and what's free. Then file locks, runs booked for later,
+// handoffs and what finished today. A phone that can act opens a job to move, pause or stop it.
 struct JobsView: View {
     @Environment(PhoneStore.self) private var store
     @State private var open: PageBoard.Job?
+    @State private var extra: Jobs.Extra?
 
     var body: some View {
-        let running = Jobs.running(store.board), waiting = Jobs.waiting(store.board)
+        let queues = Jobs.queues(store.board), locks = Jobs.locks(store.board), upcoming = Jobs.upcoming(store.board)
+        let caps = (extra?.caps ?? []).compactMap(\.value)
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 10) {
                 StatusBanners()
                 if let hold = store.board?.hold, store.board?.halt == nil {
                     Banner(kind: .hold, text: "Nothing new starts right now: \(hold)")
                 }
-                if !running.isEmpty {
-                    header("Running")
-                    ForEach(running) { j in row(j) }
+                if let line = summary { Text(line).font(Typeface.callout).foregroundStyle(Palette.ink2).padding(.horizontal, 4) }
+                if !queues.isEmpty {
+                    ForEach(queues) { q in QueueCard(queue: q) { open = $0 } }
+                    let free = Jobs.free(store.board)
+                    if !free.isEmpty { FreeLine(free: free).padding(.top, 2) }
+                } else if store.board != nil {
+                    idle
                 }
-                if !waiting.isEmpty {
-                    header("In line")
-                    ForEach(waiting) { j in row(j) }
+                if !locks.isEmpty {
+                    SectionHead(title: "File locks", count: locks.count)
+                    VStack(spacing: 0) {
+                        ForEach(Array(locks.enumerated()), id: \.element.id) { i, j in
+                            if i > 0 { Rectangle().fill(Palette.hairline).frame(height: 1).padding(.leading, 48) }
+                            Button { open = j } label: { LockRow(job: j) }.buttonStyle(.plain)
+                        }
+                    }
+                    .background(Palette.surface, in: .rect(cornerRadius: 16, style: .continuous))
                 }
-                if running.isEmpty && waiting.isEmpty && store.board != nil {
-                    Text("Nothing is running. Jobs agents start through dibs show up here.")
-                        .font(Typeface.body).foregroundStyle(Palette.ink2)
-                        .padding(.top, 24).padding(.horizontal, 4)
+                if !caps.isEmpty {
+                    SectionHead(title: "Set to run behind others", count: caps.count)
+                    ForEach(caps, id: \.who) { c in CapRow(cap: c) { await loadExtra() } }
+                }
+                if !upcoming.isEmpty {
+                    SectionHead(title: "Coming up", count: upcoming.count)
+                    ForEach(upcoming) { u in LaterRow(u: u) }
                 }
                 if let handoffs = store.board?.handoffs, !handoffs.isEmpty {
-                    header("Handed over")
+                    SectionHead(title: "Handed over", count: handoffs.count)
                     ForEach(handoffs) { h in HandoffRow(h: h) }
+                }
+                if let recent = store.board?.recent, !recent.isEmpty {
+                    SectionHead(title: "Finished today", count: recent.count)
+                    VStack(spacing: 0) {
+                        ForEach(Array(recent.enumerated()), id: \.element.id) { i, r in
+                            if i > 0 { Rectangle().fill(Palette.hairline).frame(height: 1).padding(.leading, 40) }
+                            RecentRow(r: r)
+                        }
+                    }
+                    .background(Palette.surface, in: .rect(cornerRadius: 16, style: .continuous))
                 }
             }
             .padding(.horizontal, 16)
             .padding(.bottom, 24)
         }
         .background(Palette.canvas)
-        .refreshable { await store.refreshNow() }
+        .refreshable {
+            await store.refreshNow()
+            await loadExtra()
+        }
+        .task { await loadExtra() }
         .navigationTitle("Jobs")
         .toolbar { MacMenu() }
         .sheet(item: $open) { j in JobSheet(id: j.id) }
     }
 
-    private func header(_ title: String) -> some View {
-        Text(title)
-            .font(Typeface.footnote.weight(.semibold)).foregroundStyle(Palette.ink2)
-            .padding(.top, 10).padding(.horizontal, 4)
-            .accessibilityAddTraits(.isHeader)
+    // "2 running, 1 paused, 2 waiting": the whole Mac in one line.
+    private var summary: String? {
+        let runs = (store.board?.jobs ?? []).filter { !Jobs.isLock($0) }
+        guard !runs.isEmpty else { return nil }
+        let running = runs.filter { $0.state == "running" }.count, paused = runs.filter(\.isPaused).count, waiting = runs.filter(\.waiting).count
+        var parts = ["\(running) running"]
+        if paused > 0 { parts.append("\(paused) paused") }
+        parts.append(waiting == 0 ? "nobody waiting" : "\(waiting) waiting")
+        return parts.joined(separator: ", ") + "."
     }
 
-    private func row(_ j: PageBoard.Job) -> some View {
-        Button { open = j } label: { JobRow(job: j) }
-            .buttonStyle(.plain)
+    private var idle: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Nothing running right now").font(Typeface.title).foregroundStyle(Palette.ink)
+            Text("Every simulator, build, test and deploy slot on \(store.board?.name ?? "the Mac") is free. When an agent starts one through dibs, it shows here with how long it's taken.")
+                .font(Typeface.callout).foregroundStyle(Palette.ink2)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.top, 12).padding(.horizontal, 4)
+    }
+
+    // What the board says that the poll leaves out (who's set to run behind), read when the tab opens.
+    private func loadExtra() async {
+        extra = await store.read(Jobs.Extra.self, "/api/board?posts=0")
     }
 }
 
-// One job: its place in line (or a bar for how it's doing) on a ticket stub, then what it's for.
-private struct JobRow: View {
+// A run that ended today: a check or a cross, what it was for, whose, and how it went.
+private struct RecentRow: View {
     @Environment(PhoneStore.self) private var store
-    let job: PageBoard.Job
+    let r: PageBoard.Recent
 
     var body: some View {
-        HStack(spacing: 0) {
-            stub
-                .frame(width: 58)
-                .frame(maxHeight: .infinity)
-            Rectangle().fill(Palette.hairline).frame(width: 1).padding(.vertical, 10)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(job.title)
-                    .font(Typeface.headline).foregroundStyle(Palette.ink)
-                    .lineLimit(2).multilineTextAlignment(.leading)
-                AgentName(who: store.who(job.who), font: Typeface.footnote.weight(.semibold))
-                Text(detail).font(Typeface.footnote).foregroundStyle(job.isPaused ? Palette.yellowInk : Palette.ink2)
-                    .lineLimit(2)
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: r.ok ? "checkmark.circle.fill" : "xmark.circle.fill")
+                .foregroundStyle(r.ok ? Palette.working : Palette.accent)
+                .padding(.top, 2)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(r.purpose ?? Jobs.resources(r.res)).font(Typeface.callout).foregroundStyle(Palette.ink).lineLimit(2)
+                Text("\(store.who(r.who).spoken) · \(Jobs.ended(r)) · \(Span.ago(Date.now.timeIntervalSince(Date(ms: r.at))))")
+                    .font(Typeface.footnote).foregroundStyle(Palette.ink3).lineLimit(2)
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
             Spacer(minLength: 0)
         }
-        .background(Palette.surface, in: .rect(cornerRadius: 16, style: .continuous))
-        .contentShape(.rect)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(job.waiting ? "Number \(job.place ?? 0) in line" : job.isPaused ? "Paused" : "Running"): \(job.title). \(store.who(job.who).spoken). \(detail)")
-        .accessibilityHint(store.level.canAct ? "Opens the job to move, pause or stop it" : "Opens the job")
-    }
-
-    @ViewBuilder
-    private var stub: some View {
-        if job.waiting {
-            // The number on the deli ticket.
-            Text(job.place.map(String.init) ?? "-").font(Typeface.place).foregroundStyle(Palette.ink)
-        } else if job.isPaused {
-            Image(systemName: "pause.fill").font(.body).foregroundStyle(Palette.yellowInk)
-        } else {
-            // How long it's been at it: the one number that says whether it's stuck.
-            VStack(spacing: 0) {
-                Text(job.started.map { "\(max(0, Int(Date.now.timeIntervalSince(Date(ms: $0)) / 60)))" } ?? "-")
-                    .font(Typeface.headline.monospacedDigit()).foregroundStyle(Palette.working)
-                Text("min").font(Typeface.footnote).foregroundStyle(Palette.ink3)
-            }
-        }
-    }
-
-    private var detail: String {
-        let what = Jobs.resources(job.res)
-        if job.waiting {
-            let wait = job.waitingFor.map { "waiting for \($0)" } ?? job.blocked ?? "in line"
-            return "\(what), \(wait)"
-        }
-        if let paused = job.paused { return "\(what), \(paused)" }
-        if let ends = job.ends { return "\(what), ends in \(ends)" }
-        return what
-    }
-}
-
-private struct HandoffRow: View {
-    let h: PageBoard.Handoff
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(h.title).font(Typeface.callout.weight(.semibold)).foregroundStyle(Palette.ink)
-            Text(where_).font(Typeface.footnote).foregroundStyle(Palette.ink2)
-        }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Palette.surface, in: .rect(cornerRadius: 14, style: .continuous))
+        .padding(.horizontal, 14).padding(.vertical, 10)
         .accessibilityElement(children: .combine)
-    }
-
-    private var where_: String {
-        if h.state == "taken", let taker = h.taker { return "From \(h.from). \(taker) took it." }
-        return "From \(h.from), \(h.to.map { "for \($0)" } ?? "for any agent"). Not taken yet."
     }
 }
 
@@ -143,6 +131,7 @@ struct JobSheet: View {
     @State private var busy: Jobs.Action?
     @State private var stopping = false
     @State private var done = 0
+    @State private var detail: Jobs.Extra.Detail?
 
     private var job: PageBoard.Job? { store.board?.jobs.first { $0.id == id } }
 
@@ -153,6 +142,7 @@ struct JobSheet: View {
                     VStack(alignment: .leading, spacing: 18) {
                         Text(j.title).font(Typeface.question).foregroundStyle(Palette.ink)
                             .fixedSize(horizontal: false, vertical: true)
+                        why(j)
                         if store.level.canAct { actions(j) } else {
                             Text("This phone can only look. To move, pause or stop jobs from it, run dibs pair --remote --allow-actions on your Mac and pair again.")
                                 .font(Typeface.footnote).foregroundStyle(Palette.ink3)
@@ -171,6 +161,27 @@ struct JobSheet: View {
         }
         .presentationDetents([.medium, .large])
         .sensoryFeedback(.success, trigger: done)
+        // Why it sits where it does (its moves) isn't in the poll: read once when the sheet opens.
+        .task { detail = await store.read(Jobs.Extra.self, "/api/board?posts=0")?.detail(id) }
+    }
+
+    // Why it waits, or that a running one has gone quiet, before anything else.
+    @ViewBuilder private func why(_ j: PageBoard.Job) -> some View {
+        let lines = j.waiting ? Jobs.whyWaiting(j, detail) : Jobs.quiet(detail).map { [$0] } ?? []
+        if !lines.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(j.waiting ? "WHY IT WAITS" : "LOOKS STUCK").font(Typeface.label).tracking(0.5)
+                    .foregroundStyle(j.waiting ? Palette.yellowInk : Palette.accent)
+                ForEach(lines, id: \.self) { l in
+                    Text(l).font(Typeface.callout).foregroundStyle(Palette.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(j.waiting ? Palette.yellowWash : Palette.accentWash, in: .rect(cornerRadius: 14, style: .continuous))
+            .accessibilityElement(children: .combine)
+        }
     }
 
     private func facts(_ j: PageBoard.Job) -> some View {
@@ -179,8 +190,7 @@ struct JobSheet: View {
             fact("Needs", Jobs.resources(j.res))
             if let cmd = j.cmd { fact("Command", cmd, mono: true) }
             if let p = j.project { fact("Folder", p) }
-            if j.waiting, let w = j.waitingFor ?? j.blocked { fact("Waiting for", w) }
-            if let s = j.startsAt, j.waiting { fact("Starts", "about \(Date(ms: s).formatted(date: .omitted, time: .shortened))") }
+            if j.waiting, let q = j.queued { fact("In line since", Date(ms: q).formatted(date: .omitted, time: .shortened)) }
             if let s = j.started, !j.waiting { fact("Started", Date(ms: s).formatted(date: .omitted, time: .shortened)) }
             if let e = j.ends, !j.waiting { fact("Ends", "in \(e)") }
             if let p = j.paused { fact("Paused", p) }

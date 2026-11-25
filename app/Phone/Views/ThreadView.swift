@@ -30,6 +30,10 @@ struct ThreadView: View {
                 LazyVStack(alignment: .leading, spacing: 10) {
                     StatusBanners(hold: false)
                     if who.isSub { subLine }
+                    if let thread, thread.about != nil || thread.task != nil || !Describe.myJobs(thread, board: store.board).isEmpty {
+                        AboutCard(thread: thread, sub: who.isSub)
+                    }
+                    if let thread { AgentPosts(thread: thread) }
                     ForEach(items) { Bubble(item: $0, name: who.name) }
                     if items.isEmpty {
                         Text("Nothing between you and \(who.name) yet. What you write reaches it as your words.")
@@ -56,6 +60,10 @@ struct ThreadView: View {
                         if who.isSub { SubMark() }
                     }
                     if let thread {
+                        // What it's for, under its name, so the person sees it even scrolled down to the latest message.
+                        if let h = Describe.headline(thread) {
+                            Text(h).font(Typeface.footnote).foregroundStyle(Palette.ink2).lineLimit(1)
+                        }
                         Text(who.parent.map { "in \($0), \(Inbox.state(of: thread))" } ?? Inbox.state(of: thread))
                             .font(Typeface.footnote).foregroundStyle(thread.reach.hears ? Palette.working : Palette.ink2)
                             .lineLimit(1)
@@ -72,15 +80,85 @@ struct ThreadView: View {
     }
 }
 
+// Who this agent is, above the conversation: what it's for, where it works, what it's doing,
+// the task it's on, its jobs, and what it was asked, so the person writes with all that in view.
+private struct AboutCard: View {
+    @Environment(PhoneStore.self) private var store
+    @State private var fullAsk = false
+    let thread: AgentThread
+    let sub: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let h = Describe.headline(thread) {
+                Text(h).font(Typeface.headline).foregroundStyle(Palette.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            VStack(alignment: .leading, spacing: 3) {
+                if sub, let k = AgentAbout.kindLine(thread.about?.kind) { fact(k) }
+                if let f = Describe.facts(thread) { fact(f) }
+                if sub, let lead = thread.about?.lead { fact("Working for: \(lead)") }
+            }
+            if let now = Describe.now(thread) {
+                Label {
+                    Text(now.text).font(Typeface.callout).foregroundStyle(Palette.ink)
+                } icon: {
+                    Image(systemName: "waveform").foregroundStyle(Palette.working)
+                        .symbolEffect(.variableColor.iterative, options: .repeating)
+                }
+                .labelStyle(TightLabel())
+                .accessibilityLabel("Now: \(now.text)")
+            }
+            if let task = Describe.task(thread) { TaskBox(task: task) }
+            AgentJobs(thread: thread)
+            if let asked = thread.about?.asked {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(sub ? "ITS BRIEF" : "WHAT IT WAS ASKED")
+                        .font(Typeface.label).tracking(0.5).foregroundStyle(Palette.ink3)
+                    Text(asked)
+                        .font(Typeface.footnote).foregroundStyle(Palette.ink2)
+                        .lineLimit(fullAsk ? nil : 3)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if asked.count > 160 {
+                        Button(fullAsk ? "Show less" : "Show all") { withAnimation(.snappy) { fullAsk.toggle() } }
+                            .font(Typeface.footnote.weight(.semibold))
+                    }
+                }
+                .padding(.top, 4)
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Palette.surface, in: .rect(cornerRadius: 18, style: .continuous))
+        .padding(.bottom, 6)
+    }
+
+    private func fact(_ s: String) -> some View {
+        Text(s).font(Typeface.footnote).foregroundStyle(Palette.ink3)
+    }
+}
+
 private struct Bubble: View {
+    @Environment(PhoneStore.self) private var store
     let item: ChatItem
     let name: String
 
+    // A question still waiting on the person: the same ticket as Needs you, answered right here.
+    private var open: Question? {
+        guard item.kind == .ask, let q = item.question, q.open else { return nil }
+        return store.question(q.id).flatMap { $0.state == .open ? $0 : nil }
+    }
+
     var body: some View {
-        switch item.kind {
-        case .mine: mine
-        case .decided: decided
-        case .note, .ask: theirs
+        if let open {
+            QuestionCard(q: open, compact: true)
+        } else {
+            switch item.kind {
+            case .mine: mine
+            case .decided: decided
+            case .note, .ask: theirs
+            }
         }
     }
 

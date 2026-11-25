@@ -385,7 +385,7 @@
     const h = data.halt;
     if (h) {
       $('hold').append(el('span', 'asks-text', `No new dibs job starts ${h.until ? `until ${clock(h.until)}` : "until it's lifted"} (set by ${h.by || 'you'}${h.reason ? `: "${h.reason}"` : ''}). Jobs already running go on.`));
-      if (!remote()) $('hold').append(button('btn', 'Lift it now', () => post('/api/halt/off', {}, 'halt')));
+      if (canTalk()) $('hold').append(button('btn', 'Lift it now', () => post('/api/halt/off', {}, 'halt')));
     } else if (data.hold) $('hold').textContent = `Nothing new starts right now: ${data.hold}`;
     document.title = running ? `dibs (${running} running)` : 'dibs';
     renderView();
@@ -1537,6 +1537,71 @@
   // The small mark that says a row is a subagent, not a session.
   const subMark = () => { const m = el('span', 'sub-mark', 'sub'); m.title = 'A subagent: Claude Code started it inside the session above'; return m; };
 
+  // How long a live agent has been running, or when a finished one started.
+  const runFor = d => (!d.started ? '' : d.live ? `running ${span(data.now - d.started)}` : `started ${ago(data.now - d.started)}`);
+  // The progress task's due time as it stands: overdue is the only loud one.
+  function taskWhen(d) {
+    const k = d.task;
+    if (d.taskDue === 'done') return el('span', 'about-when', `done ${ago(data.now - k.at)}`);
+    if (d.taskDue === 'overdue') return el('span', 'about-when late', k.eta ? `overdue ${span(data.now - k.eta)}` : 'overdue');
+    if (d.taskDue === 'due') return el('span', 'about-when', `due in ${inFor(k.eta - data.now)}`);
+    return el('span', 'about-when', `posted ${ago(data.now - k.at)}`);
+  }
+  const taskLine = (d, tag) => {
+    const line = el(tag, 'about-task');
+    const what = el('span', 'about-task-text');
+    what.append(el('b', null, d.task.name), d.task.text ? ` ${d.task.text}` : '');
+    line.append(what, taskWhen(d));
+    return line;
+  };
+  const doingLine = (d, tag) => {
+    const line = el(tag, 'about-now');
+    line.append(el('span', 'about-now-text', d.doing.text), el('span', 'about-when', ago(data.now - d.doing.at)));
+    return line;
+  };
+
+  // A row's description under its name: what the agent is, what it's doing now, and its open task.
+  function aboutLines(x) {
+    const d = dibsThreads.describe(x, data.now);
+    const out = [];
+    if (d.title) out.push(el('span', 'thread-title', d.title));
+    const meta = sub(x) ? [d.kindWords, d.finished && 'finished'] : [...d.facts, runFor(d)];
+    if (meta.some(Boolean)) out.push(el('span', 'thread-meta', meta.filter(Boolean).join(' · ')));
+    if (d.doing) out.push(doingLine(d, 'span'));
+    if (d.task && d.taskDue !== 'done') out.push(taskLine(d, 'span'));
+    return out;
+  }
+
+  // The open conversation's card: what the agent is, what it was asked (folded to two lines), and where it's at.
+  let openAsked = null;
+  function aboutCard(th) {
+    const d = dibsThreads.describe(th, data.now);
+    const card = el('div', 'about');
+    if (d.title) card.append(el('p', 'about-title', d.title));
+    const meta = [...d.facts, sub(th) && d.finished ? 'finished' : runFor(d)].filter(Boolean);
+    if (meta.length) card.append(el('p', 'about-meta', meta.join(' · ')));
+    // The kind is already the subagent's name in the header: here, what that kind may do, and whose it is.
+    if (d.kindWords || d.lead) card.append(el('p', 'about-meta', [d.kindWords && `${d.kindWords}.`, d.lead && `Started by ${d.lead}.`].filter(Boolean).join(' ')));
+    if (d.brief) card.append(el('p', 'about-meta', `Brief: ${d.brief}`));
+    if (d.doing) card.append(doingLine(d, 'p'));
+    if (d.task) card.append(taskLine(d, 'p'));
+    if (d.asked) {
+      const open = openAsked === th.to;
+      const asked = el('p', `about-asked${open ? ' open' : ''}`);
+      asked.append(el('b', null, 'Asked: '), d.asked);
+      card.append(asked);
+      if (d.asked.length > 160 || d.asked.includes('\n')) {
+        const more = button('linkish', open ? 'Less' : 'Show all', () => {
+          openAsked = openAsked === th.to ? null : th.to;
+          asked.classList.toggle('open', openAsked === th.to);
+          more.textContent = openAsked === th.to ? 'Less' : 'Show all';
+        });
+        card.append(more);
+      }
+    }
+    return card.childElementCount ? card : null;
+  }
+
   function threadList(all, t) {
     const left = el('nav', 'threads');
     left.setAttribute('aria-label', 'Conversations');
@@ -1568,7 +1633,7 @@
           top.insertBefore(subMark(), name.nextSibling);
           b.setAttribute('aria-label', `${subName(x)}, subagent of ${x.agent}`);
         }
-        b.append(top, el('span', 'thread-last', last ? `${last.from === 'person' ? 'You: ' : ''}${last.text}` : REACH_SHORT[reach]));
+        b.append(top, ...aboutLines(x), el('span', 'thread-last', last ? `${last.from === 'person' ? 'You: ' : ''}${last.text}` : REACH_SHORT[reach]));
         b.addEventListener('click', pick(x.to));
         box.append(b);
       }
@@ -1623,7 +1688,8 @@
       log.append(li);
     }
     if (!lines.length) log.append(el('li', 'msg sys', `Nothing between you and ${nameOfThread(th.to)} yet.`));
-    right.append(back, head, log, composer(th, reach));
+    const card = aboutCard(th);
+    right.append(back, head, ...(card ? [card] : []), log, composer(th, reach));
     requestAnimationFrame(() => { log.scrollTop = log.scrollHeight; });
     return right;
   }

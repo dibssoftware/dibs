@@ -22,6 +22,8 @@ import { identity, makeAlive, pstart, sessionFiles } from './proc.mjs';
 import { actor, logChange } from './owner.mjs';
 import { takeAgent, talkKey } from './files.mjs';
 import { asked, forYou } from './questions.mjs';
+import { about as aboutAgent } from './about.mjs';
+import { read as readPosts, tasks as progressTasks } from './progress.mjs';
 import { named, minutes, lower } from './plain.mjs';
 import { bold, dim, columns } from './style.mjs';
 import { underLock, commit, commitAll } from './lock.mjs';
@@ -702,12 +704,28 @@ function view(s, t = now()) {
 }
 
 // What `dibs threads --json` prints. dibs web reads it without the lock; the reaping isn't saved.
-export function threadsJson(t = now(), s = null) {
+// described: each thread also says what its agent is (src/about.mjs) and the progress task it
+// has open, for the page and the apps. The push check leaves it off: it only counts.
+export function threadsJson(t = now(), s = null, { described = false } = {}) {
   if (!s) {
     s = load();
     reap(s);
   }
-  return { threads: view(s, t).map(({ doing, ...th }) => th), desk: deskName(), needsYou: forYou(loadConfig(), t), ...streams(s) };
+  const list = view(s, t).map(({ doing, ...th }) => th);
+  return { threads: described ? describe(list, t) : list, desk: deskName(), needsYou: forYou(loadConfig(), t), ...streams(s) };
+}
+
+// Past this, a session's progress task isn't what it's doing any more, even if never closed.
+const TASK_SHOWN_FOR = 6 * 36e5;
+function describe(list, t) {
+  const started = new Map(sessionFiles().map(f => [f.sessionId, f.started]));
+  const open = progressTasks(readPosts({ since: t - TASK_SHOWN_FOR }), t).filter(k => k.session && (k.state === 'doing' || k.state === 'done'));
+  return list.map(th => {
+    const about = th.session ? aboutAgent(th.session, th.agentId, { started: th.agentId === MAIN ? started.get(th.session) || null : null }) : null;
+    const k = open.find(x => x.session === th.session && (x.agentId || MAIN) === th.agentId);
+    const task = k && { name: k.task, text: k.text, state: k.overdue ? 'overdue' : k.state, at: k.last, started: k.started, ...(k.eta && { eta: k.eta }), ...(k.branch && { branch: k.branch }), posts: k.posts };
+    return { ...th, ...(about && { about }), ...(task && { task }) };
+  });
 }
 
 // For the board: notes the person hasn't read. Read without the lock; the reaping isn't saved.
@@ -734,7 +752,7 @@ export function threads(args) {
   if (bad) die(`unknown ${bad.startsWith('-') ? 'flag' : 'word'} ${bad}. Try: dibs threads [--json], dibs threads read <agent>`);
   const t = now();
   const s = locked(x => x);
-  if (json) return console.log(JSON.stringify(threadsJson(t, s), null, 1));
+  if (json) return console.log(JSON.stringify(threadsJson(t, s, { described: true }), null, 1));
   const list = view(s, t);
   const cfg = loadConfig();
   const unread = list.reduce((n, th) => n + th.unread, 0);

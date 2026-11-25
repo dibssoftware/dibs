@@ -12,6 +12,36 @@ struct PageBoard: Decodable, Sendable {
     var hold: String?
     var canAct: Bool
     var canTalk: Bool
+    // Runs dibs later will start (0.0.70), and the runs that ended today (0.0.185).
+    var later: [Later]
+    var recent: [Recent]
+    // dibs's alerts: what's wrong on the Mac and its fix (src/alerts.mjs), open ones first.
+    var alerts: [DibsAlert]
+    // Open, not dismissed: what the Mac tab's badge counts.
+    var alertCount: Int { alerts.filter { $0.open && $0.dismissed != true }.count }
+
+    struct Later: Decodable, Sendable, Identifiable, Hashable {
+        var id: String
+        var state: String
+        var who: String
+        var res: [String]
+        var purpose: String?
+        // "at 02:00 AM Thu, Nov 26", or what it waits on.
+        var when: String?
+        var at: Double?
+    }
+
+    struct Recent: Decodable, Sendable, Identifiable, Hashable {
+        var id: Int
+        var who: String
+        var res: [String]
+        var purpose: String?
+        // The command's exit code; nil when dibs never saw one.
+        var code: Int?
+        var ms: Double
+        var at: Double
+        var ok: Bool { code == 0 }
+    }
 
     struct Halt: Decodable, Sendable, Hashable {
         var at: Double?
@@ -89,7 +119,7 @@ struct PageBoard: Decodable, Sendable {
         var title: String { purpose ?? cmd ?? Jobs.resources(res) }
     }
 
-    enum CodingKeys: String, CodingKey { case name, jobs, halt, handoffs, hold, canAct, canTalk }
+    enum CodingKeys: String, CodingKey { case name, jobs, halt, handoffs, hold, canAct, canTalk, later, recent, alerts }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -100,5 +130,8 @@ struct PageBoard: Decodable, Sendable {
         hold = (c.lenient(.hold) as String?).flatMap { $0.isEmpty ? nil : $0 }
         canAct = c.lenient(.canAct) ?? false
         canTalk = c.lenient(.canTalk) ?? false
+        later = (c.lenient(.later) as [Lenient<Later>]?)?.compactMap(\.value) ?? []
+        recent = (c.lenient(.recent) as [Lenient<Recent>]?)?.compactMap(\.value) ?? []
+        alerts = (c.lenient(.alerts) as [Lenient<DibsAlert>]?)?.compactMap(\.value) ?? []
     }
 }

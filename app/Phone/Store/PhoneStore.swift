@@ -48,7 +48,8 @@ final class PhoneStore {
     var notes: [Inbox.Note] { Inbox.unreadNotes(threads?.threads ?? [], questions: questions?.questions ?? [], seen: seen) }
     var inbox: [Inbox.Item] { Inbox.items(questions, threads: threads?.threads ?? [], seen: seen) }
     var groups: [AgentGroup] { AgentTree.groups((threads?.threads ?? []).map { $0.hidingRead(at: seen[$0.to]) }, desk: threads?.desk) }
-    var needsCount: Int { waiting.count + notes.count }
+    // Everything Needs you lists that asks something of the person: the title and the tab badge agree.
+    var needsCount: Int { Inbox.needs(questions, threads: threads?.threads ?? [], seen: seen, board: board).count }
     var loaded: Bool { threads != nil }
     func who(_ to: String) -> Inbox.Who { Inbox.who(to, desk: threads?.desk) }
 
@@ -98,8 +99,11 @@ final class PhoneStore {
     // Polls until the task is cancelled (the app goes to the background or the Mac changes).
     func poll() async {
         await link?.retrySoon()
-        await Push.start()
-        await signUpForPush()
+        // A demo (screenshots) never asks for notifications: the prompt would cover the screen.
+        if !demo {
+            await Push.start()
+            await signUpForPush()
+        }
         while !Task.isCancelled {
             await refresh()
             try? await Task.sleep(for: Self.pollEvery)
@@ -174,6 +178,75 @@ final class PhoneStore {
             notice = "Couldn't reach your Mac. Nothing changed."
         }
         return false
+    }
+
+    // MARK: Any read or action the page has (the screens past the three the app polls)
+
+    // A read the page makes, decoded: the Mac's stats, history, schedule, machines, settings,
+    // progress posts, paired devices. nil when it couldn't be read; the reason is in `notice`
+    // only when asked (loud), since most of these refresh quietly.
+    func read<T: Decodable>(_ type: T.Type, _ path: String, loud: Bool = false) async -> T? {
+        if demo {
+            #if DEBUG
+            return Demo.fixture(path).flatMap { try? JSONDecoder().decode(T.self, from: Data($0.utf8)) }
+            #else
+            return nil
+            #endif
+        }
+        guard let link else { return nil }
+        do {
+            let r = try await link.call("GET", path)
+            if r.status == 200 { return try? JSONDecoder().decode(T.self, from: r.json) }
+            if loud { notice = Self.said(r.json) ?? "Your Mac couldn't read that (\(r.status))." }
+        } catch {
+            if loud { notice = "Couldn't reach your Mac." }
+        }
+        return nil
+    }
+
+    // An action that needs a device paired with --allow-actions and no Face ID: settings, alerts,
+    // a scheduled run. true when the Mac did it; what it said back in `lastSaid`.
+    private(set) var lastSaid: String?
+
+    func post(_ path: String, _ body: [(String, JS)] = []) async -> Bool {
+        guard level.canAct, let link else {
+            notice = Level.look.limit
+            return false
+        }
+        if demo { return true }
+        do {
+            let r = try await link.call("POST", path, body: .object(body))
+            if r.status == 200 {
+                lastSaid = (try? JSONSerialization.jsonObject(with: r.json) as? [String: Any])?["said"] as? String
+                await refresh()
+                return true
+            }
+            notice = Self.said(r.json) ?? "Your Mac refused that (\(r.status))."
+        } catch let e as RelayError {
+            notice = e.code == .timeout ? "Your Mac didn't answer in time. Check before trying again." : "Couldn't reach your Mac. Nothing changed."
+        } catch {
+            notice = "Couldn't reach your Mac. Nothing changed."
+        }
+        return false
+    }
+
+    // What reaches every agent, and what only a Face ID'd phone may do: message everyone, hold
+    // new jobs, lift the hold, sign a device out.
+    func tellAll(_ text: String) async -> Bool { await talk("/api/tell/all", [("text", .string(text))]) }
+
+    func halt(for span: String?, reason: String?) async -> Bool {
+        var body: [(String, JS)] = []
+        if let span { body.append(("for", .string(span))) }
+        if let reason, !reason.isEmpty { body.append(("reason", .string(reason))) }
+        return await talk("/api/halt", body)
+    }
+
+    func liftHalt() async -> Bool { await talk("/api/halt/off", []) }
+
+    func signOut(device id: String) async -> Bool { await talk("/api/pair/revoke", [("id", .string(id))]) }
+
+    static func said(_ json: Data) -> String? {
+        (try? JSONSerialization.jsonObject(with: json) as? [String: Any])?["error"] as? String
     }
 
     // MARK: Talking (answer, dismiss, tell: each signed with the talk key)
