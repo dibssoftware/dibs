@@ -163,6 +163,8 @@ final class Store {
 
     private let notifier = Notifier()
     private var refreshing = false
+    // A refresh asked for while a poll runs (an action's), so the screen ends on what came after it.
+    private var refreshAgain = false
     private var loopStarted = false
     private var wake: CheckedContinuation<Void, Never>?
     private var generation = 0
@@ -370,10 +372,16 @@ final class Store {
     }
 
     func refresh() async {
-        guard !refreshing else { return }
+        guard !refreshing else { refreshAgain = true; return }
         refreshing = true
         defer { refreshing = false }
+        repeat {
+            refreshAgain = false
+            await poll()
+        } while refreshAgain
+    }
 
+    private func poll() async {
         // Titles change rarely and their scan reads transcripts: every 30s, in
         // the background, never holding up the board.
         if namesScanned.map({ Date.now.timeIntervalSince($0) > 30 }) ?? true {
