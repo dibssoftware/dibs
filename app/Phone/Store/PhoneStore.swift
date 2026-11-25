@@ -9,24 +9,17 @@ import Observation
 final class PhoneStore {
     // While the app is open: often enough that an answer shows up while you look.
     static let pollEvery: Duration = .seconds(5)
-    // The board is only read for the Mac's name and what this phone may do.
-    private static let boardEvery: TimeInterval = 60
 
     enum Connection: Equatable {
         case connecting, ready, offline, unpaired, broken, retrying
-    }
-
-    // What the Mac lets this phone do (the board's caller fields).
-    struct Access: Equatable {
-        var canAct = false
-        var canTalk = false
     }
 
     private(set) var macs: [PairedMac]
     private(set) var current: PairedMac?
     private(set) var threads: ThreadList?
     private(set) var questions: QuestionList?
-    private(set) var access = Access()
+    // The page's board: jobs, a halt, handoffs, and what this phone may do.
+    private(set) var board: PageBoard?
     private(set) var connection: Connection = .connecting
     private(set) var updated: Date?
     // When the person last opened each thread here, so notes they've seen stop counting.
@@ -34,12 +27,16 @@ final class PhoneStore {
     var notice: String?
 
     private var link: MacLink?
-    private var boardRead = Date.distantPast
+    // Demo data for screenshots (Demo.swift, debug builds only): nothing is read or sent.
+    private(set) var demo = false
 
     init() {
         macs = Keychain.all()
         let pick = UserDefaults.standard.string(forKey: "mac")
         current = macs.first { $0.id == pick } ?? macs.last
+        #if DEBUG
+        if Demo.load(into: self) { return }
+        #endif
         connect()
     }
 
@@ -47,8 +44,11 @@ final class PhoneStore {
 
     var waiting: [Question] { Inbox.questions(questions) }
     var notes: [Inbox.Note] { Inbox.unreadNotes(threads?.threads ?? [], questions: questions?.questions ?? [], seen: seen) }
-    var agents: [AgentThread] { Inbox.agents(threads?.threads ?? []) }
+    var inbox: [Inbox.Item] { Inbox.items(questions, threads: threads?.threads ?? [], seen: seen) }
+    var groups: [AgentGroup] { AgentTree.groups((threads?.threads ?? []).map { $0.hidingRead(at: seen[$0.to]) }, desk: threads?.desk) }
     var needsCount: Int { waiting.count + notes.count }
+    var loaded: Bool { threads != nil }
+    func who(_ to: String) -> Inbox.Who { Inbox.who(to, desk: threads?.desk) }
 
     func thread(_ to: String) -> AgentThread? { threads?.threads.first { $0.to == to } }
     func question(_ id: String) -> Question? { questions?.questions.first { $0.id == id } }
@@ -59,27 +59,37 @@ final class PhoneStore {
         return Inbox.conversation(t, questions: questions?.questions ?? [], desk: threads?.desk)
     }
 
-    // The one line a screen shows about the connection, in the app's own words: nothing
-    // the relay sends ever reaches the person as text.
-    var connectionLine: String? {
+    // What a screen says about the connection, in the app's own words: nothing the relay
+    // sends ever reaches the person as text. nil when all is well.
+    struct ConnectionLine: Equatable {
+        var text: String
+        var detail: String?
+        var retry = true
+    }
+
+    var connectionLine: ConnectionLine? {
         switch connection {
         case .ready: nil
-        case .connecting: threads == nil ? "Connecting to your Mac." : nil
-        case .retrying: "Can't reach your Mac right now. Trying again."
-        case .offline: "Your Mac isn't connected. Is the relay running there? (dibs service status relay)"
-        case .unpaired: "Your Mac doesn't know this phone anymore. Pair again with dibs pair --remote --allow-talk."
-        case .broken: "Something between this phone and your Mac failed a security check, so the connection was dropped. Nothing was sent."
+        case .connecting: threads == nil ? ConnectionLine(text: "Connecting to \(current?.title ?? "your Mac").", retry: false) : nil
+        case .retrying: ConnectionLine(text: "Can't reach \(current?.title ?? "your Mac") right now.", detail: "Trying again on its own. What's here may be out of date.")
+        case .offline: ConnectionLine(text: "\(current?.title ?? "Your Mac") isn't connected.",
+                                      detail: "It may be asleep or offline. If it's on, check the relay there: dibs service status relay")
+        case .unpaired: ConnectionLine(text: "\(current?.title ?? "Your Mac") doesn't know this phone anymore.",
+                                       detail: "Pair again: on the Mac, run dibs pair --remote --allow-talk.", retry: false)
+        case .broken: ConnectionLine(text: "The connection failed a security check, so this phone dropped it. Nothing was sent.",
+                                     detail: "It tries again with new keys.")
         }
     }
 
-    // What this phone can't do, in one line, or nil when it can answer and message.
-    var talkLine: String? {
-        let hasKey = current?.talkPub != nil || current?.talkSoftware != nil
-        if access.canTalk && hasKey { return nil }
-        return "This phone can only read. To answer and message agents from it, run dibs pair --remote --allow-talk on your Mac and pair again."
+    // What the Mac lets this phone do. Until the board is read, it's taken to look only.
+    var level: Level {
+        Level.of(canAct: board?.canAct ?? false, canTalk: board?.canTalk ?? false,
+                 hasKey: current?.talkPub != nil || current?.talkSoftware != nil)
     }
 
-    var canTalk: Bool { talkLine == nil }
+    // What this phone can't do, in one line, or nil when it can answer and message.
+    var talkLine: String? { level.limit }
+    var canTalk: Bool { level.canTalk }
 
     // MARK: Reading
 
@@ -95,11 +105,12 @@ final class PhoneStore {
     func refresh() async {
         guard let link, let mac = current else { return }
         do {
-            if Date().timeIntervalSince(boardRead) > Self.boardEvery { try await readBoard(link, mac) }
+            async let b = link.call("GET", "/api/board?posts=0")
             async let t = link.call("GET", "/api/threads")
             async let q = link.call("GET", "/api/questions")
-            let (tr, qr) = try await (t, q)
+            let (br, tr, qr) = try await (b, t, q)
             guard mac.id == current?.id else { return }
+            if br.status == 200, let read = try? JSONDecoder().decode(PageBoard.self, from: br.json) { took(read, for: mac) }
             if tr.status == 200 { threads = try? JSONDecoder().decode(ThreadList.self, from: tr.json) }
             if qr.status == 200 { questions = try? JSONDecoder().decode(QuestionList.self, from: qr.json) }
             connection = .ready
@@ -119,24 +130,49 @@ final class PhoneStore {
 
     // Pull to refresh: try now even if the last attempt is still backing off.
     func refreshNow() async {
+        guard !demo else { return }
         await link?.retrySoon()
-        boardRead = .distantPast
         await refresh()
     }
 
-    private func readBoard(_ link: MacLink, _ mac: PairedMac) async throws {
-        let r = try await link.call("GET", "/api/board?posts=0")
-        guard r.status == 200, let b = try? JSONSerialization.jsonObject(with: r.json) as? [String: Any] else { return }
-        boardRead = Date()
-        access = Access(canAct: b["canAct"] as? Bool ?? false, canTalk: b["canTalk"] as? Bool ?? false)
-        if let name = (b["me"] as? [String: Any])?["name"] as? String, !name.isEmpty, name != mac.macName {
+    // The board, and the Mac's name from it (the page's board says `name`; this read `me.name`
+    // before, which it never sends, so every Mac stayed "Mac" and its fingerprint).
+    private func took(_ b: PageBoard, for mac: PairedMac) {
+        board = b
+        if let name = b.name, name != mac.macName {
             var m = mac
             m.macName = name
             save(m)
         }
     }
 
-    // MARK: Talking (answer, dismiss, tell, read: each signed with the talk key)
+    // MARK: Acting (jobs: no Face ID, a device paired with --allow-actions)
+
+    // A job action from the Jobs screen. true when the Mac did it.
+    func act(_ a: Jobs.Action, on j: PageBoard.Job) async -> Bool {
+        guard level.canAct, let link else {
+            notice = Level.look.limit
+            return false
+        }
+        if demo { return true }
+        let (path, body) = a.call(j)
+        do {
+            let r = try await link.call("POST", path, body: body)
+            if r.status == 200 {
+                await refresh()
+                return true
+            }
+            let said = (try? JSONSerialization.jsonObject(with: r.json) as? [String: Any])?["error"] as? String
+            notice = said ?? "Your Mac refused that (\(r.status))."
+        } catch let e as RelayError {
+            notice = e.code == .timeout ? "Your Mac didn't answer in time. Look at the job again before trying twice." : "Couldn't reach your Mac. Nothing changed."
+        } catch {
+            notice = "Couldn't reach your Mac. Nothing changed."
+        }
+        return false
+    }
+
+    // MARK: Talking (answer, dismiss, tell: each signed with the talk key)
 
     func answer(_ q: Question, _ text: String) async -> Bool {
         await talk("/api/questions/\(q.id)/answer", [("text", .string(text))])
@@ -147,21 +183,22 @@ final class PhoneStore {
     }
 
     func tell(_ to: String, _ text: String) async -> Bool {
-        let ok = await talk("/api/tell", [("to", .string(to)), ("text", .string(text))])
-        // Writing back means it's been read, here and on the Mac.
-        if ok, thread(to)?.unread ?? 0 > 0 { _ = await talk("/api/read", [("to", .string(to))], quiet: true) }
-        return ok
+        await talk("/api/tell", [("to", .string(to)), ("text", .string(text))])
     }
 
-    // Opening a thread marks it read on this phone. The Mac hears it with the next
-    // message sent there, so opening one never asks for Face ID.
+    // Opening a thread marks it read on this phone, and on the Mac too when this phone may
+    // act: /api/read tells no agent anything, so it needs no Face ID.
     func opened(_ to: String) {
         guard let t = thread(to), let mac = current else { return }
+        let unread = t.unread > 0 && seen[to].map { t.last > $0 } ?? true
         seen[to] = t.last
         UserDefaults.standard.set(seen, forKey: "seen.\(mac.id)")
+        guard unread, level.marksRead, let link, !demo else { return }
+        Task { _ = try? await link.call("POST", "/api/read", body: .object([("to", .string(to))])) }
     }
 
     private func talk(_ path: String, _ body: [(String, JS)], quiet: Bool = false) async -> Bool {
+        if demo { return canTalk }
         guard canTalk, let link, let mac = current,
               let key = mac.talkKey(context: LAContextBox(context: TalkAuth.context())) else {
             if !quiet { notice = talkLine }
@@ -186,6 +223,19 @@ final class PhoneStore {
         }
         return false
     }
+
+    #if DEBUG
+    func showDemo(mac: PairedMac?, threads: ThreadList?, questions: QuestionList?, board: PageBoard?, connection: Connection) {
+        demo = true
+        macs = mac.map { [$0] } ?? []
+        current = mac
+        self.threads = threads
+        self.questions = questions
+        self.board = board
+        self.connection = connection
+        updated = Date()
+    }
+    #endif
 
     // MARK: Macs
 
@@ -233,8 +283,7 @@ final class PhoneStore {
         Task { await old?.close() }
         threads = nil
         questions = nil
-        access = Access()
-        boardRead = .distantPast
+        board = nil
         connection = .connecting
         link = current.map { MacLink(mac: $0, session: session) }
         seen = current.flatMap { UserDefaults.standard.dictionary(forKey: "seen.\($0.id)") as? [String: Double] } ?? [:]

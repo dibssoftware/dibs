@@ -34,7 +34,7 @@ struct InboxTests {
     @Test func unreadNotesNewestFirstWithoutQuestionsOrNotices() {
         let notes = Inbox.unreadNotes(threads.threads, questions: questions.questions, seen: [:])
         #expect(notes.map(\.message.text) == ["All green.", "Release is built."])
-        #expect(notes.first?.name == "web-app / tests")
+        #expect(notes.first?.who == Inbox.Who(name: "tests", parent: "web-app"))
     }
 
     @Test func aThreadOpenedOnThePhoneStopsCounting() {

@@ -1,6 +1,6 @@
 import SwiftUI
 
-// The Mac these screens are about, and the others paired with this phone.
+// The Mac these screens are about, what this phone may do there, and the other Macs.
 struct MacMenu: ToolbarContent {
     @Environment(PhoneStore.self) private var store
     @State private var pairing = false
@@ -9,6 +9,9 @@ struct MacMenu: ToolbarContent {
     var body: some ToolbarContent {
         ToolbarItem(placement: .topBarTrailing) {
             Menu {
+                Section(store.level.title) {
+                    if let limit = store.level.limit { Text(limit) }
+                }
                 if store.macs.count > 1 {
                     Picker("Mac", selection: Binding(get: { store.current?.id ?? "" }, set: { store.select($0) })) {
                         ForEach(store.macs) { Text($0.title).tag($0.id) }
@@ -21,7 +24,9 @@ struct MacMenu: ToolbarContent {
             } label: {
                 Label(store.current?.title ?? "Mac", systemImage: "desktopcomputer")
                     .labelStyle(.titleAndIcon)
+                    .font(Typeface.callout.weight(.semibold))
             }
+            .accessibilityLabel("\(store.current?.title ?? "Mac"), \(store.level.title)")
             .sheet(isPresented: $pairing) { PairView(sheet: true) }
             .confirmationDialog("Remove \(forgetting?.title ?? "this Mac")?", isPresented: Binding(get: { forgetting != nil }, set: { if !$0 { forgetting = nil } }),
                                 titleVisibility: .visible) {
@@ -31,20 +36,6 @@ struct MacMenu: ToolbarContent {
             } message: {
                 Text("This phone stops reaching it. To take the phone off the Mac too, run dibs pair --revoke there.")
             }
-        }
-    }
-}
-
-// The connection's one line, when there's something to say.
-struct ConnectionLine: View {
-    @Environment(PhoneStore.self) private var store
-
-    var body: some View {
-        if let line = store.connectionLine {
-            Text(line)
-                .font(Typeface.footnote)
-                .foregroundStyle(Palette.ink2)
-                .listRowBackground(Color.clear)
         }
     }
 }

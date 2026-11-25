@@ -16,6 +16,11 @@ enum Palette {
     static let mine = dynamic(light: 0xFFDCD8, dark: 0x4A1410)
     static let working = dynamic(light: 0x00A85A, dark: 0x22D47B)
     static let yellow = Color(uiColor: rgb(0xFFB000))
+    // Washes behind a block that needs the person (red) or says the Mac is holding back (yellow).
+    static let accentWash = dynamic(light: 0xFCE6E3, dark: 0x2C1412)
+    static let yellowWash = dynamic(light: 0xFFF1D1, dark: 0x2B2210)
+    static let yellowInk = dynamic(light: 0x7A5200, dark: 0xFFC94D)
+    static let hairline = Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.1) : UIColor(white: 0, alpha: 0.08) })
 
     private static func dynamic(light: Int, dark: Int) -> Color {
         Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? rgb(dark) : rgb(light) })
@@ -33,15 +38,144 @@ enum Typeface {
 
     static let largeTitle = Font.custom(family, size: 32, relativeTo: .largeTitle).weight(.bold)
     static let question = Font.custom(family, size: 22, relativeTo: .title2).weight(.semibold)
+    static let title = Font.custom(family, size: 22, relativeTo: .title2)
     static let headline = Font.custom(family, size: 17, relativeTo: .headline).weight(.semibold)
     static let body = Font.custom(family, size: 17, relativeTo: .body)
     static let callout = Font.custom(family, size: 15, relativeTo: .callout)
     static let footnote = Font.custom(family, size: 13, relativeTo: .footnote)
+    // Small capitals for labels like ONLY YOU CAN and SUB.
+    static let label = Font.custom(family, size: 11, relativeTo: .caption2).weight(.semibold)
+    // The place in line, as a deli ticket shows it.
+    static let place = Font.custom(family, size: 28, relativeTo: .title).weight(.bold).monospacedDigit()
     static let code = Font.system(.title3, design: .monospaced).weight(.semibold)
 
     // Once, before the first screen. Without it the system face stands in.
     static func register() {
         guard let url = Bundle.main.url(forResource: "SchibstedGrotesk", withExtension: "woff2") else { return }
         CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
+    }
+}
+
+// The dibs ticket, from the Mac app: rounded, with a half-circle bitten out of each side
+// where the stub tears off. Here the bites sit at `notchY` from the top, so a card can put
+// its tear line under content of any height.
+struct TicketShape: Shape {
+    var corner: CGFloat = 18
+    var notch: CGFloat = 8
+    var notchY: CGFloat?
+
+    func path(in rect: CGRect) -> Path {
+        var p = Path(roundedRect: rect, cornerRadius: corner, style: .continuous)
+        guard let y = notchY, y > notch, y < rect.height - notch else { return p }
+        p = p.subtracting(Path(ellipseIn: CGRect(x: rect.minX - notch, y: rect.minY + y - notch, width: notch * 2, height: notch * 2)))
+        p = p.subtracting(Path(ellipseIn: CGRect(x: rect.maxX - notch, y: rect.minY + y - notch, width: notch * 2, height: notch * 2)))
+        return p
+    }
+}
+
+// The dotted tear line between a ticket's two halves.
+struct Perforation: View {
+    var body: some View {
+        Canvas { context, size in
+            let count = max(2, Int(size.width / 8))
+            let step = size.width / CGFloat(count)
+            for i in 0 ..< count {
+                context.fill(Path(ellipseIn: CGRect(x: step * (CGFloat(i) + 0.5) - 1.5, y: 0, width: 3, height: 3)), with: .color(Palette.hairline))
+            }
+        }
+        .frame(height: 3)
+        .accessibilityHidden(true)
+    }
+}
+
+// The mark that says an agent is a subagent, the same SUB the page and the Mac app show.
+struct SubMark: View {
+    var body: some View {
+        Text("SUB")
+            .font(Typeface.label)
+            .tracking(0.6)
+            .foregroundStyle(Palette.ink2)
+            .padding(.horizontal, 5)
+            .padding(.vertical, 1)
+            .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).stroke(Palette.ink3.opacity(0.5), lineWidth: 1))
+            .fixedSize()
+            .accessibilityHidden(true)
+    }
+}
+
+// An agent's name everywhere on the phone: a main agent (a session) by its name; a subagent
+// by its own name, marked SUB, with its session's name after it.
+struct AgentName: View {
+    let who: Inbox.Who
+    var font: Font = Typeface.footnote.weight(.semibold)
+    var color: Color = Palette.ink2
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: 5) { parts }
+            VStack(alignment: .leading, spacing: 2) { parts }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(who.spoken)
+    }
+
+    @ViewBuilder
+    private var parts: some View {
+        if let parent = who.parent {
+            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                Text(who.name).font(font).foregroundStyle(color).lineLimit(1)
+                SubMark()
+            }
+            Text("in \(parent)").font(Typeface.footnote).foregroundStyle(Palette.ink3).lineLimit(1)
+        } else {
+            Text(who.name).font(font).foregroundStyle(color).lineLimit(1)
+        }
+    }
+}
+
+// A line across the top of a screen when something is off: the Mac holding new jobs, or the
+// connection. Calm colors; it says what happened and what to do.
+struct Banner: View {
+    enum Kind { case hold, trouble }
+    let kind: Kind
+    let text: String
+    var detail: String? = nil
+    var retry: (() async -> Void)? = nil
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Image(systemName: kind == .hold ? "pause.circle.fill" : "wifi.exclamationmark")
+                .foregroundStyle(kind == .hold ? Palette.yellowInk : Palette.ink2)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(text).font(Typeface.callout.weight(.medium)).foregroundStyle(Palette.ink)
+                if let detail { Text(detail).font(Typeface.footnote).foregroundStyle(Palette.ink2) }
+                if let retry {
+                    Button("Try again") { Task { await retry() } }
+                        .font(Typeface.footnote.weight(.semibold))
+                        .padding(.top, 2)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(14)
+        .background(kind == .hold ? Palette.yellowWash : Palette.sunken, in: .rect(cornerRadius: 14, style: .continuous))
+        .accessibilityElement(children: .combine)
+    }
+}
+
+// A row's name and its time side by side, or one under the other at the accessibility text
+// sizes, where side by side leaves room for neither.
+struct HeadLine<Lead: View, Trail: View>: View {
+    @Environment(\.dynamicTypeSize) private var size
+    @ViewBuilder var lead: Lead
+    @ViewBuilder var trail: Trail
+
+    var body: some View {
+        if size.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 2) { lead; trail }
+        } else {
+            HStack(alignment: .firstTextBaseline) { lead; Spacer(minLength: 8); trail }
+        }
     }
 }

@@ -1,0 +1,104 @@
+import Foundation
+
+// GET /api/board?posts=0 as the page reads it (snapshot in src/web.mjs), not `dibs --json`:
+// the jobs already merged into one list, the Mac's name, a halt, handoffs, and what this
+// caller may do. Everything but the jobs is optional, so an older or newer dibs still decodes.
+struct PageBoard: Decodable, Sendable {
+    var name: String?
+    var jobs: [Job]
+    var halt: Halt?
+    var handoffs: [Handoff]
+    // What holds every new job back right now, in a sentence's end, or empty.
+    var hold: String?
+    var canAct: Bool
+    var canTalk: Bool
+
+    struct Halt: Decodable, Sendable, Hashable {
+        var at: Double?
+        var until: Double?
+        var reason: String?
+        var by: String?
+    }
+
+    struct Handoff: Decodable, Sendable, Identifiable, Hashable {
+        var id: String
+        var title: String
+        var context: String?
+        var from: String
+        var to: String?
+        var state: String
+        var taker: String?
+        var at: Double?
+        var takenAt: Double?
+    }
+
+    struct Job: Decodable, Sendable, Identifiable, Hashable {
+        var id: Int
+        // running, paused or waiting.
+        var state: String
+        var who: String
+        var label: String?
+        var res: [String]
+        var purpose: String?
+        var cmd: String?
+        var project: String?
+        var kind: String?
+        var started: Double?
+        var endsAt: Double?
+        var headline: String?
+        var ends: String?
+        var paused: String?
+        var prio: String
+        var place: Int?
+        var queued: Double?
+        var startsAt: Double?
+        var blocked: String?
+        var waitingFor: String?
+
+        enum CodingKeys: String, CodingKey {
+            case id, state, who, label, res, purpose, cmd, project, kind, started, endsAt, headline, ends, paused, prio, place, queued, startsAt, blocked, waitingFor
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            id = try c.decode(Int.self, forKey: .id)
+            state = c.lenient(.state) ?? "running"
+            who = c.lenient(.who) ?? "an agent"
+            label = c.lenient(.label)
+            res = c.lenient(.res) ?? []
+            purpose = c.lenient(.purpose)
+            cmd = c.lenient(.cmd)
+            project = c.lenient(.project)
+            kind = c.lenient(.kind)
+            started = c.lenient(.started)
+            endsAt = c.lenient(.endsAt)
+            headline = c.lenient(.headline)
+            ends = c.lenient(.ends)
+            paused = c.lenient(.paused)
+            prio = c.lenient(.prio) ?? "normal"
+            place = c.lenient(.place)
+            queued = c.lenient(.queued)
+            startsAt = c.lenient(.startsAt)
+            blocked = c.lenient(.blocked)
+            waitingFor = c.lenient(.waitingFor)
+        }
+
+        var waiting: Bool { state == "waiting" }
+        var isPaused: Bool { state == "paused" }
+        // What it's for, in the agent's words, or its command, or what it uses.
+        var title: String { purpose ?? cmd ?? Jobs.resources(res) }
+    }
+
+    enum CodingKeys: String, CodingKey { case name, jobs, halt, handoffs, hold, canAct, canTalk }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        name = (c.lenient(.name) as String?).flatMap { $0.isEmpty ? nil : $0 }
+        jobs = (c.lenient(.jobs) as [Lenient<Job>]?)?.compactMap(\.value) ?? []
+        halt = c.lenient(.halt)
+        handoffs = (c.lenient(.handoffs) as [Lenient<Handoff>]?)?.compactMap(\.value) ?? []
+        hold = (c.lenient(.hold) as String?).flatMap { $0.isEmpty ? nil : $0 }
+        canAct = c.lenient(.canAct) ?? false
+        canTalk = c.lenient(.canTalk) ?? false
+    }
+}

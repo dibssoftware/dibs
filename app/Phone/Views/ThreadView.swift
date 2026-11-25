@@ -7,16 +7,34 @@ struct ThreadView: View {
 
     private var thread: AgentThread? { store.thread(to) }
     private var items: [ChatItem] { store.conversation(to) }
+    private var who: Inbox.Who { store.who(to) }
+
+    // Which session a subagent belongs to, with a way to its main agent's conversation.
+    private var subLine: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "arrow.turn.left.up").foregroundStyle(Palette.ink3).accessibilityHidden(true)
+            Text("A subagent in").foregroundStyle(Palette.ink2)
+            if let parent = who.parent, store.thread(parent) != nil {
+                NavigationLink(parent, value: Route.thread(parent)).fontWeight(.semibold)
+            } else {
+                Text(who.parent ?? "").fontWeight(.semibold).foregroundStyle(Palette.ink2)
+            }
+        }
+        .font(Typeface.footnote)
+        .padding(.bottom, 4)
+    }
 
     var body: some View {
         ScrollViewReader { reader in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 10) {
-                    if let line = store.connectionLine { Text(line).font(Typeface.footnote).foregroundStyle(Palette.ink2) }
-                    ForEach(items) { Bubble(item: $0, name: thread.map(store.name(of:)) ?? to) }
+                    StatusBanners(hold: false)
+                    if who.isSub { subLine }
+                    ForEach(items) { Bubble(item: $0, name: who.name) }
                     if items.isEmpty {
-                        Text("Nothing between you and \(thread.map(store.name(of:)) ?? to) yet.")
+                        Text("Nothing between you and \(who.name) yet. What you write reaches it as your words.")
                             .font(Typeface.callout).foregroundStyle(Palette.ink2)
+                            .padding(.top, 12)
                     }
                     Color.clear.frame(height: 1).id("end")
                 }
@@ -28,15 +46,24 @@ struct ThreadView: View {
         }
         .background(Palette.canvas)
         .safeAreaInset(edge: .bottom) { Composer(to: to, reach: thread?.reach ?? .working) }
-        .navigationTitle(thread.map(store.name(of:)) ?? to)
+        .navigationTitle(who.name)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .principal) {
-                VStack(spacing: 0) {
-                    Text(thread.map(store.name(of:)) ?? to).font(Typeface.headline).lineLimit(1)
-                    if let thread { Text(Inbox.state(of: thread)).font(Typeface.footnote).foregroundStyle(Palette.ink2) }
+                VStack(spacing: 1) {
+                    HStack(spacing: 5) {
+                        Text(who.name).font(Typeface.headline).lineLimit(1)
+                        if who.isSub { SubMark() }
+                    }
+                    if let thread {
+                        Text(who.parent.map { "in \($0), \(Inbox.state(of: thread))" } ?? Inbox.state(of: thread))
+                            .font(Typeface.footnote).foregroundStyle(thread.reach.hears ? Palette.working : Palette.ink2)
+                            .lineLimit(1)
+                    }
                 }
-                .accessibilityElement(children: .combine)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(who.spoken), \(thread.map(Inbox.state(of:)) ?? "")")
+                .accessibilityAddTraits(.isHeader)
             }
         }
         .onAppear { store.opened(to) }
@@ -124,6 +151,7 @@ private struct Composer: View {
     let reach: Reach
     @State private var text = ""
     @State private var sending = false
+    @State private var sent = 0
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -166,6 +194,7 @@ private struct Composer: View {
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
+            .sensoryFeedback(.success, trigger: sent)
         }
     }
 
@@ -173,7 +202,10 @@ private struct Composer: View {
         let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !words.isEmpty else { return }
         sending = true
-        if await store.tell(to, words) { text = "" }
+        if await store.tell(to, words) {
+            text = ""
+            sent += 1
+        }
         sending = false
     }
 }

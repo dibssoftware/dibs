@@ -13,29 +13,31 @@ struct PairView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("On your Mac, run").font(Typeface.callout).foregroundStyle(Palette.ink2)
+                VStack(alignment: .leading, spacing: 22) {
+                    if !sheet { intro }
+                    step(1, "On your Mac, run") {
                         Text("dibs pair --remote --allow-talk")
-                            .font(.system(.body, design: .monospaced).weight(.semibold))
+                            .font(.system(.callout, design: .monospaced).weight(.semibold))
                             // One line: a flag broken across two reads as two words.
                             .lineLimit(1)
-                            .minimumScaleFactor(0.6)
+                            .minimumScaleFactor(0.5)
                             .textSelection(.enabled)
                             .padding(.horizontal, 12)
-                            .padding(.vertical, 10)
+                            .padding(.vertical, 11)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(Palette.sunken, in: .rect(cornerRadius: 10))
-                        Text("Then scan the QR code it shows, or type the code under it.")
-                            .font(Typeface.callout).foregroundStyle(Palette.ink2)
+                            .background(Palette.sunken, in: .rect(cornerRadius: 10, style: .continuous))
                     }
-                    QRScanner { scanned in
-                        guard !busy, let link = PairLink.parse(scanned) else { return }
-                        Task { await run { try await store.pair(link) } }
+                    if Self.hasCamera {
+                        step(2, "Scan the QR code it shows") {
+                            QRScanner { scanned in
+                                guard !busy, let link = PairLink.parse(scanned) else { return }
+                                Task { await run { try await store.pair(link) } }
+                            }
+                            .frame(height: 220)
+                            .clipShape(.rect(cornerRadius: 16, style: .continuous))
+                        }
                     }
-                    .frame(height: 260)
-                    .clipShape(.rect(cornerRadius: 16))
-                    codeField
+                    step(Self.hasCamera ? 3 : 2, Self.hasCamera ? "Or type the code under it" : "Type the code it shows") { codeField }
                     if busy {
                         HStack(spacing: 8) {
                             ProgressView()
@@ -44,15 +46,58 @@ struct PairView: View {
                     }
                     if let failure {
                         Text(failure).font(Typeface.callout).foregroundStyle(Palette.accent)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 .padding(20)
             }
+            .scrollDismissesKeyboard(.interactively)
             .background(Palette.canvas)
-            .navigationTitle("Pair with your Mac")
+            .navigationTitle(sheet ? "Pair another Mac" : "")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 if sheet { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
             }
+        }
+    }
+
+    static let hasCamera = AVCaptureDevice.default(for: .video) != nil
+
+    // The first thing a new phone sees: what this is for, in one breath.
+    private var intro: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Image("LaunchIcon")
+                .resizable()
+                .scaledToFit()
+                .frame(width: 52, height: 52)
+                .clipShape(.rect(cornerRadius: 12, style: .continuous))
+                .accessibilityHidden(true)
+            Text("Your agents, on your phone")
+                .font(Typeface.largeTitle)
+                .foregroundStyle(Palette.ink)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+            Text("Answer their questions and read what they tell you, from anywhere. Pair once with your Mac.")
+                .font(Typeface.body)
+                .foregroundStyle(Palette.ink2)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.top, 8)
+    }
+
+    private func step<Content: View>(_ n: Int, _ title: String, @ViewBuilder _ content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text("\(n)")
+                    .font(Typeface.footnote.weight(.bold).monospacedDigit())
+                    .foregroundStyle(Palette.ink2)
+                    .frame(minWidth: 22, minHeight: 22)
+                    .background(Palette.sunken, in: Circle())
+                    .accessibilityHidden(true)
+                Text(title).font(Typeface.headline).foregroundStyle(Palette.ink)
+                    .accessibilityLabel("Step \(n): \(title)")
+            }
+            content()
         }
     }
 
@@ -66,9 +111,10 @@ struct PairView: View {
                 .onSubmit { pairCode() }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 10)
-                .background(Palette.surface, in: .rect(cornerRadius: 12))
+                .background(Palette.surface, in: .rect(cornerRadius: 12, style: .continuous))
                 .accessibilityLabel("Pairing code")
             Button("Pair") { pairCode() }
+                .font(Typeface.headline)
                 .buttonStyle(.glassProminent)
                 .disabled(busy || TypedCode.normalize(code).count != 12)
         }
@@ -150,6 +196,8 @@ struct QRScanner: UIViewRepresentable {
         }
 
         func start() {
+            // The Simulator, or a device without a camera: say so before asking for permission.
+            guard AVCaptureDevice.default(for: .video) != nil else { return say("No camera here. Type the code instead.") }
             switch AVCaptureDevice.authorizationStatus(for: .video) {
             case .authorized: configure()
             case .notDetermined:

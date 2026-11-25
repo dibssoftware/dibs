@@ -15,6 +15,10 @@ struct PhoneApp: App {
                 .environment(store)
                 .font(Typeface.body)
                 .tint(Palette.accent)
+                #if DEBUG
+                // Screenshots in dark mode: this simulator's outer screen ignores the system setting.
+                .preferredColorScheme(Demo.dark ? .dark : nil)
+                #endif
         }
     }
 }
@@ -28,8 +32,10 @@ struct RootView: View {
     @Environment(PhoneStore.self) private var store
     @Environment(\.scenePhase) private var phase
 
-    enum Section: Hashable { case needs, agents }
+    enum Section: Hashable { case needs, agents, jobs }
     @State private var section: Section = .needs
+    @State private var needsPath: [Route] = []
+    @State private var agentsPath: [Route] = []
 
     var body: some View {
         Group {
@@ -43,6 +49,9 @@ struct RootView: View {
         .task(id: PollKey(active: phase == .active, mac: store.current?.id)) {
             if phase == .active { await store.poll() }
         }
+        #if DEBUG
+        .task { openDemo() }
+        #endif
     }
 
     private struct PollKey: Hashable {
@@ -53,19 +62,37 @@ struct RootView: View {
     private var tabs: some View {
         TabView(selection: $section) {
             Tab("Needs you", systemImage: "tray", value: .needs) {
-                NavigationStack { NeedsYouView().routes() }
+                NavigationStack(path: $needsPath) { NeedsYouView().routes() }
             }
             .badge(store.needsCount)
             Tab("Agents", systemImage: "person.2", value: .agents) {
-                NavigationStack { AgentsView().routes() }
+                NavigationStack(path: $agentsPath) { AgentsView().routes() }
+            }
+            Tab("Jobs", systemImage: "ticket", value: .jobs) {
+                NavigationStack { JobsView().routes() }
             }
         }
-        .alert("Not sent", isPresented: Binding(get: { store.notice != nil }, set: { if !$0 { store.notice = nil } })) {
+        .alert("That didn't go through", isPresented: Binding(get: { store.notice != nil }, set: { if !$0 { store.notice = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
             Text(store.notice ?? "")
         }
     }
+
+    #if DEBUG
+    // DIBS_DEMO_OPEN: a screen to start on, for screenshots (Demo.swift).
+    private func openDemo() {
+        guard let open = Demo.open else { return }
+        let parts = open.split(separator: ":", maxSplits: 1).map(String.init)
+        switch parts[0] {
+        case "agents": section = .agents
+        case "jobs": section = .jobs
+        case "thread": section = .agents; agentsPath = [.thread(parts[1])]
+        case "question": needsPath = [.question(parts[1])]
+        default: break
+        }
+    }
+    #endif
 }
 
 extension View {

@@ -66,6 +66,7 @@ targets:
       - path: Phone
         excludes:
           - Info.plist
+          - screenshots
       - path: Dibs/Models
         excludes:
           # Reads ~/.claude on the Mac; a phone has no such folder.
