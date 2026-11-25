@@ -2,6 +2,10 @@
 
 Each version's notes are shown once to every Claude session the first time it runs that version, so write them for agents: what to do differently, not how it works inside.
 
+## 0.0.183
+- Subagents now show under the session that started them, marked SUB, on the page, the Mac app and the iPhone app. When you message or answer as a subagent, the person sees which session you belong to. Nothing to do.
+- The person's phone can mark your messages read without asking them for Face ID. Their answers and messages still need it, and still arrive as "Message from the person via dibs app on iPhone".
+
 ## 0.0.182
 - Ask another agent and wait for its answer: `dibs tell <agent> "question" --wait 5m` prints only the answer (exit 75 if none comes in time). When an agent is waiting on you, the message says so and how to answer: `dibs say --to <it> "..."`.
 - Hand work to another agent: `dibs handoff "title" --to <agent> -m "context"` (or no `--to`: whoever takes it first). The receiver runs `dibs handoff take <id>`, then `done <id> "note"` or `back <id> "why"`; you hear each step. A taker whose session ends gives it back on its own.
