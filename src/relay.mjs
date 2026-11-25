@@ -33,7 +33,7 @@ import { makeAlive, singleInstance } from './proc.mjs';
 import { underLock, commit } from './lock.mjs';
 import { qr, render } from './qr.mjs';
 import { logChange } from './owner.mjs';
-import { remoteAccess, LOCAL_ONLY_TEXT, lookOnlyText, remoteMcp, MCP_ORIGIN, mcpCodes } from './web.mjs';
+import { remoteAccess, talkRoute, LOCAL_ONLY_TEXT, lookOnlyText, talkText, remoteMcp, MCP_ORIGIN, mcpCodes } from './web.mjs';
 
 export const PAGE = process.env.DIBS_RELAY_PAGE || 'https://app.dibs.cc/';
 export const RELAY = process.env.DIBS_RELAY_URL || 'wss://app.dibs.cc';
@@ -169,6 +169,92 @@ function openBox(key, box) {
     return { name: names.subarray(0, n < 0 ? NAME_PAD : n).toString('utf8'), rt: p.subarray(NAME_PAD) };
   } catch { return null; }
 }
+// Talking from a phone (dibs pair --remote --allow-talk). Messages to agents and answers to their
+// questions reach agents as the person's words, and agents act on them, shell commands included,
+// so a phone that can talk is remote control of this Mac. Each such phone registers, sealed in its
+// pairing message, a second key that signs only after Face ID (or the device passcode): a P-256 key
+// in the Secure Enclave with biometry access control (kind raw), or a WebAuthn credential that
+// requires user verification (kind webauthn). Every talk call then carries a fresh signature over
+// the device, the call, its body and the time, checked here before api() runs it. docs/relay.md,
+// "Talking from a phone", is the protocol.
+const TALK_AAD = utf8('dibs-pair-talk-v1');
+// The sealed key is a few hundred bytes; a WebAuthn credential id is at most 1023.
+const TALK_BOX_MAX = 2048;
+const CRED_MAX = 1023;
+// How far a signature's time may be from this Mac's clock, either way. Phones set their clocks from
+// the network, so two minutes covers drift and a slow relay; a replay inside it is caught by the
+// time having to go up from the last one this device used.
+export const UV_WINDOW = 120e3;
+const p256 = raw => { try { return crypto.createPublicKey({ key: { kty: 'EC', crv: 'P-256', x: b64u(raw.subarray(1, 33)), y: b64u(raw.subarray(33)) }, format: 'jwk' }); } catch { return null; } };
+// { kind, pub, cred? } as kept on the device, or null for anything else.
+export function talkKeyOf(j) {
+  if (!j || (j.kind !== 'raw' && j.kind !== 'webauthn')) return null;
+  const pub = unb64u(j.pub, 65);
+  if (!pub || pub[0] !== 4 || !p256(pub)) return null;
+  if (j.kind === 'raw') return { kind: 'raw', pub: j.pub };
+  const cred = unb64u(j.cred);
+  return cred && cred.length && cred.length <= CRED_MAX ? { kind: 'webauthn', pub: j.pub, cred: j.cred } : null;
+}
+function openTalkKey(key, box) {
+  if (box.length < 12 + 16) return null;
+  try {
+    const d = crypto.createDecipheriv('aes-256-gcm', key, box.subarray(0, 12));
+    d.setAAD(TALK_AAD);
+    d.setAuthTag(box.subarray(box.length - 16));
+    return talkKeyOf(JSON.parse(Buffer.concat([d.update(box.subarray(12, box.length - 16)), d.final()]).toString('utf8')));
+  } catch { return null; }
+}
+// The body as signed: its fields sorted, no spaces, each a string or true/false, written as
+// JSON.stringify writes them. Null when it has anything else, which no talk call needs.
+export function bodyBytes(body) {
+  if (body == null) body = {};
+  if (typeof body !== 'object' || Array.isArray(body)) return null;
+  const keys = Object.keys(body).filter(k => k !== 'uv').sort();
+  if (keys.some(k => !/^[A-Za-z]{1,32}$/.test(k) || !['string', 'boolean'].includes(typeof body[k]))) return null;
+  return utf8(`{${keys.map(k => `${JSON.stringify(k)}:${JSON.stringify(body[k])}`).join(',')}}`);
+}
+// What the phone's key signs for one call.
+export const talkDigest = (did, method, path, body, t) => sha(tx('dibs-talk-v1', did, method, path, sha(body), String(t)));
+const verifyP256 = (pub, data, sig, dsaEncoding) => { try { return crypto.verify('sha256', data, { key: p256(unb64u(pub, 65)), dsaEncoding }, sig); } catch { return false; } };
+// rpId and origin: the page's (app.dibs.cc), where the browser made the credential.
+function webauthnOk(tk, digest, uv, page = new URL(PAGE)) {
+  const ad = unb64u(uv.authenticatorData), cd = unb64u(uv.clientDataJSON), sig = unb64u(uv.sig);
+  if (!ad || !cd || !sig || ad.length < 37 || sig.length > 80) return false;
+  let c;
+  try { c = JSON.parse(cd.toString('utf8')); } catch { return false; }
+  // User present (bit 0) and user verified (bit 2): Face ID or the passcode, not just a tap.
+  const flags = ad[32];
+  if (!sameBytes(ad.subarray(0, 32), sha(utf8(page.hostname))) || !(flags & 1) || !(flags & 4)) return false;
+  if (c?.type !== 'webauthn.get' || c.challenge !== b64u(digest) || c.origin !== page.origin || c.crossOrigin === true) return false;
+  return verifyP256(tk.pub, Buffer.concat([ad, sha(cd)]), sig, 'der');
+}
+const UV_MISSING = 'Sending that from this phone needs Face ID each time, and this request came without it. Reload the page (or update the app) and try again.';
+const UV_BAD = 'The Face ID signature on that didn\'t check out, so nothing was sent.';
+const UV_STALE = 'That was signed more than 2 minutes ago, or this phone\'s clock is off, so nothing was sent. Try again.';
+const UV_REPLAY = 'That signature was already used, so nothing was sent again.';
+// One talk call from a talk device: { body } without the signature when it checks out, else { error }.
+// The time must also beat the last one this device used, checked and recorded under one lock.
+export function checkTalk(did, tk, m, clock = now) {
+  const body = m.body ?? {}, uv = body && typeof body === 'object' ? body.uv : null;
+  if (!uv || typeof uv !== 'object' || !Number.isSafeInteger(uv.t)) return { error: UV_MISSING };
+  if (Math.abs(clock() - uv.t) > UV_WINDOW) return { error: UV_STALE };
+  const bytes = bodyBytes(body);
+  if (!bytes || uv.kind !== tk.kind || typeof m.path !== 'string') return { error: UV_BAD };
+  const digest = talkDigest(did, m.method, m.path, bytes, uv.t);
+  const sig = unb64u(uv.sig, tk.kind === 'raw' ? 64 : undefined);
+  const ok = tk.kind === 'raw' ? !!sig && verifyP256(tk.pub, digest, sig, 'ieee-p1363') : webauthnOk(tk, digest, uv);
+  if (!ok) return { error: UV_BAD };
+  const fresh = locked(w => {
+    const d = w.devices[did];
+    if (d?.tk?.pub !== tk.pub || (d.tlast || 0) >= uv.t) return false;
+    d.tlast = uv.t;
+    return true;
+  });
+  if (!fresh) return { error: UV_REPLAY };
+  const { uv: _, ...rest } = body;
+  return { body: rest };
+}
+
 const hmac = (k, ...parts) => crypto.createHmac('sha256', k).update(Buffer.concat(parts)).digest();
 const sameBytes = (a, b) => a.length === b.length && crypto.timingSafeEqual(a, b);
 const ZERO = Buffer.alloc(32);
@@ -195,6 +281,8 @@ function parseKeys(s) {
 // relay.json: { devices: {id: {pub, name, created, seen, act}}, pairs: [{pid, key, nk, exp, fails, act}], mcp }
 // mcp: the person turned on remote MCP (dibs relay mcp on). Off unless they did.
 // act: the device may change things (any call but GET). Absent means look only.
+// talk, tk, tlast: the device may also message agents and answer them, signing each call with its
+// talking key tk ({ kind, pub, cred? }); tlast is the time of the last signature it used.
 export function load() {
   try {
     const j = JSON.parse(fs.readFileSync(FILE, 'utf8'));
@@ -219,20 +307,23 @@ function locked(fn) {
 // A one-time pairing link. The secret is shown once and only its derived pieces are kept.
 // act: the device it pairs may change things, not only look. account: it pairs a dibs account
 // (the page at /account opens it), which may then give this Mac its account key (join, below).
-export function newPairing({ act = false, account = false } = {}) {
+// talk: it may also message agents and answer them, with Face ID each time (it implies act). The
+// link ends in .t so the phone knows to make its talking key before it pairs.
+export function newPairing({ act = false, account = false, talk = false } = {}) {
   const k = keys();
   const secret = crypto.randomBytes(32);
-  const frag = `${k.mid}.${b64u(secret)}.${k.fp}`;
+  if (talk) act = true;
+  const frag = `${k.mid}.${b64u(secret)}.${k.fp}${talk ? '.t' : ''}`;
   // A browser link gets a code to type as well. The account link opens on /account, which has
   // its own sign-in, so it has none.
   const code = account ? null : freshCode();
   const box = code && sealCode(frag, code.slice(0, 4), code.slice(4));
   const pid = b64u(pairId(secret));
   locked(w => {
-    w.pairs.push({ pid, key: b64u(pairKey(secret)), nk: b64u(nameKey(secret)), th: tokenHash(pairTicket(secret)), exp: now() + PAIR_LIFE, fails: 0, ...(act ? { act: true } : {}), ...(account ? { acct: true } : {}), ...(code ? { cr: code.slice(0, 4), cb: box } : {}) });
+    w.pairs.push({ pid, key: b64u(pairKey(secret)), nk: b64u(nameKey(secret)), th: tokenHash(pairTicket(secret)), exp: now() + PAIR_LIFE, fails: 0, ...(act ? { act: true } : {}), ...(talk ? { talk: true } : {}), ...(account ? { acct: true } : {}), ...(code ? { cr: code.slice(0, 4), cb: box } : {}) });
     w.pairs = w.pairs.slice(-MAX_PAIRS);
   });
-  return { link: account ? `${PAGE}account#join=${frag}` : `${PAGE}#p=${frag}`, ...(code ? { code: showCode(code) } : {}), pid, frag, mid: k.mid, fp: k.fp, life: PAIR_LIFE, exp: now() + PAIR_LIFE, act };
+  return { link: account ? `${PAGE}account#join=${frag}` : `${PAGE}#p=${frag}`, ...(code ? { code: showCode(code) } : {}), pid, frag, mid: k.mid, fp: k.fp, life: PAIR_LIFE, exp: now() + PAIR_LIFE, act, talk };
 }
 
 // A new code for an open link whose drop name another Mac holds at the relay: the same link,
@@ -502,8 +593,10 @@ export function macPeer({ k = keys(), send, kick, call, admit = () => {}, clock 
 
   function pair1(ch, m) {
     const pid = unb64u(m.pid, 16), d = unb64u(m.d, 32), nb = unb64u(m.nb, 32), sig = unb64u(m.sig, 64), mac = unb64u(m.mac, 32), box = unb64u(m.name, BOX_LEN);
-    if (!pid || !d || !nb || !sig || !mac || !box) return refuse(ch, 'bad-pair');
-    const t1 = tx('dibs-pair1-v1', k.mid, pid, d, nb, box);
+    // tk: a phone's talking key, sealed. When it's there the transcript covers it too.
+    const tkBox = m.tk == null ? null : unb64u(m.tk);
+    if (!pid || !d || !nb || !sig || !mac || !box || (m.tk != null && (!tkBox || tkBox.length > TALK_BOX_MAX))) return refuse(ch, 'bad-pair');
+    const t1 = tkBox ? tx('dibs-pair1-v1', k.mid, pid, d, nb, box, tkBox) : tx('dibs-pair1-v1', k.mid, pid, d, nb, box);
     let name, rth;
     // Look up, check and spend under one lock, so a link can't pair twice.
     const r = locked(w => {
@@ -518,11 +611,15 @@ export function macPeer({ k = keys(), send, kick, call, admit = () => {}, clock 
       if (!crypto.verify(null, t1, devKey, sig)) return { err: 'bad-pair' };
       const opened = openBox(unb64u(p.nk, 32), box);
       if (!opened) return { err: 'bad-pair' };
+      // Only a link made with --allow-talk lets its key talk; a key sent with any other is ignored.
+      // A talk link paired without a key pairs a device that can act but not talk.
+      const tk = p.talk === true && tkBox ? openTalkKey(unb64u(p.nk, 32), tkBox) : null;
+      if (p.talk === true && tkBox && !tk) return { err: 'bad-pair' };
       name = cleanName(opened.name);
       rth = tokenHash(opened.rt);
       w.pairs = w.pairs.filter(x => x !== p);
       const did = b64u(crypto.randomBytes(16));
-      w.devices[did] = { pub: b64u(d), name, rth, created: clock(), ...(p.act === true ? { act: true } : {}), ...(p.acct === true ? { acct: true } : {}) };
+      w.devices[did] = { pub: b64u(d), name, rth, created: clock(), ...(p.act === true ? { act: true } : {}), ...(tk ? { talk: true, tk } : {}), ...(p.acct === true ? { acct: true } : {}) };
       return { did, key: unb64u(p.key, 32) };
     });
     if (r.err) return refuse(ch, r.err);
@@ -589,17 +686,21 @@ export function macPeer({ k = keys(), send, kick, call, admit = () => {}, clock 
     // The route as api() will see it (src/web.mjs parses it the same way), so /api/x/../hook is /api/hook here too.
     let route = null;
     try { if (typeof m.path === 'string' && m.path.startsWith('/api/') && m.path.length <= 512) route = new URL(m.path, 'http://dibs').pathname; } catch {}
-    const refused = route && remoteAccess(m.method, route, dev.act === true);
+    const talks = dev.talk === true && !!dev.tk;
+    // A talk call from a phone that may talk runs only with a fresh signature from its talking key.
+    const signed = route && talks && talkRoute(m.method, route) ? checkTalk(c.did, dev.tk, m, clock) : null;
+    const refused = route && remoteAccess(m.method, route, dev.act === true, !!signed?.body);
     // An account paired through dibs connect --account gives this Mac its account key, so it can
     // hand that key on to the account's new browsers (approve, below). Only such a device may.
     if (route === '/api/account/join' && m.method === 'POST') res = joinAccount(dev, c.did, m.body);
     else if (!METHODS.includes(m.method) || !route?.startsWith('/api/')) res = { status: 400, json: { error: 'not an API call' } };
-    else if (refused) res = { status: 403, json: { error: refused === 'look' ? lookOnlyText(c.did) : LOCAL_ONLY_TEXT } };
+    else if (signed?.error) res = { status: 403, json: { error: signed.error, uv: true } };
+    else if (refused) res = { status: 403, json: { error: refused === 'look' ? lookOnlyText(c.did) : refused === 'talk' ? talkText(c.did) : LOCAL_ONLY_TEXT } };
     else {
       let timer;
       try {
         res = await Promise.race([
-          call({ method: m.method, path: m.path, body: m.body ?? null, session: { kind: 'remote', device: c.did, name: dev.name, act: dev.act === true } }),
+          call({ method: m.method, path: m.path, body: signed ? signed.body : m.body ?? null, session: { kind: 'remote', device: c.did, name: dev.name, act: dev.act === true, talk: talks, ...(signed && { uv: true }) } }),
           new Promise(r => { timer = setTimeout(() => r({ status: 504, json: { error: 'dibs took too long to answer' } }), CALL_TIME); }),
         ]);
       } catch (e) { res = { status: e.status || 500, json: { error: e.status ? e.message : 'dibs hit a bug answering that' } }; }
@@ -828,9 +929,9 @@ export function connectOnce(base, k, call) {
 const ago = t => (t ? `${dur(now() - t)} ago` : 'never');
 
 // The remote half of `dibs pair`: --remote [--allow-actions], and its rows in --list and --revoke.
-export async function pairRemote({ act = false } = {}) {
-  const p = newPairing({ act });
-  logChange('pair remote', { actions: act });
+export async function pairRemote({ act = false, talk = false } = {}) {
+  const p = newPairing({ act, talk });
+  logChange('pair remote', { actions: p.act, ...(talk && { talk: true }) });
   // The code is shown only once the relay has taken it, so the one printed works. Another Mac
   // holding the same drop name gets a fresh code for the same link; no answer from the relay
   // (it's slow, or the connector isn't running) prints the code with a warning.
@@ -852,7 +953,8 @@ export async function pairRemote({ act = false } = {}) {
   }
   console.log(`It works once, until ${clockOf(p.exp)} (${p.life / MIN} minutes). That browser checks it reached this Mac by its fingerprint ${p.fp.slice(0, 16)}...`);
   console.log(`The QR code as a link:\n${p.link}\n`);
-  console.log(act ? 'It can act: boost, pause, resume and stop jobs, cap an agent, set the pace, cancel scheduled runs. Never message agents, answer their questions, or change the hook or your hours. Revoke it if the device is lost.'
+  console.log(talk ? 'It can talk: message agents and answer their questions, asking for Face ID (or the passcode) on that phone every time. Agents read those as from you, via that phone. It can also act: boost, pause, resume and stop jobs, cap an agent, set the pace, cancel scheduled runs. Never change the hook or your hours. Revoke it at once if the phone is lost.'
+    : act ? 'It can act: boost, pause, resume and stop jobs, cap an agent, set the pace, cancel scheduled runs. Never message agents, answer their questions, or change the hook or your hours. Revoke it if the device is lost.'
     : 'It can only look. To let a browser change things too: dibs pair --remote --allow-actions');
   if (!s || s.startsWith('not running')) console.log(`\nThis Mac isn't connected to the relay yet. Turn it on: dibs service install relay`);
 }
@@ -872,10 +974,11 @@ export function pairAccount({ act = false } = {}) {
 }
 const clockOf = t => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 
+export const level = d => (d.talk === true && d.tk ? 'can talk (Face ID each time) and act' : d.act === true ? 'can act' : 'look only');
 export function listRemote() {
   const ds = devices();
   if (load().mcp) console.log(`(${mcpLine()})`);
-  for (const d of ds) console.log(`${d.id.slice(0, 8)}  ${d.acct ? 'account' : 'remote'}: ${d.name}, ${d.act === true ? 'can act' : 'look only'}  paired ${new Date(d.created).toLocaleString()}, last connected ${ago(d.seen)}`);
+  for (const d of ds) console.log(`${d.id.slice(0, 8)}  ${d.acct ? 'account' : 'remote'}: ${d.name}, ${level(d)}  paired ${new Date(d.created).toLocaleString()}, last connected ${ago(d.seen)}`);
   const accts = Object.entries(load().accounts);
   for (const [aid, a] of accts) console.log(`${aid.slice(0, 8)}  dibs account${a.label && a.label !== 'a browser' ? ` ${a.label}` : ''}: this Mac holds its key and approves its new browsers (dibs connect --approve)  joined ${new Date(a.joined).toLocaleString()}`);
   const wait = waitingApprovals();

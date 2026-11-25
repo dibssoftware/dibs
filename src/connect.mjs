@@ -6,7 +6,7 @@ import { die } from './util.mjs';
 
 const CHOICES = [
   ['browser', 'this browser', 'a one-time code for the page at http://127.0.0.1:7421', 'dibs connect --browser'],
-  ['phone', 'a phone or another browser', 'a link and QR code, end-to-end encrypted through the relay', 'dibs connect --phone [--allow-actions]'],
+  ['phone', 'a phone or another browser', 'a link and QR code, end-to-end encrypted through the relay', 'dibs connect --phone [--allow-actions | --allow-talk]'],
   ['account', 'your dibs account', 'every browser you sign in with at app.dibs.cc opens this Mac', 'dibs connect --account [--allow-actions]'],
   ['mcp', 'another Claude account', 'its connector reads dibs (or acts) over MCP at mcp.dibs.cc', 'dibs connect --mcp [--allow-actions]'],
   ['machine', 'another machine', 'it takes jobs from this one and sends its own', 'dibs connect --machine [--name <name>]'],
@@ -53,6 +53,8 @@ export async function connect(args) {
   if (first === '--browser') return (await web()).pair([]);
   if (first === '--phone') return (await web()).pair(['--remote', ...flags]);
   if (first === '--account') {
+    // An account's browsers all share one device key, and a talking key belongs to one phone.
+    if (rest.includes('--allow-talk')) die('an account can\'t talk: its browsers share one key, and talking needs a Face ID key on one phone. Pair that phone with dibs connect --phone --allow-talk');
     if (rest.some(a => a !== '--allow-actions')) die('dibs connect --account [--allow-actions]');
     return (await relay()).pairAccount({ act: rest.includes('--allow-actions') });
   }

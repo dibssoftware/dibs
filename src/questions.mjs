@@ -319,11 +319,12 @@ function close(idArg, verb, change) {
     if (no) return { no: [no, 2] };
     q.answeredAt = now();
     if (who.agent && q.state === 'answered') q.answeredBy = who.name;
+    if (who.via) q.answeredVia = who.via;
     return { q: { ...q } };
   });
   if (r.no) die(...r.no);
   // The history shows these decisions next to the other overrides, with who made them.
-  event({ kind: 'override', act: verb.split(' ').pop(), question: n, who: tag(r.q), answer: r.q.answer, by: who.name, byAgent: who.agent });
+  event({ kind: 'override', act: verb.split(' ').pop(), question: n, who: tag(r.q), answer: r.q.answer, by: who.name, byAgent: who.agent, ...(who.via && { via: who.via }) });
   return r.q;
 }
 

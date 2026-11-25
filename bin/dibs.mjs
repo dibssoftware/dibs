@@ -168,6 +168,8 @@ the person's page and MCP server
   dibs pair --remote [--allow-actions]     a one-time QR code, and a code to type, to pair a phone or any browser with https://app.dibs.cc,
                                            end-to-end encrypted through the relay (dibs service install relay keeps it connected).
                                            It can only look unless --allow-actions; the hook and hours never change remotely
+  dibs pair --remote --allow-talk          the same, and that phone may also message agents and answer their questions,
+                                           asking for Face ID every time; agents read it as the person via that phone
   dibs relay [--url wss://app.dibs.cc]     the relay connection itself, in the foreground
   dibs relay mcp on|off                    let MCP clients (another Claude account's connectors) reach this Mac's read-only MCP at
                                            https://mcp.dibs.cc/mcp through the relay, signing in with a dibs pair code. Off by default

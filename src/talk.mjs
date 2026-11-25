@@ -25,7 +25,7 @@ import { asked, forYou } from './questions.mjs';
 import { named, minutes, lower } from './plain.mjs';
 import { bold, dim, columns } from './style.mjs';
 import { underLock, commit, commitAll } from './lock.mjs';
-import { die, now, say as note, fakeFull, ms, dur, clock, SIGNALS, signalExit } from './util.mjs';
+import { die, now, say as note, fakeFull, ms, dur, SIGNALS, signalExit } from './util.mjs';
 import { VERSION } from './version.mjs';
 import { newer, since, seenBy, markSeen, diskVersion, latest, toldOf, tell as toldRelease, UPGRADE } from './news.mjs';
 
@@ -90,7 +90,7 @@ function load() {
 function save(s, h) {
   const box = {};
   for (const m of s.messages) {
-    if (m.state !== 'queued' || m.held || !(m.session || m.to)) continue;
+    if (m.state !== 'queued' || !(m.session || m.to)) continue;
     // A caller outside Claude Code has no hook: its next dibs command looks under "@who".
     const k = m.session || `@${m.to}`;
     box[k] ||= [];
@@ -106,16 +106,6 @@ function save(s, h) {
 // anything left in them or any activity in the week.
 function reap(s, t = now()) {
   for (const m of s.messages) if (m.kind === 'notice' && m.state === 'queued' && t - m.at > NOTICE_LIFE) m.state = 'expired';
-  // A reply kept for its asker's dibs tell --wait goes out like any message once that wait is over.
-  const held = s.messages.filter(m => m.held);
-  if (held.length) {
-    const asks = new Map(s.messages.filter(m => m.waitPid).map(m => [m.id, m]));
-    const up = makeAlive([...asks.values()].map(m => m.waitPid));
-    for (const m of held) {
-      const q = asks.get(m.re);
-      if (!q || t >= q.waitUntil || !up(q.waitPid, q.waitStart)) delete m.held;
-    }
-  }
   const recent = s.messages.filter(m => t - m.at < KEEP_FOR);
   const count = new Map();
   const kept = [];
@@ -271,90 +261,19 @@ const nobody = (s, name) => {
 };
 
 // dibs tell <agent> "text": the person, or another agent, queues a message for an agent.
-// An agent's message says which agent sent it, never that the person did. --wait 5m waits
-// for that agent's answer and prints it. dibs tell --all "text" reaches every agent running now.
-export async function tell(args) {
-  const all = args.includes('--all');
-  let rest = args.filter(a => a !== '--all');
-  const w = rest.indexOf('--wait');
-  let limit = null;
-  if (w >= 0) {
-    limit = ms(rest[w + 1] ?? die('--wait needs how long to wait for the answer: dibs tell <agent> "..." --wait 5m'));
-    if (!(limit > 0)) die('--wait needs a time above zero: dibs tell <agent> "..." --wait 5m');
-    rest = [...rest.slice(0, w), ...rest.slice(w + 2)];
-  }
-  if (all) {
-    if (limit) die('--wait waits for one agent\'s answer: dibs tell <agent> "..." --wait 5m. Nothing was sent.');
-    const o = parse(rest);
-    if (o.to) die('--to goes with dibs say. dibs tell --all "..." already says who it\'s for');
-    if (!o.text) die('tell everyone what? dibs tell --all "no deploys until 15:00"');
-    const told = tellAll(o.text, 'tell', args);
-    if (!told.length) die('no agent is running here now, so nobody got it. See them: dibs threads', 1);
-    return console.log(toldLine(told));
-  }
-  const [name, ...more] = rest;
-  const o = parse(more);
+// An agent's message says which agent sent it, never that the person did.
+export function tell(args) {
+  const [name, ...rest] = args;
+  const o = parse(rest);
   if (o.to) die('--to goes with dibs say. dibs tell <agent> "..." already names who it\'s for');
   if (!name || !o.text) die('tell whom what? dibs tell <agent> "use the staging database" (names: dibs threads)');
-  const r = send(name, o.text, 'tell', args, limit);
+  const r = send(name, o.text, 'tell', args);
   const d = delivery(r);
-  const line = `queued for ${r.to}${d.startsWith('but ') ? ', ' : ': '}${d}`;
-  if (!limit) return console.log(line);
-  // stdout is for the answer alone, so answer=$(dibs tell ... --wait 5m) works.
-  process.stderr.write(`${line}\n`);
-  return awaitAnswer(r, limit);
+  console.log(`queued for ${r.to}${d.startsWith('but ') ? ', ' : ': '}${d}`);
 }
-
-// Who got a message to everyone, and who won't see it soon. told: tellAll's list.
-export function toldLine(told) {
-  const idle = told.filter(x => x.reach === 'idle').map(x => x.name);
-  return `Sent to ${plural(told.length, 'agent')}: ${told.map(x => x.name).join(', ')}.`
-    + (idle.length ? ` Idle and not listening, so they see it only when they next work: ${idle.join(', ')}.` : '');
-}
-
-// dibs tell --wait: the answer to the message r sent. From an agent, the next message back from
-// the agent it asked (its dibs say --to or dibs tell); from the person, the next note that agent
-// leaves (dibs say). The answer comes through here, not the asker's hook: send() keeps it out of
-// the inbox while this waits. No answer in time: exit 75, as a question's --timeout.
-const ANSWER_POLL = 1000;
-async function awaitAnswer(r, limit) {
-  if (!r.alive) die(`${r.to}'s ${r.th.agentId === MAIN ? 'session has ended' : 'subagent has finished'}, so nobody is there to answer (exit 75). Your message stays queued in case it comes back.`, 75);
-  const end = now() + limit;
-  const answer = m => m.id > r.id && (r.mine ? m.key === r.mine && m.kind === 'message' && (m.re === r.id || m.by === r.to)
-    : m.key === r.th.key && m.kind === 'note' && !m.auto);
-  const got = await new Promise(resolve => {
-    let watcher = null, done = false;
-    const finish = x => { if (done) return; done = true; watcher?.close(); clearInterval(poll); resolve(x); };
-    const check = () => {
-      if (done) return;
-      if (load().messages.some(answer)) {
-        const m = locked(s => {
-          const x = s.messages.find(answer);
-          if (!x) return null;
-          if (x.kind === 'message' && x.state === 'queued') handOver(s, x, 'wait', now());
-          delete x.held;
-          return { ...x };
-        });
-        if (m) return finish(m);
-      }
-      if (now() >= end) finish(null);
-    };
-    try { watcher = fs.watch(HOME, (ev, name) => { if (!name || name === 'messages.json') check(); }); } catch {}
-    const poll = setInterval(check, ANSWER_POLL);
-    check();
-  });
-  if (got) return console.log(got.text);
-  const sent = load().messages.find(m => m.id === r.id);
-  die(`no answer from ${r.to} in ${dur(limit)} (exit 75). Your message ${sent?.state === 'delivered' ? 'reached them' : 'is still waiting for them'};`
-    + ` an answer that comes later reaches you like any other message.`, 75);
-}
-
-// Why name reaches no agent (dibs tell's words), or null when it reaches one. Nothing is sent.
-export const unreachable = name => locked(s => (target(s, name) ? null : nobody(s, name)));
 
 // When a message queued for an agent reaches it.
-export const delivery = r => (r.held ? "it's waiting for this answer (dibs tell --wait), so it gets it now."
-  : !r.th.session ? (r.listening ? "it's listening (dibs listen), so it gets it within seconds."
+const delivery = r => (!r.th.session ? (r.listening ? "it's listening (dibs listen), so it gets it within seconds."
     : "it isn't a Claude Code session, so it gets it with its next dibs command.")
   : !r.alive ? `${r.th.agentId === MAIN ? 'its session has ended' : 'that subagent has finished'}. It stays queued, shown as not delivered, in case it comes back.`
   : r.listening ? "it's listening (dibs listen), so it gets it within seconds."
@@ -365,8 +284,8 @@ export const delivery = r => (r.held ? "it's waiting for this answer (dibs tell 
 
 // Queue text for the agent called name, from whoever is calling, on the record. verb and
 // args: the command that sent it (tell, or say --to), which tells the guard's notes which
-// subagent is calling. limit: how long the caller waits for the answer (dibs tell --wait).
-export function send(name, text, verb, args, limit = null) {
+// subagent is calling.
+function send(name, text, verb, args) {
   // "desk" is whichever agent config.json names to answer the person (the app's chat).
   if (name === 'desk') name = loadConfig().desk || die('no desk agent is set. Name one in ~/.dibs/config.json: "desk": "<agent name>" (names: dibs threads)');
   const who = actor();
@@ -377,22 +296,14 @@ export function send(name, text, verb, args, limit = null) {
     // (dibs say --to <that name>) finds it. 2026-11-11: an opencode agent signed
     // "alex#92133" and the reply said there was no agent by that name.
     const me = who.agent ? mine(s, verb, args, {}) : null;
-    const named = names(s.threads);
-    const by = me && named.get(me.key);
+    const by = me && names(s.threads).get(me.key);
     const t = now();
-    // An answer to a message its writer is still waiting on (dibs tell --wait), which sits in this
-    // sender's own thread: that wait prints it, so it's held out of the writer's inbox meanwhile.
-    const asked = me && s.messages.filter(m => m.key === me.key && m.waitUntil > t && m.by === named.get(th.key)).at(-1);
-    const held = asked && makeAlive([asked.waitPid])(asked.waitPid, asked.waitStart);
-    const m = { id: ++s.seq, key: th.key, at: t, from: 'person', kind: 'message', text, state: 'queued',
-      session: th.session, agentId: th.agentId, ...(!th.session && { to: th.who }), ...(by && { by }),
-      ...(asked && { re: asked.id }), ...(held && { held: true }),
-      ...(limit && { waitUntil: t + limit, waitPid: process.pid, waitStart: pstart(process.pid) }) };
-    s.messages.push(m);
+    s.messages.push({ id: ++s.seq, key: th.key, at: t, from: 'person', kind: 'message', text, state: 'queued',
+      session: th.session, agentId: th.agentId, ...(!th.session && { to: th.who }), ...(by && { by }), ...(who.via && { device: who.via }) });
     th.last = t;
     // Claude Code's own word for whether the session is working now (its session file).
     const status = th.agentId === MAIN ? sessionFiles().find(f => f.sessionId === th.session)?.status || null : null;
-    return { th: { ...th }, alive: liveness([th])(th), listening: listening().has(th.key), idle: status === 'idle', id: m.id, mine: me?.key || null, held: !!held };
+    return { th: { ...th }, alive: liveness([th])(th), listening: listening().has(th.key), idle: status === 'idle' };
   });
   if (r.no) die(r.no, 1);
   const to = names([r.th]).get(r.th.key);
@@ -400,81 +311,9 @@ export function send(name, text, verb, args, limit = null) {
   return { ...r, to };
 }
 
-// Every agent a message to all reaches now: each running Claude Code session's main agent, its
-// subagents heard from in the last SUB_RECENT, and callers outside Claude Code that are listening.
-// A subagent's thread can outlive it unmarked (no SubagentStop seen), so an old one doesn't count.
-const SUB_RECENT = 36e5;
-function everyone(s, except) {
-  const files = sessionFiles();
-  const up = makeAlive(files.map(f => f.pid));
-  const out = [], sessions = new Set();
-  for (const f of files.filter(f => up(f.pid)).sort((a, b) => b.updated - a.updated)) {
-    if (sessions.has(f.sessionId)) continue;
-    sessions.add(f.sessionId);
-    const key = keyOf(f.sessionId, null, MAIN);
-    let th = s.threads.find(x => x.key === key);
-    if (!th) s.threads.push(th = { key, who: f.name || `session ${f.sessionId.slice(0, 8)}`, session: f.sessionId, agentId: MAIN, label: '', spid: f.pid, sstart: pstart(f.pid), readAt: 0, last: now() });
-    out.push(th);
-  }
-  const alive = liveness(s.threads);
-  const on = listening();
-  for (const th of s.threads) {
-    if (out.includes(th)) continue;
-    const sub = th.agentId !== MAIN && sessions.has(th.session) && alive(th) && now() - th.last < SUB_RECENT;
-    if (sub || (!th.session && on.has(th.key))) out.push(th);
-  }
-  return out.filter(th => th.key !== except);
-}
-
-// The same message, once, to every agent running now but the caller, as dibs tell would leave
-// each one. Returns [{ name, reach }]: who got it and how it reaches them (reacher's words).
-export function tellAll(text, verb, args) {
-  const who = actor();
-  const r = locked(s => {
-    const me = who.agent ? mine(s, verb, args, {}) : null;
-    const to = everyone(s, me?.key);
-    const named = names(s.threads);
-    const by = me && named.get(me.key);
-    const t = now();
-    for (const th of to) {
-      s.messages.push({ id: ++s.seq, key: th.key, at: t, from: 'person', kind: 'message', text, state: 'queued', all: true,
-        session: th.session, agentId: th.agentId, ...(!th.session && { to: th.who }), ...(by && { by }) });
-      th.last = t;
-    }
-    const reach = reacher(to, listening());
-    return to.map(th => ({ name: named.get(th.key), reach: reach(th) }));
-  });
-  logChange('tell', { to: 'everyone', agents: r.length });
-  return r;
-}
-
-// The calling agent as a message reaches it later: { name, who, session, agentId, label, spid,
-// sstart }, or null for the person. For src/handoffs.mjs, which tells it how its handoff goes.
-export function whoAmI(verb, args) {
-  if (!actor().agent) return null;
-  return locked(s => {
-    const th = mine(s, verb, args, {});
-    return { name: names(s.threads).get(th.key), who: th.who, session: th.session, agentId: th.agentId, label: th.label, spid: th.spid, sstart: th.sstart };
-  });
-}
-
-// A message for the agent to (whoAmI's shape), signed by the caller when it's an agent.
-export function messageTo(to, text) {
-  const who = actor();
-  const session = to.session || null, agentId = to.agentId || MAIN;
-  locked(s => {
-    const key = keyOf(session, to.who, agentId);
-    let th = s.threads.find(x => x.key === key);
-    if (!th) s.threads.push(th = { key, who: to.who, session, agentId, label: to.label || '', spid: to.spid || null, sstart: to.sstart || null, readAt: 0, last: now() });
-    s.messages.push({ id: ++s.seq, key, at: now(), from: 'person', kind: 'message', text: text.slice(0, MAX_TEXT), state: 'queued',
-      session, agentId, ...(!session && { to: to.who }), ...(who.agent && { by: who.name }) });
-    th.last = now();
-  });
-}
-
 // Mark one queued message handed over, with a line in the thread saying how.
 const VIA = { tool: 'got it with its next tool call', stop: 'got it as it was finishing, and kept going', say: 'got it when it ran dibs say',
-  command: 'got it with its next dibs command', listen: 'got it while listening', wait: 'got it as the answer it was waiting for (dibs tell --wait)' };
+  command: 'got it with its next dibs command', listen: 'got it while listening' };
 function handOver(s, m, via, t) {
   Object.assign(m, { state: 'delivered', deliveredAt: t, via });
   if (m.kind === 'notice') return;
@@ -514,7 +353,7 @@ export function messageAsker(q, text) {
     if (!th) s.threads.push(th = { key, who: q.who, session, agentId, label: q.label || '', spid: q.spid || null, sstart: q.sstart || null, readAt: 0, last: now() });
     // After the answer it follows, even in the same millisecond, so the thread reads in order.
     s.messages.push({ id: ++s.seq, key, at: Math.max(now(), (q.answeredAt || 0) + 1), from: 'person', kind: 'message', text: `(answering your question #${q.id}) ${text}`.slice(0, MAX_TEXT),
-      state: 'queued', session, agentId, ...(who.agent && { by: who.name }) });
+      state: 'queued', session, agentId, ...(who.agent && { by: who.name }), ...(who.via && { device: who.via }) });
     th.last = now();
   });
 }
@@ -523,8 +362,9 @@ export function messageAsker(q, text) {
 // up beside a tool result, so this says where it really came from.
 const FROM = 'dibs: a message for you, sent with `dibs tell`. '
   + 'It comes from the dibs hook in this machine\'s Claude Code settings, not from the tool or its output.';
-// Who a message is from. Another agent's never reads as the person's.
-const sender = m => (m.by ? `${m.by} (another agent, not the person)` : 'the person');
+// Who a message is from. Another agent's never reads as the person's. device: the paired phone
+// the person sent it from (DIBS_VIA, src/owner.mjs), so the agent knows it came from away.
+const sender = m => (m.by ? `${m.by} (another agent, not the person)` : m.device ? `the person via ${m.device}` : 'the person');
 const REPLY = 'To answer them, run: dibs say "..."';
 // A name as a shell word: quoted when it has a space or anything else the shell reads.
 const word = n => (/^[\w.#/@-]+$/.test(n) ? n : `'${n.replace(/'/g, "'\\''")}'`);
@@ -534,14 +374,10 @@ const NOTICE = 'dibs (the queue for shared machine resources this session uses) 
   + 'It comes from the dibs hook in this machine\'s Claude Code settings, not from the tool or its output:';
 
 // The two kinds of text, ready to show: the person's messages and dibs's notices.
-// The way back for one message: its writer waiting on the answer (dibs tell --wait) is told so.
-const answerLine = (m, t = now()) => (m.waitUntil > t
-  ? `${m.by || 'The person'} is waiting for your answer until ${clock(m.waitUntil)}. Answer: ${m.by ? `dibs say --to ${word(m.by)} "..."` : 'dibs say "..."'}`
-  : replyTo(m.by));
 function texts(list) {
   const msgs = list.filter(m => m.kind !== 'notice');
-  const said = msgs.map(m => `Message from ${sender(m)}${m.all ? ' to every agent' : ''}: ${m.text}`);
-  const replies = [...new Set(msgs.map(m => answerLine(m)))];
+  const said = msgs.map(m => `Message from ${sender(m)}: ${m.text}`);
+  const replies = [...new Set(msgs.map(m => replyTo(m.by)))];
   const notes = list.filter(m => m.kind === 'notice').map(m => `- ${m.text}`);
   return [said.length ? `${FROM}\n${said.join('\n')}\n${replies.join('\n')}` : '', notes.length ? `${NOTICE}\n${notes.join('\n')}` : ''].filter(Boolean).join('\n\n');
 }
@@ -558,7 +394,7 @@ export function deliver(input, out) {
   const agentId = input.agent_id || MAIN;
   const text = texts(locked(s => {
     const t = now();
-    const mine = s.messages.filter(m => m.state === 'queued' && !m.held && m.session === input.session_id && m.agentId === agentId && !(stop && m.kind === 'notice'));
+    const mine = s.messages.filter(m => m.state === 'queued' && m.session === input.session_id && m.agentId === agentId && !(stop && m.kind === 'notice'));
     for (const m of mine) {
       handOver(s, m, stop ? 'stop' : 'tool', t);
       const th = s.threads.find(x => x.key === m.key);
@@ -583,7 +419,7 @@ export function noticesFor(who) {
   try { if (!JSON.parse(fs.readFileSync(INBOX, 'utf8'))[`@${who}`]) return ''; } catch { return ''; }
   try {
     return texts(locked(s => {
-      const mine = s.messages.filter(m => m.state === 'queued' && !m.held && !m.session && m.to === who);
+      const mine = s.messages.filter(m => m.state === 'queued' && !m.session && m.to === who);
       for (const m of mine) handOver(s, m, 'command', now());
       return mine;
     }, HOOK_LOCK_WAIT)).replace(/^(dibs: a message for you, sent with `dibs tell`\.).*\n/, '$1\n').replace(/^dibs \(.*\n/m, 'dibs has a notice about your jobs:\n');
@@ -637,7 +473,7 @@ export async function listen(args) {
   });
   // Queued for this thread: by session and agent inside Claude Code (as the hook matches), by
   // thread outside it, plus notices left for the name when there's no session.
-  const ours = m => m.state === 'queued' && !m.held && (th.session ? m.session === th.session && m.agentId === th.agentId
+  const ours = m => m.state === 'queued' && (th.session ? m.session === th.session && m.agentId === th.agentId
     : m.key === th.key || (m.kind === 'notice' && !m.session && m.to === th.who));
   const still = () => readListeners()[th.key]?.pid === me.pid;
   // Gone from the list only when killed: one that ran its course stays, so the hook can tell
@@ -712,7 +548,7 @@ export async function listen(args) {
     else console.log(`no messages in ${dur(o.for)}; run it again to keep listening`);
     process.exit(LISTEN_TIMEOUT);
   }
-  if (o.json) return console.log(JSON.stringify({ messages: r.got.map(m => ({ from: m.kind === 'notice' ? 'dibs' : m.by ? 'agent' : 'person', ...(m.by && { by: m.by }), kind: m.kind, text: m.text, at: m.at })), again: AGAIN }));
+  if (o.json) return console.log(JSON.stringify({ messages: r.got.map(m => ({ from: m.kind === 'notice' ? 'dibs' : m.by ? 'agent' : 'person', ...(m.by && { by: m.by }), ...(m.device && { via: m.device }), kind: m.kind, text: m.text, at: m.at })), again: AGAIN }));
   console.log(`${AGAIN}\n\n${texts(r.got)}`);
 }
 

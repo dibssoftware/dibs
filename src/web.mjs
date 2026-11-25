@@ -204,8 +204,8 @@ export async function pair(args) {
   if (args[0] === '--machine' || args[0] === 'machine') return (await import('./admin.mjs')).pairMachine(args.slice(1));
   if (args[0] === '--remote' || args[0] === 'remote') {
     const rest = args.slice(1);
-    if (rest.some(x => x !== '--allow-actions')) die('dibs pair --remote [--allow-actions]: --allow-actions lets that browser change things, not only look');
-    return (await import('./relay.mjs')).pairRemote({ act: rest.includes('--allow-actions') });
+    if (rest.some(x => x !== '--allow-actions' && x !== '--allow-talk')) die('dibs pair --remote [--allow-actions | --allow-talk]: --allow-actions lets that browser change things, not only look; --allow-talk also lets it message agents and answer them, with Face ID each time');
+    return (await import('./relay.mjs')).pairRemote({ act: rest.includes('--allow-actions'), talk: rest.includes('--allow-talk') });
   }
   if (args[0] === '--list' || args[0] === 'list') {
     const w = load();
@@ -454,13 +454,13 @@ async function machinesOf() {
 
 // Who's signed in, as dibs pair --list says it: the page's sessions, MCP clients, paired devices.
 async function pairedList() {
-  // relay.mjs imports this file, so it comes in when needed, as dibs pair does it.
-  const relayDevices = (await import('./relay.mjs')).devices;
   const w = load(), t = now();
   const live = Object.entries(w.tokens).filter(([, x]) => x.kind !== 'access' && x.exp > t)
     .map(([h, x]) => ({ id: h.slice(0, 8), what: x.kind === 'session' ? 'web page' : `MCP: ${w.clients[x.client]?.name || x.client}`, when: `signed in ${new Date(x.created).toLocaleString()}`, at: x.created }));
-  return [...live, ...relayDevices().map(d => ({ id: d.id.slice(0, 8), what: `remote: ${d.name}, ${d.act === true ? 'can act' : 'look only'}`,
-    when: `paired ${new Date(d.created).toLocaleString()}`, at: d.created, seen: d.seen || null, remote: true, act: d.act === true }))];
+  // relay.mjs imports this file, so it comes in when needed, as dibs pair does it.
+  const { devices: relayDevices, level } = await import('./relay.mjs');
+  return [...live, ...relayDevices().map(d => ({ id: d.id.slice(0, 8), what: `remote: ${d.name}, ${level(d)}`,
+    when: `paired ${new Date(d.created).toLocaleString()}`, at: d.created, seen: d.seen || null, remote: true, act: d.act === true, talk: d.talk === true && !!d.tk }))];
 }
 
 function historyOf(since, b, t = now()) {
@@ -479,21 +479,29 @@ function historyOf(since, b, t = now()) {
 
 // What a paired browser may call through the relay. An allow-list, so a route added
 // later stays on the Mac until someone decides it's safe remotely. Everything else is
-// local-only: telling an agent something or answering its question arrives as "Message
-// from the person", which agents act on, shell commands included; the hook edits
-// ~/.claude/settings.json; the hours decide when the person gets asked.
+// local-only: the hook edits ~/.claude/settings.json; the hours decide when the person
+// gets asked. Telling an agent something or answering its question arrives as "Message
+// from the person", which agents act on, shell commands included, so those (REMOTE_TALK)
+// go only from a phone paired with --allow-talk, each call signed after Face ID.
 const REMOTE_READ = new Set(['/api/board', '/api/posts', '/api/questions', '/api/threads', '/api/later', '/api/history', '/api/stats', '/api/settings', '/api/machines']);
 // Only for a device paired with --allow-actions.
 const REMOTE_ACT = [/^\/api\/jobs\/[^/]+\/(boost|pause|resume|stop)$/, /^\/api\/cap$/, /^\/api\/pace$/, /^\/api\/later\/[^/]+\/cancel$/];
-// null when a remote device may make this call, else 'look' (it needs --allow-actions) or 'local' (never remotely).
-export function remoteAccess(method, route, canAct) {
+// Only for a phone paired with --allow-talk, and only with a signature src/relay.mjs checked (checkTalk).
+const REMOTE_TALK = [/^\/api\/questions\/[^/]+\/(answer|dismiss)$/, /^\/api\/tell$/, /^\/api\/read$/];
+export const talkRoute = (method, route) => method === 'POST' && REMOTE_TALK.some(r => r.test(route));
+// null when a remote device may make this call, else 'look' (it needs --allow-actions), 'talk'
+// (it needs --allow-talk and a signed call: signed) or 'local' (never remotely).
+export function remoteAccess(method, route, canAct, signed = false) {
   if (method === 'GET' && REMOTE_READ.has(route)) return null;
   if (method === 'POST' && REMOTE_ACT.some(r => r.test(route))) return canAct ? null : 'look';
+  if (talkRoute(method, route)) return signed ? null : 'talk';
   return 'local';
 }
-// Every name web/transport.js deviceName() can produce.
-const BROWSER_LABEL = /^(Edge|Firefox|Chrome|Safari|A browser)( on (iPhone|iPad|Android|Mac|Windows|Linux))?$/;
+// Every name web/transport.js deviceName() can produce, and the dibs app's (docs/relay.md).
+const BROWSER_LABEL = /^(Edge|Firefox|Chrome|Safari|A browser|dibs app)( on (iPhone|iPad|Android|Mac|Windows|Linux))?$/;
 export const LOCAL_ONLY_TEXT = 'That only works on the Mac itself (the dibs app, or dibs web at http://127.0.0.1:7421), never from a paired browser.';
+export const talkText = id => `This browser can't message agents or answer their questions. To let a phone do that, with Face ID each time, run dibs pair --remote --allow-talk on your Mac and open that link on it, then dibs pair --revoke ${String(id || '').slice(0, 8)} to remove this pairing.`;
+const NEEDS_UV = 'Sending that from this phone needs Face ID each time, and this request came without it.';
 export const lookOnlyText = id => `This browser can only look. To let it change things, run dibs pair --remote --allow-actions on your Mac and open that link here, then dibs pair --revoke ${String(id || '').slice(0, 8)} to remove this look-only pairing.`;
 
 // Every page request, after the caller's session was checked: the HTTP
@@ -504,8 +512,8 @@ export async function api({ method = 'GET', path: where = '/', body = null, sess
   const route = url.pathname, q = url.searchParams;
   // src/relay.mjs refuses these before calling; this is the second lock on the same door.
   const remote = session?.kind === 'remote';
-  const refused = remote && remoteAccess(method, route, session.act === true);
-  if (refused) return { status: 403, json: { error: refused === 'look' ? lookOnlyText(session.device) : LOCAL_ONLY_TEXT } };
+  const refused = remote && remoteAccess(method, route, session.act === true, session.talk === true && session.uv === true);
+  if (refused) return { status: 403, json: { error: refused === 'look' ? lookOnlyText(session.device) : refused === 'talk' ? (session.talk === true ? NEEDS_UV : talkText(session.device)) : LOCAL_ONLY_TEXT } };
   // The device chose its own name, and this text reaches agents ("stopped by the person via ..."),
   // so only a label from the page's own fixed vocabulary goes in it; the free name stays in dibs pair --list.
   const label = BROWSER_LABEL.test(session?.name || '') ? session.name : 'a browser';
@@ -522,7 +530,7 @@ export async function api({ method = 'GET', path: where = '/', body = null, sess
         const t = now();
         const posts = readPosts({ since: t - DAY, limit: POSTS_SHOWN }).map(shown);
         // Who's looking: the page hides what this caller would only be refused (remoteAccess).
-        const caller = { remote, canAct: !remote || session.act === true };
+        const caller = { remote, canAct: !remote || session.act === true, canTalk: !remote || session.talk === true };
         // ?posts=0: the day's posts (most of the board's bytes) stay apart, at GET /api/posts, for
         // the one view that lists them; the agents still carry each one's tasks and last post.
         // The page's first paint through the relay waits on a third of the bytes.
@@ -607,11 +615,11 @@ export async function api({ method = 'GET', path: where = '/', body = null, sess
     }
     // A phone or another browser: the link dibs pair --remote prints, and its QR code as a grid the page draws.
     if (route === '/api/pair/remote') {
-      const r = await act(['pair', '--remote', ...(a.act === true ? ['--allow-actions'] : [])]);
+      const r = await act(['pair', '--remote', ...(a.talk === true ? ['--allow-talk'] : a.act === true ? ['--allow-actions'] : [])]);
       const link = r.status === 200 ? r.json.said.split('\n').find(l => /^https:\/\//.test(l.trim()))?.trim() : null;
       if (!link) return r.status === 200 ? { status: 502, json: { error: 'dibs pair --remote printed no link' } } : r;
       const code = /^Code: ([0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4})$/m.exec(r.json.said)?.[1] || null;
-      return ok({ link, code, qr: qr(link).map(row => row.map(Boolean)), act: a.act === true });
+      return ok({ link, code, qr: qr(link).map(row => row.map(Boolean)), act: a.act === true || a.talk === true, talk: a.talk === true });
     }
     // A machine joins the group with this code: dibs pair --machine. Local only, never through the relay:
     // whoever joins can run commands on every machine in the group.
