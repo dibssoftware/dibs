@@ -84,8 +84,9 @@ targets:
         INFOPLIST_KEY_CFBundleDisplayName: dibs
         TARGETED_DEVICE_FAMILY: "1"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-        # Simulator builds only for now: signed to run locally, no team.
-        CODE_SIGN_IDENTITY: "-"
+        # Signed with the Creayo team for devices and TestFlight; Xcode manages the profiles.
+        DEVELOPMENT_TEAM: ""
+        CODE_SIGN_STYLE: Automatic
   DibsPhoneTests:
     type: bundle.unit-test
     platform: iOS
