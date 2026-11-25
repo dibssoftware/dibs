@@ -8,6 +8,7 @@ It's the only part of the repo with a package.json, and only for wrangler (a dev
 canister install                # never npm install directly
 node build.mjs                  # public/ from ../web, with SRI, and public/hashes.txt
 node --test test/config.test.mjs   # the routes in wrangler.jsonc
+node --test test/push.test.mjs     # which phones a Mac may notify, the APNs provider token, dead tokens
 ~/bin/dibs run playwright --port WEB -m "relay e2e" -- node test/e2e.mjs   # wrangler dev + headless Chromium, the whole path
 ```
 
@@ -29,19 +30,24 @@ In order:
    - The secret that keys email hashes, `ACCOUNT_SECRET`, set once with the deploy in step 5 (the `cf` CLI has no `secrets put`, and `--secrets-file` adds to the Worker's secrets without removing others). Without it the account routes answer 503. Never rotate it: every email hash, and so every account's email sign-in, depends on it (passkeys would still work).
    The deploy adds the `Accounts` Durable Object (migration `v3`) and the `RLA` rate limit (namespace `7425`).
 4. Set the relay's other secret, which signs bare-host client ids (`https://mcp.dibs.cc/oauth/register`) and nothing else: `openssl rand -base64 32 | wrangler secret put REG_SECRET` (or the `cf` equivalent). Without it the bare host refuses registration (503); `/<machine id>/mcp` still works. Rotating it voids bare clients registered before, which simply register again.
-5. Deploy with the token that can (wrangler's login may be read-only; the `cf` CLI's token can deploy): `cf deploy` from this folder, through `dibs run deploy`. `cf deploy` reads `cloudflare.config.ts`, not `wrangler.jsonc` (which `wrangler dev` and the e2e read); `test/config.test.mjs` fails if the two disagree about production. It imports `cf/config`, so link the `cf` package in first: `ln -s "$(npm root -g)/cf" node_modules/cf`. `cf deploy --dry-run` lists the bindings it would upload.
+5. Notifications for the dibs iPhone app (relay/src/push.js) need the team's APNs key: `APNS_KEY` (the .p8's PEM), `APNS_KEY_ID` and `APNS_TEAM_ID` (A1B2C3D4E5). The key is `~/p8s/AuthKey_<id>.p8` on the owner's Mac (team-scoped, sandbox and production; `asc web sign-in-keys list` shows it). They go in with a deploy, from a private file that's gone when it ends:
+   ```bash
+   d=$(mktemp -d) && (umask 077; node -e 'const fs=require("fs");const [p,id]=process.argv.slice(1);fs.writeFileSync(process.argv[3],JSON.stringify({APNS_KEY:fs.readFileSync(p,"utf8"),APNS_KEY_ID:id,APNS_TEAM_ID:"A1B2C3D4E5"}))' ~/p8s/AuthKey_<id>.p8 <id> "$d/s.json") && cf deploy --secrets-file "$d/s.json"; rm -rf "$d"
+   ```
+   Without them a push answers 503 and nothing else changes. The machine objects' storage then holds the APNs tokens of phones that signed up; no migration (Machine is already SQLite-backed).
+6. Deploy with the token that can (wrangler's login may be read-only; the `cf` CLI's token can deploy): `cf deploy` from this folder, through `dibs run deploy`. `cf deploy` reads `cloudflare.config.ts`, not `wrangler.jsonc` (which `wrangler dev` and the e2e read); `test/config.test.mjs` fails if the two disagree about production. It imports `cf/config`, so link the `cf` package in first: `ln -s "$(npm root -g)/cf" node_modules/cf`. `cf deploy --dry-run` lists the bindings it would upload.
    The first deploy that carries accounts also sets `ACCOUNT_SECRET`, generated straight into a private file that is gone the moment the deploy ends, so the value is stored nowhere but the Worker:
    ```bash
    d=$(mktemp -d) && (umask 077; printf '{"ACCOUNT_SECRET":"%s"}' "$(openssl rand -base64 32)" > "$d/s.json") && cf deploy --secrets-file "$d/s.json"; rm -rf "$d"
    cf workers secrets list --worker dibs-relay      # ACCOUNT_SECRET and REG_SECRET
    ```
    Later deploys are plain `cf deploy`.
-6. Check it:
+7. Check it:
    ```bash
    curl -sI https://app.dibs.cc/ | grep -iE 'content-security|strict-transport|x-frame|referrer'
    curl -s https://app.dibs.cc/ | openssl dgst -sha384 -binary | base64      # matches "/" in public/hashes.txt
    curl -sI https://dibs.cc/app | grep -i location                          # https://app.dibs.cc/
    curl -sI https://dibs.cc/ | head -1                                      # still the waitlist
    ```
-7. On the Mac, after the dibs release that carries `dibs relay`: `dibs service install relay`, `dibs service status relay` (connected), `dibs pair --remote`, open the link on a phone.
-8. Optional, stronger: submit app.dibs.cc's parent for HSTS preload only once every dibs.cc subdomain is HTTPS-only (preload covers the whole registrable domain).
+8. On the Mac, after the dibs release that carries `dibs relay`: `dibs service install relay`, `dibs service status relay` (connected), `dibs pair --remote`, open the link on a phone.
+9. Optional, stronger: submit app.dibs.cc's parent for HSTS preload only once every dibs.cc subdomain is HTTPS-only (preload covers the whole registrable domain).
