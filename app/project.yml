@@ -3,6 +3,7 @@ options:
   bundleIdPrefix: cc.dibs
   deploymentTarget:
     macOS: "26.0"
+    iOS: "26.0"
   createIntermediateGroups: true
 settings:
   base:
@@ -56,7 +57,66 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: cc.dibs.mac.tests
         GENERATE_INFOPLIST_FILE: YES
+  # The iPhone app (Phone/): the person's messages with their agents, through the
+  # end-to-end encrypted relay. It shares the Mac app's JSON models (Dibs/Models).
+  DibsPhone:
+    type: application
+    platform: iOS
+    sources:
+      - path: Phone
+        excludes:
+          - Info.plist
+      - path: Dibs/Models
+        excludes:
+          # Reads ~/.claude on the Mac; a phone has no such folder.
+          - AgentNames.swift
+      - path: Dibs/AppIcon.icon
+      - path: ../web/SchibstedGrotesk.woff2
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_NAME: dibs
+        PRODUCT_BUNDLE_IDENTIFIER: cc.dibs.phone
+        MARKETING_VERSION: "0.0.181"
+        CURRENT_PROJECT_VERSION: "1"
+        INFOPLIST_FILE: Phone/Info.plist
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: dibs
+        TARGETED_DEVICE_FAMILY: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        # Simulator builds only for now: signed to run locally, no team.
+        CODE_SIGN_IDENTITY: "-"
+  DibsPhoneTests:
+    type: bundle.unit-test
+    platform: iOS
+    # The protocol port and the screens' rules are plain Swift: compiled in directly,
+    # checked against vectors from the page's own code (PhoneTests/make-vectors.mjs).
+    sources:
+      - path: PhoneTests
+        excludes:
+          - "Fixtures/**"
+          - "*.mjs"
+      - path: PhoneTests/Fixtures
+        buildPhase: resources
+      - path: Phone/Relay
+      - path: Phone/Rules
+      - path: Dibs/Models
+        excludes:
+          - AgentNames.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: cc.dibs.phone.tests
+        GENERATE_INFOPLIST_FILE: YES
+        CODE_SIGN_IDENTITY: "-"
 schemes:
+  dibs-phone:
+    build:
+      targets:
+        DibsPhone: all
+        DibsPhoneTests: [test]
+    test:
+      targets:
+        - DibsPhoneTests
   dibs:
     build:
       targets:

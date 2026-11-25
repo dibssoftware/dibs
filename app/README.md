@@ -33,3 +33,14 @@ Builds for screenshots or testing pass `DIBS_BUNDLE_SUFFIX=.dev` to xcodebuild, 
 A dibs older than 0.0.80 sends no sentences and has no conversations; the app writes its own sentences from the board's fields and builds each agent's conversation from its questions, so the screens read the same. "Why this order?" on Lines repeats the rules in src/schedule.mjs with its numbers (LineHelp.swift): change one there, change it there too.
 
 A dibs older than 0.0.70 has no questions, history or owner actions. The app hides those parts with a line saying so and keeps showing the board.
+
+## dibs for iPhone
+
+`Phone/` is the iPhone app: which agents need you, their questions as buttons, and a message box for each agent, from anywhere. It reaches the Mac through the same end-to-end encrypted relay as app.dibs.cc (docs/relay.md), ported to CryptoKit in `Phone/Relay`. Pair it with `dibs pair --remote --allow-talk` (scan the QR code or type the code); a phone paired without `--allow-talk` can read but not answer or message. Every answer and message asks for Face ID, through a key in the Secure Enclave (`Phone/Relay/TalkSigner.swift`).
+
+```bash
+cd app && xcodegen generate
+xcodebuild -project Dibs.xcodeproj -scheme dibs-phone -destination 'generic/platform=iOS Simulator' build
+```
+
+`PhoneTests/` checks the port against bytes the page and the Mac made for each other: `node app/PhoneTests/make-vectors.mjs app/PhoneTests/Fixtures/vectors.json` runs web/transport.js against src/relay.mjs with the page's randomness fixed and writes them. In the Simulator the talking key is a software key, since there's no Secure Enclave. The app reads only while it's open; push is described in `Phone/Store/Push.swift`.
