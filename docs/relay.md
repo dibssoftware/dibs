@@ -8,6 +8,7 @@ Turn it on:
 dibs service install relay     # keeps the outbound connection up, with backoff; off until you do this
 dibs pair --remote             # shows a QR code and a code; scan it with the phone or type the code at app.dibs.cc. That browser can only look
 dibs pair --remote --allow-actions   # the same, and that browser may also boost, pause, resume and stop jobs, cap an agent, set the pace and cancel scheduled runs
+dibs pair --remote --allow-talk      # all that, and that phone may message agents and answer their questions, with Face ID every time (below)
 dibs pair --list               # local sign-ins and remote devices
 dibs pair --revoke <id|all>    # a revoked device's open session ends within 25 seconds
 dibs service status relay      # connected or not, since when, how many devices
@@ -20,6 +21,7 @@ dibs service status relay      # connected or not, since when, how many devices
 | Mac identity, Ed25519 | `~/.dibs/relay-keys.json` (0600), never sent | signs every pairing answer and session handshake; browsers pin its fingerprint |
 | Mac relay key, Ed25519 | same file | proves to the relay that this Mac owns its machine id; opens no session, decrypts nothing |
 | device key, Ed25519 | the browser's IndexedDB, made with `extractable: false` | signs the device's half of each handshake; page script can use it but never read it |
+| talking key, P-256 | the phone's Secure Enclave, or a WebAuthn credential; only for `--allow-talk` | signs each message or answer, only after Face ID or the passcode (see "Talking from a phone") |
 | session keys, AES-256-GCM | memory only, per connection | one per direction, from a fresh X25519 exchange |
 
 Machine id `mid` = first 16 bytes of SHA-256("dibs-mid-v1\0" ‖ relay public key), base64url (22 characters). Fingerprint `fp` = SHA-256("dibs-fp-v1\0" ‖ identity public key), base64url (43 characters).
@@ -39,6 +41,7 @@ https://app.dibs.cc/#p=<mid>.<secret>.<fp>
 The fragment never goes in a request, and the page removes it from the address bar (`history.replaceState`) before any other code runs. The Mac keeps only what's derived from the secret, for ten minutes: `pid` = HKDF(secret, info "dibs-relay-v1 pair id", 16 bytes), the HMAC key `kp` (info "... pair key"), the name key `kn` (info "... pair name"), and the hash of the pairing ticket `pt` (info "... pair ticket", 32 bytes), which it registers with the relay. The page sends `pt` to the relay to get into the pairing pool; the relay can't derive anything else from it.
 
 1. **pair1**, browser to Mac: `{t, pid, d, nb, name, sig, mac}`. `d` is the new device public key, `nb` 32 random bytes, `name` is the device's name ("Safari on iPhone") padded to 64 bytes, followed by the device's 32-byte random relay token `rt`, sealed together with AES-GCM under `kn` (random nonce), so the relay learns neither the name, its length, nor the token. `T1 = tx("dibs-pair1-v1", mid, pid, d, nb, name)`, `sig = Sign_d(T1)`, `mac = HMAC(kp, T1 ‖ sig)`.
+   A phone pairing with a `--allow-talk` link also sends `tk`, its talking key sealed under `kn`, and then `T1 = tx("dibs-pair1-v1", mid, pid, d, nb, name, tk)` (see "Talking from a phone").
    The Mac finds the pending link by `pid` (gone or expired: `pair-expired`), checks `mac` in constant time (three failures burn the link), checks `sig`, decrypts the name, and only then, under one lock, deletes the link and stores the device `{pub: d, name, rth, created}` under a random 16-byte id `did`, where `rth` is the first 16 bytes of SHA-256("dibs-relay-token-v1\0" ‖ rt). It sends the relay the new list of token hashes, then `{t: "admit", ch, h: rth}` for the pairing tab.
 2. **pair2**, Mac to browser: `{t, m, nm, did, sig, mac}`. `m` is the Mac's identity key, `nm` 32 random bytes. `T2 = tx("dibs-pair2-v1", mid, pid, d, nb, name, m, nm, did)`, `sig = Sign_M(T2)`, `mac = HMAC(kp, T2 ‖ sig)`.
    The browser requires `fingerprint(m) == fp` from the link, then the HMAC, then the signature, and only then stores `{mid, m, fp, did, device key pair}`.
@@ -82,11 +85,79 @@ Each side's `seq` starts at 0, and the receiver accepts only exactly the next on
 
 - any paired device: GET `/api/board` (with `?posts=0` the day's posts stay apart, for `/api/posts`), `/api/posts`, `/api/questions`, `/api/threads`, `/api/later`, `/api/history`, `/api/stats`, `/api/settings`;
 - a device paired with `--allow-actions`, also: POST `/api/jobs/<id>/boost|pause|resume|stop`, `/api/cap`, `/api/pace`, `/api/later/<id>/cancel`;
-- everything else is 403, a route added later included, so new routes are local-only until someone decides otherwise. That covers messaging an agent, marking a thread read, answering or dismissing an agent's question (all of which reach agents as "Message from the person", which agents act on, shell commands included), installing the hook (it edits `~/.claude/settings.json`) and setting the hours (they decide when the person gets asked).
+- a phone paired with `--allow-talk`, also, and only with a fresh signature from its talking key on each call: POST `/api/questions/<id>/answer`, `/api/questions/<id>/dismiss`, `/api/tell`, `/api/read`. These reach agents as "Message from the person", which agents act on, shell commands included, so without `--allow-talk` they're 403 like the rest;
+- everything else is 403, a route added later included, so new routes are local-only until someone decides otherwise. That covers installing the hook (it edits `~/.claude/settings.json`) and setting the hours (they decide when the person gets asked).
 
-A reason sent with a remote action is dropped: the action runs, but no words from a paired browser reach an agent as the person's. A remote action runs the CLI with `DIBS_VIA`, so the record names the device: the job's `by` (a stop's `stopBy`, a pause's `by`, which the job's agent is told), the override event and `logChange` all read "the person via Safari on iPhone (remote 1a2b3c4d)": a label from the page's fixed vocabulary (browser and system, or "a browser" for any name the page wouldn't have made, since the device chooses its own name and this text reaches agents), and the start of its id, the one `dibs pair --revoke` takes. The device's own name appears only in `dibs pair --list`. `dibs pair --list` shows each device as "can act" or "look only", and every `dibs pair --remote` is logged with whether it allowed actions. Sessions end after 12 hours; the page reconnects.
+A reason sent with a remote action is dropped: the action runs, but no words from a paired browser reach an agent as the person's. A remote action runs the CLI with `DIBS_VIA`, so the record names the device: the job's `by` (a stop's `stopBy`, a pause's `by`, which the job's agent is told), the override event and `logChange` all read "the person via Safari on iPhone (remote 1a2b3c4d)": a label from the page's fixed vocabulary (browser and system, or "a browser" for any name the page wouldn't have made, since the device chooses its own name and this text reaches agents), and the start of its id, the one `dibs pair --revoke` takes. The device's own name appears only in `dibs pair --list`. `dibs pair --list` shows each device as "can talk (Face ID each time) and act", "can act" or "look only", and every `dibs pair --remote` is logged with whether it allowed actions and talking. Sessions end after 12 hours; the page reconnects.
 
 Errors before a session exists (`{t: "err", code}`) are unauthenticated, so the relay could write them. The page believes only four codes (`unpaired`, `pair-expired`, `bad-pair`, `bad-hello`), shows only its own fixed sentence for each, and never deletes keys because of one. Nothing else the relay sends reaches the page as words either: WebSocket close reasons are ignored, and every message the page shows about the connection is one of its own.
+
+## Talking from a phone
+
+`dibs pair --remote --allow-talk` (or `dibs connect --phone --allow-talk`) pairs a phone that may also message agents and answer their questions. It implies `--allow-actions`. Those calls reach agents as "Message from the person", and agents act on them, so a phone that can talk is remote control of the Mac. Each such phone holds a second key, its **talking key**, that signs only after Face ID (or the device passcode), and every talk call carries a fresh signature from it. The device key alone (the one in every handshake) can't talk.
+
+`dibs connect --account --allow-talk` is refused: an account's browsers all share one device key, and a talking key belongs to one phone.
+
+### The link
+
+A `--allow-talk` link ends in `.t`:
+
+```
+https://app.dibs.cc/#p=<mid>.<secret>.<fp>.t
+```
+
+The typed code's box holds the same fragment, `.t` included. The `.t` tells the phone to make its talking key before it sends pair1. A phone that pairs without one (the `.t` stripped, or a page from before this) gets a device that can act but not talk.
+
+### The talking key
+
+A P-256 key, sent as its uncompressed point: 65 bytes, `0x04 || X || Y`, base64url (87 characters).
+
+- **kind `raw`**, the dibs iPhone app: a Secure Enclave key whose access control requires biometry, made with `SecAccessControlCreateWithFlags(nil, kSecAttrAccessibleWhenUnlockedThisDeviceOnly, [.privateKeyUsage, .biometryCurrentSet], nil)` and `SecureEnclave.P256.Signing.PrivateKey(accessControl:)`. `pub` is its `publicKey.x963Representation`.
+- **kind `webauthn`**, the page at app.dibs.cc: a WebAuthn credential, relying party `app.dibs.cc`, algorithm ES256 (-7), `userVerification: "required"`. `pub` is `response.getPublicKey()` (SPKI) reduced to its 65-byte point, and `cred` is the credential's `rawId`, base64url.
+
+In pair1 it travels as `tk`:
+
+```
+plain = UTF-8 JSON: {"kind":"raw","pub":"<pub>"}   or   {"kind":"webauthn","pub":"<pub>","cred":"<rawId>"}
+tk    = base64url( iv (12 random bytes) || AES-256-GCM(key kn, iv, plain, additional data "dibs-pair-talk-v1") || tag (16) )
+```
+
+`kn` is the name key from pairing (HKDF of the link's secret, info "dibs-relay-v1 pair name"). With `tk` present, the transcript the device signs and the link's HMAC covers is `T1 = tx("dibs-pair1-v1", mid, pid, d, nb, name, tk)`, with `tk` as its raw box bytes, so a relay can't swap the key. Without it, T1 is as before. The box is at most 2048 bytes. pair2 is unchanged.
+
+The Mac keeps the key only for a `--allow-talk` link, on the device record as `talk: true, tk: {kind, pub, cred?}` (a key sent with any other link is ignored). A key that isn't a valid P-256 point, or a box that doesn't open, fails the pairing with `bad-pair`.
+
+### A talk call
+
+The routes: POST `/api/questions/<id>/answer` `{"text": ...}`, POST `/api/questions/<id>/dismiss` `{}`, POST `/api/tell` `{"to": ..., "text": ...}`, POST `/api/read` `{"to": ...}`. Each goes in an ordinary `{t: "req", id, method, path, body}` frame, with one more field in the body, `uv`:
+
+1. **Body bytes `B`.** The body's fields other than `uv`, sorted by name, written `{"name":value,"name":value}` with no spaces. Names are 1 to 32 ASCII letters; values are strings or `true`/`false` (anything else is refused). Strings are written as JavaScript's `JSON.stringify` writes them: `"` as `\"`, `\` as `\\`, U+0008 `\b`, U+0009 `\t`, U+000A `\n`, U+000C `\f`, U+000D `\r`, any other U+0000 to U+001F as `\u00xx` (lowercase hex), and everything else, `/` and non-ASCII included, as itself in UTF-8. An empty body is `{}`. Build this string by hand: a JSON encoder may escape `/` or order the names differently, and then the signature won't match.
+2. **Time `t`**: milliseconds since 1970 UTC, an integer.
+3. **Digest `D`** = SHA-256( tx("dibs-talk-v1", did, method, path, SHA-256(B), t as decimal ASCII) ). `did` is the device id from pair2 as its ASCII string, `method` is `"POST"`, and `path` is exactly the `path` string the frame carries.
+4. **Signature.**
+   - `raw`: an ECDSA P-256 signature with SHA-256 over the 32 bytes `D` (the signer hashes `D`; CryptoKit's `signature(for: D)` does), as raw `r || s`, 64 bytes, base64url. Face ID is the Secure Enclave's own check. `uv = {"t": t, "kind": "raw", "sig": "<r||s>"}`.
+   - `webauthn`: `navigator.credentials.get` with `challenge` = `D`, `rpId` "app.dibs.cc", `allowCredentials` = the credential, `userVerification: "required"`. `uv = {"t": t, "kind": "webauthn", "authenticatorData": ..., "clientDataJSON": ..., "sig": <the assertion's DER signature>}`, each base64url.
+5. Send the body with its own fields and `uv` beside them.
+
+In Swift, for kind `raw`:
+
+```swift
+let b = canonical(body)                                     // step 1, by hand
+let t = Int64(Date().timeIntervalSince1970 * 1000)
+let d = Data(SHA256.hash(data: tx("dibs-talk-v1", [did, "POST", path].map { Data($0.utf8) } + [Data(SHA256.hash(data: b)), Data(String(t).utf8)])))
+let sig = try talkKey.signature(for: d).rawRepresentation   // Face ID shows here
+// tx(label, fields): for the label and then each field, a 4-byte big-endian length and the bytes
+```
+
+The Mac checks, in order: the device was paired with `--allow-talk` and has a key; `uv` is there with an integer `t` (else "needs Face ID each time"); `t` is within 120 seconds of the Mac's clock either way ("more than 2 minutes ago"); the kind is the device's, the body can be written as above, and the signature verifies ("didn't check out"). For `webauthn` that means: authenticatorData's first 32 bytes are SHA-256("app.dibs.cc"), its flags have user present (0x01) and user verified (0x04), clientDataJSON's `type` is `webauthn.get`, its `challenge` is base64url(`D`), its `origin` is `https://app.dibs.cc` and `crossOrigin` isn't true, and the signature verifies over authenticatorData || SHA-256(clientDataJSON). Last, under the lock on `relay.json`, `t` must be greater than the last `t` this device used, which it then records ("already used"), so a replayed call runs at most once. A refusal is a 403 with `{error, uv: true}`, and `api()` never runs. The Mac passes the body on without `uv`, and `api()` checks again that the call was signed.
+
+A call that passes runs as the person, with `DIBS_VIA` set to the device's label: the message reaches the agent as "Message from the person via dibs app on iPhone (remote 1a2b3c4d): ...", and the answer, the `tell` and their events record `the person via ...` the same way. The label is from a fixed vocabulary (the page's browser names, and `dibs app on iPhone` or `dibs app on iPad` for the app, which should name itself that in pair1); any other name reads "a browser". `/api/board` says `canTalk` for the device, and the page shows Answer, Not now, the message box and New message only when it's true. The page never marks a thread read on its own through the relay, since that too would ask for Face ID.
+
+Worked example: `did` = `Bd3fXk9QAAAAAAAAAAAAAA`, POST `/api/tell` with body `{"to": "web-app", "text": "ship it"}`, `t` = 1764000000000.
+
+- B: `{"text":"ship it","to":"web-app"}`
+- SHA-256(B) (hex): `b764bd7416ac79f5a6ce4f79a85ca530305ae10722bcfa0dfe6f9eb62b8fe7ad`
+- the tx bytes (hex): `0000000c646962732d74616c6b2d76310000001642643366586b3951414141414141414141414141414100000004504f5354000000092f6170692f74656c6c00000020b764bd7416ac79f5a6ce4f79a85ca530305ae10722bcfa0dfe6f9eb62b8fe7ad0000000d31373634303030303030303030`
+- digest (hex): `e11efca4add6fadc2124f625f992313fc9f0e1a051e2bce05580bd6c713aa856`
 
 ## The relay
 
@@ -207,5 +278,6 @@ Everything the relay lists is its word, so the Mac pins what it saw in step 2: t
 - **The link is the key to pairing.** Anyone who sees it within ten minutes and opens it first pairs instead of the person (the person's own browser then gets "already used", and `dibs pair --list` shows the extra device to revoke). Don't paste it into a chat; scan the QR code with the phone's camera.
 - **The link can reach synced browser history.** The page removes the fragment from the address bar as soon as its script runs, but a browser may record the full URL in its history first, and history syncs (iCloud, a Google or Firefox account). The link is dead after one use and after ten minutes either way, so a synced copy is only a risk in that window, and only before the person's own browser uses it. Scanning the QR code on the phone that will use it keeps it off the Mac's browser history altogether.
 - **A compromised Mac or browser** is out of scope: malware in the person's account can read `~/.dibs`, and a browser extension with access to app.dibs.cc can drive the page.
-- **A device paired with `--allow-actions`** can boost, pause, resume and stop any job, cap an agent, set the pace and cancel scheduled runs, as the person (the record names the device, and no reason text goes with it). It can't message agents, answer their questions, or change the hook or the hours. A lost phone that isn't revoked, or a changed page at app.dibs.cc while that device has it open, can do the same: stopping every job is the worst of it. Pair with actions only the devices that need them, and revoke a lost one at once. Look-only devices, the default, can read the board and nothing else.
+- **A device paired with `--allow-actions`** can boost, pause, resume and stop any job, cap an agent, set the pace and cancel scheduled runs, as the person (the record names the device, and no reason text goes with it). It can't message agents, answer their questions, or change the hook or the hours.
+- **A phone paired with `--allow-talk`** can tell agents to do anything, as the person. Face ID guards each message, but Face ID doesn't show what it's approving: on the page, a changed app.dibs.cc could show one message and sign another while the person looks at it. The app from the App Store doesn't load its code from a server, so it doesn't have that gap. A WebAuthn credential may sync to the person's other devices through their passkey provider; it signs only for this device's id, and only this device's key opens a session, so a synced copy alone can't talk. A phone that's lost while unlocked still asks for Face ID on every send. Revoke a lost phone at once (`dibs pair --revoke <id>`). A lost phone that isn't revoked, or a changed page at app.dibs.cc while that device has it open, can do the same: stopping every job is the worst of it. Pair with actions only the devices that need them, and revoke a lost one at once. Look-only devices, the default, can read the board and nothing else.
 - A pairing whose answer never reaches the browser (the connection dropped between pair1 and pair2) leaves a device on the Mac that no browser holds the key for. It can't be used; `dibs pair --list` shows it and `--revoke` removes it.
