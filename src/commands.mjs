@@ -10,7 +10,7 @@ import { identity, isMine, tag, makeAlive } from './proc.mjs';
 import { launch, stopTree, processes, descendants, which, starts, scoped, watchdog, OS } from './platform.mjs';
 import { withState, withStateIfRoom, history, record, peakOf, peek, pidsOf, KEEP_PLACE } from './state.mjs';
 import { acquire, markIdle, tableFirst, idleFor, describeLease, commandKey, holdUntil, outerLease, defaultMaxWait, HOLD_CAP } from './acquire.mjs';
-import { rank, rankParts, byRank, forecast, verdict, remaining, used, sum, lent, pausedFor, overLoad, loadWhy, loadAhead, holdingOf, swapping, swapWhy, diskSqueeze, BACKGROUND, roomFor } from './schedule.mjs';
+import { rank, rankParts, byRank, forecast, verdict, remaining, used, sum, lent, pausedFor, overLoad, loadWhy, loadAhead, holdingOf, swapping, swapWhy, diskSqueeze, BACKGROUND, roomFor, halted, haltUntil, haltBy } from './schedule.mjs';
 import { noticeHandler } from './preempt.mjs';
 import { checkout, checkin, jobSize } from './simpool.mjs';
 import { bytes, dur, gb, clock, die, say, now, ms, sleep, SIGNALS, signalExit, noSpace, inClaudeCode, OFF_LIMITS } from './util.mjs';
@@ -21,6 +21,7 @@ import { quotasNow, isQuota } from './quota.mjs';
 import { agentsNow } from './agents.mjs';
 import { forYou } from './questions.mjs';
 import { notesForYou, listeners, listenerPids } from './talk.mjs';
+import { handoffsNow, handoffLine } from './handoffs.mjs';
 import { remoteConf, shortHost } from './remote.mjs';
 import { sample, sized, grewLine, grewPlain, tellOverAsk } from './measure.mjs';
 import { clash, isFiles, short, takeAgent, callKey, sameAgent, fileKey, shellRes, projectKey } from './files.mjs';
@@ -704,6 +705,10 @@ export function boardJson(s, cfg, { hist = history(), m = machine(), t = now(), 
     // Agents waiting on dibs listen for a message: dibs tell reaches them within seconds.
     listening: listeners(),
     caps: s.caps || {},
+    // dibs halt: no new job starts until it lifts (src/halt.mjs). null when none is on.
+    halt: halted(s, t),
+    // Tasks agents handed over (src/handoffs.mjs), open or taken.
+    handoffs: handoffsNow(t),
     later: laterBoard(t),
     // What's wrong, each with its fix (src/alerts.mjs): open ones, then those resolved lately.
     alerts: scanAlerts({ s, cfg, hist, m, t }),
@@ -747,6 +752,10 @@ export async function status(o, cfg) {
   const asks = forYou(cfg, t), notes = notesForYou();
   const plural = (n, w) => `${n} ${w}${n > 1 ? 's' : ''}`;
   if (asks || notes) out.unshift(`${[asks && plural(asks, 'question'), notes && plural(notes, 'note')].filter(Boolean).join(' and ')} for you: dibs ${notes ? 'threads' : 'questions'}`);
+  const h = halted(s, t);
+  if (h) out.unshift(`halted: no new job starts ${haltUntil(h)} (set by ${haltBy(h)}); running ones go on. Lift it: dibs halt off`);
+  const handed = handoffsNow(t);
+  if (handed.length) out.push(`handoffs: ${handed.map(x => handoffLine(x, t)).join('; ')}`);
   out.push(`limits: ${limitsLine(s, cfg, m)}`);
   const hot = overLoad(s, cfg, m);
   if (hot) out.push(`over the load ceiling: ${loadWhy(hot, cfg)}`);
@@ -787,6 +796,8 @@ function plainStatus(s, cfg, hist, m, t, rc, away, broken, me) {
   const count = (n, w) => `${n} ${w}${n > 1 ? 's' : ''}`;
   if (asks && !notes) out.push(amber(`${count(asks, 'question')} ${asks > 1 ? 'are' : 'is'} waiting for your answer: dibs questions`));
   else if (notes) out.push(amber(`${[asks && count(asks, 'question'), count(notes, 'note')].filter(Boolean).join(' and ')} ${asks + notes > 1 ? 'are' : 'is'} waiting for you: dibs threads`));
+  const h = halted(s, t);
+  if (h) out.push(amber(`No new dibs job starts ${haltUntil(h)} (set by ${haltBy(h)}). Running jobs go on. Lift it: dibs halt off`));
   const ears = listeners();
   if (ears.length) out.push(dim(`Listening for messages (dibs tell reaches them within seconds): ${ears.join(', ')}`));
   const { busy, free } = lineParts(p);
@@ -802,8 +813,8 @@ function plainStatus(s, cfg, hist, m, t, rc, away, broken, me) {
   const GB = b => gb(b).replace(/G$/, ' GB');
   // The same reason the wait lines give (plain.mjs machineHold), worded so nobody reads it as a cue to raise priority.
   const hold = machineHold(s, cfg, m);
-  const feel = diskLow ? 'out of disk' : squeeze ? (squeeze.rule === 'drain' ? `disk filling fast (free disk fell ${GB(squeeze.fell)} in 5 min)` : 'short of disk for swap to grow into') : sw ? (sw.rule === 'pressure' ? 'memory pressure is high' : `swapping (swap grew ${gb(sw.grew).replace(/G$/, ' GB')} in 5 min, ${gb(sw.used).replace(/G$/, ' GB')} in use)`) : hot ? 'too busy for new work' : hold ? 'memory fully handed out' : perCore < 0.5 ? 'quiet' : perCore < 1 ? 'busy' : 'very busy';
-  const holdBack = hold ? `Nothing new starts until ${hold}. Keep waiting: raising the priority is not the fix` : '';
+  const feel = h ? 'holding new jobs' : diskLow ? 'out of disk' : squeeze ? (squeeze.rule === 'drain' ? `disk filling fast (free disk fell ${GB(squeeze.fell)} in 5 min)` : 'short of disk for swap to grow into') : sw ? (sw.rule === 'pressure' ? 'memory pressure is high' : `swapping (swap grew ${gb(sw.grew).replace(/G$/, ' GB')} in 5 min, ${gb(sw.used).replace(/G$/, ' GB')} in use)`) : hot ? 'too busy for new work' : hold ? 'memory fully handed out' : perCore < 0.5 ? 'quiet' : perCore < 1 ? 'busy' : 'very busy';
+  const holdBack = hold && !h ? `Nothing new starts until ${hold}. Keep waiting: raising the priority is not the fix` : '';
   const outside = untracked(s);
   const subs = agentsNow(cfg);
   const mine = new Map();
@@ -821,6 +832,9 @@ function plainStatus(s, cfg, hist, m, t, rc, away, broken, me) {
       q.error || `${q.left} of ${q.limit} left, refills to ${q.limit} every ${minutes(q.per).replace(/^1 hr$/, 'hour').replace(/^1 min$/, 'minute')}`]),
     ...(mine.size ? [['Subagents', `${subs.running.length} of ${subs.slots} running (${[...mine].map(([who, k]) => `${k} for ${who}`).join(', ')})`]] : []),
   ];
+  // Work agents handed to each other (src/handoffs.mjs), open or taken.
+  const handed = handoffsNow(t);
+  if (handed.length) out.push('', ...columns([['Handoffs', ...handed.map(x => handoffLine(x, t))]]));
   // Runs scheduled with dibs later, soonest first: what, then when.
   const later = laterBoard(t).map(v => laterPlain(v, cfg));
   if (later.length) out.push('', ...columns([['Later', ...later.flatMap(x => [x.what, dim(`  ${x.when}`)])]]));
