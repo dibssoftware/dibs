@@ -25,6 +25,8 @@ final class PhoneStore {
     // When the person last opened each thread here, so notes they've seen stop counting.
     private(set) var seen: [String: Double] = [:]
     var notice: String?
+    // A tapped notification's question or thread, for RootView to open.
+    var opening: PushTarget?
 
     private var link: MacLink?
     // Demo data for screenshots (Demo.swift, debug builds only): nothing is read or sent.
@@ -96,6 +98,8 @@ final class PhoneStore {
     // Polls until the task is cancelled (the app goes to the background or the Mac changes).
     func poll() async {
         await link?.retrySoon()
+        await Push.start()
+        await signUpForPush()
         while !Task.isCancelled {
             await refresh()
             try? await Task.sleep(for: Self.pollEvery)
@@ -263,6 +267,7 @@ final class PhoneStore {
     // dibs pair --revoke removes it there.
     func forget(_ mid: String) {
         Keychain.remove(mid)
+        Push.forget(mid)
         UserDefaults.standard.removeObject(forKey: "seen.\(mid)")
         macs.removeAll { $0.id == mid }
         if current?.id == mid {
@@ -270,6 +275,22 @@ final class PhoneStore {
             UserDefaults.standard.set(current?.id, forKey: "mac")
             connect()
         }
+    }
+
+    // MARK: Notifications (Push.swift)
+
+    // Gives the Mac this phone's APNs token and its key for that Mac, once per token. The relay
+    // learns the token from the next connection's hello, so this one ends.
+    func signUpForPush() async {
+        guard let link, let mac = current, let body = Push.signUp(mid: mac.id, did: mac.record.did),
+              let r = try? await link.call("POST", "/api/push", body: body), r.status == 200 else { return }
+        Push.signedUp(mid: mac.id, did: mac.record.did)
+        await link.close()
+    }
+
+    func open(_ t: PushTarget) {
+        if t.mid != current?.id, macs.contains(where: { $0.id == t.mid }) { select(t.mid) }
+        opening = t
     }
 
     private func save(_ mac: PairedMac) {

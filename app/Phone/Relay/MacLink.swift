@@ -70,7 +70,7 @@ actor MacLink {
     }
 
     private static func connect(_ mac: PairedMac) async throws -> Session {
-        let sock = RelaySocket(mid: mac.record.mid, first: .object([("t", .string("hello")), ("rt", .string(mac.record.rt))]))
+        let sock = RelaySocket(mid: mac.record.mid, first: PushToken.hello(rt: mac.record.rt))
         await sock.begin()
         return try await within(handshakeTime, closing: sock) {
             try await sock.waitForMac()

@@ -33,7 +33,7 @@ targets:
         # their own settings and never touch the installed app's.
         DIBS_BUNDLE_SUFFIX: ""
         PRODUCT_BUNDLE_IDENTIFIER: cc.dibs.mac$(DIBS_BUNDLE_SUFFIX)
-        MARKETING_VERSION: "0.0.183"
+        MARKETING_VERSION: "0.0.182"
         CURRENT_PROJECT_VERSION: "1"
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: dibs
@@ -66,11 +66,13 @@ targets:
       - path: Phone
         excludes:
           - Info.plist
-          - screenshots
+          - Phone.entitlements
       - path: Dibs/Models
         excludes:
           # Reads ~/.claude on the Mac; a phone has no such folder.
           - AgentNames.swift
+      # Makes and keeps the keys the notification extension opens boxes with.
+      - path: Notify/PushBox.swift
       - path: Dibs/AppIcon.icon
       - path: ../web/SchibstedGrotesk.woff2
         buildPhase: resources
@@ -78,8 +80,8 @@ targets:
       base:
         PRODUCT_NAME: dibs
         PRODUCT_BUNDLE_IDENTIFIER: cc.dibs.phone
-        MARKETING_VERSION: "0.0.183"
-        CURRENT_PROJECT_VERSION: "2"
+        MARKETING_VERSION: "0.0.182"
+        CURRENT_PROJECT_VERSION: "1"
         INFOPLIST_FILE: Phone/Info.plist
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: dibs
@@ -88,6 +90,38 @@ targets:
         # Signed with the Creayo team for devices and TestFlight; Xcode manages the profiles.
         DEVELOPMENT_TEAM: ""
         CODE_SIGN_STYLE: Automatic
+        # Not the Mac app's "-": entitlements (notifications, the App Group) need a real certificate.
+        CODE_SIGN_IDENTITY: Apple Development
+        # Notifications (aps-environment) and the App Group its notification extension shares.
+        CODE_SIGN_ENTITLEMENTS: Phone/Phone.entitlements
+    dependencies:
+      - target: DibsPhoneNotify
+  # Opens each notification's sealed box with this phone's key for that Mac and shows the real
+  # words (src/push.mjs). Shares the keys with the app through the App Group's keychain.
+  DibsPhoneNotify:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Notify
+        excludes:
+          - Info.plist
+          - Notify.entitlements
+    settings:
+      base:
+        PRODUCT_NAME: DibsPhoneNotify
+        PRODUCT_BUNDLE_IDENTIFIER: cc.dibs.phone.notify
+        MARKETING_VERSION: "0.0.182"
+        CURRENT_PROJECT_VERSION: "1"
+        INFOPLIST_FILE: Notify/Info.plist
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: dibs
+        TARGETED_DEVICE_FAMILY: "1"
+        DEVELOPMENT_TEAM: ""
+        CODE_SIGN_STYLE: Automatic
+        # Not the Mac app's "-": entitlements (notifications, the App Group) need a real certificate.
+        CODE_SIGN_IDENTITY: Apple Development
+        CODE_SIGN_ENTITLEMENTS: Notify/Notify.entitlements
+        SKIP_INSTALL: YES
   DibsPhoneTests:
     type: bundle.unit-test
     platform: iOS
@@ -102,6 +136,7 @@ targets:
         buildPhase: resources
       - path: Phone/Relay
       - path: Phone/Rules
+      - path: Notify/PushBox.swift
       - path: Dibs/Models
         excludes:
           - AgentNames.swift

@@ -2,6 +2,7 @@ import SwiftUI
 
 @main
 struct PhoneApp: App {
+    @UIApplicationDelegateAdaptor(PhoneDelegate.self) private var delegate
     @State private var store: PhoneStore
 
     init() {
@@ -15,10 +16,7 @@ struct PhoneApp: App {
                 .environment(store)
                 .font(Typeface.body)
                 .tint(Palette.accent)
-                #if DEBUG
-                // Screenshots in dark mode: this simulator's outer screen ignores the system setting.
-                .preferredColorScheme(Demo.dark ? .dark : nil)
-                #endif
+                .onAppear { delegate.store = store }
         }
     }
 }
@@ -26,16 +24,17 @@ struct PhoneApp: App {
 enum Route: Hashable {
     case thread(String)
     case question(String)
+    // A question opened from a notification's button: that choice picked, waiting for Face ID.
+    case picked(String, String)
 }
 
 struct RootView: View {
     @Environment(PhoneStore.self) private var store
     @Environment(\.scenePhase) private var phase
 
-    enum Section: Hashable { case needs, agents, jobs }
+    enum Section: Hashable { case needs, agents }
     @State private var section: Section = .needs
     @State private var needsPath: [Route] = []
-    @State private var agentsPath: [Route] = []
 
     var body: some View {
         Group {
@@ -49,9 +48,12 @@ struct RootView: View {
         .task(id: PollKey(active: phase == .active, mac: store.current?.id)) {
             if phase == .active { await store.poll() }
         }
-        #if DEBUG
-        .task { openDemo() }
-        #endif
+        .onChange(of: store.opening) { _, t in
+            guard let t else { return }
+            store.opening = nil
+            section = .needs
+            needsPath = if let q = t.question { [t.pick.map { .picked(q, $0) } ?? .question(q)] } else { t.thread.map { [.thread($0)] } ?? [] }
+        }
     }
 
     private struct PollKey: Hashable {
@@ -66,33 +68,15 @@ struct RootView: View {
             }
             .badge(store.needsCount)
             Tab("Agents", systemImage: "person.2", value: .agents) {
-                NavigationStack(path: $agentsPath) { AgentsView().routes() }
-            }
-            Tab("Jobs", systemImage: "ticket", value: .jobs) {
-                NavigationStack { JobsView().routes() }
+                NavigationStack { AgentsView().routes() }
             }
         }
-        .alert("That didn't go through", isPresented: Binding(get: { store.notice != nil }, set: { if !$0 { store.notice = nil } })) {
+        .alert("Not sent", isPresented: Binding(get: { store.notice != nil }, set: { if !$0 { store.notice = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
             Text(store.notice ?? "")
         }
     }
-
-    #if DEBUG
-    // DIBS_DEMO_OPEN: a screen to start on, for screenshots (Demo.swift).
-    private func openDemo() {
-        guard let open = Demo.open else { return }
-        let parts = open.split(separator: ":", maxSplits: 1).map(String.init)
-        switch parts[0] {
-        case "agents": section = .agents
-        case "jobs": section = .jobs
-        case "thread": section = .agents; agentsPath = [.thread(parts[1])]
-        case "question": needsPath = [.question(parts[1])]
-        default: break
-        }
-    }
-    #endif
 }
 
 extension View {
@@ -101,6 +85,7 @@ extension View {
             switch r {
             case let .thread(to): ThreadView(to: to)
             case let .question(id): QuestionView(id: id)
+            case let .picked(id, pick): QuestionView(id: id, pick: pick)
             }
         }
     }
