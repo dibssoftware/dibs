@@ -86,6 +86,13 @@ export const DEFAULT_CONFIG = {
   unknown: { slots: 1, mem: '1G', cpu: 1, pausable: false, exclusive: true },
 };
 
+// Every headless agent dibs council starts takes one token (src/council.mjs). A debate of four
+// voices over three rounds and its judge is 13 calls: 60 an hour is four of those, enough for a
+// person asking by hand and few enough that a script looping councils can't spend an account's
+// limits in minutes. quiet: off the board until a council has used it. config.json's
+// "quotas": { "council": ... } replaces it.
+const COUNCIL_QUOTA = { per: '1h', limit: 60, quiet: true };
+
 // The user's file only needs the keys they change. Resources merge one level deep,
 // so overriding sim's slots keeps sim's memory cost.
 export function loadConfig() {
@@ -93,7 +100,7 @@ export function loadConfig() {
   if (!fs.existsSync(paths.config)) writeDefault();
   let c;
   try { c = JSON.parse(fs.readFileSync(paths.config, 'utf8')); } catch { die(`${paths.config} isn't valid JSON`); }
-  const merged = { ...DEFAULT_CONFIG, ...c, resources: { ...DEFAULT_CONFIG.resources } };
+  const merged = { ...DEFAULT_CONFIG, ...c, resources: { ...DEFAULT_CONFIG.resources }, quotas: { council: COUNCIL_QUOTA, ...c.quotas } };
   for (const [k, v] of Object.entries(c.resources || {})) merged.resources[k] = { ...(DEFAULT_CONFIG.resources[k] || {}), ...v };
   if (c.pace != null && !PACES[c.pace]) die(`pace in ${paths.config} is one of ${Object.keys(PACES).join(', ')}, or null`);
   if (merged.maxLoad != null && !(merged.maxLoad > 0)) die(`maxLoad in ${paths.config} is a load average above 0, or null for no ceiling`);

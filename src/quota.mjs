@@ -74,7 +74,7 @@ export function takeQuota(s, me, cfg, t = now()) {
 
 // For the board: every configured bucket and what's left in it.
 export function quotasNow(s, cfg, t = now()) {
-  return Object.keys(cfg.quotas || {}).map(name => {
+  return Object.keys(cfg.quotas || {}).filter(name => !cfg.quotas[name].quiet || s.quotas?.[name]).map(name => {
     const q = bucketCfg(cfg, name);
     return q.error ? { name, error: q.error } : { name, left: round(level(s.quotas?.[name], q, t)), limit: q.limit, per: q.per };
   });
