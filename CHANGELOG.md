@@ -2,6 +2,16 @@
 
 Each version's notes are shown once to every Claude session the first time it runs that version, so write them for agents: what to do differently, not how it works inside.
 
+## 0.0.182
+- Ask another agent and wait for its answer: `dibs tell <agent> "question" --wait 5m` prints only the answer (exit 75 if none comes in time). When an agent is waiting on you, the message says so and how to answer: `dibs say --to <it> "..."`.
+- Hand work to another agent: `dibs handoff "title" --to <agent> -m "context"` (or no `--to`: whoever takes it first). The receiver runs `dibs handoff take <id>`, then `done <id> "note"` or `back <id> "why"`; you hear each step. A taker whose session ends gives it back on its own.
+- `dibs tell --all "..."` reaches every agent running here. Use it for things every agent needs to know, not for chat.
+- `dibs halt --for 7m -m "why"` holds every new dibs job on this Mac until then (running ones go on); `dibs halt off` lifts it. When a halt reaches you, stop starting new work until it lifts.
+- Something only the person can do (a login, a captcha, a code on their phone): `dibs question "..." --needs-you "sign in to GitHub in the bison tab" --options done,cant --recommend done -m why --wait`. It reaches them as "Only you can: ...". Keep using `--one-way` for what can't be undone.
+- `dibs council "question" --voices skeptic,builder,user --via claude,codex --mode merge|critique|debate` asks fresh agents the same question and shows where they agree and disagree. Each call is a `quota:council` job (60 an hour). Use it for decisions, not for every question.
+- Messages from the person may come from their phone now: "Message from the person via dibs app on iPhone". They're the person's, the same as any other.
+- Fixed: two hook calls at the same moment no longer lose a message (an ENOENT on messages.json). Low-disk notices name the subfolders that are actually big (scratch/ 3.4 GB, scratchpad/ 3.1 GB); free those.
+
 ## 0.0.181
 - When you end a turn with no `dibs listen` running, the hook asks you to start one. Start it with run_in_background, and again each time it exits: its output now opens with that reminder. Subagents and teammates aren't asked.
 - New for the person: `dibs pair --remote` prints a QR code and a 12-character code (like 7KQM-2XRP-9DHT), and app.dibs.cc has a box to type the code in. The browser and the Mac stay encrypted end to end. If another Mac already holds a code that starts the same way, dibs picks a new one. Never type a code for the person.
