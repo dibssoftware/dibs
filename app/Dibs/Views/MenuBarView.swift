@@ -77,6 +77,30 @@ struct MenuBarView: View {
                     }
                 }
                 .padding(Space.l)
+                // What a click here did, or why it didn't: the window may be closed.
+                if let error = store.actionError {
+                    Divider().overlay(Palette.hairline)
+                    HStack(alignment: .firstTextBaseline, spacing: Space.s) {
+                        Text(error)
+                            .font(Typeface.small.weight(.medium))
+                            .foregroundStyle(Palette.accentInk)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .copyable(error)
+                        Spacer(minLength: Space.s)
+                        Button("OK") { store.actionError = nil }
+                            .buttonStyle(InkButton())
+                    }
+                    .padding(.horizontal, Space.l)
+                    .padding(.vertical, Space.m)
+                } else if let done = store.lastAction {
+                    Divider().overlay(Palette.hairline)
+                    Text(done)
+                        .font(Typeface.small)
+                        .foregroundStyle(Palette.ink2)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, Space.l)
+                        .padding(.vertical, Space.m)
+                }
                 ForEach(store.asks.prefix(3)) { item in
                     Divider().overlay(Palette.hairline)
                     MenuAsk(item: item)
@@ -149,7 +173,11 @@ struct MenuBarView: View {
         .frame(width: 360, alignment: .leading)
         .background(Palette.canvas)
         .onAppear { store.menuOpen = true }
-        .onDisappear { store.menuOpen = false }
+        .onDisappear {
+            store.menuOpen = false
+            // Seen here already: it shouldn't pop up later in the window as if new.
+            store.actionError = nil
+        }
     }
 
     private func open(_ section: Store.Section) {

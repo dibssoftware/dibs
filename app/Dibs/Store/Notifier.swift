@@ -20,9 +20,12 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     private(set) var allowed: Bool?
 
     func start() {
-        let center = UNUserNotificationCenter.current()
-        center.delegate = self
-        center.requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
+        UNUserNotificationCenter.current().delegate = self
+    }
+
+    // macOS asks the person once; after that this does nothing.
+    func requestPermission() {
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
     }
 
     // Read again on every poll: the person may turn them on in System Settings at any time.
@@ -105,6 +108,18 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
+    // An answer from a notification that didn't go through. The window may be closed,
+    // so it's said the same way it was given; clicking it opens Questions to try again.
+    func failed(_ title: String, _ why: String) {
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = why
+        content.sound = .default
+        content.userInfo = ["open": "questions"]
+        content.threadIdentifier = "question"
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
+    }
+
     nonisolated static let askPrefix = "ask-"
     nonisolated static let replyAction = "reply"
 
@@ -128,6 +143,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         let info = response.notification.request.content.userInfo
         let id = info["question"] as? String
         let accounts = info["open"] as? String == "accounts"
+        let questions = id != nil || info["open"] as? String == "questions"
         let options = info["options"] as? [String] ?? []
         let action = response.actionIdentifier
         var answer: String?
@@ -143,7 +159,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
                 onAnswer(id, answer)
             } else {
                 // Clicked, not answered: questions are in the chat, the rest on Home.
-                onOpen(id == nil ? .now : .questions)
+                onOpen(questions ? .questions : .now)
             }
         }
     }

@@ -42,6 +42,7 @@ struct RootView: View {
                         .shadow(color: Palette.shadowFar, radius: 18, y: 8)
                 }
                 .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Palette.hairline))
+                .overlay(alignment: .bottom) { ActionNote().padding(.bottom, Space.l) }
                 .padding([.top, .trailing, .bottom], 8)
         }
         .overlay(alignment: .topTrailing) {
@@ -65,7 +66,7 @@ struct RootView: View {
                 try? await Task.sleep(for: .seconds(60))
             }
         }
-        .sheet(isPresented: $showWalkthrough) { Walkthrough() }
+        .sheet(isPresented: $showWalkthrough, onDismiss: { store.askForNotifications() }) { Walkthrough() }
         .sheet(isPresented: Bindable(store).pairing) { PairSheet() }
         .sheet(isPresented: Bindable(store).paletteOpen) { CommandPalette() }
         .sheet(item: Binding(get: { store.sheetRow.map(SheetRow.init) }, set: { store.sheetRow = $0?.id })) { JobSheet(rowID: $0.id) }
@@ -89,6 +90,10 @@ struct RootView: View {
 struct CLIProblemView: View {
     @Environment(Store.self) private var store
     let error: CLIError
+    @State private var copied = false
+
+    // The README's install line.
+    static let install = "curl -fsSL https://dibs.cc/install.sh | sh"
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -98,6 +103,22 @@ struct CLIProblemView: View {
                 .foregroundStyle(.secondary)
                 .copyable(detail)
                 .fixedSize(horizontal: false, vertical: true)
+            if error.kind == .notInstalled {
+                HStack(spacing: Space.s) {
+                    Text(Self.install)
+                        .font(.system(size: 12, design: .monospaced))
+                        .foregroundStyle(Palette.ink)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .field()
+                    Button(copied ? "Copied" : "Copy") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(Self.install, forType: .string)
+                        copied = true
+                    }
+                    .buttonStyle(InkButton())
+                }
+            }
             Button("Try again") { store.poke() }
                 .padding(.top, 4)
         }
@@ -118,7 +139,7 @@ struct CLIProblemView: View {
     private var detail: String {
         switch error.kind {
         case .notInstalled:
-            "This app shows what the dibs command line sees, and there's no dibs on PATH, in ~/bin or in ~/.local/bin. Install it with the one line in the dibs README, then try again."
+            "This app shows what the dibs command line sees, and there's no dibs on PATH, in ~/bin or in ~/.local/bin. Run this in Terminal to install it, then try again."
         default:
             error.message
         }
@@ -348,6 +369,34 @@ struct CountPill: View {
             .padding(.horizontal, 7)
             .padding(.vertical, 3)
             .background(loud ? Palette.accent : Palette.sunken, in: Capsule())
+    }
+}
+
+// What the last action did, for a few seconds (Store.noticeFor): the window has
+// no title bar to say it in.
+struct ActionNote: View {
+    @Environment(Store.self) private var store
+
+    var body: some View {
+        ZStack {
+            if let text = store.lastAction {
+                Text(text)
+                    .font(Typeface.small.weight(.medium))
+                    .foregroundStyle(Palette.ink)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, Space.l)
+                    .padding(.vertical, Space.s + 2)
+                    .background(Palette.surface, in: Capsule())
+                    .overlay(Capsule().strokeBorder(Palette.hairline))
+                    .shadow(color: Palette.shadowFar, radius: 12, y: 4)
+                    .frame(maxWidth: 520)
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+                    .id(text)
+            }
+        }
+        .animation(.easeOut(duration: 0.2), value: store.lastAction)
+        .allowsHitTesting(false)
     }
 }
 

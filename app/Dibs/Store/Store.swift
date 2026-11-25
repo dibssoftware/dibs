@@ -146,7 +146,21 @@ final class Store {
     private(set) var settled: Set<String> = []
     private(set) var running: Set<String> = []
     var actionError: String?
-    private(set) var lastAction: String?
+    // What the last action did, shown for a few seconds where the person clicked.
+    private(set) var lastAction: String? {
+        didSet {
+            guard lastAction != nil else { return }
+            actionSeq += 1
+            let seq = actionSeq
+            Task { [weak self] in
+                try? await Task.sleep(for: Self.noticeFor)
+                if self?.actionSeq == seq { self?.lastAction = nil }
+            }
+        }
+    }
+    private var actionSeq = 0
+    // Long enough to read a short sentence, short enough not to describe a screen that moved on.
+    static let noticeFor: Duration = .seconds(4)
     // A pause dibs refused because freezing that resource midway is risky,
     // with its reason, waiting for the person to say "pause anyway".
     var refusedPause: (row: Row, reason: String)?
@@ -341,11 +355,20 @@ final class Store {
         // An answer typed or tapped in the notification, without opening the app.
         notifier.onAnswer = { [weak self] id, text in
             guard let self, let item = self.asks.first(where: { $0.question?.id == id }) else { return }
-            Task { await self.answer(questionId: id, text, agent: item.agent) }
+            Task {
+                guard !(await self.answer(questionId: id, text, agent: item.agent)), !self.looking, let why = self.actionError else { return }
+                // Answered from a notification, the window may be closed: say it there, not later in a stale alert.
+                self.actionError = nil
+                self.notifier.failed("Your answer to \(self.chatName(item)) wasn't sent", why)
+            }
         }
         notifier.start()
+        // On first run the walkthrough says what dibs is before macOS asks about notifications.
+        if UserDefaults.standard.bool(forKey: "walkthroughDone") { notifier.requestPermission() }
         Task { await loop() }
     }
+
+    func askForNotifications() { notifier.requestPermission() }
 
     private func loop() async {
         while true {
