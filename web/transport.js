@@ -106,12 +106,52 @@
   // What admits a pairing tab at the relay (src/relay.mjs pairTicket): only the link's holder can derive it.
   const pairTicket = async link => b64u(await subtle.deriveBits(hkdfParams(new Uint8Array(0), 'dibs-relay-v1 pair ticket'), await hkdfKey(link.secret), 256));
 
-  // The link `dibs pair --remote` prints: #p=<machine id>.<secret>.<fingerprint>.
+  // The link `dibs pair --remote` prints: #p=<machine id>.<secret>.<fingerprint>, and .t at the
+  // end from --allow-talk: this browser makes its talking key before it pairs.
   function parseLink(hash) {
-    const m = /^#p=([A-Za-z0-9_-]{22})\.([A-Za-z0-9_-]{43})\.([A-Za-z0-9_-]{43})$/.exec(hash || '');
+    const m = /^#p=([A-Za-z0-9_-]{22})\.([A-Za-z0-9_-]{43})\.([A-Za-z0-9_-]{43})(\.t)?$/.exec(hash || '');
     if (!m) return null;
     const secret = unb64u(m[2], 32);
-    return secret && unb64u(m[1], 16) && unb64u(m[3], 32) ? { mid: m[1], secret, fp: m[3] } : null;
+    return secret && unb64u(m[1], 16) && unb64u(m[3], 32) ? { mid: m[1], secret, fp: m[3], ...(m[4] && { talk: true }) } : null;
+  }
+
+  // Talking from this browser (docs/relay.md, "Talking from a phone"): messages to agents and
+  // answers to their questions go only with a fresh signature from a WebAuthn credential that
+  // needs Face ID (or the device's passcode), made at pairing. These are the calls that need one.
+  const TALK = [/^\/api\/questions\/[^/]+\/(answer|dismiss)$/, /^\/api\/tell$/, /^\/api\/read$/];
+  const talkCall = (method, path) => method === 'POST' && TALK.some(r => r.test(path.split(/[?#]/)[0]));
+  // The body as signed, as src/relay.mjs bodyBytes writes it: fields sorted, each text or true/false.
+  function bodyBytes(body) {
+    const b = body ?? {};
+    const keys = Object.keys(b).filter(k => k !== 'uv').sort();
+    if (keys.some(k => !/^[A-Za-z]{1,32}$/.test(k) || !['string', 'boolean'].includes(typeof b[k]))) throw fail('uv', 'that can\'t be signed');
+    return enc.encode(`{${keys.map(k => `${JSON.stringify(k)}:${JSON.stringify(b[k])}`).join(',')}}`);
+  }
+  const talkDigest = async (did, method, path, body, t) => sha(tx('dibs-talk-v1', did, method, path, await sha(body), String(t)));
+  // A WebAuthn credential for this Mac that signs only after user verification. Its public key
+  // goes to the Mac sealed in the pairing message, so only the Mac it pairs with learns it.
+  async function makeTalkKey(mid, creds = root.navigator.credentials) {
+    const c = await creds.create({ publicKey: {
+      rp: { id: root.location.hostname, name: 'dibs' },
+      user: { id: random(16), name: `dibs messages ${mid.slice(0, 6)}`, displayName: 'dibs: messages from this phone' },
+      // Nothing to prove at creation: the key travels in the pairing message the link's secret seals.
+      challenge: random(32),
+      pubKeyCredParams: [{ type: 'public-key', alg: -7 }],
+      authenticatorSelection: { userVerification: 'required', residentKey: 'discouraged' },
+      attestation: 'none', timeout: 120000,
+    } });
+    if (c.response.getPublicKeyAlgorithm?.() !== -7 || !c.response.getPublicKey?.()) throw fail('uv', 'this browser made a key the Mac can\'t check');
+    const k = await subtle.importKey('spki', c.response.getPublicKey(), { name: 'ECDSA', namedCurve: 'P-256' }, true, ['verify']);
+    return { kind: 'webauthn', pub: b64u(await subtle.exportKey('raw', k)), cred: b64u(c.rawId) };
+  }
+  // The signature a talk call carries as its body's uv, after Face ID.
+  async function talkProof(rec, method, path, body, creds = root.navigator.credentials, t = Date.now()) {
+    const challenge = await talkDigest(rec.did, method, path, bodyBytes(body), t);
+    let a;
+    try {
+      a = await creds.get({ publicKey: { challenge, rpId: root.location?.hostname, allowCredentials: [{ type: 'public-key', id: unb64u(rec.talk.cred) }], userVerification: 'required', timeout: 60000 } });
+    } catch { throw fail('uv', 'Nothing was sent: Face ID was cancelled or didn\'t match.'); }
+    return { t, kind: 'webauthn', authenticatorData: b64u(a.response.authenticatorData), clientDataJSON: b64u(a.response.clientDataJSON), sig: b64u(a.response.signature) };
   }
 
   // The code dibs pair --remote shows beside its QR code, typed here instead of scanning
@@ -149,7 +189,8 @@
   // chan: { send(Uint8Array), recv(): Promise<Uint8Array>, close(why) }, one browser
   // tab's connection to the Mac through the relay. store: get(mid), put(record), all().
   // keys: a device key pair to pair with instead of a new one (a dibs account's, from its keyring).
-  async function pair(chan, link, name, store, keys = null) {
+  // talkKey: { kind, pub, cred? }, this phone's talking key (makeTalkKey), for a link from --allow-talk.
+  async function pair(chan, link, name, store, keys = null, talkKey = null) {
     const secretKey = await hkdfKey(link.secret);
     const pid = new Uint8Array(await subtle.deriveBits(hkdfParams(new Uint8Array(0), 'dibs-relay-v1 pair id'), secretKey, 128));
     const macKey = await subtle.deriveKey(hkdfParams(new Uint8Array(0), 'dibs-relay-v1 pair key'), secretKey, { name: 'HMAC', hash: 'SHA-256', length: 256 }, false, ['sign', 'verify']);
@@ -166,10 +207,16 @@
     keys ||= await subtle.generateKey({ name: 'Ed25519' }, false, ['sign', 'verify']);
     const d = new Uint8Array(await subtle.exportKey('raw', keys.publicKey));
     const nb = random(32);
-    const t1 = tx('dibs-pair1-v1', link.mid, pid, d, nb, box);
+    // The talking key goes sealed like the name, and the transcript covers it.
+    let tk = null;
+    if (talkKey) {
+      const iv = random(12);
+      tk = cat(iv, new Uint8Array(await subtle.encrypt({ name: 'AES-GCM', iv, additionalData: enc.encode('dibs-pair-talk-v1'), tagLength: 128 }, nameKey, enc.encode(JSON.stringify(talkKey)))));
+    }
+    const t1 = tk ? tx('dibs-pair1-v1', link.mid, pid, d, nb, box, tk) : tx('dibs-pair1-v1', link.mid, pid, d, nb, box);
     const s1 = await sign(keys.privateKey, t1);
     const mac1 = new Uint8Array(await subtle.sign('HMAC', macKey, cat(t1, s1)));
-    chan.send(hs({ t: 'pair1', pid: b64u(pid), d: b64u(d), nb: b64u(nb), name: b64u(box), sig: b64u(s1), mac: b64u(mac1) }));
+    chan.send(hs({ t: 'pair1', pid: b64u(pid), d: b64u(d), nb: b64u(nb), name: b64u(box), sig: b64u(s1), mac: b64u(mac1), ...(tk && { tk: b64u(tk) }) }));
 
     const m = readHs(await chan.recv());
     const M = unb64u(m.m, 32), nm = unb64u(m.nm, 32), s2 = unb64u(m.sig, 64), mac2 = unb64u(m.mac, 32);
@@ -179,7 +226,7 @@
     const t2 = tx('dibs-pair2-v1', link.mid, pid, d, nb, box, M, nm, m.did);
     if (!await subtle.verify('HMAC', macKey, mac2, cat(t2, s2))) throw fail('impostor', 'the pairing answer failed its check');
     if (!await subtle.verify({ name: 'Ed25519' }, await edPub(M), s2, t2)) throw fail('impostor', 'the Mac\'s signature failed');
-    const record = { mid: link.mid, m: b64u(M), fp: link.fp, did: m.did, keys, rt: b64u(rt), name, paired: Date.now() };
+    const record = { mid: link.mid, m: b64u(M), fp: link.fp, did: m.did, keys, rt: b64u(rt), name, paired: Date.now(), ...(talkKey?.cred && { talk: { kind: talkKey.kind, cred: talkKey.cred } }) };
     await store.put(record);
     return record;
   }
@@ -351,12 +398,17 @@
 
   // The remote transport: pairs if the page opened with a link, then keeps one
   // session up, reconnecting with backoff and fresh keys each time.
-  function remote({ store = idbStore(), WS = root.WebSocket, base = root.location, link = null } = {}) {
+  // creds: navigator.credentials, for the talking key.
+  function remote({ store = idbStore(), WS = root.WebSocket, base = root.location, link = null, creds = root.navigator?.credentials } = {}) {
     const listeners = new Set();
     // 'starting' until the pairing records are read: then 'unpaired', or 'connecting' to a Mac.
     let state = { state: 'starting', detail: '' };
     const set = (s, detail = '') => { state = { state: s, detail }; for (const f of listeners) { try { f(state); } catch {} } };
-    let session = null, connecting = null, wait = BACKOFF_MIN, macUp = null, pairTries = 0;
+    let session = null, connecting = null, wait = BACKOFF_MIN, macUp = null, pairTries = 0, current = null;
+    // A link from --allow-talk waits in 'talk-setup' for the person's tap (Face ID needs one): talkAnswer
+    // takes their choice, a key or none.
+    let talkAnswer = null;
+    const talkChoice = () => new Promise(resolve => { talkAnswer = resolve; set('talk-setup'); });
     const wsUrl = mid => `${base.protocol === 'https:' ? 'wss' : 'ws'}://${base.host}/ws/b/${mid}`;
 
     // One attempt: wait for the Mac, pair if there's a link, run the handshake.
@@ -367,6 +419,7 @@
       const usable = (await store.all()).filter(r => unb64u(r.rt, 32));
       const rec = link ? null : (usable.find(r => r.mid === want) || usable.sort((a, b) => b.paired - a.paired)[0]);
       if (!link && !rec) { set('unpaired'); throw fail('unpaired', 'this browser isn\'t paired with a Mac'); }
+      if (link?.talk && link.talkKey === undefined) link.talkKey = await talkChoice();
       set(link ? 'pairing' : 'connecting');
       const chan = socketChan(wsUrl(link ? link.mid : rec.mid), WS, upNow => {
         macUp = upNow;
@@ -377,7 +430,8 @@
         await chan.macUp;
         set(link ? 'pairing' : 'connecting');
         let r = rec;
-        if (link) { r = await pair(chan, link, deviceName(), store); link = null; }
+        if (link) { r = await pair(chan, link, deviceName(), store, null, link.talkKey); link = null; }
+        current = r;
         const s = session = await open(chan, r);
         // Calls can go now; the state says ready once the Mac confirms the keys.
         s.confirmed.then(() => { clearTimeout(timer); wait = BACKOFF_MIN; if (session === s) set('ready'); },
@@ -427,11 +481,22 @@
       start: () => ensure().catch(() => {}),
       async fetchApi(method, path, body) {
         const s = await ensure();
+        // Face ID first, right in the tap that sent it; no key, and the Mac answers why not.
+        if (talkCall(method, path) && current?.talk) body = { ...body, uv: await talkProof(current, method, path, body, creds) };
         try { return await s.request(method, path, body); }
         catch (e) { if (s.dead) session = null; throw e; }
       },
       onState(f) { listeners.add(f); f(state); return () => listeners.delete(f); },
       get state() { return state; },
+      // The person's answer in 'talk-setup', from a tap: make the talking key (Face ID), or pair
+      // without one, which can act but never talk. Rejects if making it failed; they can try again.
+      async setupTalk(yes) {
+        if (!talkAnswer || !link) return;
+        const key = yes ? await makeTalkKey(link.mid, creds) : null;
+        const done = talkAnswer;
+        talkAnswer = null;
+        done(key);
+      },
       // A link from a typed code (codeLink): pair with it now, as if the page had opened with it.
       pairWith(l) {
         link = l;
@@ -473,7 +538,7 @@
     };
   }
 
-  const internals = { parseLink, codeLink, normCode, pairTicket, pair, open, tx, b64u, unb64u, fingerprint, pad, unpad, deviceName, remote, local, socketChan, idbStore };
+  const internals = { parseLink, codeLink, normCode, pairTicket, pair, open, tx, b64u, unb64u, fingerprint, pad, unpad, deviceName, remote, local, socketChan, idbStore, bodyBytes, talkDigest, talkProof, makeTalkKey, talkCall };
   if (root.document) {
     // The relay's copy of the page says so (relay/build.mjs); the one dibs web serves doesn't.
     const isLocal = root.document.querySelector('meta[name="dibs-transport"]')?.content !== 'relay';

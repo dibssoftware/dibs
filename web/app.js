@@ -44,6 +44,9 @@
   // way to a line saying where to do it. A Mac from before the board said so: guessed.
   const remote = () => T.remote || data?.remote === true;
   const canAct = () => data?.canAct !== false;
+  // Messages and answers: the Mac's own page, or a phone paired with --allow-talk, which asks for
+  // Face ID on every send (web/transport.js talkProof). Every other paired browser sees where to do it.
+  const canTalk = () => !remote() || data?.canTalk === true;
   const LOOK_ONLY = 'This browser can only look. To change things from it, pair it again with dibs pair --remote --allow-actions.';
   // A 401: this browser's sign-in (or, through the relay, its pairing) is gone.
   function unauthorized() { if (!T.remote) token.set(null); signin(true); }
@@ -213,6 +216,8 @@
       if (j.said) toast(j.said.split('\n').filter(Boolean).slice(-1)[0]);
       return j;
     } catch (e) {
+      // Face ID cancelled or failed: nothing left this browser.
+      if (e.code === 'uv') { toast(e.message, true); return null; }
       // Through the relay a call can be lost after the Mac got it: say so, as for a CLI timeout.
       toast(`Couldn't reach dibs (${e.message}). ${T.remote ? 'It may or may not have happened; look before trying again.' : 'Nothing changed.'}`, true);
       return null;
@@ -301,6 +306,9 @@
     if (shown !== x.value) x.value = shown;
   });
   T.onState(({ state, detail }) => {
+    // A link from dibs pair --remote --allow-talk: the talking key is made on the person's tap.
+    $('talksetup').hidden = state !== 'talk-setup';
+    if (state === 'talk-setup') { $('signin').hidden = true; $('app').hidden = true; return $('talk-yes').focus(); }
     if (state === 'unpaired' || state === 'error') return signin(true, detail);
     if (!['offline', 'connecting', 'pairing', 'ready'].includes(state)) return;
     // A paired Mac was found, or a typed code is pairing: the app shows at once, saying what it waits on.
@@ -369,7 +377,7 @@
       const who = first && (first.agent || first.who);
       const text = !first ? `${asks} question${asks > 1 ? 's' : ''} from agents ${asks > 1 ? 'are' : 'is'} waiting for you.`
         : asks === 1 ? `1 question from ${who} is waiting for you: ${first.text}` : `${asks} questions from agents are waiting for you, the first from ${who}.`;
-      $('asks').append(el('span', 'asks-text', text), button('btn primary', remote() ? 'See it' : 'Answer', () => go('questions')));
+      $('asks').append(el('span', 'asks-text', text), button('btn primary', canTalk() ? 'Answer' : 'See it', () => go('questions')));
     }
     $('hold').hidden = !data.hold || view !== 'now';
     $('hold').replaceChildren();
@@ -1431,7 +1439,7 @@
     const not = button('btn quiet', 'Not now', () => post(`/api/questions/${x.id}/dismiss`, {}, key));
     not.disabled = busy.has(key);
     row.append(not);
-    card.append(...(remote() ? [el('p', 'ask-why', 'Answer this on your Mac.')] : [row, form]));
+    card.append(...(canTalk() ? [row, form] : [el('p', 'ask-why', 'Answer this on your Mac.')]));
     return card;
   }
 
@@ -1494,7 +1502,7 @@
       : askers.length ? `${askers.length} agents are waiting on your answers.`
       : unread ? `${plural(unread, 'unread message')} from agents.` : 'Nothing is waiting on you.';
     // Nobody to talk to yet: the box to write the first message in, where the person can send one.
-    if (!thread && !narrow()) thread = all.find(x => x.to === DESK)?.to || all[0]?.to || (remote() ? BETWEEN : NEW);
+    if (!thread && !narrow()) thread = all.find(x => x.to === DESK)?.to || all[0]?.to || (canTalk() ? NEW : BETWEEN);
 
     const out = [];
     // The oldest question, small enough to leave room for the conversations; the whole ask on a click.
@@ -1538,7 +1546,7 @@
     const pick = to => () => { thread = to; chosen = ''; streamFor = ''; go('messages', ''); };
     const fresh = button(`thread new${thread === NEW ? ' on' : ''}`, 'New message', pick(NEW));
     fresh.setAttribute('aria-current', String(thread === NEW));
-    if (!remote()) left.append(fresh);
+    if (canTalk()) left.append(fresh);
     for (const x of ordered(all)) {
       const b = el('button', `thread${sub(x) && all.some(m => m.agent === x.agent && !sub(m)) ? ' sub' : ''}`);
       b.type = 'button';
@@ -1608,7 +1616,7 @@
   }
 
   function composer(th, reach) {
-    if (remote()) return el('p', 'compose-to', 'Write to agents from your Mac.');
+    if (!canTalk()) return el('p', 'compose-to', 'Write to agents from your Mac.');
     const form = el('form', 'say compose');
     const to = el('p', 'compose-to');
     to.append('To ', el('b', null, nameOfThread(th.to)), th.to === DESK ? '' : ` (${REACH_SHORT[reach]})`);
@@ -1768,7 +1776,7 @@
   // The open thread, and its newest message when it was opened.
   let seen = { to: null, at: 0 };
   function markRead(th) {
-    // Through the relay the Mac refuses it (local only), so it's not asked on every poll.
+    // Through the relay it takes Face ID like any message, so it's not asked on every poll.
     if (remote() || !th.unread || reading.has(th.to)) return;
     reading.add(th.to);
     T.fetchApi('POST', '/api/read', { to: th.to }).catch(() => {})
@@ -1789,7 +1797,7 @@
       return li;
     }
     li.append(meta, el('p', 'msg-text', text));
-    if (m.kind === 'question' && m.state === 'open' && m.questionId != null && !remote()) {
+    if (m.kind === 'question' && m.state === 'open' && m.questionId != null && canTalk()) {
       const row = el('div', 'ask-opts');
       for (const o of m.options || []) row.append(button(`btn${o === m.recommend ? ' primary' : ''}`, o === m.recommend ? `${o} (recommended)` : o, () => post(`/api/questions/${m.questionId}/answer`, { text: o }, `q-${m.questionId}`)));
       row.append(button('btn quiet', 'Not now', () => post(`/api/questions/${m.questionId}/dismiss`, {}, `q-${m.questionId}`)));
@@ -2604,9 +2612,9 @@
       const far = el('div', 'hookrow');
       far.append(el('p', 'prose', 'A phone or a browser away from this Mac pairs through the encrypted relay at app.dibs.cc. Each code works once, for ten minutes, and can only look unless you let it act.'));
       const acts = el('div', 'btn-row');
-      for (const [act, label] of [[false, 'Pair a phone to look'], [true, 'Pair a phone that can act']]) {
+      for (const [act, talk, label] of [[false, false, 'Pair a phone to look'], [true, false, 'Pair a phone that can act'], [true, true, 'Pair a phone that can message agents']]) {
         const b2 = button(`btn${act ? '' : ' primary'}`, label, async () => {
-          const r = await post('/api/pair/remote', { act }, 'pair-remote');
+          const r = await post('/api/pair/remote', { act, talk }, 'pair-remote');
           if (r?.link) { remotePair = { ...r, at: Date.now() }; drawn = null; renderView(); }
         });
         b2.disabled = busy.has('pair-remote');
@@ -2624,7 +2632,7 @@
         const words = el('div', 'qr-text');
         // A dibs from before typed codes prints none: then the QR code and the link alone.
         if (remotePair.code) words.append(el('span', 'code-big', remotePair.code), el('span', 'code-note', 'Scan it with your phone, or type the code at app.dibs.cc.'));
-        words.append(el('span', 'code-note', `${remotePair.act ? 'It can act: boost, pause, resume and stop jobs, cap agents, set the speed, cancel runs for later.' : 'It can only look.'} Good until ${clock(remotePair.at + 10 * 6e4)}.`), link);
+        words.append(el('span', 'code-note', `${remotePair.talk ? 'It can message agents and answer them, with Face ID every time, and act on jobs.' : remotePair.act ? 'It can act: boost, pause, resume and stop jobs, cap agents, set the speed, cancel runs for later.' : 'It can only look.'} Good until ${clock(remotePair.at + 10 * 6e4)}.`), link);
         t.append(qrSvg(remotePair.qr), el('i', 'perf'), words);
         wrap.append(t);
         out.push(wrap);
@@ -2769,6 +2777,13 @@
     if (view === 'messages') { thread = who || null; chosen = who; return go('messages', who); }
     go(['now', 'stats', 'progress'].includes(view) ? view : 'now', who);
   });
+
+  for (const [id, yes] of [['talk-yes', true], ['talk-no', false]]) {
+    $(id).addEventListener('click', async () => {
+      $('talk-error').textContent = '';
+      try { await T.setupTalk(yes); } catch { $('talk-error').textContent = 'Face ID didn\'t finish, so nothing was set up. Try again, or skip.'; }
+    });
+  }
 
   $('signin-form').addEventListener('submit', async e => {
     e.preventDefault();
