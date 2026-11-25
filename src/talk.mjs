@@ -711,8 +711,27 @@ export function threadsJson(t = now(), s = null, { described = false } = {}) {
     s = load();
     reap(s);
   }
-  const list = view(s, t).map(({ doing, ...th }) => th);
+  const list = oneEach(view(s, t).map(({ doing, ...th }) => th));
   return { threads: described ? describe(list, t) : list, desk: deskName(), needsYou: forYou(loadConfig(), t), ...streams(s) };
+}
+
+// One thread per name. Two main threads can share one (2026-11-25: a session's thread, and an
+// older one its name made before dibs knew the session), and the page and the apps tell threads
+// apart by name: the second stood in for the first, empty. A message to the name reaches the
+// running session, so the screens show one conversation under it, the live thread's.
+function oneEach(list) {
+  const first = new Map();
+  const rank = th => [th.alive, !!th.session, th.reach === 'listening' || th.reach === 'working', th.last];
+  const ahead = (a, b) => { const x = rank(a), y = rank(b); for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return x[i] > y[i]; return false; };
+  const out = [];
+  for (const th of list) {
+    const was = first.get(th.to);
+    if (was === undefined) { first.set(th.to, out.length); out.push(th); continue; }
+    const o = out[was], [keep, other] = ahead(th, o) ? [th, o] : [o, th];
+    out[was] = { ...keep, alive: keep.alive || other.alive, unread: keep.unread + other.unread, last: Math.max(keep.last, other.last),
+      messages: [...keep.messages, ...other.messages].sort((a, b) => a.at - b.at) };
+  }
+  return out;
 }
 
 // Past this, a session's progress task isn't what it's doing any more, even if never closed.
@@ -724,7 +743,10 @@ function describe(list, t) {
     const about = th.session ? aboutAgent(th.session, th.agentId, { started: th.agentId === MAIN ? started.get(th.session) || null : null }) : null;
     const k = open.find(x => x.session === th.session && (x.agentId || MAIN) === th.agentId);
     const task = k && { name: k.task, text: k.text, state: k.overdue ? 'overdue' : k.state, at: k.last, started: k.started, ...(k.eta && { eta: k.eta }), ...(k.branch && { branch: k.branch }), posts: k.posts };
-    return { ...th, ...(about && { about }), ...(task && { task }) };
+    // Claude Code marks a subagent finished before dibs hears it stop (its session still runs),
+    // so its thread said "working" a day after it was done.
+    const done = about?.finished && th.agentId !== MAIN && { alive: false, reach: 'ended', working: 'idle' };
+    return { ...th, ...done, ...(about && { about }), ...(task && { task }) };
   });
 }
 

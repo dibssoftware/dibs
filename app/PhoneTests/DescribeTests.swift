@@ -70,6 +70,6 @@ struct DescribeTests {
          "recent": [{"id": 9, "who": "a", "res": ["test"], "purpose": "login tests", "code": 3, "ms": 12000, "at": 1}]}
         """)
         #expect(Jobs.upcoming(b).map { [$0.next.id, "\($0.more)"] } == [["l1", "1"], ["l3", "0"]])
-        #expect(Jobs.ended(b.recent[0]) == "Ran 12s, failed (exit 3)")
+        #expect(Jobs.ended(b.recent[0]) == "Failed after 12s (exit 3)")
     }
 }

@@ -5,7 +5,7 @@ import Foundation
 // fixtures live in its own file, so the screenshots show every screen filled in.
 extension Demo {
     static func fixture(_ path: String) -> String? {
-        activityFixture(path) ?? macFixture(path) ?? inboxFixture(path)
+        real(path) ?? (realDir != nil ? nil : activityFixture(path) ?? macFixture(path) ?? inboxFixture(path))
     }
 }
 #endif

@@ -352,6 +352,11 @@ test("the board carries the day's finished runs for the phone, newest first, wit
   assert.deepEqual(recent.map(r => [r.who, r.res, r.purpose, r.code]), [['a2', ['deploy'], 'ship the docs', 3], ['a1', ['test'], 'login tests', 0]]);
   assert.ok(recent.every(r => typeof r.ms === 'number' && r.at > Date.now() - 60e3));
   assert.doesNotMatch(JSON.stringify(recent), /abc123/, 'a command line can carry a token');
+  assert.equal(sync(w.home, ['run', 'sim', '-m', 'guard: simctl ui F5A521E8-BB0F-44BC-882F-6E994151A', '--', 'node', '-e', '0'], { agent: 'a3' }).code, 0);
+  // The board caches the day's runs for a few seconds.
+  let auto;
+  await until(async () => (auto = (await w.get('/api/board?posts=0')).json.recent[0]).who === 'a3');
+  assert.deepEqual([auto.purpose, auto.auto], ['simctl ui', true], "a run the guard wrapped shows the tool, not a simulator's id");
 });
 
 // 2026-11-02: once, /api/threads answered 502, which reads as a proxy failing and names nothing to do.

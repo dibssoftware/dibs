@@ -272,7 +272,7 @@
   function drawHead() {
     const e = $('eyebrow');
     const text = note ? note.text
-      : data ? `${new Date(data.now).toLocaleDateString([], { weekday: 'long' })}, ${clock(data.now)}  ·  ${data.name || 'this Mac'}` : '';
+      : data ? `${new Date(data.now).toLocaleDateString([], { weekday: 'long' })}, ${clock(data.now)}  ·  ${data.computer || data.name || 'this Mac'}` : '';
     e.textContent = text;
     e.classList.toggle('busy', !!note?.wait);
     // Nothing to draw yet: the jobs list says it's coming.
@@ -489,7 +489,7 @@
   // Short means what dibs itself holds jobs for: under 15% memory free, under the
   // 5 GB disk floor, load past the core count.
   function meters(m) {
-    $('mach-name').textContent = data.name || 'This Mac';
+    $('mach-name').textContent = data.computer || data.name || 'This Mac';
     const row = (label, value, frac, bad) => {
       const r = el('div', 'meter');
       const top = el('div', 'meter-top');

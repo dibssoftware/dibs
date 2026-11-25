@@ -30,7 +30,7 @@ struct AgentStatsView: View {
             .padding(.bottom, 24)
         }
         .background(Palette.canvas)
-        .navigationTitle(store.who(route.who).name)
+        .navigationTitle(store.known(route.who))
         .task { await load() }
         .refreshable { await load() }
     }

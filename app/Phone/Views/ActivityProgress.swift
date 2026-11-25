@@ -46,9 +46,15 @@ private struct TaskCard: View {
                     .font(Typeface.footnote).foregroundStyle(Palette.ink3)
             }
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Circle().fill(color(state)).frame(width: 8, height: 8)
-                    .overlay(Circle().stroke(Palette.ink3.opacity(state == .done || state == .expired ? 0.6 : 0), lineWidth: 1))
-                    .accessibilityHidden(true)
+                // A finished task reads finished: a check, not the empty ring an open one would wear.
+                if state == .done {
+                    Image(systemName: "checkmark.circle.fill").font(Typeface.footnote).foregroundStyle(Palette.working)
+                        .accessibilityHidden(true)
+                } else {
+                    Circle().fill(color(state)).frame(width: 8, height: 8)
+                        .overlay(Circle().stroke(Palette.ink3.opacity(state == .expired ? 0.6 : 0), lineWidth: 1))
+                        .accessibilityHidden(true)
+                }
                 Text(task.title).font(Typeface.headline).foregroundStyle(Palette.ink)
                     .multilineTextAlignment(.leading)
             }

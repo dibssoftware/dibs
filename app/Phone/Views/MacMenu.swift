@@ -1,6 +1,6 @@
 import SwiftUI
 
-// The Mac these screens are about, what this phone may do there, and the other Macs.
+// On the Mac tab: what this phone may do on this Mac, switching to another, pairing one, removing one.
 struct MacMenu: ToolbarContent {
     @Environment(PhoneStore.self) private var store
     @State private var pairing = false
@@ -22,9 +22,8 @@ struct MacMenu: ToolbarContent {
                     Button("Remove \(mac.title) from this phone", systemImage: "minus.circle", role: .destructive) { forgetting = mac }
                 }
             } label: {
-                Label(store.current?.title ?? "Mac", systemImage: "desktopcomputer")
-                    .labelStyle(.titleAndIcon)
-                    .font(Typeface.callout.weight(.semibold))
+                Label("Macs", systemImage: "ellipsis")
+                    .labelStyle(.iconOnly)
             }
             .accessibilityLabel("\(store.current?.title ?? "Mac"), \(store.level.title)")
             .sheet(isPresented: $pairing) { PairView(sheet: true) }

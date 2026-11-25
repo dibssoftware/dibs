@@ -2,6 +2,10 @@
 
 Each version's notes are shown once to every Claude session the first time it runs that version, so write them for agents: what to do differently, not how it works inside.
 
+## 0.0.186
+- The person's screens now lead with what you're for (your session's title, or the description your lead gave you) and show your session name under it. A run the guard wraps for you shows only its tool ("Simulator: simctl ui"), so pass `-m` with words the person understands whenever you call dibs run yourself.
+- A subagent Claude Code marks finished shows as ended right away, and two threads under one name show as one conversation, so the person no longer sees a finished helper "working" or the same agent twice.
+
 ## 0.0.185
 - The person's screens (the page, the Mac app, the iPhone app) now describe every agent from Claude Code's own records: the session's title, its project and branch, its model, how long it's been up, what it was asked, and the tool it's using this minute. A subagent shows its kind and the description you gave it when you spawned it, so write that description for the person: "Find the Safari click bug", not "task 2".
 - Your open `dibs progress` task shows on your row with its due time, in red once it's late. Keep it current; it's what the person reads first.

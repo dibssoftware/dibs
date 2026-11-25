@@ -51,9 +51,20 @@ final class PhoneStore {
     // Everything Needs you lists that asks something of the person: the title and the tab badge agree.
     var needsCount: Int { Inbox.needs(questions, threads: threads?.threads ?? [], seen: seen, board: board).count }
     var loaded: Bool { threads != nil }
-    func who(_ to: String) -> Inbox.Who { Inbox.who(to, desk: threads?.desk) }
+    func who(_ to: String) -> Inbox.Who {
+        var w = Inbox.who(to, desk: threads?.desk)
+        w.title = thread(to).flatMap(Describe.headline)
+        return w
+    }
 
     func thread(_ to: String) -> AgentThread? { threads?.threads.first { $0.to == to } }
+
+    // An agent as the person knows it: what it's for ("Safari login fix"), or its name when
+    // dibs doesn't know that yet.
+    func known(_ who: String) -> String {
+        thread(who).flatMap(Describe.headline) ?? Inbox.who(who, desk: threads?.desk).spoken
+    }
+
     func question(_ id: String) -> Question? { questions?.questions.first { $0.id == id } }
     func name(of t: AgentThread) -> String { Inbox.name(of: t, desk: threads?.desk) }
 

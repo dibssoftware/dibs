@@ -23,6 +23,7 @@ enum Demo {
             store.showDemo(mac: nil, threads: nil, questions: nil, board: nil, connection: .connecting)
             return true
         }
+        if state == "real" { real(into: store); return true }
         let mac = PairedMac(record: PairRecord(mid: "demo", m: "", fp: "Demo", did: "demo", rt: "", name: "dibs app on iPhone", paired: 0),
                             deviceKey: Data(), talkBlob: nil, talkPub: state == "look" || state == "act" ? nil : Data([4]),
                             talkSoftware: nil, macName: "Studio Mac")
@@ -33,6 +34,30 @@ enum Demo {
         store.showDemo(mac: mac, threads: t, questions: q, board: b,
                        connection: state == "offline" ? .offline : .ready)
         return true
+    }
+
+    // DIBS_DEMO=real: the app on a Mac's real answers, saved to DIBS_DEMO_DIR as files named
+    // after their path (board_posts_0.json for /api/board?posts=0), to see real data on screen
+    // without pairing a simulator.
+    static var realDir: String? { state == "real" ? ProcessInfo.processInfo.environment["DIBS_DEMO_DIR"] : nil }
+
+    static func real(_ path: String) -> String? {
+        guard let dir = realDir else { return nil }
+        let name = path.replacingOccurrences(of: "/api/", with: "").replacingOccurrences(of: "?", with: "_")
+            .replacingOccurrences(of: "=", with: "_").replacingOccurrences(of: "&", with: "_")
+        return try? String(contentsOfFile: "\(dir)/\(name).json", encoding: .utf8)
+    }
+
+    @MainActor
+    private static func real(into store: PhoneStore) {
+        let mac = PairedMac(record: PairRecord(mid: "real", m: "", fp: "Real", did: "real", rt: "", name: "dibs app on iPhone", paired: 0),
+                            deviceKey: Data(), talkBlob: nil, talkPub: Data([4]), talkSoftware: nil, macName: "Mac")
+        func decode<T: Decodable>(_ t: T.Type, _ path: String) -> T? {
+            guard let s = real(path) else { return nil }
+            do { return try JSONDecoder().decode(T.self, from: Data(s.utf8)) } catch { print("DEMO decode \(path): \(error)"); return nil }
+        }
+        store.showDemo(mac: mac, threads: decode(ThreadList.self, "/api/threads"), questions: decode(QuestionList.self, "/api/questions"),
+                       board: decode(PageBoard.self, "/api/board?posts=0"), connection: .ready)
     }
 
     private static var now: Int { Int(Date().timeIntervalSince1970 * 1000) }

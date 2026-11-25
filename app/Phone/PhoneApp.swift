@@ -71,7 +71,9 @@ struct RootView: View {
 
     private var tabs: some View {
         TabView(selection: $section) {
-            Tab("Needs you", systemImage: "tray", value: .needs) {
+            // One word each (the owner's rule, 2026-11-25), and the Mac's tab says Mac whatever the
+            // Mac is called: a name like "Jordan's Mac mini" crowded the bar.
+            Tab("Inbox", systemImage: "tray", value: .needs) {
                 NavigationStack(path: $needsPath) { NeedsYouView().routes() }
             }
             .badge(store.needsCount)
@@ -84,11 +86,13 @@ struct RootView: View {
             Tab("Activity", systemImage: "chart.bar.xaxis", value: .activity) {
                 NavigationStack { ActivityView().routes() }
             }
-            Tab(store.current?.title ?? "Mac", systemImage: "desktopcomputer", value: .mac) {
+            Tab("Mac", systemImage: "desktopcomputer", value: .mac) {
                 NavigationStack { MacView().routes() }
             }
             .badge(store.board?.alertCount ?? 0)
         }
+        .modifier(RunningBar())
+        .environment(\.openTab) { section = $0 }
         .alert("That didn't go through", isPresented: Binding(get: { store.notice != nil }, set: { if !$0 { store.notice = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -101,7 +105,7 @@ struct RootView: View {
     private func openDemo() {
         guard let open = Demo.open else { return }
         let parts = open.split(separator: ":", maxSplits: 1).map(String.init)
-        switch parts[0] {
+        switch parts.first ?? "" {
         case "agents": section = .agents
         case "jobs": section = .jobs
         case "activity": section = .activity
@@ -112,6 +116,61 @@ struct RootView: View {
         }
     }
     #endif
+}
+
+extension EnvironmentValues {
+    // Switches tabs from inside one: the Inbox's glance opens Agents, Jobs or the Mac.
+    @Entry var openTab: (RootView.Section) -> Void = { _ in }
+}
+
+// While jobs run, a bar above the tabs says what's running and when it ends (iOS 26.1's tab
+// accessory, where Music keeps what's playing); a tap opens Jobs.
+private struct RunningBar: ViewModifier {
+    @Environment(PhoneStore.self) private var store
+    @Environment(\.openTab) private var openTab
+
+    func body(content: Content) -> some View {
+        if #available(iOS 26.1, *) {
+            let running = Jobs.running(store.board)
+            content.tabViewBottomAccessory(isEnabled: !running.isEmpty) {
+                RunningLine(jobs: running)
+            }
+        } else {
+            content
+        }
+    }
+}
+
+private struct RunningLine: View {
+    @Environment(\.openTab) private var openTab
+    let jobs: [PageBoard.Job]
+
+    var body: some View {
+        Button { openTab(.jobs) } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "gearshape.2.fill").foregroundStyle(Palette.working)
+                    .symbolEffect(.rotate, options: .repeating)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(jobs.first?.title ?? "").font(Typeface.callout.weight(.semibold)).lineLimit(1)
+                    Text(detail).font(Typeface.footnote).foregroundStyle(Palette.ink2).lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 16)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Opens Jobs")
+    }
+
+    // "about 4 min left", and how many others run beside it.
+    private var detail: String {
+        var parts: [String] = []
+        if let ends = jobs.first?.ends { parts.append("\(ends) left") }
+        if jobs.count > 1 { parts.append("\(jobs.count - 1) more running") }
+        return parts.isEmpty ? "Running" : parts.joined(separator: " · ")
+    }
 }
 
 extension View {

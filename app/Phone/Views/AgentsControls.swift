@@ -11,8 +11,8 @@ struct AgentsControls: View {
         VStack(alignment: .leading, spacing: 8) {
             GlassEffectContainer(spacing: 8) {
                 HStack(spacing: 8) {
-                    button("Message everyone", "megaphone") { writing = true }
-                    if store.board?.halt == nil { button("Hold new jobs", "pause.circle") { holding = true } }
+                    button("Message all", "megaphone") { writing = true }
+                    if store.board?.halt == nil { button("Hold jobs", "pause.circle") { holding = true } }
                 }
             }
             .disabled(!store.canTalk)
@@ -29,9 +29,9 @@ struct AgentsControls: View {
             Label(title, systemImage: icon)
                 .font(Typeface.callout.weight(.semibold))
                 .labelStyle(TightLabel())
-                .lineLimit(2)
-                .multilineTextAlignment(.leading)
-                .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+                .frame(maxWidth: .infinity, minHeight: 30)
         }
         .buttonStyle(.glass)
         .foregroundStyle(Palette.ink)

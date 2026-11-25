@@ -40,7 +40,14 @@ struct PageBoard: Decodable, Sendable {
         var code: Int?
         var ms: Double
         var at: Double
+        // A run dibs's guard wrapped by itself: its purpose is the command's tool and verb, not words an agent wrote.
+        var auto: Bool?
         var ok: Bool { code == 0 }
+        // "login tests", or for a wrapped run "Simulator: simctl ui".
+        var title: String {
+            guard let purpose, !purpose.isEmpty else { return Jobs.resources(res) }
+            return auto == true ? "\(Jobs.resources(res)): \(purpose)" : purpose
+        }
     }
 
     struct Halt: Decodable, Sendable, Hashable {
@@ -84,9 +91,10 @@ struct PageBoard: Decodable, Sendable {
         var startsAt: Double?
         var blocked: String?
         var waitingFor: String?
+        var auto: Bool?
 
         enum CodingKeys: String, CodingKey {
-            case id, state, who, label, res, purpose, cmd, project, kind, started, endsAt, headline, ends, paused, prio, place, queued, startsAt, blocked, waitingFor
+            case id, state, who, label, res, purpose, cmd, project, kind, started, endsAt, headline, ends, paused, prio, place, queued, startsAt, blocked, waitingFor, auto
         }
 
         init(from decoder: Decoder) throws {
@@ -111,19 +119,25 @@ struct PageBoard: Decodable, Sendable {
             startsAt = c.lenient(.startsAt)
             blocked = c.lenient(.blocked)
             waitingFor = c.lenient(.waitingFor)
+            auto = c.lenient(.auto)
         }
 
         var waiting: Bool { state == "waiting" }
         var isPaused: Bool { state == "paused" }
-        // What it's for, in the agent's words, or its command, or what it uses.
-        var title: String { purpose ?? cmd ?? Jobs.resources(res) }
+        // What it's for, in the agent's words, or what it uses and its tool for a run the guard
+        // wrapped ("Simulator: simctl ui"), or its command.
+        var title: String {
+            if auto == true, let purpose { return "\(Jobs.resources(res)): \(purpose)" }
+            return purpose ?? cmd ?? Jobs.resources(res)
+        }
     }
 
-    enum CodingKeys: String, CodingKey { case name, jobs, halt, handoffs, hold, canAct, canTalk, later, recent, alerts }
+    enum CodingKeys: String, CodingKey { case name, computer, jobs, halt, handoffs, hold, canAct, canTalk, later, recent, alerts }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        name = (c.lenient(.name) as String?).flatMap { $0.isEmpty ? nil : $0 }
+        // computer: the name its owner gave the Mac; name, its host name, from a Mac before 0.0.186.
+        name = ((c.lenient(.computer) as String?) ?? (c.lenient(.name) as String?)).flatMap { $0.isEmpty ? nil : $0 }
         jobs = (c.lenient(.jobs) as [Lenient<Job>]?)?.compactMap(\.value) ?? []
         halt = c.lenient(.halt)
         handoffs = (c.lenient(.handoffs) as [Lenient<Handoff>]?)?.compactMap(\.value) ?? []

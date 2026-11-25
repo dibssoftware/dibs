@@ -30,11 +30,14 @@ enum Jobs {
         return out
     }
 
-    // "Ran 4m, worked", "Ran 12s, failed (exit 3)".
+    // "Done in 4m", "Failed after 12s (exit 3)", "Ended after 2m" when no code came back.
     static func ended(_ r: PageBoard.Recent) -> String {
         let took = r.ms < 60_000 ? "\(max(1, Int(r.ms / 1000)))s" : AgentAbout.span(r.ms / 1000)
-        let how = r.code.map { $0 == 0 ? "worked" : "failed (exit \($0))" } ?? "ended"
-        return "Ran \(took), \(how)"
+        return switch r.code {
+        case 0: "Done in \(took)"
+        case let c?: "Failed after \(took) (exit \(c))"
+        case nil: "Ended after \(took)"
+        }
     }
 
     // "Xcode builds and the simulator", in the words the Mac app uses.

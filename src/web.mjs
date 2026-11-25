@@ -322,6 +322,22 @@ export function snapshot(j, t = now()) {
 // is up to 20 MB and the phone asks every few seconds.
 const RECENT_SHOWN = 15;
 const RECENT_TAIL = 512 * 1024;
+// A run the guard wrapped is labelled with the command's first words (src/guard.mjs), which can
+// hold a simulator's id or a long path. The screens get the tool and its verb: "simctl ui", not
+// "guard: simctl ui F5A521E8-BB0F-44BC-882F-6E994151A", and auto marks a label nobody wrote.
+// The Mac's name as its owner set it ("Jordan's Mac mini"), for the screens' titles; the board's
+// name is the host name, which macOS makes from it by dropping what DNS can't carry ("Alexs-Mac-mini").
+let computer;
+const computerName = () => computer ??= process.platform !== 'darwin' ? Promise.resolve(null)
+  : new Promise(done => execFile('scutil', ['--get', 'ComputerName'], { timeout: 2000 }, (e, out) => done(e ? null : String(out).trim() || null)));
+
+export function plainJob(j) {
+  if (typeof j?.purpose !== 'string' || !j.purpose.startsWith('guard: ')) return j;
+  const words = j.purpose.slice(7).split(/\s+/).filter(w => !/^[0-9a-f]{8}-[0-9a-f-]{4,}/i.test(w) && !/^[0-9a-f]{12,}$/i.test(w))
+    .map(w => w.includes('/') ? w.split('/').filter(Boolean).pop() || w : w);
+  return { ...j, purpose: words.join(' ') || null, auto: true };
+}
+
 function recentRuns(t = now()) {
   let text = '';
   try {
@@ -337,7 +353,7 @@ function recentRuns(t = now()) {
     let e;
     try { e = JSON.parse(line); } catch { continue; }
     if (e.kind !== 'end' || t - e.at > DAY || !Array.isArray(e.res)) continue;
-    out.push({ id: e.id, res: e.res, who: e.who, ...(e.label && { label: e.label }), purpose: e.purpose || null, code: e.code ?? null, ms: e.ms || 0, at: e.at, type: e.type || 'run' });
+    out.push(plainJob({ id: e.id, res: e.res, who: e.who, ...(e.label && { label: e.label }), purpose: e.purpose || null, code: e.code ?? null, ms: e.ms || 0, at: e.at, type: e.type || 'run' }));
   }
   return out;
 }
@@ -574,8 +590,9 @@ export async function api({ method = 'GET', path: where = '/', body = null, sess
         // ?posts=0: the day's posts (most of the board's bytes) stay apart, at GET /api/posts, for
         // the one view that lists them; the agents still carry each one's tasks and last post.
         // The page's first paint through the relay waits on a third of the bytes.
-        if (q.get('posts') === '0') return ok({ ...b, agents: people(b, posts), posts: [], postsApart: true, recent: fresh('recent', () => recentRuns(t), EVENTS_FRESH), now: t, ...caller });
-        return ok({ ...b, agents: people(b, posts), posts, now: t, ...caller });
+        const named = { computer: await computerName() };
+        if (q.get('posts') === '0') return ok({ ...b, ...named, jobs: b.jobs.map(plainJob), agents: people(b, posts), posts: [], postsApart: true, recent: fresh('recent', () => recentRuns(t), EVENTS_FRESH), now: t, ...caller });
+        return ok({ ...b, ...named, jobs: b.jobs.map(plainJob), agents: people(b, posts), posts, now: t, ...caller });
       }
       if (route === '/api/posts') return ok(readPosts({ since: now() - DAY, limit: POSTS_SHOWN }).map(shown));
       if (route === '/api/questions') return ok(scrub(fresh('questions', () => questionsJson(loadConfig()))));

@@ -37,7 +37,6 @@ struct ActivityView: View {
         .task(id: Load(part: part, window: window, mac: store.current?.id)) { await data.load(part, window, store) }
         .refreshable { await data.load(part, window, store) }
         .navigationTitle("Activity")
-        .toolbar { MacMenu() }
         .navigationDestination(for: AgentStatsRoute.self) { r in AgentStatsView(route: r) }
         .navigationDestination(item: $demoAgent) { r in AgentStatsView(route: r) }
         #if DEBUG

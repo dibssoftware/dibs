@@ -43,6 +43,7 @@ struct MacView: View {
             await info.readAll(store)
         }
         .navigationTitle(store.current?.title ?? "Mac")
+        .toolbar { MacMenu() }
         .task(id: store.current?.id) { await info.readAll(store) }
         .onAppear { visible = true }
         .onDisappear { visible = false }

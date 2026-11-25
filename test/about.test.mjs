@@ -75,3 +75,25 @@ test('what an agent is doing, in words: tools by what they touch, never a comman
   assert.equal(doing('mcp__plugin_xcode-integration_xcode__BuildProject', {}), 'Using xcode integration xcode: BuildProject');
   assert.deepEqual([modelName('claude-opus-5-5'), modelName('claude-haiku-4-5-20251001'), modelName('claude-sonnet-5'), modelName('gpt-5')], ['Opus 5.5', 'Haiku 4.5', 'Sonnet 5', 'gpt-5']);
 });
+
+test('a subagent Claude Code marks finished reads ended, though its session still runs', t => {
+  const w = setup(t);
+  const meta = path.join(w.home, 'claude-projects', '-work-web-app', 'sess-a', 'subagents', 'agent-a7f3e9c.meta.json');
+  fs.writeFileSync(meta, JSON.stringify({ agentType: 'Explore', description: 'Find the click handler', finished: true }));
+  const hook = { session_id: 'sess-a', cwd: '/work/web-app', hook_event_name: 'PreToolUse', tool_name: 'Bash', permission_mode: 'default',
+    tool_input: { command: 'dibs say "found it"' }, agent_id: 'a7f3e9c', agent_type: 'Explore' };
+  assert.equal(sync(w.home, ['guard'], { agent: 'web-app', env: w.env, input: JSON.stringify(hook) }).code, 0);
+  assert.equal(sync(w.home, ['say', 'found it'], { agent: 'web-app', env: { ...w.env, CLAUDE_CODE_SESSION_ID: 'sess-a' } }).code, 0);
+  const sub = JSON.parse(sync(w.home, ['threads', '--json'], { agent: 'viewer', env: w.env }).out).threads.find(th => th.agentId !== 'main');
+  assert.deepEqual([sub.alive, sub.reach, sub.working], [false, 'ended', 'idle']);
+});
+
+test('two threads under one name show as one conversation, the running session\'s', t => {
+  const w = setup(t);
+  assert.equal(sync(w.home, ['say', 'before dibs knew my session'], { agent: 'web-app', env: w.env }).code, 0);
+  assert.equal(sync(w.home, ['say', 'from my session'], { agent: 'web-app', env: { ...w.env, CLAUDE_CODE_SESSION_ID: 'sess-a' } }).code, 0);
+  const list = JSON.parse(sync(w.home, ['threads', '--json'], { agent: 'viewer', env: w.env }).out).threads.filter(th => th.to === 'web-app');
+  assert.equal(list.length, 1);
+  assert.deepEqual(list[0].messages.map(m => m.text), ['before dibs knew my session', 'from my session']);
+  assert.equal(list[0].about?.title, 'Safari login button fix', "the live session's thread leads");
+});

@@ -23,16 +23,23 @@ enum Inbox {
         var parent: String?
         // Tells two subagents of one kind apart: "a5d8".
         var tag: String?
+        // What it's for, when its session says ("Safari login fix"): shown before its name.
+        var title: String? = nil
+        // The thread it is, to look its title up by: "web-app/tests#a5d81d".
+        var to: String = ""
+        // The same agent whatever's been learned about it since.
+        static func == (a: Who, b: Who) -> Bool { a.name == b.name && a.parent == b.parent && a.tag == b.tag }
+        func hash(into h: inout Hasher) { h.combine(name); h.combine(parent); h.combine(tag) }
         var isSub: Bool { parent != nil }
         // For VoiceOver and one-line places: "tests, subagent of web-app".
-        var spoken: String { parent.map { "\(name), subagent of \($0)" } ?? name }
+        var spoken: String { (title.map { "\($0), " } ?? "") + (parent.map { "\(name), subagent of \($0)" } ?? name) }
     }
 
     // to: a thread's name or a question's asker ("web-app", "web-app/tests#a5d81d").
     static func who(_ to: String, desk: String? = nil) -> Who {
-        guard let parent = AgentTree.parent(of: to) else { return Who(name: to == desk || to == Chat.desk ? "dibs" : to) }
+        guard let parent = AgentTree.parent(of: to) else { return Who(name: to == desk || to == Chat.desk ? "dibs" : to, to: to) }
         let rest = to.dropFirst(parent.count + 1).split(separator: "#", maxSplits: 1)
-        return Who(name: rest.first.map(String.init) ?? String(to), parent: parent, tag: rest.count > 1 ? String(rest[1].prefix(4)) : nil)
+        return Who(name: rest.first.map(String.init) ?? String(to), parent: parent, tag: rest.count > 1 ? String(rest[1].prefix(4)) : nil, to: to)
     }
 
     // Notes the person hasn't read: what agents told them that needs no answer, newest

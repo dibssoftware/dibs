@@ -15,6 +15,7 @@ struct NeedsYouView: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 14) {
                 StatusBanners()
+                if store.loaded { Glance() }
                 if !n.questions.isEmpty {
                     SectionHead(title: "Questions", count: n.questions.count, top: 0)
                     if let limit = store.talkLine {
@@ -26,7 +27,19 @@ struct NeedsYouView: View {
                     SectionHead(title: "Alerts", count: n.alerts.count, top: n.questions.isEmpty ? 0 : 8)
                     ForEach(n.alerts) { a in UrgentAlertCard(alert: a) }
                 }
-                if let more = otherAlerts(n) { Text(more).font(Typeface.footnote).foregroundStyle(Palette.ink3).padding(.horizontal, 4) }
+                if let more = otherAlerts(n) {
+                    Button { openTab(.mac) } label: {
+                        HStack(spacing: 6) {
+                            Text(more).font(Typeface.footnote)
+                            Image(systemName: "chevron.right").font(Typeface.label)
+                        }
+                        .foregroundStyle(Palette.ink2)
+                        .padding(.horizontal, 4)
+                        .frame(minHeight: 32)
+                        .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                }
                 if !n.handoffs.isEmpty {
                     SectionHead(title: "Handed over, not taken", count: n.handoffs.count)
                     ForEach(n.handoffs) { h in HandoffCard(h: h) }
@@ -36,6 +49,9 @@ struct NeedsYouView: View {
                     ForEach(n.notes) { note in
                         NavigationLink(value: Route.thread(note.thread)) { NoteRow(note: note) }
                             .buttonStyle(.plain)
+                            .contextMenu {
+                                Button("Mark as read", systemImage: "checkmark") { store.opened(note.thread) }
+                            }
                     }
                 }
                 if n.count == 0 && store.loaded { Calm() }
@@ -47,15 +63,17 @@ struct NeedsYouView: View {
         }
         .background(Palette.canvas)
         .refreshable { await store.refreshNow() }
-        .navigationTitle(n.count == 0 ? (store.loaded ? "Nothing needs you" : "Needs you") : "\(n.count) need\(n.count == 1 ? "s" : "") you")
-        .toolbar { MacMenu() }
+        .navigationTitle("Inbox")
+        .navigationSubtitle(store.loaded ? (n.count == 0 ? "Nothing needs you" : "\(n.count) need\(n.count == 1 ? "s" : "") you") : "")
     }
+
+    @Environment(\.openTab) private var openTab
 
     // Alerts that aren't urgent live on the Mac tab: say how many, so none goes unseen.
     private func otherAlerts(_ n: Inbox.Needs) -> String? {
         let rest = (store.board?.alertCount ?? 0) - n.alerts.count
         guard rest > 0 else { return nil }
-        return "\(rest) more alert\(rest == 1 ? "" : "s") on the \(store.current?.title ?? "Mac") tab."
+        return "\(rest) more alert\(rest == 1 ? "" : "s") on the Mac tab"
     }
 
     private func decided(_ list: [Inbox.Decision]) -> some View {
@@ -71,6 +89,44 @@ struct NeedsYouView: View {
             Text("Each is one it could undo. To change one, message the agent.")
                 .font(Typeface.footnote).foregroundStyle(Palette.ink3).padding(.horizontal, 4)
         }
+    }
+}
+
+// The state of things in one line, as Home opens with its rooms: agents at work, jobs running,
+// the Mac's alerts. Each opens its tab.
+private struct Glance: View {
+    @Environment(PhoneStore.self) private var store
+    @Environment(\.openTab) private var openTab
+
+    var body: some View {
+        let live = store.groups.flatMap { [$0.main].compactMap { $0 } + $0.subs }
+        let working = live.filter { $0.reach == .working }.count, listening = live.filter { $0.reach == .listening }.count
+        let running = Jobs.running(store.board).count, waiting = Jobs.waiting(store.board).count
+        let alerts = store.board?.alertCount ?? 0
+        let agents = working > 0 ? "\(working) working" : listening > 0 ? "\(listening) listening" : "None working"
+        ScrollView(.horizontal, showsIndicators: false) {
+            GlassEffectContainer(spacing: 8) {
+                HStack(spacing: 8) {
+                    chip(agents, "person.2.fill", working + listening > 0 ? Palette.working : Palette.ink3) { openTab(.agents) }
+                    chip(running + waiting == 0 ? "No jobs" : waiting > 0 ? "\(running) running, \(waiting) waiting" : "\(running) running",
+                         "gearshape.2.fill", running > 0 ? Palette.working : Palette.ink3) { openTab(.jobs) }
+                    chip(alerts == 0 ? "Mac OK" : "Mac: \(alerts) alert\(alerts == 1 ? "" : "s")", "desktopcomputer",
+                         alerts == 0 ? Palette.working : Palette.yellowInk) { openTab(.mac) }
+                }
+            }
+            .padding(.vertical, 2)
+        }
+        .scrollClipDisabled()
+    }
+
+    private func chip(_ text: String, _ icon: String, _ tint: Color, _ go: @escaping () -> Void) -> some View {
+        Button(action: go) {
+            Label { Text(text).foregroundStyle(Palette.ink) } icon: { Image(systemName: icon).foregroundStyle(tint) }
+                .font(Typeface.footnote.weight(.semibold))
+                .labelStyle(TightLabel())
+                .lineLimit(1)
+        }
+        .buttonStyle(.glass)
     }
 }
 
@@ -95,16 +151,8 @@ private struct Calm: View {
         .accessibilityElement(children: .combine)
     }
 
-    private var summary: String {
-        let working = store.groups.filter { g in ([g.main].compactMap { $0 } + g.subs).contains { $0.reach.hears } }.count
-        let running = Jobs.running(store.board).count, waiting = Jobs.waiting(store.board).count
-        var parts: [String] = []
-        parts.append(working == 0 ? "No agent is at work" : working == 1 ? "1 agent is at work" : "\(working) agents are at work")
-        if running + waiting > 0 {
-            parts.append("\(running) job\(running == 1 ? "" : "s") running\(waiting > 0 ? ", \(waiting) in line" : "")")
-        }
-        return parts.joined(separator: ". ") + ". When one asks you something, it shows up here."
-    }
+    // The glance above already says what's running.
+    private var summary: String { "Nothing needs you. When an agent asks you something, it shows up here." }
 }
 
 // The hold on new jobs and the connection, when there's something to say.
@@ -178,7 +226,6 @@ struct AgentsView: View {
         .refreshable { await store.refreshNow() }
         .navigationTitle("Agents")
         .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Name, project or task")
-        .toolbar { MacMenu() }
     }
 
     // Folded unless the person opens it or is searching: ended sessions are history.
@@ -268,16 +315,15 @@ private struct AgentRow: View {
                 .padding(.leading, sub ? 16 : 0)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
+                // What it's for leads; its session name ("alex-d5") is a detail under it.
+                Text(Describe.headline(thread) ?? who.name)
+                    .font(sub ? Typeface.callout.weight(.semibold) : Typeface.headline)
+                    .foregroundStyle(Palette.ink)
+                    .lineLimit(big ? 4 : 2)
+                    .multilineTextAlignment(.leading)
                 nameLine
-                if let headline = Describe.headline(thread) {
-                    Text(headline)
-                        .font(Typeface.callout)
-                        .foregroundStyle(Palette.ink)
-                        .lineLimit(big ? 4 : 2)
-                        .multilineTextAlignment(.leading)
-                }
-                if let line = sub ? AgentAbout.kindLine(thread.about?.kind) : Describe.facts(thread) {
-                    Text(line).font(Typeface.footnote).foregroundStyle(Palette.ink3).lineLimit(big ? 3 : 1)
+                if sub, let kind = AgentAbout.kindLine(thread.about?.kind) {
+                    Text(kind).font(Typeface.footnote).foregroundStyle(Palette.ink3).lineLimit(big ? 3 : 1)
                 }
                 stateLine
                 if let task = Describe.task(thread) { TaskBox(task: task) }
@@ -313,21 +359,19 @@ private struct AgentRow: View {
         .accessibilityHint("Opens the conversation")
     }
 
-    // At the accessibility sizes the name wraps instead of being cut, and the mark goes under it.
+    // "SUB general-purpose a5d8", or "alex-d5 · poker · Opus 5.5 · up 2h": the name the agent
+    // goes by and, for a main agent, where it works. Left out when the name is all it has (it's the title then).
     @ViewBuilder private var nameLine: some View {
-        let name = Text(who.name)
-            .font(sub ? Typeface.callout.weight(.semibold) : Typeface.headline)
-            .foregroundStyle(Palette.ink)
-            .lineLimit(big ? 3 : 1)
-        let mark = HStack(spacing: 6) {
-            if sub { SubMark() }
-            if let tag = who.tag { Text(tag).font(Typeface.footnote.monospaced()).foregroundStyle(Palette.ink3).fixedSize() }
-        }
-        if big {
-            name
-            if sub || who.tag != nil { mark }
-        } else {
-            HStack(alignment: .firstTextBaseline, spacing: 6) { name; mark }
+        let named = Describe.headline(thread) != nil
+        let facts = sub ? nil : Describe.facts(thread)
+        let words = [named ? who.name + (who.tag.map { " \($0)" } ?? "") : nil, facts].compactMap { $0 }.joined(separator: " · ")
+        if sub || !words.isEmpty {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                if sub { SubMark() }
+                if !words.isEmpty {
+                    Text(words).font(Typeface.footnote).foregroundStyle(Palette.ink3).lineLimit(big ? 3 : 1)
+                }
+            }
         }
     }
 
@@ -353,7 +397,6 @@ private struct AgentRow: View {
 
     private var label: String {
         var parts = [who.spoken]
-        if let h = Describe.headline(thread) { parts.append(h) }
         if sub, let k = AgentAbout.kindLine(thread.about?.kind) { parts.append(k) }
         if !sub, let f = Describe.facts(thread) { parts.append(f.replacingOccurrences(of: " · ", with: ", ")) }
         parts.append(Describe.now(thread).map { "Now: \($0.text)" } ?? Inbox.state(of: thread))

@@ -68,7 +68,6 @@ struct JobsView: View {
         }
         .task { await loadExtra() }
         .navigationTitle("Jobs")
-        .toolbar { MacMenu() }
         .sheet(item: $open) { j in JobSheet(id: j.id) }
     }
 
@@ -111,8 +110,8 @@ private struct RecentRow: View {
                 .padding(.top, 2)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Text(r.purpose ?? Jobs.resources(r.res)).font(Typeface.callout).foregroundStyle(Palette.ink).lineLimit(2)
-                Text("\(store.who(r.who).spoken) · \(Jobs.ended(r)) · \(Span.ago(Date.now.timeIntervalSince(Date(ms: r.at))))")
+                Text(r.title).font(Typeface.callout).foregroundStyle(Palette.ink).lineLimit(2)
+                Text("\(store.known(r.who)) · \(Jobs.ended(r)) · \(Span.ago(Date.now.timeIntervalSince(Date(ms: r.at))))")
                     .font(Typeface.footnote).foregroundStyle(Palette.ink3).lineLimit(2)
             }
             Spacer(minLength: 0)

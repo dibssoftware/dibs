@@ -106,6 +106,7 @@ struct SubMark: View {
 // An agent's name everywhere on the phone: a main agent (a session) by its name; a subagent
 // by its own name, marked SUB, with its session's name after it.
 struct AgentName: View {
+    @Environment(PhoneStore.self) private var store
     let who: Inbox.Who
     var font: Font = Typeface.footnote.weight(.semibold)
     var color: Color = Palette.ink2
@@ -121,7 +122,13 @@ struct AgentName: View {
 
     @ViewBuilder
     private var parts: some View {
-        if let parent = who.parent {
+        if let title = who.title ?? store.thread(who.to).flatMap(Describe.headline) {
+            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                Text(title).font(font).foregroundStyle(color).lineLimit(1)
+                if who.isSub { SubMark() }
+            }
+            Text(who.parent.map { "\(who.name) in \($0)" } ?? who.name).font(Typeface.footnote).foregroundStyle(Palette.ink3).lineLimit(1)
+        } else if let parent = who.parent {
             HStack(alignment: .firstTextBaseline, spacing: 5) {
                 Text(who.name).font(font).foregroundStyle(color).lineLimit(1)
                 SubMark()
