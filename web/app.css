@@ -404,16 +404,26 @@ section h2 { font-size: 17px; font-weight: 650; color: var(--ink); margin: 0; le
 .view[aria-current="true"] .rail-name { font-weight: 650; }
 .agents { display: flex; flex-direction: column; gap: 1px; }
 
+/* Pinned to the window's foot, above everything (a popover: toast() in app.js). The
+   washes are see-through, so the solid surface goes under them. */
 .toast {
-  margin: 14px 0 0;
+  position: fixed;
+  inset: auto auto calc(18px + env(safe-area-inset-bottom)) 50%;
+  transform: translateX(-50%);
+  z-index: 50;
+  margin: 0;
+  border: 0;
+  width: max-content;
+  max-width: min(80ch, calc(100vw - 24px));
   padding: 10px 14px;
   border-radius: 10px;
-  background: var(--green-wash);
+  background: linear-gradient(var(--green-wash), var(--green-wash)), var(--surface-solid);
+  box-shadow: 0 6px 24px rgb(0 0 0 / 0.18), inset 0 0 0 1px var(--hairline);
   color: var(--ink);
   font-size: 14px;
-  max-width: 80ch;
 }
-.toast.bad { background: var(--red-wash); }
+.toast[hidden] { display: none; }
+.toast.bad { background: linear-gradient(var(--red-wash), var(--red-wash)), var(--surface-solid); }
 .inline { border: 0; background: none; padding: 0; font-weight: 650; text-decoration: underline; text-underline-offset: 3px; }
 
 /* Buttons: ink on the sunken well; the one that ends something is red only once armed. */
@@ -571,6 +581,13 @@ button.lrow:hover { background: var(--hover); }
 .msg .ask-opts { margin-top: 6px; }
 .msg-meta.after { margin: 4px 2px 0; }
 .msg-meta.late { color: var(--ink-2); font-weight: 600; }
+/* A reply that came in while the thread was open. */
+.msg.new .msg-text { box-shadow: inset 3px 0 0 var(--red); }
+.msg.new .msg-meta { color: var(--ink-2); font-weight: 600; }
+/* The machine's readings under the title, for a phone, whose rail has no foot. */
+.mach-line { display: none; margin: -10px 0 14px; font-size: 13px; color: var(--ink-3); white-space: pre-wrap; }
+.mach-line .bad { color: var(--red-ink); font-weight: 600; }
+.first { margin-bottom: 24px; }
 
 /* Questions waiting on the person sit above the conversations. */
 .waiting-on-you { margin-bottom: 22px; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
@@ -723,6 +740,13 @@ button.lrow:hover { background: var(--hover); }
   .msg { max-width: 92%; }
   .facts { grid-template-columns: 70px minmax(0, 1fr); }
   .sheet { padding: 22px 18px 18px; }
+  /* Fingers need more than a pointer: every button at least 40px tall. */
+  .btn, .btn.small, .seg-btn, .sheet-x, .pace { min-height: 40px; }
+  .mach-line { display: block; }
+  /* More views past the edge of the row: it fades out there. */
+  .views.more-right { mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent); }
+  .views.more-left { mask-image: linear-gradient(to left, #000 calc(100% - 36px), transparent); }
+  .views.more-left.more-right { mask-image: linear-gradient(to right, transparent, #000 36px, #000 calc(100% - 36px), transparent); }
 }
 
 @media (prefers-reduced-motion: reduce) {
