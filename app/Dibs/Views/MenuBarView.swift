@@ -218,6 +218,7 @@ struct MenuAsk: View {
                 }
                 Button("Reply\u{2026}") {
                     store.section = .questions
+                    store.focusQuestion = q?.id
                     openWindow(id: "main")
                     NSApp.activate()
                 }

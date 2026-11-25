@@ -49,6 +49,8 @@ final class Store {
     var focusRes: String?
     // A job another screen asked Queues to open in its panel, by row id.
     var focusRow: String?
+    // A question another place asked Questions to bring into view, by id.
+    var focusQuestion: String?
     // A job open in its sheet over the screen it was picked on (the web page's job sheet), by row id.
     var sheetRow: String?
     // An agent picked in the sidebar: Now, Progress, Stats and Messages narrow to it, as on the web page.

@@ -7,17 +7,28 @@ struct QuestionsScreen: View {
 
     // As many answered ones as the web page shows.
     private static let answeredShown = 12
+    // The question another place opened this screen for, outlined for a moment so the eye finds it.
+    @State private var lit: String?
 
     var body: some View {
         let open = store.asks
         let done = (store.questions?.closed ?? []).prefix(Self.answeredShown)
+        ScrollViewReader { scroller in
         VStack(alignment: .leading, spacing: Space.xxl) {
             PageHead(title: "Questions") { summary(open.count) }
             if let e = store.questionsError { ReadError(what: "the questions", error: e) }
             if store.notificationsOff && !open.isEmpty { NotificationsOff() }
             if !open.isEmpty {
                 VStack(alignment: .leading, spacing: Space.m) {
-                    ForEach(open) { AskCard(item: $0) }
+                    ForEach(open) { item in
+                        AskCard(item: item)
+                            .overlay {
+                                if lit != nil, item.question?.id == lit {
+                                    RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Palette.accent, lineWidth: 2)
+                                }
+                            }
+                            .id(item.question?.id)
+                    }
                 }
             }
             if !done.isEmpty {
@@ -49,6 +60,17 @@ struct QuestionsScreen: View {
             }
         }
         .page()
+        .onChange(of: store.focusQuestion, initial: true) { _, id in
+            guard let id else { return }
+            store.focusQuestion = nil
+            lit = id
+            withAnimation { scroller.scrollTo(id, anchor: .top) }
+            Task {
+                try? await Task.sleep(for: .seconds(2))
+                if lit == id { withAnimation { lit = nil } }
+            }
+        }
+        }
         .navigationTitle("Questions")
         .navigationSubtitle(store.lastAction ?? "")
     }

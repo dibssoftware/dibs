@@ -99,7 +99,10 @@ struct CommandPalette: View {
             }))
         }
         for q in store.asks {
-            out.append(Item(group: "Answer", label: "\(store.chatName(q)): \(q.text)", run: { store.section = .questions }))
+            out.append(Item(group: "Answer", label: "\(store.chatName(q)): \(q.text)", run: {
+                store.section = .questions
+                store.focusQuestion = q.question?.id
+            }))
         }
         for t in store.threads {
             out.append(Item(group: "Message", label: Chat.isDesk(t, store.threadList?.desk) ? "dibs" : store.threadName(t), run: {

@@ -156,8 +156,15 @@ struct AlertCard: View {
                         .buttonStyle(InkButton())
                         .disabled(store.running.contains("alert-\(alert.id)"))
                         .help("Clears it for a day. If the cause is still there after that, it comes back.")
-                    if alert.job != nil {
-                        Button("See the queue") { store.section = .queues }
+                    if let job = alert.job {
+                        // Opened at the alert's job with its panel open, while it's still on the board.
+                        Button("See the queue") {
+                            if let row = store.rows.first(where: { $0.leaseID == job }) {
+                                store.focusRes = row.res.first
+                                store.focusRow = row.id
+                            }
+                            store.section = .queues
+                        }
                             .buttonStyle(.plain)
                             .font(Typeface.small)
                             .foregroundStyle(Palette.ink2)
@@ -452,7 +459,10 @@ struct NeedBody: View {
     private func reply(_ q: Question) -> some View {
         if compact {
             if q.options == nil {
-                Button("Answer\u{2026}") { store.openRequest = .questions }
+                Button("Answer\u{2026}") {
+                    store.focusQuestion = q.id
+                    store.openRequest = .questions
+                }
                     .buttonStyle(InkButton(prominent: true))
             }
         } else {
