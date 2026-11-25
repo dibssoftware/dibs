@@ -939,17 +939,18 @@ final class Store {
     // Adds or updates the Claude Code hook, which the person would otherwise
     // have to do in Terminal.
     func installGuard() async {
-        if case .ok = await act(["guard", "install"], key: "guard", done: "The Claude Code hook is set up.") {
-            await loadSettings()
-        } else {
-            actionError = "dibs couldn't set up the Claude Code hook. In Terminal, run: dibs guard install"
+        switch await act(["guard", "install"], key: "guard", done: "The Claude Code hook is set up.") {
+        case .ok: await loadSettings()
+        case .failed(let e):
+            // dibs says why (a settings file it can't read, say); the Terminal line is for trying again.
+            actionError = "\(plain(e, who: nil)) To try again in Terminal, run: dibs guard install"
         }
     }
 
     func setPace(_ pace: String) async {
-        if case .ok = await act(["pace", pace], key: "pace", done: "Speed is \(Speed(pace).title).") {
-            paceInfo = try? await cli?.json(["pace", "--json"], as: PaceInfo.self)
-        }
+        let result = await act(["pace", pace], key: "pace", done: "Speed is \(Speed(pace).title).")
+        if case .ok = result { paceInfo = try? await cli?.json(["pace", "--json"], as: PaceInfo.self) }
+        report(result)
     }
 
     // nil clears them: questions go to the person at any hour.
