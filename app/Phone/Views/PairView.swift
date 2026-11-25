@@ -18,6 +18,9 @@ struct PairView: View {
                         Text("On your Mac, run").font(Typeface.callout).foregroundStyle(Palette.ink2)
                         Text("dibs pair --remote --allow-talk")
                             .font(.system(.body, design: .monospaced).weight(.semibold))
+                            // One line: a flag broken across two reads as two words.
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.6)
                             .textSelection(.enabled)
                             .padding(.horizontal, 12)
                             .padding(.vertical, 10)
