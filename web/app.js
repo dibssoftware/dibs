@@ -39,6 +39,12 @@
   }
   const token = T.token;
   const signedIn = () => T.remote || !!token.get();
+  // Through the relay the Mac refuses messages, answers, the hook and the hours, and a
+  // look-only pairing refuses every change (src/web.mjs remoteAccess): those controls give
+  // way to a line saying where to do it. A Mac from before the board said so: guessed.
+  const remote = () => T.remote || data?.remote === true;
+  const canAct = () => data?.canAct !== false;
+  const LOOK_ONLY = 'This browser can only look. To change things from it, pair it again with dibs pair --remote --allow-actions.';
   // A 401: this browser's sign-in (or, through the relay, its pairing) is gone.
   function unauthorized() { if (!T.remote) token.set(null); signin(true); }
   let data = null, shown = FEED_STEP, timer = 0, boardLoading = false;
@@ -95,7 +101,9 @@
   }
   // What each view reads besides the board, and how fresh it has to be.
   function needs(v) {
-    if (v === 'now' || v === 'schedule') return [[TODAY, REPORT_MS]];
+    // Now with no agents yet says whether the hook is set up.
+    if (v === 'now') return [[TODAY, REPORT_MS], ...(data && !data.agents.length && !remote() ? [['/api/settings', FRESH_MS]] : [])];
+    if (v === 'schedule') return [[TODAY, REPORT_MS]];
     if (v === 'questions') return [['/api/questions', FRESH_MS]];
     if (v === 'progress') return data?.postsApart ? [['/api/posts', FRESH_MS]] : [];
     if (v === 'messages') return [['/api/threads', FRESH_MS], ['/api/questions', FRESH_MS]];
@@ -216,13 +224,16 @@
   }
 
   let toastTimer = 0;
+  // Pinned to the window's foot, wherever the person is scrolled. A popover sits in the top
+  // layer, and shown again it goes above a sheet or the palette opened since.
   function toast(text, bad = false) {
     const t = $('toast');
     t.textContent = text;
     t.classList.toggle('bad', bad);
     t.hidden = false;
+    if (t.showPopover) { try { t.hidePopover(); } catch {} try { t.showPopover(); } catch {} }
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => { t.hidden = true; }, bad ? 12000 : 6000);
+    toastTimer = setTimeout(() => { t.hidden = true; try { t.hidePopover?.(); } catch {} }, bad ? 12000 : 6000);
   }
 
   async function load() {
@@ -309,6 +320,7 @@
     chosen = who;
     history.replaceState(null, '', `#${encodeURIComponent(view)}${chosen ? `/${encodeURIComponent(chosen)}` : ''}`);
     shown = FEED_STEP;
+    if (v !== 'messages') seen = { to: null, at: 0 };
     if (changed) document.querySelector('.panel')?.scrollTo?.(0, 0);
     // Drawn now from what's kept; fresh data follows.
     render();
@@ -345,6 +357,7 @@
     }));
     document.querySelector('.rail-row[data-agent=""]').setAttribute('aria-current', String(!chosen));
     meters(data.machine);
+    edges();
 
     drawHead();
     // The banners are about what runs now; other views have their own words and the rail's counts.
@@ -356,7 +369,7 @@
       const who = first && (first.agent || first.who);
       const text = !first ? `${asks} question${asks > 1 ? 's' : ''} from agents ${asks > 1 ? 'are' : 'is'} waiting for you.`
         : asks === 1 ? `1 question from ${who} is waiting for you: ${first.text}` : `${asks} questions from agents are waiting for you, the first from ${who}.`;
-      $('asks').append(el('span', 'asks-text', text), button('btn primary', 'Answer', () => go('questions')));
+      $('asks').append(el('span', 'asks-text', text), button('btn primary', remote() ? 'See it' : 'Answer', () => go('questions')));
     }
     $('hold').hidden = !data.hold || view !== 'now';
     $('hold').textContent = data.hold ? `Nothing new starts right now: ${data.hold}` : '';
@@ -403,6 +416,9 @@
     });
   }
 
+  // Sent: the box empties, whichever copy of it a redraw left on the page.
+  function forget(name) { for (const i of document.querySelectorAll(`[data-keep="${CSS.escape(name)}"]`)) i.value = ''; }
+
   // Redrawing a view keeps what you were typing, where your cursor was, and how far
   // up a conversation you had scrolled.
   function keep(box, draw) {
@@ -435,12 +451,14 @@
     const alerted = new Set(open.map(a => a.job).filter(x => x != null));
     const needs = needsOf(data.jobs, t).filter(n => !gotIt.has(n.id) && (!chosen || n.who === chosen) && !(n.job && alerted.has(n.job.id)));
     const asks = side.questions ? side.questions.open : data.questions;
+    const unread = side.threads ? side.threads.threads.reduce((k, th) => k + th.unread, 0) : data.notes || 0;
     // The Mac app's headline: does anything need the person. An agent picked: its name.
-    const n = needs.length + open.filter(a => a.level !== 'note').length + (chosen ? 0 : asks);
+    const n = needs.length + open.filter(a => a.level !== 'note').length + (chosen ? 0 : asks + unread);
     $('title').textContent = chosen || (n ? `${n} thing${n === 1 ? '' : 's'} need${n === 1 ? 's' : ''} you` : 'Nothing needs you');
     // Red when something waits on the person, as the Mac app's headline.
     $('title').classList.toggle('hot', !chosen && n > 0);
     summary(jobs, running, waiting, working, data.agents.length);
+    firstRun();
     capRow();
     alertsSection(alerts, t);
     needsSection(needs, t);
@@ -473,6 +491,11 @@
     if (m.diskFree != null) out.push(row('Disk', `${gb(m.diskFree)} free`, Math.min(1, 5 * 1024 ** 3 / Math.max(1, m.diskFree)), m.diskFree < 5 * 1024 ** 3));
     if (m.load != null) out.push(row('Load', `${m.load.toFixed(1)} on ${m.cores || '?'} cores`, m.cores ? m.load / m.cores : 0, m.cores && m.load > m.cores));
     $('meters').replaceChildren(...out);
+    // A phone has no rail foot: the same readings on one line under the title.
+    const line = [['Memory', m.memFree != null ? `${m.memFree}% free` : null, m.memFree != null && m.memFree < 15],
+      ['Disk', m.diskFree != null ? `${gb(m.diskFree)} free` : null, m.diskFree < 5 * 1024 ** 3],
+      ['Load', m.load != null ? `${m.load.toFixed(1)} on ${m.cores || '?'} cores` : null, m.cores && m.load > m.cores]].filter(x => x[1]);
+    $('mach-line').replaceChildren(...line.flatMap(([k, v, bad], i) => [i ? '  ·  ' : '', `${k} `, el('span', bad ? 'bad' : null, v)]));
   }
 
   // One plain sentence on the line: what runs, what waits, who goes next.
@@ -488,6 +511,22 @@
     else if (soon) box.append(' First to finish: ', el('b', null, soon.who), ` around ${clock(soon.endsAt)}.`);
   }
 
+  // No agent has used dibs yet: whether the hook that brings them is set up, and the button
+  // that sets it up. Only on the Mac's own page: the hook is local only.
+  function firstRun() {
+    const box = $('first'), s = side.settings;
+    box.hidden = data.agents.length > 0 || remote() || !s?.hook;
+    if (box.hidden) return;
+    const on = s.hook.installed;
+    box.replaceChildren(el('p', 'prose', on ? 'No agents yet. The Claude Code hook is set up, so new Claude Code sessions will show up here.'
+      : 'No agents yet. Set up the Claude Code hook so new Claude Code sessions use dibs.'));
+    if (!on) {
+      const b = button('btn primary', 'Set up hook', () => post('/api/hook', {}, 'hook'));
+      b.disabled = busy.has('hook');
+      box.append(b);
+    }
+  }
+
   // An agent picked: its slowdown, which the person sets with dibs cap.
   function capRow() {
     const box = $('cap');
@@ -496,12 +535,14 @@
     const key = `cap-${chosen}`;
     box.replaceChildren(el('span', 'cap-label', `Hold ${chosen} back:`));
     const seg = el('div', 'seg');
+    const cur = (data.caps || []).find(c => c.who === chosen)?.prio || 'off';
     for (const [p, label] of [['off', 'Runs normally'], ['low', 'Behind others'], ['idle', 'Only when idle']]) {
       const b = button('seg-btn', label, () => post('/api/cap', { agent: chosen, prio: p }, key));
-      b.disabled = busy.has(key);
+      b.setAttribute('aria-pressed', String(p === cur));
+      b.disabled = busy.has(key) || !canAct();
       seg.append(b);
     }
-    box.append(seg, el('span', 'cap-note', 'Caps every job it runs from now on. dibs cap, logged as you.'));
+    box.append(seg, el('span', 'cap-note', canAct() ? 'Caps every job it runs from now on. dibs cap, logged as you.' : LOOK_ONLY));
   }
 
   // The jobs: one row per job or task with an end, each with a bar on an axis
@@ -624,8 +665,16 @@
   // job ten; anything else half an hour. A running job idle 20 minutes while others
   // wait looks stuck (STUCK_AFTER in src/plain.mjs).
   const SHIP_AFTER = 2 * 6e4, IMPORTANT_AFTER = 10 * 6e4, ANY_AFTER = 30 * 6e4, IDLE_AFTER = 20 * 6e4;
-  // Cleared here with Got it or Leave it: the job keeps its turn, the card goes.
-  const gotIt = new Set();
+  // Cleared here with Got it or Leave it: the job keeps its turn, the card goes. Kept for
+  // this tab's life (sessionStorage), so a reload doesn't bring every card back.
+  const GOT_IT = 'dibs-got-it';
+  const gotIt = new Set((() => { try { const x = JSON.parse(sessionStorage.getItem(GOT_IT)); return Array.isArray(x) ? x : []; } catch { return []; } })());
+  function clearNeed(id) {
+    gotIt.add(id);
+    // The newest few hundred: ids of jobs long gone stop mattering.
+    try { sessionStorage.setItem(GOT_IT, JSON.stringify([...gotIt].slice(-200))); } catch {}
+    renderView();
+  }
   const RES_NAME = { sim: 'Simulator', 'sim-own': 'Private simulators', 'xcode-build': 'Xcode builds', playwright: 'Browser tests', test: 'Test runs', deploy: 'Deploys', heavy: 'Heavy jobs', files: 'File locks' };
   function resName(r) {
     if (RES_NAME[r]) return RES_NAME[r];
@@ -769,7 +818,7 @@
       const b = button('btn', 'Dismiss', () => post('/api/alerts/dismiss', { id: a.id }, `alert-${a.id}`));
       b.title = 'Clears it for a day. If the cause is still there after that, it comes back.';
       b.disabled = busy.has(`alert-${a.id}`);
-      acts.append(b);
+      if (!remote()) acts.append(b);
       if (a.job != null) acts.append(button('link', 'See the queue', () => go('queues', '')));
       card.append(acts);
       return card;
@@ -802,16 +851,18 @@
       const add = b => { b.disabled = busy.has(key); acts.append(b); return b; };
       if (n.kind === 'idle') {
         const armed = stopArmed === n.id;
-        add(button(`btn ${armed ? 'primary' : 'danger'}`, armed ? 'Yes, stop it' : 'Stop it…', () => {
-          if (!armed) { stopArmed = n.id; return renderView(); }
-          stopArmed = null;
-          post(`/api/jobs/${n.job.id}/stop`, { expect: 'running' }, key);
-        }));
-        add(button('btn', 'Leave it', () => { gotIt.add(n.id); renderView(); })).title = `Clears this. ${n.who} keeps its turn.`;
+        if (canAct()) {
+          add(button(`btn ${armed ? 'primary' : 'danger'}`, armed ? 'Yes, stop it' : 'Stop it…', () => {
+            if (!armed) { stopArmed = n.id; return renderView(); }
+            stopArmed = null;
+            post(`/api/jobs/${n.job.id}/stop`, { expect: 'running' }, key);
+          }));
+        }
+        add(button('btn', 'Leave it', () => clearNeed(n.id))).title = `Clears this. ${n.who} keeps its turn.`;
         acts.append(button('link', 'See the queue', see));
       } else if (n.job && n.kind !== 'disk') {
-        add(button('btn primary', 'Got it', () => { gotIt.add(n.id); renderView(); })).title = 'Clears this. It starts by itself when its turn comes.';
-        if (n.job.prio !== 'urgent' && n.line !== 'files' && !waitsOnMac(n.job)) add(button('btn', 'Let it go first', () => post(`/api/jobs/${n.job.id}/boost`, { prio: 'urgent' }, key)));
+        add(button('btn primary', 'Got it', () => clearNeed(n.id))).title = 'Clears this. It starts by itself when its turn comes.';
+        if (canAct() && n.job.prio !== 'urgent' && n.line !== 'files' && !waitsOnMac(n.job)) add(button('btn', 'Let it go first', () => post(`/api/jobs/${n.job.id}/boost`, { prio: 'urgent' }, key)));
         acts.append(button('link', 'See the queue', see));
       } else acts.append(button('btn primary', 'See the queue', see));
       card.append(acts);
@@ -994,6 +1045,7 @@
       const row = (j, place, starts) => {
         const tr = el('tr', 'pick');
         tr.tabIndex = 0;
+        tr.setAttribute('role', 'button');
         const open = () => jobSheet(j.id);
         tr.addEventListener('click', open);
         tr.addEventListener('keydown', e => { if (e.key === 'Enter') open(); });
@@ -1023,7 +1075,8 @@
         const key = `cap-${c.who}`;
         const b = button('btn small', 'Let it run normally', () => post('/api/cap', { agent: c.who, prio: 'off' }, key));
         b.disabled = busy.has(key);
-        r.append(main, b);
+        r.append(main);
+        if (canAct()) r.append(b);
         list.append(r);
       }
       out.push(section('Held back', 'dibs cap', list));
@@ -1210,10 +1263,13 @@
 
   // ---- A job's sheet: what it is, and boost, pause, resume, stop ----------
 
-  let sheetJob = null, confirming = false;
+  // forceOffer: the job whose pause was refused as risky, so its sheet offers Pause anyway.
+  // Drawn by drawSheet, since post() redraws the sheet while the call runs.
+  let sheetJob = null, confirming = false, forceOffer = null;
   function jobSheet(id) {
     sheetJob = id;
     confirming = false;
+    forceOffer = null;
     drawSheet();
     const d = $('job');
     if (!d.open) d.showModal();
@@ -1248,6 +1304,7 @@
       facts.append(el('dt', null, 'Why this place'), el('dd', null));
       facts.lastChild.append(ul);
     }
+    if (!canAct()) { d.replaceChildren(title, facts, el('p', 'sheet-note', LOOK_ONLY), sheetClose()); return; }
     const acts = el('div', 'sheet-acts');
     const dis = busy.has(key);
     const boost = (p, label) => { const b = button('btn', label, () => post(`/api/jobs/${j.id}/boost`, { prio: p }, key)); b.disabled = dis; return b; };
@@ -1257,13 +1314,18 @@
       const b = button('btn', paused ? 'Resume' : 'Pause', async () => {
         const r = await post(`/api/jobs/${j.id}/${paused ? 'resume' : 'pause'}`, {}, key);
         // Refused as risky to freeze (a simulator, a deploy): the same --force the CLI offers.
-        if (r?.error && /--force/.test(r.error)) {
-          const again = button('btn', 'Pause anyway', () => post(`/api/jobs/${j.id}/pause`, { force: true }, key));
-          acts.append(again);
-        }
+        if (r?.error && /--force/.test(r.error) && sheetJob === j.id) { forceOffer = j.id; drawSheet(); }
       });
       b.disabled = dis;
       acts.append(b);
+      if (!paused && forceOffer === j.id) {
+        const again = button('btn', 'Pause anyway', async () => {
+          const r = await post(`/api/jobs/${j.id}/pause`, { force: true }, key);
+          if (r && !r.error && sheetJob === j.id) { forceOffer = null; drawSheet(); }
+        });
+        again.disabled = dis;
+        acts.append(again);
+      }
     }
     const stop = button(`btn ${confirming ? 'primary' : 'danger'}`, confirming ? (wait ? 'Yes, take it out' : 'Yes, stop it') : (wait ? 'Take out of line' : 'Stop'), async () => {
       if (!confirming) { confirming = true; return drawSheet(); }
@@ -1283,7 +1345,7 @@
     b.setAttribute('aria-label', 'Close');
     return b;
   }
-  $('job').addEventListener('close', () => { sheetJob = null; confirming = false; });
+  $('job').addEventListener('close', () => { sheetJob = null; confirming = false; forceOffer = null; });
   $('job').addEventListener('click', e => { if (e.target === $('job')) $('job').close(); });
 
   // ---- Questions -----------------------------------------------------------
@@ -1347,7 +1409,7 @@
     const not = button('btn quiet', 'Not now', () => post(`/api/questions/${x.id}/dismiss`, {}, key));
     not.disabled = busy.has(key);
     row.append(not);
-    card.append(row, form);
+    card.append(...(remote() ? [el('p', 'ask-why', 'Answer this on your Mac.')] : [row, form]));
     return card;
   }
 
@@ -1409,7 +1471,8 @@
     $('summary').textContent = askers.length === 1 ? `${askers[0]} is waiting on your answer.`
       : askers.length ? `${askers.length} agents are waiting on your answers.`
       : unread ? `${plural(unread, 'unread message')} from agents.` : 'Nothing is waiting on you.';
-    if (!thread && !narrow()) thread = all.find(x => x.to === DESK)?.to || all[0]?.to || BETWEEN;
+    // Nobody to talk to yet: the box to write the first message in, where the person can send one.
+    if (!thread && !narrow()) thread = all.find(x => x.to === DESK)?.to || all[0]?.to || (remote() ? BETWEEN : NEW);
 
     const out = [];
     // The oldest question, small enough to leave room for the conversations; the whole ask on a click.
@@ -1453,7 +1516,7 @@
     const pick = to => () => { thread = to; chosen = ''; streamFor = ''; go('messages', ''); };
     const fresh = button(`thread new${thread === NEW ? ' on' : ''}`, 'New message', pick(NEW));
     fresh.setAttribute('aria-current', String(thread === NEW));
-    left.append(fresh);
+    if (!remote()) left.append(fresh);
     for (const x of ordered(all)) {
       const b = el('button', `thread${sub(x) && all.some(m => m.agent === x.agent && !sub(m)) ? ' sub' : ''}`);
       b.type = 'button';
@@ -1503,7 +1566,13 @@
     const log = el('ol', 'msgs');
     const receipts = new Map(th.messages.filter(m => m.kind === 'delivered' && m.about).map(m => [m.about, m]));
     const lines = talkOf(th);
-    for (const m of lines) log.append(message(m, th, reach, receipts.get(m.id)));
+    // What came in after the thread was opened is marked, so a reply landing in front of the person shows.
+    if (seen.to !== th.to) seen = { to: th.to, at: lines.at(-1)?.at || 0 };
+    for (const m of lines) {
+      const li = message(m, th, reach, receipts.get(m.id));
+      if (m.from !== 'person' && m.at > seen.at) { li.classList.add('new'); li.querySelector('.msg-meta')?.append(', new'); }
+      log.append(li);
+    }
     if (!lines.length) log.append(el('li', 'msg sys', `Nothing between you and ${nameOfThread(th.to)} yet.`));
     right.append(back, head, log, composer(th, reach));
     requestAnimationFrame(() => { log.scrollTop = log.scrollHeight; });
@@ -1517,6 +1586,7 @@
   }
 
   function composer(th, reach) {
+    if (remote()) return el('p', 'compose-to', 'Write to agents from your Mac.');
     const form = el('form', 'say compose');
     const to = el('p', 'compose-to');
     to.append('To ', el('b', null, nameOfThread(th.to)), th.to === DESK ? '' : ` (${REACH_SHORT[reach]})`);
@@ -1536,7 +1606,7 @@
       e?.preventDefault();
       if (!input.value.trim()) return;
       const r = await post('/api/tell', { to: th.to, text: input.value }, `tell-${th.to}`);
-      if (r && !r.error) input.value = '';
+      if (r && !r.error) { input.value = ''; forget(`tell-${th.to}`); }
     };
     form.addEventListener('submit', submit);
     input.addEventListener('keydown', e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) submit(e); });
@@ -1593,7 +1663,7 @@
       }
       busy.delete('tell-new');
       toast([...said, ...failed.map(f => `Not sent to ${f}`)].join(' '), !!failed.length);
-      if (!failed.length) { input.value = ''; picked = new Set(); }
+      if (!failed.length) { input.value = ''; forget('tell-new'); picked = new Set(); }
       load();
       refresh(view, true);
     });
@@ -1655,8 +1725,11 @@
   }
 
   const reading = new Set();
+  // The open thread, and its newest message when it was opened.
+  let seen = { to: null, at: 0 };
   function markRead(th) {
-    if (!th.unread || reading.has(th.to)) return;
+    // Through the relay the Mac refuses it (local only), so it's not asked on every poll.
+    if (remote() || !th.unread || reading.has(th.to)) return;
     reading.add(th.to);
     T.fetchApi('POST', '/api/read', { to: th.to }).catch(() => {})
       .finally(() => { reading.delete(th.to); pull('/api/threads', 0).catch(() => {}); });
@@ -1676,7 +1749,7 @@
       return li;
     }
     li.append(meta, el('p', 'msg-text', text));
-    if (m.kind === 'question' && m.state === 'open' && m.questionId != null) {
+    if (m.kind === 'question' && m.state === 'open' && m.questionId != null && !remote()) {
       const row = el('div', 'ask-opts');
       for (const o of m.options || []) row.append(button(`btn${o === m.recommend ? ' primary' : ''}`, o === m.recommend ? `${o} (recommended)` : o, () => post(`/api/questions/${m.questionId}/answer`, { text: o }, `q-${m.questionId}`)));
       row.append(button('btn quiet', 'Not now', () => post(`/api/questions/${m.questionId}/dismiss`, {}, `q-${m.questionId}`)));
@@ -1706,7 +1779,7 @@
       main.title = `${j.id}: ${j.cmd}`;
       const sideText = el('span', 'l-side', `${j.res.join(', ')}, ${j.state === 'scheduled' ? j.when || (j.after ? 'after another job' : '') : j.ended ? `ended ${ago(data.now - j.ended)}` : j.fired ? `started ${ago(data.now - j.fired)}` : ''}`);
       r.append(main, sideText);
-      if (active.includes(j)) {
+      if (active.includes(j) && canAct()) {
         const key = `later-${j.id}`;
         const b = button(`btn small ${confirmLater === j.id ? 'primary' : 'danger'}`, confirmLater === j.id ? 'Yes, cancel' : 'Cancel', async () => {
           if (confirmLater !== j.id) { confirmLater = j.id; return later(); }
@@ -1918,7 +1991,7 @@
         if (v instanceof Node) td.append(v); else td.textContent = v ?? '-';
         tr.append(td);
       });
-      if (onRow) { tr.tabIndex = 0; tr.addEventListener('click', () => onRow(r)); tr.addEventListener('keydown', e => { if (e.key === 'Enter') onRow(r); }); }
+      if (onRow) { tr.tabIndex = 0; tr.setAttribute('role', 'button'); tr.addEventListener('click', () => onRow(r)); tr.addEventListener('keydown', e => { if (e.key === 'Enter') onRow(r); }); }
       tb.append(tr);
     }
     t.append(tb);
@@ -2319,12 +2392,12 @@
       const k = s.pace.paces?.[p];
       const b = button('pace', '', () => post('/api/pace', { pace: p }, 'pace'));
       b.setAttribute('aria-pressed', String((s.pace.pace || 'off') === p));
-      b.disabled = busy.has('pace');
+      b.disabled = busy.has('pace') || !canAct();
       b.append(el('b', null, NAMES[p]), el('span', null, p === 'off' ? 'config.json decides, with no limit on load.' : KNOWN[p]));
       if (k) b.append(el('span', 'pace-k', `${k.cores} cores, ${k.budget} for jobs, new work waits past load ${k.maxLoad}`));
       seg.append(b);
     }
-    out.push(section('Speed', s.pace.pinned?.length ? `config.json sets ${s.pace.pinned.join(' and ')}, which win over the speed` : 'How hard agents can work this Mac', seg));
+    out.push(section('Speed', s.pace.pinned?.length ? `config.json sets ${s.pace.pinned.join(' and ')}, which win over the speed` : 'How hard agents can work this Mac', seg, ...(canAct() ? [] : [el('p', 'prose sub', LOOK_ONLY)])));
 
     const hours = el('form', 'hours');
     const from = el('input'), to = el('input');
@@ -2339,13 +2412,13 @@
     hours.append(set);
     if (s.hours) hours.append(button('btn', 'Clear', () => post('/api/hours', { hours: 'off' }, 'hours')));
     hours.addEventListener('submit', e => { e.preventDefault(); post('/api/hours', { hours: `${from.value}-${to.value}` }, 'hours'); });
-    out.push(section('Working hours', s.hours ? `Now ${s.hours.start} to ${s.hours.end}` : "None set: agents' questions reach you at any hour", el('p', 'prose', 'Outside these hours, questions below urgent wait for the morning.'), hours));
+    out.push(section('Working hours', s.hours ? `Now ${s.hours.start} to ${s.hours.end}` : "None set: agents' questions reach you at any hour", el('p', 'prose', 'Outside these hours, questions below urgent wait for the morning.'), remote() ? el('p', 'prose sub', 'Change them on your Mac.') : hours));
 
     const hook = el('div', 'hookrow');
     hook.append(el('p', 'prose', s.hook.installed ? (s.hook.complete ? 'The Claude Code hook is set up: agents get your messages with their next tool call, and file leases are enforced.' : 'The hook is set up but missing some events. Update it to get all of them.') : 'The Claude Code hook isn\'t set up, so agents only see your messages when they run dibs say.'));
     const hb = button('btn', s.hook.installed ? 'Update hook' : 'Set up hook', () => post('/api/hook', {}, 'hook'));
     hb.disabled = busy.has('hook');
-    hook.append(hb);
+    if (!remote()) hook.append(hb);
     // dibs guard status, the rest of it: how heavy commands are handled, the subagent cap, which events it hears.
     const g = s.hook, details = [];
     if (g.installed) {
@@ -2536,7 +2609,7 @@
         box.append(r);
       }
       if (list.length) {
-        const all = button('btn small quiet', 'Sign out all', () => post('/api/pair/revoke', { id: 'all' }, 'revoke-all').then(() => { token.set(null); signin(true); }));
+        const all = button('btn small quiet', 'Sign out all', () => post('/api/pair/revoke', { id: 'all' }, 'revoke-all').then(r => { if (r && !r.error) { token.set(null); signin(true); } }));
         const h = el('div', 'sec-head sub');
         h.append(el('h3', null, 'Signed in'), all);
         out.push(h, box);
@@ -2573,7 +2646,7 @@
     for (const j of data.jobs) out.push({ group: 'Job', label: `#${j.id} ${j.who}: ${j.purpose || j.cmd || ''}`, hint: `${j.state} · ${j.res.map(resName).join(' + ')}`, words: j.res.join(' '), run: () => jobSheet(j.id) });
     for (const q of (side.questions?.questions || []).filter(x => x.state === 'open')) out.push({ group: 'Answer', label: `${q.agent || q.who}: ${q.text}`, run: () => go('questions') });
     for (const t of side.threads?.threads || data.agents.map(a => ({ to: a.who }))) out.push({ group: 'Message', label: t.to === side.threads?.desk ? 'dibs' : t.to, run: () => { thread = t.to; go('messages', ''); } });
-    if (!T.remote) for (const p of ['quiet', 'normal', 'max', 'off']) out.push({ group: 'Speed', label: NAMES[p], hint: data.machine?.pace === p ? 'now' : '', run: () => post('/api/pace', { pace: p }, 'pace') });
+    if (canAct()) for (const p of ['quiet', 'normal', 'max', 'off']) out.push({ group: 'Speed', label: NAMES[p], hint: data.machine?.pace === p ? 'now' : '', run: () => post('/api/pace', { pace: p }, 'pace') });
     if (!T.remote) out.push({ group: 'Pair', label: 'Pair a browser or Claude', run: () => go('settings') }, { group: 'Pair', label: 'Pair a phone', run: () => go('settings') });
     return out;
   }
@@ -2692,6 +2765,14 @@
   });
   addEventListener('hashchange', () => { const [v, who] = parseHash(); if (v !== view || who !== chosen) go(v, who); });
   document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
+  // On a phone the views are one sideways row: a fade at whichever edge has more past it.
+  function edges() {
+    const v = $('views');
+    v.classList.toggle('more-right', v.scrollLeft + v.clientWidth < v.scrollWidth - 4);
+    v.classList.toggle('more-left', v.scrollLeft > 4);
+  }
+  $('views').addEventListener('scroll', edges, { passive: true });
+  addEventListener('resize', edges);
   // A view's data comes in while the pointer is still on its way to the click.
   for (const ev of ['pointerenter', 'focusin']) document.querySelector('.views').addEventListener(ev, e => prefetch(e.target.closest?.('.view')?.dataset.view), true);
   load();

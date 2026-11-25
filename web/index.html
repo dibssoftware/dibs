@@ -60,13 +60,14 @@
     <header class="panel-head">
       <p id="eyebrow" class="eyebrow"></p>
       <h1 id="title">Now</h1>
+      <p id="mach-line" class="mach-line"></p>
       <p id="summary" class="summary"></p>
       <p id="asks" class="hold" hidden></p>
       <p id="hold" class="hold" hidden></p>
-      <p id="toast" class="toast" role="status" hidden></p>
     </header>
 
     <div id="v-now" class="view-body">
+      <div id="first" class="hookrow first" hidden></div>
       <div id="cap" class="cap" hidden></div>
       <section id="alerts-sec" aria-labelledby="t-alerts" hidden>
         <div class="sec-head"><h2 id="t-alerts">Alerts</h2><span id="alerts-note" class="sec-note"></span></div>
@@ -104,6 +105,7 @@
 </div>
 
 <dialog id="job" class="sheet" aria-labelledby="job-title"></dialog>
+<p id="toast" class="toast" role="status" popover="manual" hidden></p>
 <script src="/web/transport.js"></script>
 <script src="/web/dither.js"></script>
 <script src="/web/app.js"></script>
