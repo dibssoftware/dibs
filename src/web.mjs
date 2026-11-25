@@ -110,7 +110,6 @@ const STATIC = {
   '/web/authorize.js': ['authorize.js', 'text/javascript; charset=utf-8'],
   '/web/transport.js': ['transport.js', 'text/javascript; charset=utf-8'],
   '/web/dither.js': ['dither.js', 'text/javascript; charset=utf-8'],
-  '/web/threads.js': ['threads.js', 'text/javascript; charset=utf-8'],
   '/web/logo.png': ['logo.png', 'image/png'],
   '/web/SchibstedGrotesk.woff2': ['SchibstedGrotesk.woff2', 'font/woff2'],
 };
@@ -485,17 +484,19 @@ function historyOf(since, b, t = now()) {
 // from the person", which agents act on, shell commands included, so those (REMOTE_TALK)
 // go only from a phone paired with --allow-talk, each call signed after Face ID.
 const REMOTE_READ = new Set(['/api/board', '/api/posts', '/api/questions', '/api/threads', '/api/later', '/api/history', '/api/stats', '/api/settings', '/api/machines']);
-// Only for a device paired with --allow-actions. Marking a thread read (/api/read) is here, not
-// with the talk calls: it tells no agent anything, so a phone can do it on opening a thread
-// without asking for Face ID.
-const REMOTE_ACT = [/^\/api\/jobs\/[^/]+\/(boost|pause|resume|stop)$/, /^\/api\/cap$/, /^\/api\/pace$/, /^\/api\/later\/[^/]+\/cancel$/, /^\/api\/read$/];
+// Only for a device paired with --allow-actions.
+const REMOTE_ACT = [/^\/api\/jobs\/[^/]+\/(boost|pause|resume|stop)$/, /^\/api\/cap$/, /^\/api\/pace$/, /^\/api\/later\/[^/]+\/cancel$/];
+// Any paired device, about itself only: the dibs app signing up for notifications (src/relay.mjs
+// registerPush, which handles it before api(), on the session's own device record).
+const REMOTE_SELF = new Set(['/api/push']);
 // Only for a phone paired with --allow-talk, and only with a signature src/relay.mjs checked (checkTalk).
-const REMOTE_TALK = [/^\/api\/questions\/[^/]+\/(answer|dismiss)$/, /^\/api\/tell$/];
+const REMOTE_TALK = [/^\/api\/questions\/[^/]+\/(answer|dismiss)$/, /^\/api\/tell$/, /^\/api\/read$/];
 export const talkRoute = (method, route) => method === 'POST' && REMOTE_TALK.some(r => r.test(route));
 // null when a remote device may make this call, else 'look' (it needs --allow-actions), 'talk'
 // (it needs --allow-talk and a signed call: signed) or 'local' (never remotely).
 export function remoteAccess(method, route, canAct, signed = false) {
   if (method === 'GET' && REMOTE_READ.has(route)) return null;
+  if (method === 'POST' && REMOTE_SELF.has(route)) return null;
   if (method === 'POST' && REMOTE_ACT.some(r => r.test(route))) return canAct ? null : 'look';
   if (talkRoute(method, route)) return signed ? null : 'talk';
   return 'local';
@@ -595,6 +596,8 @@ export async function api({ method = 'GET', path: where = '/', body = null, sess
     if (route === '/api/alerts/dismiss') return gone(await act(['alerts', 'dismiss', /^[\w:#.-]{1,80}$/.test(String(a.id)) ? String(a.id) : bad('dismiss an alert by its id')]), /^No open alert matches/);
     const qa = route.match(/^\/api\/questions\/([^/]+)\/(answer|dismiss)$/);
     if (qa) return qa[2] === 'answer' ? act(['answer', qidOf(qa[1]), words(textOf(a.text, MAX_MESSAGE, 'the answer'))]) : act(['questions', 'dismiss', qidOf(qa[1])]);
+    // The relay connector signs a phone up for notifications itself; nothing else may.
+    if (route === '/api/push') return { status: 403, json: { error: 'Only the dibs app on a paired phone signs up for notifications, and it does that itself.' } };
     if (route === '/api/tell') return act(['tell', nameOf(a.to), words(textOf(a.text, MAX_MESSAGE, 'the message'))]);
     // Every agent running here, as dibs tell --all: local only, like every message to agents.
     if (route === '/api/tell/all') return act(['tell', '--all', words(textOf(a.text, MAX_MESSAGE, 'the message'))]);

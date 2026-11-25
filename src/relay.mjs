@@ -34,6 +34,7 @@ import { underLock, commit } from './lock.mjs';
 import { qr, render } from './qr.mjs';
 import { logChange } from './owner.mjs';
 import { remoteAccess, talkRoute, LOCAL_ONLY_TEXT, lookOnlyText, talkText, remoteMcp, MCP_ORIGIN, mcpCodes } from './web.mjs';
+import { pusher } from './push.mjs';
 
 export const PAGE = process.env.DIBS_RELAY_PAGE || 'https://app.dibs.cc/';
 export const RELAY = process.env.DIBS_RELAY_URL || 'wss://app.dibs.cc';
@@ -283,6 +284,7 @@ function parseKeys(s) {
 // act: the device may change things (any call but GET). Absent means look only.
 // talk, tk, tlast: the device may also message agents and answer them, signing each call with its
 // talking key tk ({ kind, pub, cred? }); tlast is the time of the last signature it used.
+// push: the dibs app on that phone asked for notifications ({ tok, key, at }, registerPush).
 export function load() {
   try {
     const j = JSON.parse(fs.readFileSync(FILE, 'utf8'));
@@ -367,6 +369,33 @@ async function codeAck(pid, code) {
 }
 
 export const devices = () => Object.entries(load().devices).map(([id, d]) => ({ id, ...d }));
+
+// Notifications (src/push.mjs). The dibs app gives its APNs token and a push key it made, over its
+// own session, so only that phone can set either on its own device record: never another device's,
+// and never from the Mac's own page. { off: true } turns them off.
+const APNS_TOKEN = /^[0-9a-f]{64,200}$/;
+export function registerPush(did, b, clock = now) {
+  const off = b?.off === true;
+  const key = unb64u(b?.key, 32);
+  if (!off && (typeof b?.token !== 'string' || !APNS_TOKEN.test(b.token) || !key))
+    return { status: 400, json: { error: 'a notification sign-up is {token: the APNs token in hex, key: 32 bytes in base64url}, or {off: true}' } };
+  const done = locked(w => {
+    const d = w.devices[did];
+    if (!d) return false;
+    if (off) delete d.push;
+    else d.push = { tok: b.token, key: b.key, at: clock() };
+    return true;
+  });
+  return done ? { status: 200, json: { ok: true, push: !off } } : { status: 403, json: { error: 'this device is not paired' } };
+}
+// Paired phones with notifications on, for the notifier.
+export const pushPhones = () => Object.entries(load().devices).filter(([, d]) => typeof d.rth === 'string' && typeof d.push?.tok === 'string' && unb64u(d.push.key, 32))
+  .map(([did, d]) => ({ did, rth: d.rth, tok: d.push.tok, key: d.push.key }));
+// Apple says that token is dead (the app was deleted, or notifications reset): the phone signs up
+// again with a new one the next time it opens.
+export function forgetPush(rth, tok) {
+  locked(w => { for (const d of Object.values(w.devices)) if (d.rth === rth && d.push?.tok === tok) delete d.push; });
+}
 
 // Removes every device whose id starts with `which` (or all). Live sessions end on their next frame.
 export function revoke(which) {
@@ -696,6 +725,8 @@ export function macPeer({ k = keys(), send, kick, call, admit = () => {}, clock 
     else if (!METHODS.includes(m.method) || !route?.startsWith('/api/')) res = { status: 400, json: { error: 'not an API call' } };
     else if (signed?.error) res = { status: 403, json: { error: signed.error, uv: true } };
     else if (refused) res = { status: 403, json: { error: refused === 'look' ? lookOnlyText(c.did) : refused === 'talk' ? talkText(c.did) : LOCAL_ONLY_TEXT } };
+    // Only for the device this session belongs to, whatever the body says.
+    else if (route === '/api/push') res = registerPush(c.did, m.body, clock);
     else {
       let timer;
       try {
@@ -869,7 +900,13 @@ export function connectOnce(base, k, call) {
       ws.send(t);
       peer.sweep();
     };
-    const watch = setInterval(syncTokens, TOKEN_SYNC);
+    // What reaches the person goes to their phones as notifications (src/push.mjs).
+    const notifier = pusher({ mid: k.mid, phones: pushPhones, forget: forgetPush, send: text => (authed && ws.readyState === 1 ? (ws.send(text), true) : false) });
+    let pushFailed = false;
+    const notify = () => {
+      try { notifier.tick(); pushFailed = false; } catch (e) { if (!pushFailed) log(`relay: notifications: ${e.message}`); pushFailed = true; }
+    };
+    const watch = setInterval(() => { syncTokens(); notify(); }, TOKEN_SYNC);
     // Browsers of this Mac's accounts waiting for its key: asked for every few seconds, only
     // while this Mac belongs to an account.
     // eph.conn names this connection in relay.json, so dibs connect --approve can tell when the
@@ -911,6 +948,7 @@ export function connectOnce(base, k, call) {
         if (m.t === 'http' && typeof m.id === 'string') {
           return mcpAnswer(m, k).catch(() => offJson(500)).then(r => { if (ws.readyState === 1) ws.send(httpRes(m.id, r)); });
         }
+        if (m.t === 'push-res') { try { notifier.answer(m); } catch (e) { log(`relay: couldn't forget a dead notification token: ${e.message}`); } return; }
         if (m.t === 'drops-res') { try { dropsAck(m); } catch (e) { log(`relay: couldn't note which codes the relay took: ${e.message}`); } return; }
         if (m.t === 'open' && unb64u(m.ch, 16)) return peer.open(m.ch);
         if (m.t === 'gone' && unb64u(m.ch, 16)) return peer.gone(m.ch);
