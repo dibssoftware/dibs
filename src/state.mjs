@@ -209,6 +209,8 @@ function reap(s) {
     }
     return q.pid || (q.keepUntil && t < q.keepUntil);
   });
+  // A dibs halt past its time lifts itself (src/halt.mjs).
+  if (s.halt?.until != null && t >= s.halt.until) delete s.halt;
   // What the owner stopped, for a waiter that finds its place gone to say why.
   if (s.stopped) {
     for (const id of Object.keys(s.stopped)) if (t - s.stopped[id].at > STOPPED_FOR) delete s.stopped[id];

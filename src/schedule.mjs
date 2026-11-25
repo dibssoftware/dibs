@@ -1,7 +1,7 @@
 // Who goes next. Pure functions of the state, config, history and clock, so
 // they can be tested without processes.
 import { resCfg, machine, hardware, RECENT, SWAP_WINDOW } from './config.mjs';
-import { bytes, ms, dur, gb, now, runsOf, indexed, unpolled } from './util.mjs';
+import { bytes, ms, dur, gb, clock, now, runsOf, indexed, unpolled } from './util.mjs';
 import { tag, isMine } from './proc.mjs';
 import { isFiles, overlap, short, clash, coversAgent, elsewhere } from './files.mjs';
 import { poolBlock } from './simpool.mjs';
@@ -931,7 +931,18 @@ export function verdict(s, me, cfg, hist, t = now()) {
   return v;
 }
 
+// dibs halt (src/halt.mjs): until it lifts, no new job starts. A file lease runs nothing, so it isn't held.
+// Read straight from the state, so a halt past its time holds nothing even before a reap drops it.
+export const halted = (s, t = now()) => (s.halt && !(s.halt.until != null && t >= s.halt.until) ? s.halt : null);
+// "until 14:37" or "until it's lifted", for every line that says why nothing starts.
+export const haltUntil = h => (h.until != null ? `until ${clock(h.until)}` : "until it's lifted");
+export const haltBy = h => `${h.by || 'the person'}${h.reason ? `: "${h.reason}"` : ''}`;
+
 function decide(s, me, cfg, hist, t) {
+  const h = halted(s, t);
+  if (h && !me.res.every(isFiles))
+    return { ok: false, rule: 'halt', until: h.until ?? null, by: h.by || null,
+      why: `the hold on new jobs to lift (${haltUntil(h)}, set by ${haltBy(h)}). Jobs already running go on. It lifts on its own; dibs halt off lifts it now` };
   // In the quick lane while there's room in it; the cap counts quick jobs running now.
   const quick = !!(me.quickPass ?? quickPass(me, hist, cfg)) && s.leases.filter(l => l.quick).length < QUICK_MAX;
   // A quick job dibs hasn't seen use much memory is booked small, as a featherweight is.
@@ -1118,9 +1129,11 @@ export function forecastDetail(s, cfg, hist, t = now(), extra = null) {
   };
   const out = new Map();
   const line = (extra ? [...s.queue, extra] : [...s.queue]).filter(q => q.pid || q === extra);
+  // Under a dibs halt with a time, nothing starts before it lifts.
+  const from = Math.max(t, halted(s, t)?.until ?? t);
   for (const q of line.sort(byRank(hist, t))) {
     const firsts = q.res.map(r => slotsFor(r, q)[0] ?? open());
-    const startAt = Math.max(t, ...firsts.map(f => f.at));
+    const startAt = Math.max(from, ...firsts.map(f => f.at));
     const unsure = firsts.find(f => f.at > t && !f.sure);
     const end = { at: startAt + expected(q, hist), sure: !unsure && known(q, hist), after: q };
     for (const r of q.res) { const sl = slotsFor(r, q); sl.shift(); sl.push({ ...end }); sl.sort((a, b) => a.at - b.at); }

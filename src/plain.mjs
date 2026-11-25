@@ -7,7 +7,7 @@
 // job in the way has a run time from history or --est, "as soon as X finishes"
 // when X has none, and "unknown" when the wait is on the machine (disk, memory,
 // load), which no clock predicts.
-import { IDLE_MEM_FREE, verdict, forecastDetail, expected, known, remaining, rankParts, byRank, recentUse, coveredNow, memUsed, memHolders, shownFree, NOT_PRIORITY, swapping, diskSqueeze, overLoad, STALL, QUICK_LINE } from './schedule.mjs';
+import { IDLE_MEM_FREE, verdict, forecastDetail, expected, known, remaining, rankParts, byRank, recentUse, coveredNow, memUsed, memHolders, shownFree, NOT_PRIORITY, swapping, diskSqueeze, overLoad, STALL, QUICK_LINE, halted, haltUntil, haltBy } from './schedule.mjs';
 import { quotaBlock, isQuota, QUOTA } from './quota.mjs';
 import { isFiles, short, elsewhere } from './files.mjs';
 import { machine, resCfg } from './config.mjs';
@@ -163,6 +163,8 @@ export function memoryPicture(s, cfg, m, need, t = now()) {
 // until ...", or ''. A line with free slots isn't free to use while this
 // holds, so the board, who and the wait lines say it next to "free".
 export function machineHold(s, cfg, m = machine()) {
+  const h = halted(s);
+  if (h) return `the hold on new jobs lifts (${haltUntil(h)}, set by ${haltBy(h)})`;
   const othersRun = s.leases.some(l => (l.mem || 0) > 0 || (l.cpu ?? 1) > 0);
   if (m.diskFree != null && m.diskFree < bytes(cfg.minDisk)) return `more disk is free (${GB(m.diskFree)} free, under minDisk ${GB(bytes(cfg.minDisk))})`;
   const hot = overLoad(s, cfg, m);

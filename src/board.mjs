@@ -21,6 +21,7 @@ import { named, about, minutes, usingText, nextText, stuckFor, heldByLoad } from
 // `dibs --json` carries it as is ("slot: xcode-build", "behind web-app").
 export const waitReason = v => (v.ok ? null : v.rule === 'ahead' && v.ahead ? `behind ${tag(v.ahead)}`
   : v.rule === 'load' && v.since != null ? heldByLoad(v)
+  : v.rule === 'halt' ? `held by ${v.by || 'the person'} ${v.until != null ? `until ${clock(v.until)}` : "until it's lifted"} (dibs halt)`
   : v.rule === 'disk' ? v.why.replace('you need', 'needs')
   : `${v.rule}${v.on ? `: ${short(v.on).replace(/^(files|quota):/, '')}` : ''}`);
 const blockedBy = v => { const r = waitReason(v); return r && !/^(behind|held by) /.test(r) ? `blocked by ${r}` : r; };
