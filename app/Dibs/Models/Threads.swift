@@ -51,6 +51,8 @@ struct AgentThread: Decodable, Sendable, Identifiable {
     var label: String?
     // "main", or Claude Code's id for a subagent.
     var agentId: String?
+    // The Claude Code session it runs in, shared by a main agent and its subagents; nil outside Claude Code.
+    var session: String?
     // The name `dibs tell` and `dibs threads read` take.
     var to: String
     var alive: Bool
@@ -111,9 +113,12 @@ struct AgentThread: Decodable, Sendable, Identifiable {
         return using ? now : wait
     }
 
-    init(agent: String, label: String? = nil, to: String, alive: Bool, working: String?, unread: Int, last: Double, messages: [ThreadMessage]) {
+    init(agent: String, label: String? = nil, agentId: String? = nil, session: String? = nil, to: String, alive: Bool, working: String?,
+         unread: Int, last: Double, messages: [ThreadMessage]) {
         self.agent = agent
         self.label = label
+        self.agentId = agentId
+        self.session = session
         self.to = to
         self.alive = alive
         self.working = working
@@ -122,13 +127,14 @@ struct AgentThread: Decodable, Sendable, Identifiable {
         self.messages = messages
     }
 
-    enum CodingKeys: String, CodingKey { case agent, label, agentId, to, alive, working, unread, last, messages, desk, reachRaw = "reach" }
+    enum CodingKeys: String, CodingKey { case agent, label, agentId, session, to, alive, working, unread, last, messages, desk, reachRaw = "reach" }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         agent = try c.decode(String.self, forKey: .agent)
         label = c.lenient(.label)
         agentId = c.lenient(.agentId)
+        session = c.lenient(.session)
         to = c.lenient(.to) ?? agent
         alive = c.lenient(.alive) ?? true
         working = c.lenient(.working)

@@ -110,6 +110,7 @@ const STATIC = {
   '/web/authorize.js': ['authorize.js', 'text/javascript; charset=utf-8'],
   '/web/transport.js': ['transport.js', 'text/javascript; charset=utf-8'],
   '/web/dither.js': ['dither.js', 'text/javascript; charset=utf-8'],
+  '/web/threads.js': ['threads.js', 'text/javascript; charset=utf-8'],
   '/web/logo.png': ['logo.png', 'image/png'],
   '/web/SchibstedGrotesk.woff2': ['SchibstedGrotesk.woff2', 'font/woff2'],
 };

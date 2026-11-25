@@ -1532,14 +1532,10 @@
     });
   }
 
-  // The desk first, then each agent by its latest word, its subagents under it.
-  function ordered(all) {
-    const mains = all.filter(x => !sub(x)).sort((a, b) => (b.to === DESK) - (a.to === DESK) || b.last - a.last);
-    const subs = all.filter(sub);
-    const out = [];
-    for (const m of mains) out.push(m, ...subs.filter(s => s.agent === m.agent).sort((a, b) => b.last - a.last));
-    return [...out, ...subs.filter(s => !out.includes(s))];
-  }
+  // A subagent's name as its row and header say it: its own name, and its tag when it has one.
+  const subName = x => { const o = dibsThreads.ownName(x); return o.tag ? `${o.name} #${o.tag.slice(0, 4)}` : o.name; };
+  // The small mark that says a row is a subagent, not a session.
+  const subMark = () => { const m = el('span', 'sub-mark', 'sub'); m.title = 'A subagent: Claude Code started it inside the session above'; return m; };
 
   function threadList(all, t) {
     const left = el('nav', 'threads');
@@ -1548,19 +1544,35 @@
     const fresh = button(`thread new${thread === NEW ? ' on' : ''}`, 'New message', pick(NEW));
     fresh.setAttribute('aria-current', String(thread === NEW));
     if (canTalk()) left.append(fresh);
-    for (const x of ordered(all)) {
-      const b = el('button', `thread${sub(x) && all.some(m => m.agent === x.agent && !sub(m)) ? ' sub' : ''}`);
-      b.type = 'button';
-      b.setAttribute('aria-current', String(x.to === thread));
-      const reach = reachOf(x);
-      const last = talkOf(x).at(-1);
-      const top = el('span', 'thread-top');
-      top.append(x.to === DESK ? el('span', 'desk-dot', 'd') : el('span', `dot ${reach === 'listening' || reach === 'working' ? 'busy' : 'idle'}`),
-        el('b', null, sub(x) && b.classList.contains('sub') ? x.to.slice(x.agent.length + 1) : nameOfThread(x.to)),
-        el('span', x.unread ? 'rail-meta count-pill hot' : 'rail-meta', x.unread ? String(x.unread) : ago(data.now - x.last)));
-      b.append(top, el('span', 'thread-last', last ? `${last.from === 'person' ? 'You: ' : ''}${last.text}` : REACH_SHORT[reach]));
-      b.addEventListener('click', pick(x.to));
-      left.append(b);
+    // Each session (main agent) at the left edge, its subagents under it on a line that joins them.
+    for (const g of dibsThreads.groupThreads(all, t.desk)) {
+      if (!g.main) {
+        // Only its subagents have written: the session's name heads them, with nothing to open.
+        const head = el('div', 'thread-parent');
+        head.append(el('b', null, g.name), el('span', 'rail-meta', 'session'));
+        left.append(head);
+      }
+      const rows = [g.main, ...g.subs].filter(Boolean);
+      const box = g.subs.length ? el('div', 'thread-group') : left;
+      for (const x of rows) {
+        const b = el('button', `thread${sub(x) ? ' sub' : ''}`);
+        b.type = 'button';
+        b.setAttribute('aria-current', String(x.to === thread));
+        const reach = reachOf(x);
+        const last = talkOf(x).at(-1);
+        const top = el('span', 'thread-top');
+        const name = el('b', null, sub(x) ? subName(x) : nameOfThread(x.to));
+        top.append(x.to === DESK ? el('span', 'desk-dot', 'd') : el('span', `dot ${reach === 'listening' || reach === 'working' ? 'busy' : 'idle'}`),
+          name, el('span', x.unread ? 'rail-meta count-pill hot' : 'rail-meta', x.unread ? String(x.unread) : ago(data.now - x.last)));
+        if (sub(x)) {
+          top.insertBefore(subMark(), name.nextSibling);
+          b.setAttribute('aria-label', `${subName(x)}, subagent of ${x.agent}`);
+        }
+        b.append(top, el('span', 'thread-last', last ? `${last.from === 'person' ? 'You: ' : ''}${last.text}` : REACH_SHORT[reach]));
+        b.addEventListener('click', pick(x.to));
+        box.append(b);
+      }
+      if (box !== left) left.append(box);
     }
     // The two streams nobody has to read: no red, a plain count.
     const stream = (key, title, list, line) => {
@@ -1592,7 +1604,13 @@
     const reach = reachOf(th);
     const head = el('header', 'convo-head');
     const others = (t.between || []).filter(m => m.from === th.to || m.to === th.to || m.from === th.agent).length;
-    head.append(el('h2', null, nameOfThread(th.to)), el('span', 'sec-note', th.to === DESK ? 'dibs answers about the machine and the agents' : REACH[reach]));
+    if (sub(th)) {
+      const h = el('h2', null, subName(th));
+      h.append(subMark());
+      const of = el('span', 'sub-of', 'subagent of ');
+      of.append(button('linkish', th.agent, () => { thread = th.agent; chosen = ''; go('messages', ''); }));
+      head.append(h, of, el('span', 'sec-note', REACH[reach]));
+    } else head.append(el('h2', null, nameOfThread(th.to)), el('span', 'sec-note', th.to === DESK ? 'dibs answers about the machine and the agents' : REACH[reach]));
     if (others) head.append(button('linkish', `${plural(others, 'message')} with other agents`, () => { thread = BETWEEN; streamFor = th.to; chosen = ''; go('messages', ''); }));
     const log = el('ol', 'msgs');
     const receipts = new Map(th.messages.filter(m => m.kind === 'delivered' && m.about).map(m => [m.about, m]));

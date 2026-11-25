@@ -333,6 +333,7 @@ final class Store {
             return AgentRow(who: who, state: state, jobs: jobs.count, lastPost: last, listening: ears.contains(who))
         }
         .sorted { ($0.lastPost ?? .distantPast, $0.jobs) > ($1.lastPost ?? .distantPast, $1.jobs) }
+        .nestedBy(\.who)
     }
 
     var webSupported: Bool {

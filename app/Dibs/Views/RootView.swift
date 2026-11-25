@@ -221,12 +221,15 @@ struct Sidebar: View {
                     Spacer(minLength: 0)
                 } action: { pick(nil) }
                 ForEach(list) { a in
+                    let parent = AgentTree.parent(of: a.who)
                     row(selected: store.chosen == a.who) {
                         StateDot(kind: a.state).frame(width: 14)
-                        // The handle, as on the page; what it's working on is the tooltip.
-                        Text(a.who)
-                            .font(Typeface.exact(14, 560))
+                        // The handle, as on the page; what it's working on is the tooltip. A subagent's
+                        // own name, marked, under its session's row.
+                        Text(parent.map { String(a.who.dropFirst($0.count + 1).split(separator: "#").first ?? "") } ?? a.who)
+                            .font(Typeface.exact(14, parent == nil ? 560 : 480))
                             .lineLimit(1)
+                        if parent != nil { SubMark() }
                         Spacer(minLength: Space.xs)
                         if a.jobs > 0 {
                             meta("\(a.jobs) job\(a.jobs == 1 ? "" : "s")")
@@ -236,7 +239,8 @@ struct Sidebar: View {
                             meta(Span.ago(Date.now.timeIntervalSince(last)))
                         }
                     } action: { pick(a.who) }
-                    .help(store.displayName(a.who))
+                    .padding(.leading, parent == nil ? 0 : 14)
+                    .help(parent.map { "A subagent of \(store.displayName($0))" } ?? store.displayName(a.who))
                 }
             }
         }

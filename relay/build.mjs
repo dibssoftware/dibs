@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const WEB = path.join(HERE, '..', 'web');
 const OUT = path.join(HERE, 'public');
-const FILES = ['app.css', 'app.js', 'transport.js', 'dither.js', 'authorize.js', 'account.js', 'human.js', 'logo.png', 'SchibstedGrotesk.woff2'];
+const FILES = ['app.css', 'app.js', 'transport.js', 'dither.js', 'threads.js', 'authorize.js', 'account.js', 'human.js', 'logo.png', 'SchibstedGrotesk.woff2'];
 
 const sri = b => `sha384-${crypto.createHash('sha384').update(b).digest('base64')}`;
 fs.rmSync(OUT, { recursive: true, force: true });

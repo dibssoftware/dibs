@@ -602,8 +602,18 @@ button.lrow:hover { background: var(--hover); }
 .ask-wrap.compact .ask-opts { margin-top: 8px; }
 .thread.new { flex-direction: row; justify-content: center; font-weight: 620; color: var(--ink); background: var(--sunken); box-shadow: inset 0 0 0 1px var(--sunken-edge); margin-bottom: 8px; }
 .thread.new:hover, .thread.new[aria-current="true"] { background: var(--press); }
-.thread.sub { margin-left: 18px; padding-top: 6px; padding-bottom: 6px; }
+.thread.sub { margin-left: 15px; padding-top: 6px; padding-bottom: 6px; }
 .thread.sub .thread-top b { font-weight: 560; }
+.thread.sub .thread-top { grid-template-columns: 14px minmax(0, max-content) auto 1fr; }
+.thread.sub .thread-top .rail-meta { justify-self: end; }
+/* A session and its subagents: one line runs down the left of the subagents, from their session. */
+.thread-group { display: flex; flex-direction: column; gap: 2px; position: relative; }
+.thread-group::before { content: ''; position: absolute; left: 17px; top: 30px; bottom: 14px; width: 1.5px; border-radius: 1px; background: var(--hairline); }
+.thread-parent { display: flex; align-items: baseline; justify-content: space-between; padding: 9px 11px 2px; font-size: 14px; color: var(--ink-2); }
+.thread-parent b { font-weight: 620; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sub-mark { font-size: 10.5px; font-weight: 640; letter-spacing: 0.04em; text-transform: uppercase; color: var(--ink-3); border: 1px solid var(--hairline); border-radius: 5px; padding: 0 5px; line-height: 15px; }
+.convo-head h2 .sub-mark { margin-left: 8px; vertical-align: 2px; }
+.sub-of { font-size: 13px; color: var(--ink-3); }
 .thread.stream .thread-top b { font-weight: 560; color: var(--ink-2); }
 .threads-rule { border: 0; height: 1px; background: var(--hairline); margin: 10px 4px; flex: none; }
 .convo-head { flex-wrap: wrap; row-gap: 4px; }

@@ -74,12 +74,9 @@ struct MessagesView: View {
         return unread > 0 ? "\(unread == 1 ? "1 unread message" : "\(unread) unread messages") from agents." : "Nothing is waiting on you."
     }
 
-    // The desk first, then each agent by its latest word, its subagents under it.
+    // The desk first, then each session by its latest word, its subagents under it (AgentTree).
     static func ordered(_ threads: [AgentThread], desk: String?) -> [AgentThread] {
-        let mains = threads.filter { !$0.isSub }.sorted { (Chat.isDesk($0, desk) ? 1 : 0, $0.last) > (Chat.isDesk($1, desk) ? 1 : 0, $1.last) }
-        var out: [AgentThread] = []
-        for m in mains { out.append(m); out += threads.filter { $0.isSub && $0.agent == m.agent }.sorted { $0.last > $1.last } }
-        return out + threads.filter { t in t.isSub && !out.contains { $0.to == t.to } }
+        AgentTree.ordered(threads, desk: desk)
     }
 
     // The thread picked here, or the sidebar's agent's (with or without a thread yet), or the first.
@@ -110,9 +107,24 @@ struct MessagesView: View {
                 }
                 .buttonStyle(.plain)
                 .padding(.bottom, Space.s)
-                // By place: dibs can list two threads under one name.
-                ForEach(Array(threads.enumerated()), id: \.offset) { _, t in
-                    threadRow(t, picked: stream == nil && t.to == current?.to, nested: t.isSub && threads.contains { !$0.isSub && $0.agent == t.agent })
+                // Each session at the left edge, its subagents under it on a line that joins them.
+                ForEach(AgentTree.groups(threads, desk: store.threadList?.desk)) { g in
+                    VStack(alignment: .leading, spacing: 2) {
+                        if let main = g.main {
+                            threadRow(main, picked: stream == nil && main.to == current?.to, nested: false)
+                        } else {
+                            parentRow(g.name)
+                        }
+                        ForEach(g.subs) { t in
+                            threadRow(t, picked: stream == nil && t.to == current?.to, nested: true)
+                        }
+                    }
+                    .overlay(alignment: .topLeading) {
+                        // The line from the session down its subagents.
+                        if !g.subs.isEmpty {
+                            Capsule().fill(Palette.hairline).frame(width: 1.5).padding(.top, 30).padding(.bottom, 14).padding(.leading, 15)
+                        }
+                    }
                 }
                 Rectangle().fill(Palette.hairline).frame(height: 1).padding(.vertical, Space.s + 2).padding(.horizontal, 4)
                 streamRow(.between, "Between agents", store.threadList?.between ?? []) { "\($0.from ?? "an agent")\($0.fromGone == true ? " (old name)" : "") to \($0.to ?? "another agent"): \($0.text)" }
@@ -137,10 +149,11 @@ struct MessagesView: View {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: Space.s + 1) {
                     StateDot(kind: t.reach.hears ? .busy : .idle)
-                    Text(nested ? (t.label ?? t.to) : name(t))
+                    Text(nested ? AgentTree.ownName(t) : name(t))
                         .font(nested ? Typeface.body : Typeface.name)
                         .foregroundStyle(Palette.ink)
                         .lineLimit(1)
+                    if nested { SubMark() }
                     Spacer(minLength: Space.xs)
                     if t.unread > 0 {
                         CountPill(count: t.unread)
@@ -164,6 +177,19 @@ struct MessagesView: View {
         }
         .buttonStyle(.plain)
         .padding(.leading, nested ? 18 : 0)
+        .accessibilityLabel(nested ? "\(AgentTree.ownName(t)), subagent of \(store.displayName(t.agent))" : name(t))
+    }
+
+    // A session whose main agent hasn't written, heading its subagents. Nothing to open.
+    private func parentRow(_ agent: String) -> some View {
+        HStack {
+            Text(store.displayName(agent)).font(Typeface.name).foregroundStyle(Palette.ink2).lineLimit(1)
+            Spacer()
+            Text("session").font(Typeface.small).foregroundStyle(Palette.ink3)
+        }
+        .padding(.horizontal, Space.s + 2)
+        .padding(.top, Space.s)
+        .padding(.bottom, 2)
     }
 
     // The two streams nobody has to read: no red, a plain count.
@@ -201,10 +227,18 @@ struct MessagesView: View {
         return VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .top, spacing: Space.m) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(name(t))
-                        .font(Typeface.title)
-                        .foregroundStyle(Palette.ink)
-                        .lineLimit(1)
+                    HStack(alignment: .firstTextBaseline, spacing: Space.s) {
+                        Text(t.isSub ? AgentTree.ownName(t) : name(t))
+                            .font(Typeface.title)
+                            .foregroundStyle(Palette.ink)
+                            .lineLimit(1)
+                        if t.isSub { SubMark() }
+                    }
+                    if t.isSub {
+                        Text("Subagent of \(store.displayName(t.agent))")
+                            .font(Typeface.small)
+                            .foregroundStyle(Palette.ink2)
+                    }
                     Text(desk ? "dibs answers about the machine and the agents" : t.reach.sentence)
                         .font(Typeface.small)
                         .foregroundStyle(Palette.ink3)
@@ -806,5 +840,19 @@ struct ChatTile: View {
         } else {
             AgentTile(name: item.agent, size: size)
         }
+    }
+}
+
+// The small mark that says a row is a subagent, not a session: the same "SUB" the page and the phone show.
+struct SubMark: View {
+    var body: some View {
+        Text("SUB")
+            .font(Typeface.small.weight(.semibold))
+            .tracking(0.6)
+            .foregroundStyle(Palette.ink3)
+            .padding(.horizontal, 5)
+            .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).stroke(Palette.hairline, lineWidth: 1))
+            .fixedSize()
+            .accessibilityHidden(true)
     }
 }
