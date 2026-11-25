@@ -89,8 +89,20 @@ function contents(folder) {
     }
   };
   walk(folder, 0);
-  if (worktrees > 1) return `${worktrees} git worktrees${modules >= worktrees ? ', node_modules in each' : modules ? `, ${modules} node_modules folders` : ''}`;
-  return modules > 1 ? `${modules} node_modules folders` : '';
+  // A count of node_modules alone said nothing about size: 2026-11-24's "3 node_modules folders"
+  // were 10 MB together, and the agent told to free them found nothing to free.
+  return worktrees > 1 ? `${worktrees} git worktrees${modules >= worktrees ? ', node_modules in each' : modules ? `, ${modules} node_modules folders` : ''}` : '';
+}
+
+// Where a folder's weight is: its subfolders holding at least a quarter of it, biggest first, with
+// their sizes. On 2026-11-24 a session's 6.5 GB was scratch/ and scratchpad/ about evenly, and its
+// agent, told of "your scratch folder", looked only in scratchpad/ and found half.
+function heavy(folder, size) {
+  const total = size[folder] || 0, pre = folder + '/';
+  const subs = Object.entries(size).filter(([p, b]) => p.startsWith(pre) && !p.slice(pre.length).includes('/') && b >= total / 4)
+    .sort((a, b) => b[1] - a[1]).slice(0, 2).map(([p, b]) => `${p.slice(pre.length)}/ ${GB(b)}`);
+  const pad = contents(path.join(folder, 'scratchpad')) || contents(folder);
+  return [subs.join(', '), pad].filter(Boolean).join('; ');
 }
 
 // Who to tell about a session's folder: the session's name from dibs's own
@@ -121,7 +133,7 @@ function short(cfg, m, s) {
 // The session folders over HOG_MIN, biggest first, with whose they are.
 function bigFolders(folders, size) {
   return Object.entries(size).filter(([p, b]) => folders.includes(p) && b >= HOG_MIN()).sort((a, b) => b[1] - a[1]).slice(0, TOP)
-    .map(([folder, b]) => ({ folder, session: path.basename(folder), bytes: b, what: contents(path.join(folder, 'scratchpad')) || contents(folder), ...ownerOf(folder, path.basename(folder), size) }));
+    .map(([folder, b]) => ({ folder, session: path.basename(folder), bytes: b, what: heavy(folder, size), ...ownerOf(folder, path.basename(folder), size) }));
 }
 
 // One pass, from the throttle watcher: measure on a new drop (and every

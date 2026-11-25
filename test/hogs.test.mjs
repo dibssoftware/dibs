@@ -54,7 +54,7 @@ test('under the disk floor, the biggest scratch folders\' agents hear once per d
   const sent = messages();
   assert.equal(sent.length, 1, 'only the folder over the size that matters');
   assert.deepEqual([sent[0].session, sent[0].agentId, sent[0].kind], ['sess-b1', 'awebsite-1', 'notice']);
-  assert.match(sent[0].text, new RegExp(`^your session's scratch folder ${path.join(root, 'sess-b1')} holds 0\\.\\d+ GB \\(3 git worktrees, node_modules in each\\)\\. `
+  assert.match(sent[0].text, new RegExp(`^your session's scratch folder ${path.join(root, 'sess-b1')} holds 0\\.\\d+ GB \\(scratchpad/ 0\\.\\d+ GB; 3 git worktrees, node_modules in each\\)\\. `
     + 'This machine is under its disk floor \\(3\\.0 GB free, the floor is 5\\.0 GB\\) and 1 job waits\\. '
     + 'Free what you can: remove merged worktrees \\(git worktree remove <path>\\), and symlink node_modules'));
   assert.equal(hogs().folders[0].who, 'alex-b1');
@@ -77,6 +77,28 @@ test('under the disk floor, the biggest scratch folders\' agents hear once per d
   fs.writeFileSync(path.join(HOME, 'state.json'), JSON.stringify(s));
   await hogsOnce(cfg, { diskFree: 7 * G }, t0 + 20 * 6e4);
   assert.equal(hogs().under, true);
+});
+
+// 2026-11-24: a session's 6.5 GB was scratch/ and scratchpad/ about evenly, with a few tiny
+// node_modules; the notice said "3 node_modules folders", and its agent found nothing to free.
+test('a big folder is described by where its weight is, not by a count of small node_modules', async t => {
+  t.after(() => { for (const f of ['state.json', 'messages.json', 'hogs.json']) fs.rmSync(path.join(HOME, f), { force: true }); });
+  const folder = path.join(root, 'sess-even');
+  for (const [sub, n] of [['scratch', 300], ['scratchpad', 250], ['tasks', 5]]) {
+    fs.mkdirSync(path.join(folder, sub), { recursive: true });
+    fs.writeFileSync(path.join(folder, sub, 'blob'), Buffer.alloc(n * KB));
+  }
+  for (const m of ['a', 'b', 'c']) {
+    fs.mkdirSync(path.join(folder, 'scratchpad', m, 'node_modules'), { recursive: true });
+    fs.writeFileSync(path.join(folder, 'scratchpad', m, 'node_modules', 'x.js'), 'x');
+  }
+  const t0 = Date.now();
+  fs.writeFileSync(path.join(HOME, 'state.json'), JSON.stringify({ seq: 1, queue: [{ id: 1, res: ['test'], pid: process.pid, who: 'w', enq: t0 }], leases: [] }));
+  await hogsOnce(cfg, { diskFree: 3 * G }, t0);
+  const mine = messages().find(m => m.session === 'sess-even');
+  assert.ok(mine, 'its agent heard');
+  assert.match(mine.text, /\(scratch\/ 0\.\d+ GB, scratchpad\/ 0\.\d+ GB\)\./);
+  assert.doesNotMatch(mine.text, /node_modules folders|tasks\//);
 });
 
 // A browser run keeps the 5 GB floor; a test run, which writes next to nothing, would start (src/schedule.mjs tinyDisk).
