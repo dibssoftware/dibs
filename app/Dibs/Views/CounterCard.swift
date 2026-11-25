@@ -203,29 +203,34 @@ struct RowActions: View {
     let onConfirm: (PendingAction) -> Void
 
     var body: some View {
-        // The web page's sheet, in its order: Go first, Normal place, Let
-        // others go first, Pause or Resume, then Stop or Take out of line.
-        // Going first can't help a wait on the Mac itself (memory, disk, load).
-        // A running job goes first too, as on the web page: it moves off background priority.
-        if row.prio != .urgent && (row.held || !Needs.waitsOnMac(row)) {
-            Button("Go first") { Task { await store.boost(row, to: .urgent) } }
-        }
-        if row.prio != .normal || row.owner != nil {
-            Button("Normal place") { Task { await store.boost(row, to: .normal) } }
-        }
-        if row.prio != .low && row.prio != .idle {
-            Button("Let others go first") { Task { await store.boost(row, to: .low) } }
-        }
-        // dibs resume lifts a pause made by hand, the person's or an agent's.
-        // One dibs made (for an urgent job, for memory or disk) lifts by itself.
-        if row.held && !row.isHold {
-            if row.pausedByHand {
-                Button("Resume") { Task { await store.setPaused(row, false) } }
-            } else if row.paused == nil {
-                Button("Pause") { Task { await store.setPaused(row, true) } }
+        // One change to a job at a time: a second click before dibs answers would act on what's on screen, not what's true.
+        Group {
+            // The web page's sheet, in its order: Go first, Normal place, Let
+            // others go first, Pause or Resume, then Stop or Take out of line.
+            // Going first can't help a wait on the Mac itself (memory, disk, load).
+            // A running job goes first too, as on the web page: it moves off background priority.
+            // It jumps everyone waiting, so it asks first, as Stop does.
+            if row.prio != .urgent && (row.held || !Needs.waitsOnMac(row)) {
+                Button("Go first") { onConfirm(.goFirst(row)) }
             }
+            if row.prio != .normal || row.owner != nil {
+                Button("Normal place") { Task { await store.boost(row, to: .normal) } }
+            }
+            if row.prio != .low && row.prio != .idle {
+                Button("Let others go first") { Task { await store.boost(row, to: .low) } }
+            }
+            // dibs resume lifts a pause made by hand, the person's or an agent's.
+            // One dibs made (for an urgent job, for memory or disk) lifts by itself.
+            if row.held && !row.isHold {
+                if row.pausedByHand {
+                    Button("Resume") { Task { await store.setPaused(row, false) } }
+                } else if row.paused == nil {
+                    Button("Pause") { Task { await store.setPaused(row, true) } }
+                }
+            }
+            Button(row.held ? "Stop" : "Take out of line", role: .destructive) { onConfirm(.stop(row)) }
         }
-        Button(row.held ? "Stop" : "Take out of line", role: .destructive) { onConfirm(.stop(row)) }
+        .disabled(store.running.contains(row.id))
     }
 }
 
