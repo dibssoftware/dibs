@@ -714,12 +714,13 @@ struct AskCard: View {
         return out
     }
 
+    // The box empties only once the answer went through, so a failed one can be sent again.
     private func send() {
         let text = reply
-        guard let id = item.question?.id, !text.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+        guard let id = item.question?.id, !text.trimmingCharacters(in: .whitespaces).isEmpty,
+              !store.running.contains("q-\(id)") else { return }
         Task {
-            await store.answer(questionId: id, text, agent: item.agent)
-            reply = ""
+            if await store.answer(questionId: id, text, agent: item.agent) { reply = "" }
         }
     }
 }
@@ -733,6 +734,8 @@ struct Composer: View {
     // How it reaches the agent; nil for the desk.
     var reach: Reach? = nil
     @State private var draft = ""
+    // Set from the press until dibs answers, so a second Return can't send the same words again.
+    @State private var sending = false
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -757,7 +760,7 @@ struct Composer: View {
                 }
             Button("Send", action: send)
                 .buttonStyle(InkButton(prominent: ready))
-                .disabled(!ready || store.running.contains("tell-\(to)"))
+                .disabled(!ready || sending)
                 .padding(.bottom, 3)
         }
         }
@@ -767,10 +770,12 @@ struct Composer: View {
 
     private func send() {
         let text = draft
-        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        guard !sending, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        sending = true
         store.replyTo = to
         Task {
             if await store.say(text, reach: reach) { draft = "" }
+            sending = false
         }
     }
 }

@@ -486,11 +486,12 @@ struct NeedBody: View {
         store.openRequest = .messages
     }
 
+    // The box empties only once the answer went through, so a failed one can be sent again.
     private func send(_ q: Question) {
         let text = reply
+        guard !store.running.contains("q-\(q.id)") else { return }
         Task {
-            await store.answer(q, text)
-            reply = ""
+            if await store.answer(q, text) { reply = "" }
         }
     }
 

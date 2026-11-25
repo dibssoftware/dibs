@@ -704,17 +704,23 @@ final class Store {
         await loadPairing()
     }
 
-    func answer(_ q: Question, _ text: String) async {
+    // A message is one argument, and one starting with a dash would read as a flag,
+    // so it goes with a space in front, which dibs trims (words() in src/web.mjs).
+    private static func words(_ text: String) -> String { text.hasPrefix("-") ? " \(text)" : text }
+
+    // True once the question is closed, so the box that held the answer can empty.
+    @discardableResult
+    func answer(_ q: Question, _ text: String) async -> Bool {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
-        await settle(q, ["answer", q.id, text], done: "Answered \(displayName(q.agent ?? q.who)): \(text)")
+        guard !text.isEmpty else { return false }
+        return await settle(q, ["answer", q.id, Self.words(text)], done: "Answered \(displayName(q.agent ?? q.who)): \(text)")
     }
 
     // A free message to an agent, delivered on its next tool call.
     func tell(_ thread: AgentThread, _ text: String) async -> Bool {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return false }
-        let result = await act(["tell", thread.to, text], key: "tell-\(thread.to)", done: "Sent to \(threadName(thread)).")
+        let result = await act(["tell", thread.to, Self.words(text)], key: "tell-\(thread.to)", done: "Sent to \(threadName(thread)).")
         if case .failed(let e) = result {
             actionError = e.kind == .unsupported ? "This dibs (\(version ?? "unknown version")) can't send messages to agents yet. Update dibs to 0.0.80 or newer."
                 : plain(e, who: threadName(thread))
@@ -730,7 +736,7 @@ final class Store {
         guard !text.isEmpty else { return false }
         let to = replyTo ?? Chat.desk
         let name = replyTo.map { t in threads.first { $0.to == t }.map(threadName) ?? displayName(t) } ?? "dibs"
-        let result = await act(["tell", to, text], key: "tell-\(to)", done: "Sent to \(name).\(reach.map { " \($0.waiting)" } ?? "")")
+        let result = await act(["tell", to, Self.words(text)], key: "tell-\(to)", done: "Sent to \(name).\(reach.map { " \($0.waiting)" } ?? "")")
         if case .failed(let e) = result {
             actionError = e.kind == .unsupported ? "This dibs (\(version ?? "unknown version")) can't send messages to agents yet. Update dibs to 0.0.80 or newer."
                 : plain(e, who: name)
@@ -747,7 +753,7 @@ final class Store {
         var sent: [String] = [], failed: [String] = []
         for n in names {
             let reach = threads.first { $0.to == n }?.reach ?? .working
-            if case .failed(let e) = await act(["tell", n, text], key: "tell-new", done: "") { failed.append(plain(e, who: displayName(n))) }
+            if case .failed(let e) = await act(["tell", n, Self.words(text)], key: "tell-new", done: "") { failed.append(plain(e, who: displayName(n))) }
             else { sent.append("\(displayName(n)): \(reach.waiting)") }
         }
         lastAction = sent.isEmpty ? nil : "Sent. " + sent.joined(separator: " ")
@@ -776,12 +782,23 @@ final class Store {
     }
 
     // Answers a question from a thread, which only has its id.
-    func answer(questionId: String, _ text: String, agent: String) async {
+    // True once the question is closed, as answer(_:_:).
+    @discardableResult
+    func answer(questionId: String, _ text: String, agent: String) async -> Bool {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
-        switch await act(["answer", questionId, text], key: "q-\(questionId)", done: "Answered \(displayName(agent)): \(text)") {
-        case .ok: settled.insert(questionId)
-        case .failed(let e): actionError = plain(e, who: displayName(agent))
+        guard !text.isEmpty else { return false }
+        switch await act(["answer", questionId, Self.words(text)], key: "q-\(questionId)", done: "Answered \(displayName(agent)): \(text)") {
+        case .ok:
+            settled.insert(questionId)
+            return true
+        // Already closed (answered elsewhere, or expired), as settle() takes it.
+        case .failed(let e) where e.kind == .failed(1):
+            settled.insert(questionId)
+            actionError = plain(e, who: displayName(agent))
+            return true
+        case .failed(let e):
+            actionError = plain(e, who: displayName(agent))
+            return false
         }
     }
 
@@ -799,13 +816,19 @@ final class Store {
 
     // Exit 1 means the question is already closed (answered elsewhere, or
     // expired): it leaves the list either way.
-    private func settle(_ q: Question, _ args: [String], done: String) async {
+    @discardableResult
+    private func settle(_ q: Question, _ args: [String], done: String) async -> Bool {
         switch await act(args, key: "q-\(q.id)", done: done) {
-        case .ok: settled.insert(q.id)
+        case .ok:
+            settled.insert(q.id)
+            return true
         case .failed(let e) where e.kind == .failed(1):
             settled.insert(q.id)
             actionError = plain(e, who: displayName(q.agent ?? q.who))
-        case .failed(let e): actionError = plain(e, who: displayName(q.agent ?? q.who))
+            return true
+        case .failed(let e):
+            actionError = plain(e, who: displayName(q.agent ?? q.who))
+            return false
         }
     }
 
