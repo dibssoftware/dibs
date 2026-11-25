@@ -238,11 +238,10 @@ final class Store {
 
     var rows: [Row] { board?.rows(peerName: hostName) ?? [] }
     var counters: [Counter] { board?.counters(rows: rows) ?? [] }
-    // A question answered here leaves at once, not on the next poll.
-    // What needs the person on this Mac (a stuck job, a full disk). Questions
-    // and notes are the chat's.
+    // What needs the person on this Mac: a stuck job, a full disk, an agent's
+    // note not read yet. Questions are the chat's (asks).
     var needs: [Need] {
-        Needs.items(counters: counters, questions: [], threads: [], now: .now, name: displayName)
+        Needs.items(counters: counters, questions: [], threads: threads, now: .now, name: displayName)
             .map { need in
                 // A subagent's job reads as "session / subagent" in its card.
                 guard let row = need.row, row.subagent != nil, need.title.hasPrefix(displayName(row.who)) else { return need }
@@ -485,7 +484,8 @@ final class Store {
         notifier.post(alerts: dibsAlerts, enabled: enabled)
         let asks = asks
         notifier.ask(asks.map { (item: $0, name: chatName($0)) }, enabled: enabled.contains(.question))
-        NSApp?.dockTile.badgeLabel = asks.isEmpty ? nil : "\(asks.count)"
+        let unread = asks.count + needs.filter { $0.kind == .note }.count
+        NSApp?.dockTile.badgeLabel = unread == 0 ? nil : "\(unread)"
     }
 
     static let updateEvery: TimeInterval = 24 * 60 * 60

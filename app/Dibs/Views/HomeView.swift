@@ -22,7 +22,7 @@ struct HomeView: View {
 
     private func content(now: Date) -> some View {
         let chosen = store.chosen
-        let needs = store.needs.filter { need in chosen == nil || need.row?.who == chosen }
+        let needs = store.needs.filter { need in chosen == nil || (need.row?.who ?? store.threads.first { $0.to == need.thread }?.agent) == chosen }
         let rows = store.rows.filter { chosen == nil || $0.who == chosen }
         let posts = (store.progress ?? []).filter { chosen == nil || $0.who == chosen }
         let tasks = ProgressBoard.agents(posts).flatMap(\.tasks)
