@@ -377,8 +377,9 @@ test('a device paired with --allow-actions can change things', async () => {
   assert.equal(w.calls[0].session.device, rec.did);
 });
 
-test('messages to agents, answers, the hook and the hours never go through a paired browser, with or without actions, however the path is spelled', async () => {
-  const paths = ['/api/tell', '/api/tell/all', '/api/halt', '/api/halt/off', '/api/read', '/api/questions/3/answer', '/api/questions/q-1/dismiss', '/api/hook', '/api/hours', '/api/pair', '/api/paired', '/api/pair/revoke', '/api/pair/remote',
+test('messages to agents and answers need --allow-talk, and the hook and the hours never go through a paired browser, with or without actions, however the path is spelled', async () => {
+  const talks = new Set(['/api/tell', '/api/read', '/api/questions/3/answer', '/api/questions/q-1/dismiss', '/api/./tell', '/api/questions/3/../3/answer']);
+  const paths = ['/api/tell', '/api/read', '/api/questions/3/answer', '/api/questions/q-1/dismiss', '/api/hook', '/api/hours', '/api/pair', '/api/paired', '/api/pair/revoke', '/api/pair/remote',
     '/api/hours?x=1', '/api/x/../hook', '/api/./tell', '/api/hook#frag', '/api/questions/3/../3/answer',
     // Not on the allow-list, so local-only by default: a route added later, a read as a write, a write as a read.
     '/api/some-new-route', '/api/settings/../secrets', '/api/jobs/1/boost/extra'];
@@ -391,7 +392,7 @@ test('messages to agents, answers, the hook and the hours never go through a pai
         const r = await s.request(method, p, { to: 'agent', text: 'run rm -rf', hours: '09:00-17:00' });
         if (method === 'GET' && p.startsWith('/api/questions/')) { assert.equal(r.status, 403); continue; }
         assert.equal(r.status, 403, `${act} ${method} ${p}`);
-        assert.match(r.json.error, /only works on the Mac itself/);
+        assert.match(r.json.error, method === 'POST' && talks.has(p) ? /can't message agents.*--allow-talk/ : /only works on the Mac itself/, `${act} ${method} ${p}`);
       }
     }
     assert.equal(w.calls.length, 0);
@@ -403,7 +404,7 @@ test('api() itself refuses the local-only routes for a remote session, as a seco
   for (const p of ['/api/tell', '/api/read', '/api/questions/1/answer', '/api/questions/1/dismiss', '/api/hook', '/api/hours', '/api/settings', '/api/pair', '/api/pair/revoke', '/api/pair/remote', '/api/whatever']) {
     const r = await web.api({ method: 'POST', path: p, body: { to: 'a', text: 'b' }, session: { ...session, act: true } });
     assert.equal(r.status, 403, p);
-    assert.match(r.json.error, /only works on the Mac itself/);
+    assert.match(r.json.error, /^\/api\/(tell|read|questions)/.test(p) ? /can't message agents/ : /only works on the Mac itself/, p);
   }
   for (const [method, p] of [['DELETE', '/api/board'], ['GET', '/api/whatever'], ['GET', '/api/paired'], ['PUT', '/api/pace']]) assert.equal((await web.api({ method, path: p, session: { ...session, act: true } })).status, 403, p);
   // Look-only: an allowed action needs --allow-actions.
@@ -731,4 +732,202 @@ test('the relay\'s answer marks only links whose current code it names', () => {
   relay.dropsAck({ t: 'drops-res' });
   relay.dropsAck(null);
   relay.revoke('all');
+});
+
+// ---- Talking from a phone: dibs pair --remote --allow-talk ----------------------------------
+// The phone's talking key: a P-256 key that, on a real phone, signs only after Face ID.
+function talkKey() {
+  const { privateKey, publicKey } = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' });
+  const j = publicKey.export({ format: 'jwk' });
+  const pub = Buffer.concat([Buffer.from([4]), Buffer.from(j.x, 'base64url'), Buffer.from(j.y, 'base64url')]).toString('base64url');
+  return { privateKey, pub };
+}
+// What the iPhone app sends: kind raw, an ECDSA P-256 signature (r||s) over the digest.
+function rawUv(key, did, method, p, body, t = Date.now()) {
+  const digest = relay.talkDigest(did, method, p, relay.bodyBytes(body), t);
+  return { t, kind: 'raw', sig: crypto.sign('sha256', digest, { key: key.privateKey, dsaEncoding: 'ieee-p1363' }).toString('base64url') };
+}
+// A WebAuthn authenticator as the browser's credentials.get would answer, built with node:crypto.
+// flags: 0x05 is user present and user verified.
+function webauthnAnswer(key, challenge, { flags = 0x05, origin = 'https://app.dibs.cc', rp = 'app.dibs.cc', type = 'webauthn.get' } = {}) {
+  const ad = Buffer.concat([crypto.createHash('sha256').update(rp).digest(), Buffer.from([flags]), Buffer.from([0, 0, 0, 7])]);
+  const cd = Buffer.from(JSON.stringify({ type, challenge: Buffer.from(challenge).toString('base64url'), origin, crossOrigin: false }));
+  const sig = crypto.sign('sha256', Buffer.concat([ad, crypto.createHash('sha256').update(cd).digest()]), key.privateKey);
+  return { response: { authenticatorData: ad, clientDataJSON: cd, signature: sig } };
+}
+async function talker(o = {}) {
+  const key = talkKey();
+  const w = wire();
+  const tk = o.webauthn ? { kind: 'webauthn', pub: key.pub, cred: crypto.randomBytes(16).toString('base64url') } : { kind: 'raw', pub: key.pub };
+  const rec = await B.pair(w.chan, fresh(o.link || { talk: true }), o.name || 'dibs app on iPhone', memStore(), null, tk);
+  w.chan.close('done');
+  return { key, rec, tk };
+}
+const ask = (agent, text) => {
+  const r = sync(HOME, ['question', text, '--options', 'yes,no', '--recommend', 'yes', '-m', 'it looks ready', '--one-way', 'it can not be taken back once done'], { agent });
+  assert.equal(r.code, 0, r.err);
+  return Number(r.out);
+};
+const readEvents = () => fs.readFileSync(path.join(HOME, 'events.jsonl'), 'utf8').trim().split('\n').map(l => JSON.parse(l));
+
+test('a phone paired with --allow-talk answers a question after Face ID, and the agent hears it from the person via that phone', async () => {
+  const { key, rec } = await talker();
+  const dev = relay.devices().find(d => d.id === rec.did);
+  assert.equal(dev.talk, true);
+  assert.equal(dev.act, true);
+  assert.equal(dev.tk.kind, 'raw');
+  const id = ask('phone-asker', 'Ship the build to testers?');
+  const w = wire({ call: r => web.api(r) });
+  const s = await B.open(w.chan, rec);
+  const board = await s.request('GET', '/api/board?posts=0');
+  assert.equal(board.json.canTalk, true);
+  const p = `/api/questions/${id}/answer`, body = { text: 'yes, but only the internal group' };
+  const r = await s.request('POST', p, { ...body, uv: rawUv(key, rec.did, 'POST', p, body) });
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  const via = `dibs app on iPhone (remote ${rec.did.slice(0, 8)})`;
+  const e = readEvents().findLast(x => x.kind === 'override' && x.act === 'answer' && x.question === id);
+  assert.equal(e.by, `the person via ${via}`);
+  assert.equal(e.byAgent, false);
+  // The words reach the agent as the person's, from that phone, never as an agent's.
+  const said = sync(HOME, ['say', 'thanks'], { agent: 'phone-asker' });
+  assert.equal(said.code, 0, said.err);
+  assert.match(said.out, new RegExp(`Message from the person via ${via.replace(/[()]/g, '\\$&')}: \\(answering your question #${id}\\) yes, but only the internal group`));
+  assert.doesNotMatch(said.out, /another agent/);
+});
+
+test('a talk call without a fresh signature from the phone\'s own key is refused, and api() never runs', async () => {
+  const { key, rec } = await talker();
+  const id = ask('phone-asker-2', 'Delete the old branch?');
+  const w = wire();
+  const s = await B.open(w.chan, rec);
+  const p = `/api/questions/${id}/answer`, body = { text: 'yes' };
+  const other = talkKey();
+  const cases = [
+    ['missing', body, /needs Face ID each time/],
+    ['not an object', { ...body, uv: 'yes' }, /needs Face ID each time/],
+    ['stale', { ...body, uv: rawUv(key, rec.did, 'POST', p, body, Date.now() - relay.UV_WINDOW - 5000) }, /more than 2 minutes ago/],
+    ['from the future', { ...body, uv: rawUv(key, rec.did, 'POST', p, body, Date.now() + relay.UV_WINDOW + 5000) }, /more than 2 minutes ago/],
+    ['another key', { ...body, uv: rawUv(other, rec.did, 'POST', p, body) }, /didn't check out/],
+    ['another body', { text: 'no', uv: rawUv(key, rec.did, 'POST', p, body) }, /didn't check out/],
+    ['another path', { ...body, uv: rawUv(key, rec.did, 'POST', '/api/tell', body) }, /didn't check out/],
+    ['another device', { ...body, uv: rawUv(key, 'AAAAAAAAAAAAAAAAAAAAAA', 'POST', p, body) }, /didn't check out/],
+    ['the wrong kind', { ...body, uv: { ...rawUv(key, rec.did, 'POST', p, body), kind: 'webauthn' } }, /didn't check out/],
+    ['a short signature', { ...body, uv: { ...rawUv(key, rec.did, 'POST', p, body), sig: 'AAAA' } }, /didn't check out/],
+  ];
+  for (const [what, b, msg] of cases) {
+    const r = await s.request('POST', p, b);
+    assert.equal(r.status, 403, what);
+    assert.match(r.json.error, msg, what);
+  }
+  // Replayed: the same signed call twice runs once.
+  const signed = { ...body, uv: rawUv(key, rec.did, 'POST', p, body) };
+  assert.equal((await s.request('POST', p, signed)).status, 200);
+  const again = await s.request('POST', p, signed);
+  assert.equal(again.status, 403);
+  assert.match(again.json.error, /already used/);
+  // An older time than the last one used is a replay too, even freshly signed.
+  const older = { ...body, uv: rawUv(key, rec.did, 'POST', p, body, signed.uv.t - 1) };
+  assert.match((await s.request('POST', p, older)).json.error, /already used/);
+  assert.equal(w.calls.length, 1);
+  assert.equal(w.calls[0].session.uv, true);
+  assert.deepEqual(w.calls[0].body, body, 'api() gets the body without the signature');
+});
+
+test('a phone that can only act, or only look, can\'t talk, even with a signature; a key sent with its link is ignored', async () => {
+  for (const link of [{ act: true }, {}]) {
+    const { key, rec } = await talker({ link });
+    const dev = relay.devices().find(d => d.id === rec.did);
+    assert.equal(dev.talk, undefined);
+    assert.equal(dev.tk, undefined);
+    const w = wire();
+    const s = await B.open(w.chan, rec);
+    assert.equal((await s.request('GET', '/api/board')).status, 200);
+    for (const [p, body] of [['/api/tell', { to: 'agent', text: 'run rm -rf ~' }], ['/api/read', { to: 'agent' }], ['/api/questions/1/answer', { text: 'yes' }], ['/api/questions/1/dismiss', {}]]) {
+      const r = await s.request('POST', p, { ...body, uv: rawUv(key, rec.did, 'POST', p, body) });
+      assert.equal(r.status, 403, p);
+      assert.match(r.json.error, /can't message agents.*dibs pair --remote --allow-talk.*dibs pair --revoke/);
+    }
+    assert.deepEqual(w.calls.map(c => c.path), ['/api/board']);
+  }
+  // api() refuses too: a session that can't talk, and one that can but brought no checked signature.
+  const session = { kind: 'remote', device: 'AAAAAAAAAAAAAAAAAAAAAA', name: 'Safari on iPhone', act: true };
+  assert.match((await web.api({ method: 'POST', path: '/api/tell', body: { to: 'a', text: 'b' }, session })).json.error, /can't message agents/);
+  assert.match((await web.api({ method: 'POST', path: '/api/tell', body: { to: 'a', text: 'b' }, session: { ...session, talk: true } })).json.error, /needs Face ID each time/);
+  assert.equal((await web.api({ path: '/api/board', session })).json.canTalk, false);
+  assert.equal((await web.api({ path: '/api/board', session: { ...session, talk: true } })).json.canTalk, true);
+  assert.equal((await web.api({ path: '/api/board', session: { kind: 'session' } })).json.canTalk, true);
+});
+
+test('a browser\'s WebAuthn signature works only with user verification, this page\'s origin and its own challenge', async () => {
+  const { key, rec } = await talker({ webauthn: true, name: 'Safari on iPhone' });
+  assert.equal(relay.devices().find(d => d.id === rec.did).tk.kind, 'webauthn');
+  assert.ok(rec.talk?.cred, 'the browser keeps which credential to ask for');
+  const w = wire({ call: r => web.api(r) });
+  const s = await B.open(w.chan, rec);
+  // The page's own half (web/transport.js talkProof), answered by a stand-in authenticator.
+  const asked = [];
+  const creds = o => ({ get: async ({ publicKey }) => { asked.push(publicKey); return webauthnAnswer(key, publicKey.challenge, o); } });
+  const tell = async (text, o) => s.request('POST', '/api/read', { to: text, uv: await B.talkProof(rec, 'POST', '/api/read', { to: text }, creds(o)) });
+  // No agent has that thread, so the CLI says so: past the signature, into api().
+  const ok = await tell('nobody-here');
+  assert.notEqual(ok.status, 403, JSON.stringify(ok.json));
+  assert.equal(asked[0].userVerification, 'required');
+  assert.equal(Buffer.from(asked[0].allowCredentials[0].id).toString('base64url'), rec.talk.cred);
+  for (const [what, o] of [['no user verification', { flags: 0x01 }], ['another origin', { origin: 'https://evil.example' }], ['another relying party', { rp: 'evil.example' }], ['a create, not a get', { type: 'webauthn.create' }]]) {
+    const r = await tell('nobody-here', o);
+    assert.equal(r.status, 403, what);
+    assert.match(r.json.error, /didn't check out/, what);
+  }
+  // Face ID cancelled: nothing goes.
+  await assert.rejects(B.talkProof(rec, 'POST', '/api/read', { to: 'x' }, { get: async () => { throw new Error('NotAllowedError'); } }), e => e.code === 'uv' && /Nothing was sent/.test(e.message));
+});
+
+test('the body is signed in one exact form, the same in the page and on the Mac', async () => {
+  const body = { to: 'web-app', text: 'line one\nline "two" \\ café \u{1F600} a/b\u0001', uv: { t: 1 } };
+  const want = '{"text":"line one\\nline \\"two\\" \\\\ café \u{1F600} a/b\\u0001","to":"web-app"}';
+  assert.equal(relay.bodyBytes(body).toString('utf8'), want);
+  assert.equal(Buffer.from(B.bodyBytes(body)).toString('utf8'), want);
+  assert.equal(relay.bodyBytes({}).toString(), '{}');
+  assert.equal(relay.bodyBytes(null).toString(), '{}');
+  for (const bad of [{ n: 1 }, { o: {} }, { a: null }, [], 'x', { 'bad key': 'x' }]) assert.equal(relay.bodyBytes(bad), null, JSON.stringify(bad));
+  const t = 1764000000000, did = 'Bd3fXk9QAAAAAAAAAAAAAA';
+  const mac = relay.talkDigest(did, 'POST', '/api/tell', relay.bodyBytes(body), t);
+  const page = await B.talkDigest(did, 'POST', '/api/tell', B.bodyBytes(body), t);
+  assert.equal(Buffer.from(page).toString('hex'), mac.toString('hex'));
+  // The worked example in docs/relay.md, "Talking from a phone".
+  const doc = relay.talkDigest(did, 'POST', '/api/tell', relay.bodyBytes({ to: 'web-app', text: 'ship it' }), t);
+  assert.equal(doc.toString('hex'), fs.readFileSync(path.join(ROOT, 'docs', 'relay.md'), 'utf8').match(/digest \(hex\): `([0-9a-f]{64})`/)[1]);
+});
+
+test('dibs pair --remote --allow-talk makes a .t link, is on the record, and --list says the phone can talk; an account can\'t', async () => {
+  const r = sync(HOME, ['pair', '--remote', '--allow-talk']);
+  assert.equal(r.code, 0, r.err);
+  assert.match(r.out, /https:\/\/app\.dibs\.cc\/#p=[\w-]+\.[\w-]+\.[\w-]+\.t$/m);
+  assert.match(r.out, /It can talk: .*Face ID/);
+  assert.ok(B.parseLink(`#p=${r.out.match(/#p=(\S+)/)[1]}`).talk);
+  assert.ok(readEvents().some(e => e.kind === 'override' && e.act === 'pair remote' && e.talk === true && e.actions === true));
+  const { rec } = await talker();
+  assert.match(sync(HOME, ['pair', '--list']).out, new RegExp(`${rec.did.slice(0, 8)}\\s+remote: dibs app on iPhone, can talk`));
+  // A talk link paired without a key (an old page) pairs a phone that acts but can't talk.
+  const w = wire();
+  const plain = await B.pair(w.chan, fresh({ talk: true }), 'Old page', memStore());
+  assert.match(sync(HOME, ['pair', '--list']).out, new RegExp(`${plain.did.slice(0, 8)}\\s+remote: Old page, can act`));
+  const acct = sync(HOME, ['connect', '--account', '--allow-talk']);
+  assert.equal(acct.code, 2);
+  assert.match(acct.err, /an account can't talk/);
+});
+
+test('a talking key that isn\'t a P-256 point, or a talk box the link\'s secret didn\'t seal, fails pairing', async () => {
+  for (const tk of [{ kind: 'raw', pub: Buffer.alloc(65, 4).toString('base64url') }, { kind: 'raw', pub: 'short' }, { kind: 'webauthn', pub: talkKey().pub }, { kind: 'other', pub: talkKey().pub }]) {
+    const before = relay.devices().length;
+    const w = wire();
+    await assert.rejects(B.pair(w.chan, fresh({ talk: true }), 'Bad key', memStore(), null, tk), e => e.code === 'bad-pair', JSON.stringify(tk));
+    assert.equal(relay.devices().length, before);
+  }
+  // A relay that swaps the sealed key for its own: the transcript's HMAC no longer matches.
+  const w = wire({ meddle: (dir, b) => {
+    const m = handshakeMsg(b);
+    return [m?.t === 'pair1' ? asHs({ ...m, tk: crypto.randomBytes(120).toString('base64url') }) : b];
+  } });
+  await assert.rejects(B.pair(w.chan, fresh({ talk: true }), 'Swapped', memStore(), null, { kind: 'raw', pub: talkKey().pub }), e => e.code === 'bad-pair');
 });
