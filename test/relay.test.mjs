@@ -355,7 +355,7 @@ test('a look-only device reads, but anything else is refused with how to pair wi
   const w = wire();
   const s = await B.open(w.chan, rec);
   assert.equal((await s.request('GET', '/api/board')).status, 200);
-  for (const [method, p] of [['POST', '/api/jobs/12/stop'], ['POST', '/api/cap'], ['POST', '/api/pace'], ['POST', '/api/later/x/cancel']]) {
+  for (const [method, p] of [['POST', '/api/jobs/12/stop'], ['POST', '/api/cap'], ['POST', '/api/pace'], ['POST', '/api/later/x/cancel'], ['POST', '/api/read']]) {
     const r = await s.request(method, p, { to: 'x', text: 'hi' });
     assert.equal(r.status, 403, `${method} ${p}`);
     assert.match(r.json.error, /can only look.*dibs pair --remote --allow-actions.*dibs pair --revoke/);
@@ -369,17 +369,17 @@ test('a device paired with --allow-actions can change things', async () => {
   assert.equal(relay.devices().find(d => d.id === rec.did).act, true);
   const w = wire();
   const s = await B.open(w.chan, rec);
-  for (const p of ['/api/jobs/12/boost', '/api/jobs/12/pause', '/api/jobs/12/resume', '/api/jobs/12/stop', '/api/cap', '/api/pace', '/api/later/7/cancel']) {
+  for (const p of ['/api/jobs/12/boost', '/api/jobs/12/pause', '/api/jobs/12/resume', '/api/jobs/12/stop', '/api/cap', '/api/pace', '/api/later/7/cancel', '/api/read']) {
     assert.equal((await s.request('POST', p, { prio: 'low' })).status, 200, p);
   }
-  assert.equal(w.calls.length, 7);
+  assert.equal(w.calls.length, 8);
   assert.deepEqual(w.calls[0].body, { prio: 'low' });
   assert.equal(w.calls[0].session.device, rec.did);
 });
 
 test('messages to agents and answers need --allow-talk, and the hook and the hours never go through a paired browser, with or without actions, however the path is spelled', async () => {
-  const talks = new Set(['/api/tell', '/api/read', '/api/questions/3/answer', '/api/questions/q-1/dismiss', '/api/./tell', '/api/questions/3/../3/answer']);
-  const paths = ['/api/tell', '/api/read', '/api/questions/3/answer', '/api/questions/q-1/dismiss', '/api/hook', '/api/hours', '/api/pair', '/api/paired', '/api/pair/revoke', '/api/pair/remote',
+  const talks = new Set(['/api/tell', '/api/questions/3/answer', '/api/questions/q-1/dismiss', '/api/./tell', '/api/questions/3/../3/answer']);
+  const paths = ['/api/tell', '/api/tell/all', '/api/halt', '/api/halt/off', '/api/questions/3/answer', '/api/questions/q-1/dismiss', '/api/hook', '/api/hours', '/api/pair', '/api/paired', '/api/pair/revoke', '/api/pair/remote',
     '/api/hours?x=1', '/api/x/../hook', '/api/./tell', '/api/hook#frag', '/api/questions/3/../3/answer',
     // Not on the allow-list, so local-only by default: a route added later, a read as a write, a write as a read.
     '/api/some-new-route', '/api/settings/../secrets', '/api/jobs/1/boost/extra'];
@@ -401,10 +401,10 @@ test('messages to agents and answers need --allow-talk, and the hook and the hou
 
 test('api() itself refuses the local-only routes for a remote session, as a second lock', async () => {
   const session = { kind: 'remote', device: 'AAAAAAAAAAAAAAAAAAAAAA', name: 'Safari on iPhone' };
-  for (const p of ['/api/tell', '/api/read', '/api/questions/1/answer', '/api/questions/1/dismiss', '/api/hook', '/api/hours', '/api/settings', '/api/pair', '/api/pair/revoke', '/api/pair/remote', '/api/whatever']) {
+  for (const p of ['/api/tell', '/api/questions/1/answer', '/api/questions/1/dismiss', '/api/hook', '/api/hours', '/api/settings', '/api/pair', '/api/pair/revoke', '/api/pair/remote', '/api/whatever']) {
     const r = await web.api({ method: 'POST', path: p, body: { to: 'a', text: 'b' }, session: { ...session, act: true } });
     assert.equal(r.status, 403, p);
-    assert.match(r.json.error, /^\/api\/(tell|read|questions)/.test(p) ? /can't message agents/ : /only works on the Mac itself/, p);
+    assert.match(r.json.error, /^\/api\/(tell|questions)/.test(p) ? /can't message agents/ : /only works on the Mac itself/, p);
   }
   for (const [method, p] of [['DELETE', '/api/board'], ['GET', '/api/whatever'], ['GET', '/api/paired'], ['PUT', '/api/pace']]) assert.equal((await web.api({ method, path: p, session: { ...session, act: true } })).status, 403, p);
   // Look-only: an allowed action needs --allow-actions.
@@ -842,7 +842,7 @@ test('a phone that can only act, or only look, can\'t talk, even with a signatur
     const w = wire();
     const s = await B.open(w.chan, rec);
     assert.equal((await s.request('GET', '/api/board')).status, 200);
-    for (const [p, body] of [['/api/tell', { to: 'agent', text: 'run rm -rf ~' }], ['/api/read', { to: 'agent' }], ['/api/questions/1/answer', { text: 'yes' }], ['/api/questions/1/dismiss', {}]]) {
+    for (const [p, body] of [['/api/tell', { to: 'agent', text: 'run rm -rf ~' }], ['/api/questions/1/answer', { text: 'yes' }], ['/api/questions/1/dismiss', {}]]) {
       const r = await s.request('POST', p, { ...body, uv: rawUv(key, rec.did, 'POST', p, body) });
       assert.equal(r.status, 403, p);
       assert.match(r.json.error, /can't message agents.*dibs pair --remote --allow-talk.*dibs pair --revoke/);
@@ -858,6 +858,21 @@ test('a phone that can only act, or only look, can\'t talk, even with a signatur
   assert.equal((await web.api({ path: '/api/board', session: { kind: 'session' } })).json.canTalk, true);
 });
 
+test('marking a thread read needs actions but no Face ID: a phone does it on opening a thread, and an older app\'s signed one still goes', async () => {
+  const { key, rec } = await talker();
+  const w = wire();
+  const s = await B.open(w.chan, rec);
+  assert.equal((await s.request('POST', '/api/read', { to: 'agent' })).status, 200, 'no signature needed');
+  const body = { to: 'agent' };
+  assert.equal((await s.request('POST', '/api/read', { ...body, uv: rawUv(key, rec.did, 'POST', '/api/read', body) })).status, 200, 'a signature is ignored');
+  assert.deepEqual(w.calls.map(c => c.path), ['/api/read', '/api/read']);
+  assert.equal(w.calls[0].session.uv, undefined, 'it never counts as a signed call');
+  // api() agrees: an acting session reads without uv; a look-only one is refused.
+  const session = { kind: 'remote', device: 'AAAAAAAAAAAAAAAAAAAAAA', name: 'dibs app on iPhone' };
+  assert.notEqual((await web.api({ method: 'POST', path: '/api/read', body: { to: 'nobody-here' }, session: { ...session, act: true } })).status, 403);
+  assert.match((await web.api({ method: 'POST', path: '/api/read', body: { to: 'nobody-here' }, session })).json.error, /can only look/);
+});
+
 test('a browser\'s WebAuthn signature works only with user verification, this page\'s origin and its own challenge', async () => {
   const { key, rec } = await talker({ webauthn: true, name: 'Safari on iPhone' });
   assert.equal(relay.devices().find(d => d.id === rec.did).tk.kind, 'webauthn');
@@ -867,7 +882,7 @@ test('a browser\'s WebAuthn signature works only with user verification, this pa
   // The page's own half (web/transport.js talkProof), answered by a stand-in authenticator.
   const asked = [];
   const creds = o => ({ get: async ({ publicKey }) => { asked.push(publicKey); return webauthnAnswer(key, publicKey.challenge, o); } });
-  const tell = async (text, o) => s.request('POST', '/api/read', { to: text, uv: await B.talkProof(rec, 'POST', '/api/read', { to: text }, creds(o)) });
+  const tell = async (text, o) => s.request('POST', '/api/tell', { to: text, text: 'hi', uv: await B.talkProof(rec, 'POST', '/api/tell', { to: text, text: 'hi' }, creds(o)) });
   // No agent has that thread, so the CLI says so: past the signature, into api().
   const ok = await tell('nobody-here');
   assert.notEqual(ok.status, 403, JSON.stringify(ok.json));
@@ -879,7 +894,7 @@ test('a browser\'s WebAuthn signature works only with user verification, this pa
     assert.match(r.json.error, /didn't check out/, what);
   }
   // Face ID cancelled: nothing goes.
-  await assert.rejects(B.talkProof(rec, 'POST', '/api/read', { to: 'x' }, { get: async () => { throw new Error('NotAllowedError'); } }), e => e.code === 'uv' && /Nothing was sent/.test(e.message));
+  await assert.rejects(B.talkProof(rec, 'POST', '/api/tell', { to: 'x', text: 'hi' }, { get: async () => { throw new Error('NotAllowedError'); } }), e => e.code === 'uv' && /Nothing was sent/.test(e.message));
 });
 
 test('the body is signed in one exact form, the same in the page and on the Mac', async () => {

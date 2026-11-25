@@ -484,10 +484,12 @@ function historyOf(since, b, t = now()) {
 // from the person", which agents act on, shell commands included, so those (REMOTE_TALK)
 // go only from a phone paired with --allow-talk, each call signed after Face ID.
 const REMOTE_READ = new Set(['/api/board', '/api/posts', '/api/questions', '/api/threads', '/api/later', '/api/history', '/api/stats', '/api/settings', '/api/machines']);
-// Only for a device paired with --allow-actions.
-const REMOTE_ACT = [/^\/api\/jobs\/[^/]+\/(boost|pause|resume|stop)$/, /^\/api\/cap$/, /^\/api\/pace$/, /^\/api\/later\/[^/]+\/cancel$/];
+// Only for a device paired with --allow-actions. Marking a thread read (/api/read) is here, not
+// with the talk calls: it tells no agent anything, so a phone can do it on opening a thread
+// without asking for Face ID.
+const REMOTE_ACT = [/^\/api\/jobs\/[^/]+\/(boost|pause|resume|stop)$/, /^\/api\/cap$/, /^\/api\/pace$/, /^\/api\/later\/[^/]+\/cancel$/, /^\/api\/read$/];
 // Only for a phone paired with --allow-talk, and only with a signature src/relay.mjs checked (checkTalk).
-const REMOTE_TALK = [/^\/api\/questions\/[^/]+\/(answer|dismiss)$/, /^\/api\/tell$/, /^\/api\/read$/];
+const REMOTE_TALK = [/^\/api\/questions\/[^/]+\/(answer|dismiss)$/, /^\/api\/tell$/];
 export const talkRoute = (method, route) => method === 'POST' && REMOTE_TALK.some(r => r.test(route));
 // null when a remote device may make this call, else 'look' (it needs --allow-actions), 'talk'
 // (it needs --allow-talk and a signed call: signed) or 'local' (never remotely).
