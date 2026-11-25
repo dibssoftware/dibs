@@ -307,7 +307,12 @@ struct StatTable: View {
                     }
                     .padding(.vertical, Space.s + 2)
                     .contentShape(.rect)
+                    // A Button can't hold a GridRow without losing the columns, so the row says it's
+                    // one to VoiceOver and takes its press there too.
                     .onTapGesture { onPick?(row.id) }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityAddTraits(onPick == nil ? [] : .isButton)
+                    .accessibilityAction { onPick?(row.id) }
                 }
             }
             .font(Typeface.body)

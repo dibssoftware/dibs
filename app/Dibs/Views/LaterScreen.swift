@@ -81,6 +81,11 @@ struct LaterScreen: View {
                                 Task { await store.cancelLater(run) }
                             } else {
                                 confirming = run.id
+                                // Disarmed again if the person moves on, so a later click is a fresh one.
+                                Task {
+                                    try? await Task.sleep(for: .seconds(4))
+                                    if confirming == run.id { confirming = nil }
+                                }
                             }
                         }
                         .buttonStyle(InkButton(prominent: armed))

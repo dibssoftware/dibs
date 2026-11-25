@@ -46,10 +46,8 @@ struct PairSheet: View {
         // Wide enough for the whole claude mcp add line in one row.
         .frame(width: 600)
         .background(Palette.canvas)
-        .task {
-            await store.loadPairing()
-            if store.webSupported && (store.pairCode.map { $0.expires < .now } ?? true) { await store.newPairCode() }
-        }
+        // A code is made when asked for: opening the sheet to pair a phone or sign something out shouldn't make one.
+        .task { await store.loadPairing() }
     }
 
     @ViewBuilder
@@ -67,11 +65,13 @@ struct PairSheet: View {
                         .buttonStyle(InkButton())
                         .disabled(store.running.contains("pair"))
                 } else {
-                    Text(store.pairCode == nil ? "Getting a code\u{2026}" : "This code ran out.")
-                        .font(Typeface.small)
-                        .foregroundStyle(Palette.ink2)
-                    Button("New code") { Task { await store.newPairCode() } }
-                        .buttonStyle(InkButton(prominent: store.pairCode != nil))
+                    if store.pairCode != nil {
+                        Text("This code ran out.")
+                            .font(Typeface.small)
+                            .foregroundStyle(Palette.ink2)
+                    }
+                    Button(store.pairCode == nil ? "Get a code" : "New code") { Task { await store.newPairCode() } }
+                        .buttonStyle(InkButton(prominent: true))
                         .disabled(store.running.contains("pair"))
                 }
             }
