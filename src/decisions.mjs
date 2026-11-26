@@ -135,12 +135,17 @@ export const verdict = d => d.answer ?? d.text;
 // "decided on 11-20 by the person: yes, because ..." for the asker.
 export const cite = d => `decided on ${day(d.at)} by ${d.by}: ${verdict(d)}${d.why ? `, because ${d.why}` : ''} (decision ${d.id}${d.answer != null ? `, on "${d.text}"` : ''})`;
 
+// A plural is the word it counts: "friday deploys" finds "deploy on Fridays". Only in a
+// search; whether a question is the same one stays word for word.
+const stem = w => (w.length > 4 && w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w);
+const stems = text => new Set(words(text).map(stem));
+
 // The best decisions for some words: each word found counts once, a rare one more
 // than a common one (src/answers.mjs does the same over the docs).
 function search(list, about) {
-  const want = [...new Set(words(about))];
+  const want = [...stems(about)];
   if (!want.length) return list;
-  const has = list.map(d => tokens(`${d.text} ${d.answer ?? ''} ${d.why ?? ''} ${(d.tags || []).join(' ')}`));
+  const has = list.map(d => stems(`${d.text} ${d.answer ?? ''} ${d.why ?? ''} ${(d.tags || []).join(' ')}`));
   const weight = new Map(want.map(w => [w, Math.log(1 + list.length / (1 + has.filter(s => s.has(w)).length))]));
   return list.map((d, i) => ({ d, score: want.reduce((n, w) => n + (has[i].has(w) ? weight.get(w) : 0), 0), hits: want.filter(w => has[i].has(w)).length }))
     .filter(x => x.hits >= Math.min(2, want.length))

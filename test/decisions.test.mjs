@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 // helpers first: it points DIBS_HOME at a temp folder before any src module loads.
-import { tmp, sync, flat, gitProject, PERSON, HOOK } from './helpers.mjs';
+import { tmp, sync, flat, gitProject, PERSON, AGENT, HOOK } from './helpers.mjs';
 import * as web from '../src/web.mjs';
 import { same } from '../src/decisions.mjs';
 
@@ -62,7 +62,7 @@ test('only a clear match is cited: another number, a "not", or different words r
 
 test('an agent\'s decision answers a two-way door, never a one-way one, and never what only the person can do', t => {
   const h = tmp(t), app = gitProject(t);
-  const d = sync(h, ['decide', 'use Postgres 16 for staging', '-m', 'it matches production', '--tags', 'db'], { agent: 'a1', cwd: app });
+  const d = sync(h, ['decide', 'use Postgres 16 for staging', '-m', 'it matches production', '--tags', 'db'], { agent: 'a1', cwd: app, ...AGENT });
   assert.equal(d.code, 0, d.err);
   assert.match(d.out, /decision 1 kept for .*: use Postgres 16 for staging/);
   const two = sync(h, ['question', 'Should staging use Postgres 16?', '--recommend', 'no', '-m', 'unsure'], { agent: 'a2', cwd: app });
