@@ -59,6 +59,24 @@ test('dibs init: no ~/.codex, no Codex file; --repo makes the repo\'s CLAUDE.md 
   assert.equal(blocks(read(path.join(p.repo, 'CLAUDE.md'))), 1);
 });
 
+test('dibs init also writes the note for Gemini CLI and OpenCode where they are set up, and --remove takes it out', t => {
+  const p = place(t);
+  const gemini = path.join(p.home, '.gemini', 'GEMINI.md');
+  const opencode = path.join(p.home, '.config', 'opencode', 'AGENTS.md');
+  assert.equal(p.init().code, 0);
+  assert.ok(!fs.existsSync(gemini) && !fs.existsSync(opencode), 'not for tools that aren\'t there');
+  fs.mkdirSync(path.dirname(gemini));
+  fs.writeFileSync(gemini, '# gemini rules\n');
+  fs.mkdirSync(path.dirname(opencode), { recursive: true });
+  const r = p.init();
+  assert.equal(r.code, 0, r.err);
+  assert.ok(read(gemini).startsWith('# gemini rules\n\n<!-- dibs:start -->\n'));
+  assert.equal(blocks(read(opencode)), 1, 'made when ~/.config/opencode exists');
+  assert.equal(p.init(['--remove']).code, 0);
+  assert.equal(read(gemini), '# gemini rules\n');
+  assert.equal(blocks(read(opencode)), 0);
+});
+
 test('an upgrade replaces the old note where it is, never adds a second, and leaves every other line alone', t => {
   const old = '# my rules\n\n<!-- dibs:start -->\n## dibs\nRead /old/place/dibs.md first.\n<!-- dibs:end -->\n\n## after\nmore of mine\n';
   const p = place(t, { claude: old });

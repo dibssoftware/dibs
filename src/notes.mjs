@@ -7,6 +7,10 @@
 //               read dibs.md before builds, tests, simulators or deploys:
 //                 ~/.claude/CLAUDE.md          when ~/.claude exists (made if missing)
 //                 ~/.codex/AGENTS.md           when ~/.codex exists (made if missing)
+//                 ~/.gemini/GEMINI.md          when ~/.gemini exists (made if missing)
+//                 ~/.config/opencode/AGENTS.md when that folder exists (made if missing)
+//               Cursor keeps its user rules in its settings, not a file: it reads the
+//               repo's AGENTS.md below.
 //                 CLAUDE.md and AGENTS.md at the root of the git repo dibs runs in,
 //                 when that isn't the home folder: only files already there, unless
 //                 asked with dibs init --repo
@@ -99,6 +103,9 @@ function targets(cwd, repo) {
   const home = os.homedir(), out = [];
   if (fs.existsSync(path.join(home, '.claude'))) out.push({ file: path.join(home, '.claude', 'CLAUDE.md'), made: true });
   if (fs.existsSync(path.join(home, '.codex'))) out.push({ file: path.join(home, '.codex', 'AGENTS.md'), made: true });
+  if (fs.existsSync(path.join(home, '.gemini'))) out.push({ file: path.join(home, '.gemini', 'GEMINI.md'), made: true });
+  const opencode = path.join(process.env.XDG_CONFIG_HOME || path.join(home, '.config'), 'opencode');
+  if (fs.existsSync(opencode)) out.push({ file: path.join(opencode, 'AGENTS.md'), made: true });
   const top = repoRoot(cwd);
   if (top) {
     const there = ['CLAUDE.md', 'AGENTS.md'].map(n => path.join(top, n)).filter(f => fs.existsSync(f));

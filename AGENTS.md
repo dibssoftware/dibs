@@ -77,6 +77,7 @@ Always run the suite through dibs: it spawns real processes and coordinators, an
 | `DIBS_LISTEN_POLL` | ms between `dibs listen`'s looks at its queue and its session (default 5000), so a test sees a listener notice its session is gone in a second |
 | `DIBS_SERVE_TIMING` | shorter coordinator timeouts (beatHold, workerLost, clientLost) |
 | `DIBS_CLAUDE_SETTINGS` | settings.json path for `dibs guard install` |
+| `DIBS_CODEX_HOOKS`, `DIBS_GEMINI_SETTINGS`, `DIBS_CURSOR_HOOKS`, `DIBS_OPENCODE_PLUGINS` | the files `dibs guard install --for codex`, `gemini` and `cursor` write, and the folder the OpenCode plugin goes in (src/vendors.mjs). test/helpers.mjs points them into the test's DIBS_HOME and clears `XDG_CONFIG_HOME` and `CODEX_HOME` |
 | `DIBS_CLEAN`, `DIBS_DERIVED` | the caches src/diskwarn.mjs clears, as `{label: argv}`, and the DerivedData folder; without DIBS_CLEAN a test's DIBS_HOME clears nothing |
 | `DIBS_BACKUP_MS` | how often the coordinator checks for a dead throttle watcher and sends the low-disk notes itself (default 30s) |
 | `DIBS_LAUNCHCTL`, `DIBS_LAUNCH_AGENTS` | the launchctl `dibs service` runs, and the folder its plists (or, on Linux, its systemd units) go in, so a test never touches the real services |
@@ -127,6 +128,7 @@ src/diskwarn.mjs    under twice the disk floor: clearing caches that rebuild the
 src/preempt.mjs     pausing low and idle runs for urgent work and under memory pressure
 src/reset.mjs       onRelease: queuing a resource's reset when a lease ends, and the supervisor that runs it
 src/guard.mjs       dibs guard: the Claude Code hook, its rules, settings.json install
+src/vendors.mjs     the guard in Codex, Gemini CLI, Cursor and OpenCode: each tool's hook input and answer, its install, the OpenCode plugin
 src/files.mjs       file leases: paths and globs, which overlap, which shell commands write, the hook's refusal
 src/agents.mjs      the subagent limit: the hook's Agent, SubagentStart and SubagentStop half, its own ledger and lock
 bin/dibs-guard.mjs  the hook's entry point: sh hands the call to the resident guard when it runs, else Node loads only the guard and file leases (plus agents.mjs for subagent events)

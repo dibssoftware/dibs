@@ -73,8 +73,8 @@ Look around
 
 Set up
   dibs pace quiet|normal|max                 how hard dibs drives this machine
-  dibs guard install                         make Claude Code agents use dibs when they forget
-  dibs init                                  point your agents' CLAUDE.md and AGENTS.md at dibs.md (install does it)
+  dibs guard install [--for tool]            make agents use dibs when they forget: Claude Code, or codex, gemini, cursor, opencode
+  dibs init                                  point your agents' instruction files at dibs.md (install does it)
   dibs machines                              other machines in the group
 
 Priority: -p urgent|high|normal|low|idle (urgent and high need -m "why"). Due by a time: --by 23:30.
@@ -250,9 +250,11 @@ other
   dibs throttle [--watch]                  move CPU hogs running outside dibs to background priority when the machine is hot
   dibs setup scratch [--size 40G]          print the one-time commands for a capped volume for build output (--check: how full)
   dibs changes                             what changed in recent versions
-  dibs guard install|remove|status|check|serve   a Claude Code hook that runs heavy commands through dibs when an agent forgets
+  dibs guard install|remove|status|check|serve   a hook that runs heavy commands through dibs when an agent forgets,
+                                           in Claude Code, or --for codex, gemini, cursor or opencode (a plugin there)
   dibs init [--repo] [--remove]            write dibs.md (the agent instructions) and a note pointing at it in ~/.claude/CLAUDE.md,
-                                           ~/.codex/AGENTS.md and this repo's CLAUDE.md and AGENTS.md (install does it; --repo makes
+                                           ~/.codex/AGENTS.md, ~/.gemini/GEMINI.md, OpenCode's AGENTS.md and this repo's CLAUDE.md
+                                           and AGENTS.md, each tool's only where it's set up (install does it; --repo makes
                                            this repo's CLAUDE.md; --remove takes it all out; DIBS_NO_AGENT_NOTES=1 skips it)
 
 flags
@@ -446,7 +448,8 @@ async function main() {
   if (verb === 'changes') return console.log(changelog().slice(0, 3).map(c => `${c.version}\n${c.body}`).join('\n\n'));
   // The hook runs on every Bash call: no config file writes, no what's-new notice.
   if (verb === 'guard') {
-    if (argv[1] === 'install' || argv[1] === 'remove') (await import('../src/owner.mjs')).logChange(`guard ${argv[1]}`);
+    const tools = argv.includes('--for') ? ` --for ${argv[argv.indexOf('--for') + 1]}` : '';
+    if (argv[1] === 'install' || argv[1] === 'remove') (await import('../src/owner.mjs')).logChange(`guard ${argv[1]}${tools}`);
     return (await lazy('guard')).guard(argv.slice(1));
   }
   // src/thin.sh's own calls, not commands anyone types (src/broker.mjs).

@@ -381,13 +381,16 @@ test('dibs guard install, status and remove from the command line', t => {
 
 test('dibs guard status --json says whether the hook is in, on which tools, and the subagent limit, exiting 0 either way', t => {
   const file = path.join(tmp(t), 'settings.json');
-  const env = { ...process.env, DIBS_HOME: tmp(t) };
+  const env = cliEnv(tmp(t));
   const status = () => {
     const r = spawnSync(process.execPath, [BIN, 'guard', 'status', '--json', '--settings', file], { encoding: 'utf8', env });
     assert.equal(r.status, 0, r.stderr);
     return JSON.parse(r.stdout);
   };
-  assert.deepEqual(status(), { installed: false, file, command: null, complete: false, matchers: [], rewrite: 'bypass', subagents: null });
+  const off = status();
+  assert.deepEqual(off.tools.map(x => [x.tool, x.installed]), [['codex', false], ['gemini', false], ['cursor', false], ['opencode', false]]);
+  delete off.tools;
+  assert.deepEqual(off, { installed: false, file, command: null, complete: false, matchers: [], rewrite: 'bypass', subagents: null });
   install(file);
   const j = status();
   assert.equal(j.installed, true);

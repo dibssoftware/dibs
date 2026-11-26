@@ -1,10 +1,10 @@
 # The guard
 
-Agents forget. You can tell every agent to wrap builds in `dibs run`, and an hour later one of them types a bare `xcodebuild`. The guard is a pre-tool hook that catches those commands before they run.
+Agents forget. You can tell every agent to wrap builds in `dibs run`, and an hour later one of them types a bare `xcodebuild`. The guard is a pre-tool hook that catches those commands before they run, in Claude Code, Codex, Gemini CLI, Cursor and OpenCode.
 
 ## What it does
 
-Before each Bash call it reads the command, without running it, and looks for anything heavy outside `dibs run`: `xcodebuild` builds and tests, `xcrun simctl` (except `list` and other reads: `ui` without a value, `status_bar list`, `getenv`, `listapps`, `appinfo`, `get_app_container` and the like, and managing devices that aren't running: `create`, `delete`, `erase` and `runtime`), `swift test`, Playwright, vitest, jest, `npm test` and friends, `node --test`, `wrangler deploy`, `vercel deploy`, `ship*.sh`/`deploy*.sh` and `npm run deploy`. Then:
+Before each shell command an agent runs it reads the command, without running it, and looks for anything heavy outside `dibs run`: `xcodebuild` builds and tests, `xcrun simctl` (except `list` and other reads: `ui` without a value, `status_bar list`, `getenv`, `listapps`, `appinfo`, `get_app_container` and the like, and managing devices that aren't running: `create`, `delete`, `erase` and `runtime`), `swift test`, Playwright, vitest, jest, `npm test` and friends, `node --test`, `wrangler deploy`, `vercel deploy`, `ship*.sh`/`deploy*.sh` and `npm run deploy`. Then:
 
 - **In a `bypassPermissions` session it rewrites the command.** `cd ios && xcodebuild build` runs as `cd ios && dibs run xcode-build -m 'guard: xcodebuild build' -- xcodebuild build`. The session already runs everything without asking, so approving the new command grants nothing it didn't have.
 - **Anywhere else it blocks the command** and tells the agent the exact `dibs run` line to use. The agent's retry goes through your normal permission checks. The hook never approves anything on your behalf.
@@ -57,7 +57,7 @@ The plugin brings the hook and a short `dibs` skill that tells agents how to que
 
 ```bash
 dibs guard install
-dibs guard status                       # installed? exit 1 if not
+dibs guard status                       # which tools it covers; exit 1 if none
 dibs guard remove
 ```
 
@@ -67,16 +67,50 @@ dibs guard remove
 dibs service install guard
 ```
 
-**Codex.** Codex reads the same marketplace and plugin files:
+**Codex.** Either the plugin, which Codex reads from the same marketplace and plugin files:
 
 ```bash
 codex plugin marketplace add dibssoftware/dibs
 codex plugin add dibs@dibs
 ```
 
-Codex sends the same hook input as Claude Code (`tool_name` is `Bash`, and `permission_mode` is set), so the guard rewrites in bypass mode and blocks everywhere else, as above. Codex doesn't trust a plugin's hooks until you review them: open `/hooks` in a Codex session and trust the dibs hook, and again after each update that changes it. The skill loads without that step. If Codex runs in a sandbox that can't write `~/.dibs`, `dibs run` fails there; give the sandbox that folder or run dibs outside it.
+or the hook alone, in `~/.codex/hooks.json` (`$CODEX_HOME/hooks.json` when that's set):
 
-Other agents (Gemini CLI, Cursor, Factory, Copilot CLI) have pre-tool hooks in similar formats, but dibs doesn't ship adapters for them yet. `dibs run` itself works under any agent or a plain terminal.
+```bash
+dibs guard install --for codex
+```
+
+Pick one: both runs the hook twice. Codex sends the same hook input as Claude Code (`tool_name` is `Bash`, and `permission_mode` is set), so the guard rewrites in bypass mode and blocks everywhere else, as above. Its file edits arrive as one `apply_patch` call: every file the patch adds, changes, deletes or moves to is checked against file leases. Codex doesn't trust a hook until you review it: open `/hooks` in a Codex session and trust the dibs hook, and again after each update that changes it. The skill loads without that step. If Codex runs in a sandbox that can't write `~/.dibs`, `dibs run` fails there; give the sandbox that folder or run dibs outside it.
+
+## Other agent tools
+
+The same rules run in Gemini CLI, Cursor and OpenCode, through each tool's own hooks. One difference: Claude Code and Codex tell the hook whether the session approves everything without asking, and these three don't. So there the guard never rewrites a command by default. It turns it away with the exact `dibs run` line, and the agent's retry goes through that tool's own approval. `"rewrite": "always"` in `~/.dibs/config.json` makes them rewrite too.
+
+```bash
+dibs guard install --for gemini      # ~/.gemini/settings.json
+dibs guard install --for cursor      # ~/.cursor/hooks.json
+dibs guard install --for opencode    # ~/.config/opencode/plugins/dibs.js
+dibs guard install --for codex,gemini,cursor,opencode
+dibs guard status                    # every tool, on or off
+dibs guard remove --for cursor
+```
+
+Each install keeps everything else in the file and the old file beside it as `.dibs-backup`, and running it again after an upgrade replaces the old entries instead of adding a second set.
+
+| | heavy commands | leased files | new sessions | messages from the person |
+|---|---|---|---|---|
+| Codex | `PreToolUse` on `Bash` | `apply_patch` | `SessionStart` | beside its next tool call |
+| Gemini CLI | `BeforeTool` on `run_shell_command` | `write_file`, `replace` | `SessionStart` | after its next shell command or edit (`AfterTool`) |
+| Cursor | `preToolUse` on `Shell` | `Write`, `Delete` | `sessionStart` | after its next shell command or edit (`postToolUse`) |
+| OpenCode | `bash` | `edit`, `write`, `multiedit`, `patch`, `apply_patch` | the system prompt | appended to its next such call's output |
+
+- **Gemini CLI** turns a command away with `{"decision": "deny"}` and the `dibs run` line as the reason, which the agent reads as the tool's error. A rewrite changes `tool_input`, and Gemini CLI still asks you as it would.
+- **Cursor** turns a command away with `"permission": "deny"`, the `dibs run` line in `agent_message`. When the hook has nothing to say it answers `"allow"`, which Cursor requires of a permission hook. That grants nothing: Cursor's own approval and allowlist still decide what runs. Cursor's docs don't name the fields of a `Write` call's input, so the hook reads `file_path`, `path` or `target_file`, whichever is there.
+- **OpenCode** has no hook file, so dibs writes a plugin: a short JavaScript file that hands each `bash`, `edit`, `write` and patch call to the same hook and throws the `dibs run` line to block it, which is how OpenCode turns a tool call away. It speaks both plugin APIs (OpenCode 1's `server()` and OpenCode 2's `setup()`). It runs the hook with the Node that installed it, so run `dibs guard install --for opencode` again if that Node moves. dibs never overwrites or removes a `dibs.js` it didn't write.
+- **Subagent limit.** Only Claude Code's subagents are counted. Codex's and Cursor's have hooks too, but no adapter yet.
+- **Messages from the person.** An agent outside Claude Code gets messages under the name its dibs commands go by (`dibs threads` shows it). The hook finds them by that name and by the agent's process, so a message reaches it on its next tool call rather than its next dibs command.
+
+**Factory, Copilot CLI, Amp and the rest.** No adapter yet. `dibs init` writes the instructions file each tool reads when its folder exists (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, `~/.gemini/GEMINI.md`, `~/.config/opencode/AGENTS.md`, and the repo's own `CLAUDE.md` and `AGENTS.md`, which Cursor and most others read), so agents there know to use `dibs run`, but nothing catches one that forgets. Cursor keeps its user rules in its settings rather than a file, so outside a repo with an `AGENTS.md` it hears about dibs only from the hook. `dibs run` itself works under any agent or a plain terminal.
 
 ## Your own rules
 

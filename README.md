@@ -14,9 +14,10 @@ You run several AI coding agents at once (Claude Code, Codex, Cursor, Gemini CLI
 ```bash
 curl -fsSL https://dibs.cc/install.sh | sh    # or: npm i -g @dibssoftware/dibs
 dibs guard install                            # Claude Code agents use dibs without being told
+dibs guard install --for codex,gemini,cursor,opencode   # and the other agent tools you use
 ```
 
-macOS and Linux, with Node 22.23.4 or newer. No sudo and no dependencies. The install also tells your agents dibs is there: it writes their instructions to `~/.dibs-cli/dibs.md` and adds a short note pointing at it to `~/.claude/CLAUDE.md` and Codex's `AGENTS.md`.
+macOS and Linux, with Node 22.23.4 or newer. No sudo and no dependencies. The install also tells your agents dibs is there: it writes their instructions to `~/.dibs-cli/dibs.md` and adds a short note pointing at it to `~/.claude/CLAUDE.md`, Codex's `AGENTS.md`, Gemini CLI's `GEMINI.md` and OpenCode's `AGENTS.md`.
 
 ## What your agents do with it
 
@@ -60,17 +61,17 @@ With `dibs guard install`, an agent that forgets gets turned away with the exact
 
 **Node.** 22.23.4, 24.22.1, 26.12.1 or newer. Older builds of those lines have the Brotli decoder hole (CVE-2026-111497), and dibs's services refuse to install on them.
 
-**Your agents' notes.** The install writes `~/.dibs-cli/dibs.md` (the agent instructions for this version) and a short marked note pointing at it to `~/.claude/CLAUDE.md`, to `~/.codex/AGENTS.md` if you use Codex, and to the `CLAUDE.md` and `AGENTS.md` of the git repo you ran it in, if those exist. The note sits between `<!-- dibs:start -->` and `<!-- dibs:end -->`, and an upgrade rewrites only those lines. `dibs init` does it by hand (`--repo` also makes this repo's `CLAUDE.md`), `dibs init --remove` takes it out, and `DIBS_NO_AGENT_NOTES=1` before the install line skips it.
+**Your agents' notes.** The install writes `~/.dibs-cli/dibs.md` (the agent instructions for this version) and a short marked note pointing at it to `~/.claude/CLAUDE.md`, to `~/.codex/AGENTS.md` if you use Codex, `~/.gemini/GEMINI.md` if you use Gemini CLI, `~/.config/opencode/AGENTS.md` if you use OpenCode, and to the `CLAUDE.md` and `AGENTS.md` of the git repo you ran it in, if those exist. The note sits between `<!-- dibs:start -->` and `<!-- dibs:end -->`, and an upgrade rewrites only those lines. `dibs init` does it by hand (`--repo` also makes this repo's `CLAUDE.md`), `dibs init --remove` takes it out, and `DIBS_NO_AGENT_NOTES=1` before the install line skips it.
 
 **The Claude Code plugin.** Instead of `dibs guard install`, in a Claude Code session: `/plugin marketplace add dibssoftware/dibs`, then `/plugin install dibs@dibs`. Codex reads the same plugin ([docs/guard.md](docs/guard.md)).
 
-**Upgrade** by running the install line again (or `npm i -g @dibssoftware/dibs`), then `dibs guard install` again. Your queue and settings in `~/.dibs` stay.
+**Upgrade** by running the install line again (or `npm i -g @dibssoftware/dibs`), then `dibs guard install` again (with the same `--for`). Your queue and settings in `~/.dibs` stay.
 
 **Uninstall:**
 
 ```bash
 dibs init --remove                               # dibs.md, and the dibs note in CLAUDE.md and AGENTS.md
-dibs guard remove
+dibs guard remove                                # and dibs guard remove --for codex,gemini,cursor,opencode
 dibs service remove serve worker throttle web    # only the ones you installed
 rm -rf ~/.dibs-cli ~/.local/bin/dibs ~/.dibs     # ~/.dibs is the queue, history and settings
 ```

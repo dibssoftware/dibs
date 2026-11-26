@@ -1,0 +1,302 @@
+// dibs guard for agent tools other than Claude Code. One set of rules (src/guard.mjs
+// respond, src/files.mjs), read from each tool's hook input and answered in its format:
+//
+//   Codex       Claude Code's own format (hooks.json, PreToolUse, permission_mode), so
+//               src/guard.mjs answers it directly. Here: where its install goes, and its
+//               messages, which wait under its name since Claude Code doesn't know the session.
+//   Gemini CLI  ~/.gemini/settings.json: BeforeTool answers { decision, reason } or changes
+//               tool_input; AfterTool and SessionStart add additionalContext.
+//   Cursor      ~/.cursor/hooks.json: preToolUse answers { permission, agent_message,
+//               updated_input }; postToolUse and sessionStart add additional_context.
+//   OpenCode    a plugin file (below) that hands each call to the hook in a small format of
+//               our own: { block }, { args } or { context }.
+//
+// Only Claude Code and Codex say whether the session approves everything anyway
+// (permission_mode), so only there does the guard rewrite a command by default. In the
+// others it turns the command away with the exact dibs run line, unless guard.rewrite is
+// "always": the person's own approval still sees the retry.
+//
+// Loaded only for calls from these tools, and for dibs guard install and status.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { respond, guardConfig, dibsCommand, logError, installed, install, remove, isComplete, HOOK_COMMAND } from './guard.mjs';
+
+const DIBS_HOME = process.env.DIBS_HOME || path.join(os.homedir(), '.dibs');
+const INBOX = path.join(DIBS_HOME, 'inbox.json');
+const MESSAGES = path.join(DIBS_HOME, 'messages.json');
+const HOOK_BIN = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'dibs-guard.mjs');
+
+// The tools whose hooks file dibs guard install writes, each with an env var that moves
+// it (tests never touch the real ones). The edit tools are matched as well as the shell,
+// for file leases; the after-tool hooks hand over messages.
+const home = () => os.homedir();
+export const TOOLS = {
+  codex: {
+    name: 'Codex',
+    file: () => process.env.DIBS_CODEX_HOOKS || path.join(process.env.CODEX_HOME || path.join(home(), '.codex'), 'hooks.json'),
+    // Edit and Write are Codex's names for apply_patch in a matcher; the call still says apply_patch.
+    entries: [['PreToolUse', 'Bash|apply_patch|Edit|Write'], ['SessionStart', null]],
+    handler: command => ({ type: 'command', command, timeout: 5 }),
+    note: 'Codex runs it once you trust it: open /hooks in a Codex session, and again after an update changes it',
+  },
+  gemini: {
+    name: 'Gemini CLI',
+    file: () => process.env.DIBS_GEMINI_SETTINGS || path.join(home(), '.gemini', 'settings.json'),
+    entries: [['BeforeTool', 'run_shell_command|write_file|replace'], ['AfterTool', 'run_shell_command|write_file|replace'], ['SessionStart', null]],
+    // Gemini CLI counts a hook's timeout in milliseconds.
+    handler: command => ({ name: 'dibs-guard', type: 'command', command, timeout: 5000 }),
+  },
+  cursor: {
+    name: 'Cursor',
+    file: () => process.env.DIBS_CURSOR_HOOKS || path.join(home(), '.cursor', 'hooks.json'),
+    flat: true,
+    top: { version: 1 },
+    entries: [['preToolUse', 'Shell|Write|Delete'], ['postToolUse', 'Shell|Write|Delete'], ['sessionStart', null]],
+    handler: command => ({ command, timeout: 5 }),
+  },
+  opencode: {
+    name: 'OpenCode',
+    file: () => path.join(process.env.DIBS_OPENCODE_PLUGINS || path.join(process.env.XDG_CONFIG_HOME || path.join(home(), '.config'), 'opencode', 'plugins'), 'dibs.js'),
+    plugin: true,
+  },
+};
+export const NAMES = Object.keys(TOOLS);
+
+// ----- answering a call -----
+
+// What the guard says about one call in Claude Code's shape: { deny }, { command } or null.
+function judge(call) {
+  const h = respond(call, guardConfig(), dibsCommand())?.hookSpecificOutput;
+  if (h?.permissionDecision === 'deny') return { deny: h.permissionDecisionReason };
+  if (typeof h?.updatedInput?.command === 'string') return { command: h.updatedInput.command };
+  return null;
+}
+
+const firstPath = ti => [ti?.file_path, ti?.filePath, ti?.path, ti?.target_file].find(p => typeof p === 'string' && p);
+const write = (input, file, cwd) => (file ? { ...input, tool_name: 'Write', tool_input: { file_path: file }, cwd } : null);
+const bash = (input, command, cwd) => (typeof command === 'string' ? { ...input, tool_name: 'Bash', tool_input: { command }, cwd } : null);
+const under = (cwd, dir) => (typeof dir === 'string' && dir ? path.resolve(typeof cwd === 'string' ? cwd : process.cwd(), dir) : cwd);
+
+// Each adapter: which kind of event a call is (tool, after, start), the call in Claude
+// Code's shape, and its answers. quiet is what to print when the guard has nothing to say.
+const ADAPTERS = {
+  gemini: {
+    kind: i => ({ BeforeTool: 'tool', AfterTool: 'after', SessionStart: 'start' })[i.hook_event_name],
+    call: i => {
+      const ti = i.tool_input || {};
+      if (i.tool_name === 'run_shell_command') return bash(i, ti.command, under(i.cwd, ti.dir_path));
+      if (i.tool_name === 'write_file' || i.tool_name === 'replace') return write(i, firstPath(ti), i.cwd);
+      return null;
+    },
+    tool: r => (r.deny ? { decision: 'deny', reason: r.deny }
+      : { hookSpecificOutput: { hookEventName: 'BeforeTool', tool_input: { command: r.command } }, systemMessage: `dibs guard ran this through dibs: ${r.command}` }),
+    context: (text, i) => ({ hookSpecificOutput: { hookEventName: i.hook_event_name, additionalContext: text } }),
+    // Gemini CLI reads stdout as JSON: an empty object says nothing.
+    quiet: () => ({}),
+  },
+  cursor: {
+    kind: i => ({ preToolUse: 'tool', postToolUse: 'after', sessionStart: 'start' })[i.hook_event_name],
+    call: i => {
+      const ti = i.tool_input || {};
+      const cwd = ti.working_directory || i.cwd || i.workspace_roots?.[0];
+      const call = { ...i, session_id: i.conversation_id };
+      if (i.tool_name === 'Shell') return bash(call, ti.command, cwd);
+      if (i.tool_name === 'Write' || i.tool_name === 'Delete') return write(call, firstPath(ti), cwd);
+      return null;
+    },
+    tool: (r, i) => (r.deny ? { permission: 'deny', user_message: r.deny.split('\n').slice(0, 2).map(l => l.trim()).join(' '), agent_message: r.deny }
+      : { permission: 'allow', updated_input: { ...i.tool_input, command: r.command } }),
+    context: text => ({ additional_context: text }),
+    // A permission hook must answer, or Cursor counts it as failed. Its "allow" grants
+    // nothing: Cursor's own approval still decides whether the command runs.
+    quiet: kind => (kind === 'tool' ? { permission: 'allow' } : {}),
+  },
+  opencode: {
+    kind: i => ({ 'opencode.before': 'tool', 'opencode.after': 'after', 'opencode.start': 'start' })[i.hook_event_name],
+    call: i => {
+      const a = i.args || {};
+      const call = { hook_event_name: 'PreToolUse', session_id: i.sessionID, cwd: i.cwd };
+      if (i.tool === 'bash') return bash(call, a.command, under(i.cwd, a.workdir));
+      if (i.tool === 'apply_patch' || i.tool === 'patch') return { ...call, tool_name: 'apply_patch', tool_input: { command: a.patchText } };
+      if (['edit', 'write', 'multiedit'].includes(i.tool)) return write(call, firstPath(a), i.cwd);
+      return null;
+    },
+    tool: r => (r.deny ? { block: r.deny } : { args: { command: r.command } }),
+    context: text => ({ context: text }),
+  },
+};
+
+export async function decideFor(vendor, input) {
+  const a = ADAPTERS[vendor];
+  const kind = a.kind(input);
+  let out = null;
+  try {
+    if (kind === 'tool') {
+      const call = a.call(input);
+      const r = call && judge(call);
+      if (r) out = a.tool(r, input);
+    } else if (kind === 'after') {
+      const text = await pending();
+      if (text) out = a.context(text, input);
+    } else if (kind === 'start') {
+      // Without dibs listen: only Claude Code keeps a background task running between turns.
+      out = a.context((await import('./primer.mjs')).primerText({ subagent: true }), input);
+    }
+  } catch (e) { logError(e, input); }
+  return out ?? a.quiet?.(kind) ?? null;
+}
+
+// Messages from the person and dibs's notices for an agent Claude Code doesn't know: they
+// wait under its name ("@who" in inbox.json), and its next dibs command or tool call takes
+// them. The name is the one its dibs commands go by, and any thread its session process
+// started under another (a dibs command from a subfolder names it after that folder).
+export async function pending() {
+  let box;
+  try { box = JSON.parse(fs.readFileSync(INBOX, 'utf8')); } catch { return ''; }
+  if (!Object.keys(box).some(k => k.startsWith('@'))) return '';
+  const { identity } = await import('./proc.mjs');
+  const id = identity();
+  const names = new Set([id.who]);
+  if (id.spid) {
+    try { for (const th of JSON.parse(fs.readFileSync(MESSAGES, 'utf8')).threads || []) if (th.spid === id.spid && !th.session) names.add(th.who); } catch {}
+  }
+  const waiting = [...names].filter(n => box[`@${n}`]);
+  if (!waiting.length) return '';
+  const { noticesFor } = await import('./talk.mjs');
+  return waiting.map(noticesFor).filter(Boolean).join('\n\n');
+}
+
+// Codex: its PreToolUse answer, with any messages waiting under its name. Not beside a
+// deny: the agent reads the deny, and the message comes with its next call.
+export async function codexMessages(input, out) {
+  if (input.hook_event_name !== 'PreToolUse' || out?.hookSpecificOutput?.permissionDecision === 'deny') return out;
+  const text = await pending();
+  if (!text) return out;
+  const h = out?.hookSpecificOutput || { hookEventName: 'PreToolUse' };
+  return { ...out, hookSpecificOutput: { ...h, additionalContext: [h.additionalContext, text].filter(Boolean).join('\n\n') } };
+}
+
+// ----- the OpenCode plugin -----
+
+const MARK = '// dibs guard for OpenCode';
+
+// The plugin, with this Node and this hook written in: OpenCode runs plugins in its own
+// runtime, which may have no node on PATH. Both plugin APIs: OpenCode 1 calls server(),
+// OpenCode 2 calls setup().
+export function opencodePlugin(node = path.join(nodeDir(), process.platform === 'win32' ? 'node.exe' : 'node'), hook = HOOK_BIN) {
+  return `${MARK}, written by \`dibs guard install --for opencode\`. dibs guard remove --for opencode takes it out.
+// Before each bash, edit, write or patch call it asks dibs's guard (${hook}): a heavy
+// command outside dibs run is turned away with the exact dibs run line, and so is a write
+// to a file another agent leased. Messages from the person come after the next such call,
+// and every session starts with a few lines on how to use dibs. Anything that goes wrong
+// here lets the call through.
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+const NODE = ${JSON.stringify(node)};
+const HOOK = ${JSON.stringify(hook)};
+const INBOX = path.join(process.env.DIBS_HOME || path.join(os.homedir(), '.dibs'), 'inbox.json');
+const TOOLS = new Set(['bash', 'edit', 'write', 'multiedit', 'patch', 'apply_patch']);
+
+function ask(payload) {
+  try {
+    const r = spawnSync(NODE, [HOOK], { input: JSON.stringify(payload), encoding: 'utf8', timeout: 5000 });
+    return r.status === 0 && r.stdout.trim() ? JSON.parse(r.stdout) : null;
+  } catch { return null; }
+}
+
+function before(tool, args, sessionID, cwd) {
+  if (!TOOLS.has(tool) || !args) return;
+  const a = ask({ hook_event_name: 'opencode.before', tool, args, sessionID, cwd });
+  if (a?.block) throw new Error(a.block);
+  if (a?.args) Object.assign(args, a.args);
+}
+
+// Messages waiting for this agent, only looked for when anything waits for anyone.
+const after = tool => (TOOLS.has(tool) && fs.existsSync(INBOX) ? ask({ hook_event_name: 'opencode.after', tool })?.context || '' : '');
+
+let primer = null;
+const rules = () => (primer ??= ask({ hook_event_name: 'opencode.start' })?.context || '');
+
+export default {
+  id: 'dibs',
+  async server(ctx) {
+    return {
+      'tool.execute.before': async (input, output) => before(input.tool, output.args, input.sessionID, ctx.directory),
+      'tool.execute.after': async (input, output) => {
+        const t = after(input.tool);
+        if (t && typeof output.output === 'string') output.output += \`\\n\\n\${t}\`;
+      },
+      'experimental.chat.system.transform': async (input, output) => {
+        if (rules() && Array.isArray(output.system)) output.system.push(rules());
+      },
+    };
+  },
+  async setup(ctx) {
+    const dir = ctx.location?.directory;
+    await ctx.tool.hook('execute.before', async e => before(e.tool, e.input, e.sessionID, dir));
+    await ctx.tool.hook('execute.after', async e => {
+      const t = after(e.tool);
+      if (!t) return;
+      if (typeof e.result === 'string') e.result += \`\\n\\n\${t}\`;
+      else if (typeof e.result?.output === 'string') e.result.output += \`\\n\\n\${t}\`;
+    });
+    await ctx.session.hook('context', async e => {
+      if (rules() && Array.isArray(e.system)) e.system.push({ type: 'text', text: rules() });
+    });
+  },
+};
+`;
+}
+
+const ownPlugin = file => { try { return fs.readFileSync(file, 'utf8').startsWith(MARK) ? fs.readFileSync(file, 'utf8') : null; } catch { return null; } };
+
+// ----- install, remove, status -----
+
+// The folder node is found in on PATH (/opt/homebrew/bin, not the versioned folder it
+// links to, which an upgrade removes), else this Node's own.
+function nodeDir() {
+  const exe = process.platform === 'win32' ? 'node.exe' : 'node';
+  for (const dir of (process.env.PATH || '').split(path.delimiter)) if (dir && path.isAbsolute(dir) && fs.existsSync(path.join(dir, exe))) return dir;
+  return path.dirname(process.execPath);
+}
+
+// Every tool runs the same hook: it tells them apart by their input. Cursor and other apps
+// started from the Dock run hooks with a bare PATH that has no node, so node's folder goes
+// in front (the hook is a sh script that runs node, or asks the resident guard first).
+const sq = s => `'${s.replace(/'/g, `'\\''`)}'`;
+export const toolCommand = () => (process.platform === 'win32' ? HOOK_COMMAND : `PATH=${sq(nodeDir())}:"$PATH" ${sq(HOOK_BIN)}`);
+
+export function installFor(tool, file = TOOLS[tool].file(), command = toolCommand()) {
+  const t = TOOLS[tool];
+  if (!t.plugin) return install(file, command, t);
+  const text = opencodePlugin();
+  const old = ownPlugin(file);
+  if (old === text) return `already installed in ${file}`;
+  if (fs.existsSync(file) && old == null) throw new Error(`${file} is there and isn't dibs's; not touching it`);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(`${file}.dibs-${process.pid}`, text);
+  fs.renameSync(`${file}.dibs-${process.pid}`, file);
+  return `${old ? 'updated' : 'installed'} in ${file}`;
+}
+
+export function removeFor(tool, file = TOOLS[tool].file()) {
+  if (!TOOLS[tool].plugin) return remove(file, TOOLS[tool]);
+  // Never delete a plugin dibs didn't write.
+  if (ownPlugin(file) == null) return null;
+  fs.rmSync(file);
+  return `removed ${file}`;
+}
+
+// { tool, name, installed, complete, file, note } for each tool, for dibs guard status.
+export function statusFor(tool, file = TOOLS[tool].file()) {
+  const t = TOOLS[tool];
+  let on = false, whole = false;
+  if (t.plugin) { const text = ownPlugin(file); on = text != null; whole = text === opencodePlugin(); }
+  else { try { on = !!installed(file, t); whole = on && isComplete(file, t); } catch {} }
+  return { tool, name: t.name, installed: on, complete: whole, file, ...(t.note && { note: t.note }) };
+}
