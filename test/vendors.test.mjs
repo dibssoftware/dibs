@@ -266,7 +266,7 @@ test('dibs guard install --for writes each tool\'s own hooks file, keeps what el
   const st = cli('status');
   assert.equal(st.code, 0, 'covered somewhere');
   assert.match(st.out, /^dibs guard is off: it isn't in .*\nOther agent tools:\n  Codex: on \(in .*codex-hooks\.json\)\. Codex runs it once you trust it/);
-  assert.match(st.out, /\n  Gemini CLI: on .*\n  Cursor: on .*\n  OpenCode: on \(in .*dibs\.js\)\.$/);
+  assert.match(st.out, /\n  Gemini CLI: on .*\n  Cursor: on .*\n  OpenCode: on \(in .*dibs\.js\)\.\n$/);
   const json = JSON.parse(cli('status', '--json').out);
   assert.deepEqual(json.tools.map(x => [x.tool, x.installed, x.complete]), [['codex', true, true], ['gemini', true, true], ['cursor', true, true], ['opencode', true, true]]);
   assert.equal(cli('status', '--for', 'cursor').code, 0);

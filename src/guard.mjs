@@ -691,7 +691,7 @@ function claudeStatus(file, h) {
 
 // One line for each other tool.
 const toolLine = st => (st.installed
-  ? `${st.name}: on (in ${st.file}).${st.complete ? '' : ` An older install: dibs guard install --for ${st.tool}`}${st.note ? ` ${st.note}.` : ''}`
+  ? `${st.name}: on (in ${st.file}).${st.complete ? '' : ` An older install: dibs guard install --for ${st.tool}.`}${st.note ? ` ${st.note}.` : ''}`
   : `${st.name}: off. Turn it on: dibs guard install --for ${st.tool}`);
 
 // dibs guard [install|remove|status|check]. With no verb and JSON piped in, be the hook.
@@ -716,7 +716,8 @@ export async function guard(args) {
     if (tools && (!tools.length || tools.some(x => !known.includes(x)))) return reply(`--for takes ${known.join(', ')}, or several with commas`, 2);
     if (given && tools?.length > 1) return reply('--settings names one file: give --for one tool with it', 2);
     const only = tools || ['claude'];
-    const fileOf = x => given || (x === 'claude' ? SETTINGS : v.TOOLS[x].file());
+    // --settings names Claude Code's file, or the one tool --for names.
+    const fileOf = x => (given && (tools ? tools[0] === x : x === 'claude') ? given : x === 'claude' ? SETTINGS : v.TOOLS[x].file());
     if (verb === 'install') return reply(only.map(x => `dibs guard${x === 'claude' ? '' : ` for ${v.TOOLS[x].name}`}: ${x === 'claude' ? install(fileOf(x)) : v.installFor(x, fileOf(x))}`
       + (v.TOOLS[x]?.note ? `. ${v.TOOLS[x].note}` : '')).join('\n'));
     if (verb === 'remove') {
