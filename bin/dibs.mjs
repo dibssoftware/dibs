@@ -55,6 +55,8 @@ Tell the person
 Other agents and their jobs
   dibs tell <agent> "..."                    a message that reaches it with its next tool call (or dibs say --to <agent>)
   dibs tell <agent> "..." --wait 5m          ...and wait for its answer, which it prints (exit 75: none in time)
+  dibs who knows src/payments                which agents edited, held, ran or posted about it lately, best first
+  dibs tell --who-knows src/payments "..."   ask the best of them that's running, in place of a name (exit 1: nobody)
   dibs tell --all "..."                      every agent running here
   dibs handoff "title" --to <agent> -m "context"   hand a task over (no --to: whichever agent takes it first)
   dibs halt --for 7m -m "why"                no new dibs job starts until then; running ones go on (dibs halt off lifts it)
@@ -119,6 +121,13 @@ work with other agents
   dibs yield <agent> [<res>]               let another agent go first (and release your hold on what they need)
   dibs tell <agent> "..." --wait 5m        a message, then wait for that agent's answer (dibs say --to you) and print only it;
                                            exit 75: no answer in time (the message stays with them)
+  dibs who knows <path|words> [--all] [--json]
+                                           which agents know it, best first, and why: files they edited or read, file
+                                           leases, runs (dibs who knows "iOS build"), progress tasks, session titles and
+                                           branches. No model reads anything. Exit 1: nobody matched
+  dibs tell --who-knows <path|words> "..." [--wait 5m]
+                                           the same message dibs tell sends, to the best match that's still running
+                                           (listening first); it hears why it was picked. Exit 1: nobody fits, nothing sent
   dibs tell --all "..."                    the same message to every agent running here (Claude Code sessions, their recent
                                            subagents, and listeners outside Claude Code)
   dibs handoff "title" [--to <agent>] [-m "context"]
@@ -291,7 +300,7 @@ other jobs, or its wait limit ran out on disk (low disk otherwise just means you
 76 lost the coordinator or the other machine before the job started (safe to send again),
 77 lost it after the job started on another machine (it may have run: check before running it again),
 127 command didn't start, 2 bad usage (also: you already have this exact command waiting or running),
-1 nothing matched (mine, release, a handoff already taken), 3 dibs listen heard nothing in time, 70 dibs itself crashed (a bug in dibs; report it: dibs ask "...").
+1 nothing matched (mine, release, a handoff already taken, who knows), 3 dibs listen heard nothing in time, 70 dibs itself crashed (a bug in dibs; report it: dibs ask "...").
 A job sent to another machine takes the git working copy (tracked files plus new ones git doesn't ignore;
 outside git, the folder minus build output). .env files, keys and certificates never leave this machine.
 Config: ${paths.config}`;
@@ -496,7 +505,7 @@ async function main() {
     case 'when': { const o = profiled(parse(rest), cfg); checkNames(o.res, cfg); return when(o, cfg); }
     case 'why': return why(parse(rest), cfg);
     case 'mine': return mine(parse(rest), cfg);
-    case 'who': return who(parse(rest), cfg);
+    case 'who': return rest[0] === 'knows' ? (await lazy('route')).whoKnows(rest.slice(1)) : who(parse(rest), cfg);
     case 'yield': return yieldTo(parse(rest));
     case 'ask': return ask(rest, cfg);
     case 'requests': return requests(parse(rest));

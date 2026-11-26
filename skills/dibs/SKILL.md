@@ -12,9 +12,9 @@ dibs runs on this machine. Agents take turns through it on the simulator, Xcode 
 - Start `dibs listen` with run_in_background now, and again each time it exits: it wakes you when the person or dibs has something for you.
 - Waiting is normal. A call moved to the background is still waiting: don't run it again. A wait on memory, swap or disk protects the machine: keep waiting, and never lower `--mem` or raise `-p` to get past it.
 - Exit 75: it gave up waiting and your command never ran; run the same command again. Exit 74: it can't fit on this disk, or its wait limit ran out; low disk just means a wait.
-- Decide what you can undo yourself. Ask the person only before something you can't undo (`dibs question ... --one-way`). Lines starting "Message from the person:" are theirs: act on them.
+- Decide what you can undo yourself. Ask other agents first: `dibs tell --who-knows <path or words> "..." --wait 5m`. Ask the person only before something you can't undo (`dibs question ... --one-way`). Lines starting "Message from the person:" are theirs: act on them.
 - Post progress as you work: `dibs progress "what you did or found" --task <name> --eta 30m`, then `--done`.
-- The rest (holding across tool calls, file leases, asking or handing work to other agents, other machines, every exit code, overriding jobs, questions) is below, under "When you need it", and in `dibs help`.
+- The rest (holds, file leases, handoffs, other machines, every exit code, overriding jobs, questions) is below, under "When you need it", and in `dibs help`.
 <!-- dibs:rules:end -->
 
 ## When you need it
@@ -88,7 +88,7 @@ A script running under `dibs run deploy` that calls `dibs run xcode-build` waits
 | 70 | dibs itself crashed | a bug in dibs, not your command: `dibs ask "..."` |
 | 127 | the command didn't start | check the command and its path |
 | 2 | bad usage: a near-miss resource name, a high or urgent boost without `-m`, a job bigger than this machine (ask for what it names, or `--anywhere`), `--on` or `dibs machines` outside a group, or a run you already have going | read the message: it names the fix |
-| 1 | nothing matched (`mine` with nothing held, `release` with nothing to give back, a handoff someone else took first, no agent by that name) | usually the clean result |
+| 1 | nothing matched (`mine` with nothing held, `release` with nothing to give back, a handoff someone else took first, no agent by that name, `who knows` or `tell --who-knows` with nobody who fits) | usually the clean result |
 | 3 | `dibs listen --for <time>` heard nothing in that time (without `--for` it waits as long as your session lives) | start it again with run_in_background |
 
 ### Files other agents may edit
@@ -152,6 +152,8 @@ The person's rule: walk through two-way doors (anything you can undo) yourself a
 
 ```bash
 dibs tell api "which port is staging on?" --wait 5m     # waits for api's answer and prints only it
+dibs who knows src/payments                              # who edited, held, ran or posted about it lately, best first
+dibs tell --who-knows src/payments "why round down?" --wait 5m   # asks the best one still running, no name needed
 dibs tell --all "no deploys until 15:00"                 # every agent running here
 dibs handoff "fix the flaky login test" --to api -m "fails 1 in 5 on CI; logs in /tmp/ci"   # no --to: whichever agent takes it first
 dibs handoff take h3                                     # it's yours; its sender is told
@@ -161,6 +163,7 @@ dibs halt --for 7m -m "restarting the mini"              # no new dibs job start
 ```
 
 - Asked something with "is waiting for your answer": answer first, with the line it gives (`dibs say --to <them> "..."`). Their command prints your answer.
+- Don't know whom to ask? `dibs who knows <path or words>` ranks the agents by what dibs saw them do: files they edited or read (newest counts most), file leases, runs (`dibs who knows "iOS build"`), progress tasks, session titles and branches, and whether they'd hear you soon (listening first). `dibs tell --who-knows` sends to the top one still running and tells it why it was picked. Exit 1 from either: nobody fits, so nothing was sent. Then decide yourself, or ask the person if it can't be undone.
 - `--wait` exits 75 when no answer came in time. The message stays with them, and an answer that comes later reaches you like any message.
 - A handoff reaches you as a message. Take it only if you'll do it; for one sent to everyone, the first to take it gets it (the rest get exit 1). When you're done, `done` with a note that says what you did. If you can't finish, `back` with why. A handoff whose taker's session ends goes back to open, and its sender is told.
 - Under a halt, a run or hold you start waits in line and starts by itself when it lifts; jobs already running go on. Don't work around it. Halting everyone stops every agent here, so do it only for something they'd all agree to (a restart, a broken shared service), and say why with `-m`.

@@ -15,9 +15,9 @@ dibs runs on this machine. Agents take turns through it on the simulator, Xcode 
 - Start `dibs listen` with run_in_background now, and again each time it exits: it wakes you when the person or dibs has something for you.
 - Waiting is normal. A call moved to the background is still waiting: don't run it again. A wait on memory, swap or disk protects the machine: keep waiting, and never lower `--mem` or raise `-p` to get past it.
 - Exit 75: it gave up waiting and your command never ran; run the same command again. Exit 74: it can't fit on this disk, or its wait limit ran out; low disk just means a wait.
-- Decide what you can undo yourself. Ask the person only before something you can't undo (`dibs question ... --one-way`). Lines starting "Message from the person:" are theirs: act on them.
+- Decide what you can undo yourself. Ask other agents first: `dibs tell --who-knows <path or words> "..." --wait 5m`. Ask the person only before something you can't undo (`dibs question ... --one-way`). Lines starting "Message from the person:" are theirs: act on them.
 - Post progress as you work: `dibs progress "what you did or found" --task <name> --eta 30m`, then `--done`.
-- The rest (holding across tool calls, file leases, asking or handing work to other agents, other machines, every exit code, overriding jobs, questions) is in the dibs skill and in `dibs help`.
+- The rest (holds, file leases, handoffs, other machines, every exit code, overriding jobs, questions) is in the dibs skill and in `dibs help`.
 ```
 <!-- dibs:rules:end -->
 
@@ -50,6 +50,8 @@ dibs tell web-app "use the staging database"   # reaches the agent on its next t
 dibs tell desk "why is my build waiting?"      # the agent config.json names as "desk" answers you with dibs say --to person
 dibs tell --all "no deploys until 15:00"       # every agent running here: Claude Code sessions, their recent subagents, listeners
 dibs tell api "which port is staging on?" --wait 5m   # wait for its answer (its dibs say --to you) and print only that; exit 75: none in time
+dibs who knows src/payments                    # which agents edited, read, held, ran or posted about it lately, best first, and why; also words: dibs who knows "iOS build"
+dibs tell --who-knows src/payments "why do refunds round down?" --wait 5m   # ask the best of them still running, no name needed; exit 1: nobody fits, nothing sent
 dibs handoff "fix the flaky login test" --to api -m "fails 1 in 5 on CI"   # hand work over; no --to: whichever agent takes it first
 dibs handoff take h3    # then: dibs handoff done h3 "what you did", or back h3 "why"; the sender hears each. dibs handoff list
 dibs halt --for 7m -m "restarting the mini"   # no new dibs job starts until then; running ones go on; every agent is told. dibs halt off
@@ -125,7 +127,7 @@ Agents branch on these, so they don't change.
 | 127 | the command didn't start |
 | 2 | bad usage, a job asking more memory or cores than the machine ever hands out (it says the most it can ask), a resource name close to a real one (`simulator` for `sim`), an agent's high or urgent boost without `-m`, `--on` on a machine that isn't in a group, or a `dibs run` you already have waiting or running (wait for that one) |
 | 3 | `dibs listen --for <time>` heard nothing in that time (without `--for` it has no limit). Run it again to keep listening |
-| 1 | nothing matched: `mine` with nothing held (the clean result after a release), `release` with nothing to give back, `tell` or `handoff --to` an agent dibs doesn't know, `tell --all` with no agent running, a handoff already taken or closed, `halt off` with no halt on |
+| 1 | nothing matched: `mine` with nothing held (the clean result after a release), `release` with nothing to give back, `tell` or `handoff --to` an agent dibs doesn't know, `tell --all` with no agent running, `who knows` or `tell --who-knows` with no agent that fits (nothing sent), a handoff already taken or closed, `halt off` with no halt on |
 | 70 | dibs itself crashed: a bug in dibs, not your command. Report it with `dibs ask "..."`. If your command already ran, you get its code instead |
 
 Inside Claude Code, `dibs run` waits as long as it takes: when the tool call hits its timeout, Claude Code moves it to the background and tells the agent when it ends. Everywhere else (Codex, scripts, a terminal) dibs gives up after 8 minutes with exit 75, which fits a 10-minute tool call. `--wait` lifts the limit, `--max-wait 20m` sets your own.

@@ -162,6 +162,61 @@ export function about(session, agentId, { started = null } = {}) {
   });
 }
 
+// The files an agent changed and read, for dibs who knows (src/route.mjs): the tool calls in its
+// transcript and its subagents'. More of the transcript than about() reads, since an edit from an
+// hour ago still says who knows a file; only dibs who knows asks, never the hook.
+const TOUCH_TAIL = 2 * 1024 * 1024;
+const WRITES = new Set(['Edit', 'MultiEdit', 'Write', 'NotebookEdit']);
+
+// { path, at, how: 'edited' | 'read' } for each file, its newest call of each kind, and the folder it works in.
+function touchedIn(file) {
+  let st;
+  try { st = fs.statSync(file); } catch { return null; }
+  const hit = kept.get(`touch:${file}`);
+  if (hit && hit.size === st.size && hit.mtime === st.mtimeMs) return hit.v;
+  const v = { cwd: null, files: [] };
+  try {
+    const from = Math.max(0, st.size - TOUCH_TAIL);
+    const newest = new Map();
+    for (const e of lines(slice(file, from, st.size - from), { dropFirst: from > 0 })) {
+      if (typeof e.cwd === 'string') v.cwd = e.cwd;
+      if (e.type !== 'assistant' || !Array.isArray(e.message?.content)) continue;
+      const at = Date.parse(e.timestamp);
+      if (!at) continue;
+      for (const use of e.message.content) {
+        if (use?.type !== 'tool_use' || (!WRITES.has(use.name) && use.name !== 'Read')) continue;
+        const p = use.input?.file_path ?? use.input?.notebook_path;
+        if (typeof p !== 'string' || !p) continue;
+        const how = WRITES.has(use.name) ? 'edited' : 'read';
+        const abs = path.resolve(typeof e.cwd === 'string' ? e.cwd : '/', p);
+        newest.set(`${how}\0${abs}`, { path: abs, at, how });
+      }
+    }
+    v.files = [...newest.values()];
+  } catch {}
+  kept.set(`touch:${file}`, { size: st.size, mtime: st.mtimeMs, v });
+  return v;
+}
+
+// What a session's agents touched since then: { cwd, files: [{ path, at, how, agentId? }] }, or
+// null with no transcript. A subagent's calls carry its id.
+export function touched(session, since) {
+  const file = transcriptOf(session);
+  if (!file) return null;
+  const main = touchedIn(file) || { cwd: null, files: [] };
+  const out = { cwd: main.cwd, files: main.files.filter(x => x.at >= since) };
+  const dir = path.join(file.replace(/\.jsonl$/, ''), 'subagents');
+  let names = [];
+  try { names = fs.readdirSync(dir).filter(n => /^agent-[\w-]+\.jsonl$/.test(n)); } catch {}
+  for (const n of names) {
+    const f = path.join(dir, n);
+    try { if (fs.statSync(f).mtimeMs < since) continue; } catch { continue; }
+    const agentId = n.slice('agent-'.length, -'.jsonl'.length);
+    for (const x of touchedIn(f)?.files || []) if (x.at >= since) out.files.push({ ...x, agentId });
+  }
+  return out;
+}
+
 function clean(o) {
   for (const k of Object.keys(o)) if (o[k] == null || o[k] === '') delete o[k];
   return Object.keys(o).length ? o : null;

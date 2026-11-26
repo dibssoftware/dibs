@@ -134,6 +134,7 @@ src/guardd.mjs      dibs guard serve: the resident guard on ~/.dibs/guard.sock, 
 src/quota.mjs       quota:<name> token buckets for shared rate limits
 src/questions.mjs   dibs question, questions, answer, hours: agents queuing questions for the person, its own file and lock
 src/talk.mjs        dibs say, tell, threads: one thread per agent, and handing the person's messages over in the hook (its own file and lock)
+src/route.mjs       dibs who knows, tell --who-knows: which agent to ask, ranked from its edits, leases, runs, tasks and session
 src/notices.mjs     dibs's notices to an agent about its own jobs (stuck, over its memory, paused), and the duplicate-run check; detection lives in acquire, plain and measure
 src/primer.mjs      the few lines every new session and subagent hears about dibs, from the hook's SessionStart
 src/answers.mjs     dibs ask: the closest passages from the docs
