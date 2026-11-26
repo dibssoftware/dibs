@@ -139,8 +139,10 @@ function add(args) {
 function filesTaken(s, x, mine, live) {
   if (!x.files?.length) return null;
   const hit = fs => fs.some(a => x.files.some(b => clash(a, b)));
-  for (const y of s.handoffs) if (y !== x && y.state === TAKEN && y.taker?.name !== mine.name && hit(y.files || [])) return `${y.taker.name} has ${wid(y)}, which touches the same files`;
-  for (const l of live) if (l.who !== mine.who && hit(l.res.filter(isFiles))) return `${l.who} holds a file lease on them`;
+  for (const y of s.handoffs) {
+    if (y !== x && y.state === TAKEN && y.taker?.name !== mine.name && hit(y.files || [])) return `${y.taker.name} has ${wid(y)}, which touches the same files. Agree who edits what first: dibs tell ${y.taker.name} "..."`;
+  }
+  for (const l of live) if (l.who !== mine.who && hit(l.res.filter(isFiles))) return `${l.who} holds a file lease on them, so your edits there are refused until it's released`;
   return null;
 }
 function liveLeases() { try { return leases(); } catch { return []; } }
@@ -178,7 +180,7 @@ function claim(args, next) {
   if (x.goal) out.push(`Done when: ${x.goal}`);
   if (x.context) out.push(x.context);
   if (x.paths?.length) out.push(`Files: ${x.paths.join(', ')}. Keep other agents' edits off them: dibs hold ${x.paths.map(p => `'files:${p}'`).join(',')} --for 2h -m "${wid(x)}"`);
-  if (r.warn) out.push(red(`Careful: ${r.warn}. Edits there are refused until it's released.`));
+  if (r.warn) out.push(red(`Careful: ${r.warn}.`));
   out.push(`From ${fromName(x)}. Post as you go: dibs progress "..." --task ${wid(x)}. Done: dibs work done ${wid(x)} "what you did" (your last passing dibs run and your commit are its proof). Can't: dibs work back ${wid(x)} "why".`);
   console.log(out.join('\n'));
 }
@@ -269,7 +271,7 @@ function block(args) {
   logChange('work block', { id: wid(r.x) });
   const x = r.x;
   if (x.taker && x.taker.name !== mine.name) tryTell(x.taker, `${mine.name} marked your work item ${wid(x)} ("${x.title}") blocked: ${r.why}.`);
-  console.log(`${wid(x)} is blocked: ${r.why}. ${why ? `Clear it: dibs work unblock ${wid(x)}` : 'It can be claimed again once that is done.'}`);
+  console.log(`${wid(x)} is blocked: ${r.why}. ${why ? `Clear it: dibs work unblock ${wid(x)}` : 'That clears when what it waits on is done.'}`);
 }
 
 // Whether item a waits on b, directly or through others.
@@ -282,7 +284,6 @@ function dependsOn(s, a, b, seen = new Set()) {
 
 function unblock(args) {
   const n = idOf(args[0]);
-  caller('work', args);
   const r = said(locked(s => {
     const x = find(s, n);
     if (!x) return gone(n);
