@@ -1,7 +1,8 @@
 // Notifications on the person's phone (the dibs iPhone app) when something reaches them: a
 // question only they can answer (--one-way or --needs-you), a note or reply an agent leaves them,
 // a handoff no agent took, a hold on new jobs an agent put on, a task an agent finished or says it's
-// stuck on. The relay connector (src/relay.mjs) runs this once a second and sends what it finds to
+// stuck on, and the few things dibs saw an agent ship (src/trail.mjs): a merge into main, a version
+// tag or release, a build uploaded to App Store Connect, a package published. The relay connector (src/relay.mjs) runs this once a second and sends what it finds to
 // the relay, which hands it to Apple.
 //
 // Neither the relay nor Apple reads a word of it. Each phone that asked for notifications gave this
@@ -22,6 +23,8 @@ import { questionsJson, offHours } from './questions.mjs';
 import { threadsJson } from './talk.mjs';
 import { handoffsNow } from './handoffs.mjs';
 import { read as readPosts, tasks, FILE as PROGRESS } from './progress.mjs';
+import { trailNow } from './trail.mjs';
+import { TRAIL } from './trailnote.mjs';
 import { peek } from './state.mjs';
 import { halted, haltUntil } from './schedule.mjs';
 import { now } from './util.mjs';
@@ -99,26 +102,30 @@ export function gather(cfg = loadConfig(), t = now()) {
     const kind = k.state === 'done' ? 'done' : 'stuck';
     out.push({ key: `${kind}:${k.who}:${k.agentId || ''}:${k.task || k.project || ''}:${at}`, kind, who: k.who, text: k.task ? `${k.task}: ${k.text}` : k.text, thread: k.who, held: off });
   }
+  // What dibs saw an agent ship. Commits, pushes and test runs stay on the page and in the recap.
+  for (const x of trailNow({ since: t - TASK_NEWS, t, events: [] })) {
+    if (x.ships) out.push({ key: `trail:${x.id}`, kind: 'shipped', who: x.who, text: `${x.text}${x.repo ? ` in ${x.repo}` : ''}`, thread: x.who, auto: true, held: off });
+  }
   const h = halted(peek(), t);
   // Only an agent's hold: the person knows about their own.
   if (h?.by && !h.by.startsWith('the person')) out.push({ key: `halt${h.at}`, kind: 'halt', who: h.by, text: h.reason || `No new jobs start ${haltUntil(h)}.`, held: off });
   return out;
 }
 
-const TITLES = { question: w => `${w} asks`, needs: w => `${w} needs you`, note: w => w, handoff: w => `Nobody took ${w}'s handoff`, done: w => `${w} finished`, stuck: w => `${w} is stuck`, halt: w => `${w} put new jobs on hold` };
+const TITLES = { question: w => `${w} asks`, needs: w => `${w} needs you`, note: w => w, handoff: w => `Nobody took ${w}'s handoff`, done: w => `${w} finished`, stuck: w => `${w} is stuck`, shipped: w => `${w} shipped`, halt: w => `${w} put new jobs on hold` };
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 // What one notification says about these things, and where tapping it goes.
 export function describe(items) {
   if (items.length === 1) {
     const [x] = items;
-    return { v: 1, kind: x.kind, title: cut(TITLES[x.kind](x.who), TITLE_MAX), body: cut(x.text, BODY_MAX),
+    return { v: 1, kind: x.kind, title: cut(TITLES[x.kind](x.who), TITLE_MAX), body: cut(x.text, BODY_MAX), ...(x.auto && { auto: true }),
       ...(x.q && { q: x.q }), ...(x.thread && { thread: x.thread }), ...(x.options && x.kind === 'question' && { options: x.options.slice(0, 4).map(o => cut(o, 40)) }) };
   }
   const count = k => items.filter(x => x.kind === k).length;
-  const qs = items.filter(x => x.q).length, notes = count('note'), done = count('done'), stuck = count('stuck');
-  const rest = items.length - qs - notes - done - stuck;
-  const title = [stuck && `${stuck} stuck`, qs && plural(qs, 'question'), notes && plural(notes, 'note'), done && `${done} finished`, rest && plural(rest, 'other thing')].filter(Boolean).join(', ');
+  const qs = items.filter(x => x.q).length, notes = count('note'), done = count('done'), stuck = count('stuck'), shipped = count('shipped');
+  const rest = items.length - qs - notes - done - stuck - shipped;
+  const title = [stuck && `${stuck} stuck`, qs && plural(qs, 'question'), notes && plural(notes, 'note'), done && `${done} finished`, shipped && `${shipped} shipped`, rest && plural(rest, 'other thing')].filter(Boolean).join(', ');
   const lines = items.slice(0, LINES).map(x => cut(`${x.who}: ${x.text}`, LINE_MAX));
   if (items.length > LINES) lines.push(`and ${items.length - LINES} more`);
   const threads = [...new Set(items.map(x => x.thread).filter(Boolean))];
@@ -136,8 +143,9 @@ function writeSeen(seen) {
 }
 
 // What a change to any of the sources looks like from outside: their files' times, and the minute
-// (the person's hours start on one, and a handoff turns ten minutes old on one).
-const SOURCES = ['questions.json', 'messages.json', 'handoffs.json'].map(f => path.join(HOME, f)).concat(paths.state, paths.config, PROGRESS);
+// (the person's hours start on one, a handoff turns ten minutes old on one, and a merge noted on the
+// trail before it ran shows in the reflog by the next).
+const SOURCES = ['questions.json', 'messages.json', 'handoffs.json'].map(f => path.join(HOME, f)).concat(paths.state, paths.config, PROGRESS, TRAIL);
 const mtime = f => { try { return fs.statSync(f).mtimeMs; } catch { return 0; } };
 
 // The connector's notifier. phones(): paired devices with a push registration, [{ did, rth, tok,

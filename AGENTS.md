@@ -19,7 +19,7 @@ If the `dibs` on your PATH is a link into a git checkout (`~/bin/dibs` -> `~/dib
 - **Never signal what dibs didn't start.** Check `pstart` before killing, stopping or resuming a pid or group. Pids and pgids get reused.
 - **Never delete what dibs didn't create.** Simulators: only `dibs-pool-*`. Folders: only `~/.dibs/work` copies. Nothing under Claude Code's temp folders (`/private/tmp/claude-*`). One exception, the person's (2026-10-20): under twice the disk floor, src/diskwarn.mjs clears caches that rebuild themselves (npm's and Homebrew's caches, simulators simctl calls unavailable, DerivedData folders no build has touched in a day). Nothing else, and never in a test's DIBS_HOME unless DIBS_CLEAN says what.
 - **Code leaves a machine only when the rules allow it.** `.dibs.json` stayOn and machine limits are checked on the sender before anything is uploaded, again at placement, and again on the worker, which re-reads the `.dibs.json` files from the copy it unpacked. Secret-looking files (`SECRET` in src/remote.mjs) never ship. Tokens are stored hashed and never logged. The admin token works from loopback only.
-- **The guard hook never breaks a session.** Any internal error means allow, unchanged, exit 0. On Bash and edit calls it stays under 50 ms, so it takes no lock and loads only src/guard.mjs, src/files.mjs and src/util.mjs. Subagent spawns, starts and stops load src/agents.mjs and take its own lock (agents.lock, never state.json's), giving up and allowing after 1 s. Messages from the person: the hook reads only `inbox.json` (absent when nothing is queued) and loads src/talk.mjs only when this agent has one waiting (dibs's own notices about its jobs arrive the same way). SessionStart and a subagent's first SubagentStart load src/primer.mjs, which reads config.json and decisions.json and nothing else. With `dibs service install guard`, bin/dibs-guard.mjs hands each call to src/guardd.mjs over its socket and runs the Node hook itself when the service is missing, slow (2 s) or answers anything but ok: a service that's down may slow the hook, never block or fail a call.
+- **The guard hook never breaks a session.** Any internal error means allow, unchanged, exit 0. On Bash and edit calls it stays under 50 ms, so it takes no lock and loads only src/guard.mjs, src/files.mjs and src/util.mjs. Subagent spawns, starts and stops load src/agents.mjs and take its own lock (agents.lock, never state.json's), giving up and allowing after 1 s. A Bash command its `TRAIL_HINT` matches (a commit, push, merge, tag, release, upload, publish) also loads src/trailnote.mjs, which appends one line to trail.jsonl: no lock, and never the command's text. Messages from the person: the hook reads only `inbox.json` (absent when nothing is queued) and loads src/talk.mjs only when this agent has one waiting (dibs's own notices about its jobs arrive the same way). SessionStart and a subagent's first SubagentStart load src/primer.mjs, which reads config.json and nothing else. With `dibs service install guard`, bin/dibs-guard.mjs hands each call to src/guardd.mjs over its socket and runs the Node hook itself when the service is missing, slow (2 s) or answers anything but ok: a service that's down may slow the hook, never block or fail a call.
 - **Agents may do anything the person can, and it's on the record.** No command is the person's alone (since 0.0.110). A command that changes the person's settings, the group of machines or another agent's work logs it with `logChange()` (src/owner.mjs), or, for a job, puts `by` on the job and the override event (src/override.mjs), so the board and `dibs history` name the agent that did it. A message or answer from an agent never reads as the person's. The machine's limits (memory, swap, disk, never pausing every job) are not permissions: they hold for everyone.
 - **Plain `dibs` never hangs.** Other machines get 1.5 s; after that the local board prints with one line saying they couldn't be reached.
 
@@ -77,7 +77,6 @@ Always run the suite through dibs: it spawns real processes and coordinators, an
 | `DIBS_LISTEN_POLL` | ms between `dibs listen`'s looks at its queue and its session (default 5000), so a test sees a listener notice its session is gone in a second |
 | `DIBS_SERVE_TIMING` | shorter coordinator timeouts (beatHold, workerLost, clientLost) |
 | `DIBS_CLAUDE_SETTINGS` | settings.json path for `dibs guard install` |
-| `DIBS_CODEX_HOOKS`, `DIBS_GEMINI_SETTINGS`, `DIBS_CURSOR_HOOKS`, `DIBS_OPENCODE_PLUGINS` | the files `dibs guard install --for codex`, `gemini` and `cursor` write, and the folder the OpenCode plugin goes in (src/vendors.mjs). test/helpers.mjs points them into the test's DIBS_HOME and clears `XDG_CONFIG_HOME` and `CODEX_HOME` |
 | `DIBS_CLEAN`, `DIBS_DERIVED` | the caches src/diskwarn.mjs clears, as `{label: argv}`, and the DerivedData folder; without DIBS_CLEAN a test's DIBS_HOME clears nothing |
 | `DIBS_BACKUP_MS` | how often the coordinator checks for a dead throttle watcher and sends the low-disk notes itself (default 30s) |
 | `DIBS_LAUNCHCTL`, `DIBS_LAUNCH_AGENTS` | the launchctl `dibs service` runs, and the folder its plists (or, on Linux, its systemd units) go in, so a test never touches the real services |
@@ -93,8 +92,6 @@ Always run the suite through dibs: it spawns real processes and coordinators, an
 | `AI_AGENT`, `CLAUDECODE`, `CLAUDE_CODE_ENTRYPOINT`, `CODEX_SANDBOX`, `CODEX_THREAD_ID`, `CURSOR_AGENT`, `GEMINI_CLI`, `OPENCODE` | any of them makes a call an agent's (AGENT_ENV in src/owner.mjs). test/helpers.mjs clears them; set one per test |
 
 Every bug fix comes with a test that failed before the fix.
-
-`test/live/vendors/run.mjs codex|gemini|opencode [default|bypass|deny|always]` drives the real Codex, Gemini CLI or OpenCode against a scripted model (`test/live/vendors/fake-model.mjs`, no paid call) with the guard installed by `dibs guard install --for` into a throwaway home, and saves the hook's raw input and answers. Run it after changing `src/vendors.mjs` or the guard's answers, and copy any new input shape into `test/fixtures/vendors`. Cursor's CLI only talks to Cursor's servers, so its fixtures are built from its shipped code (`*.from-code.json`).
 
 `test/live/two-machines.sh` runs multi-machine and on-demand VM behavior for real, between this machine and the boat VM its registry names (docs/machines.md). It bills a VM for a few minutes, so it's not in the suite: run it after changing `remote`, `serve`, `worker` or `ondemand`.
 
@@ -130,16 +127,15 @@ src/diskwarn.mjs    under twice the disk floor: clearing caches that rebuild the
 src/preempt.mjs     pausing low and idle runs for urgent work and under memory pressure
 src/reset.mjs       onRelease: queuing a resource's reset when a lease ends, and the supervisor that runs it
 src/guard.mjs       dibs guard: the Claude Code hook, its rules, settings.json install
-src/vendors.mjs     the guard in Codex, Gemini CLI, Cursor and OpenCode: each tool's hook input and answer, its install, the OpenCode plugin
 src/files.mjs       file leases: paths and globs, which overlap, which shell commands write, the hook's refusal
 src/agents.mjs      the subagent limit: the hook's Agent, SubagentStart and SubagentStop half, its own ledger and lock
 bin/dibs-guard.mjs  the hook's entry point: sh hands the call to the resident guard when it runs, else Node loads only the guard and file leases (plus agents.mjs for subagent events)
 src/guardd.mjs      dibs guard serve: the resident guard on ~/.dibs/guard.sock, one fresh worker (src/guardw.mjs) per call
 src/quota.mjs       quota:<name> token buckets for shared rate limits
 src/questions.mjs   dibs question, questions, answer, hours: agents queuing questions for the person, its own file and lock
-src/decisions.mjs   dibs decide, decisions: what's been decided, kept per project for good, and dibs question's look before asking (its own file and lock)
 src/talk.mjs        dibs say, tell, threads: one thread per agent, and handing the person's messages over in the hook (its own file and lock)
-src/route.mjs       dibs who knows, tell --who-knows: which agent to ask, ranked from its edits, leases, runs, tasks and session
+src/trailnote.mjs   the hook's half of the trail: noting a commit, push, merge, tag, release or upload before it runs
+src/trail.mjs       dibs trail: checking those in reflogs and transcripts afterwards, plus suites and deploys from run ends; the recap, page, threads and phone read it
 src/notices.mjs     dibs's notices to an agent about its own jobs (stuck, over its memory, paused), and the duplicate-run check; detection lives in acquire, plain and measure
 src/primer.mjs      the few lines every new session and subagent hears about dibs, from the hook's SessionStart
 src/answers.mjs     dibs ask: the closest passages from the docs

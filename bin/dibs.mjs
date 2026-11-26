@@ -7,8 +7,6 @@
 // wait starts Node twice (to get in line, then to run), 75 ms more, for a wait
 // that won't happen.
 // dibs: take turns on shared machine resources so parallel agents stop colliding.
-// First: every later import may ask where it is.
-import '../src/cwd.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -50,14 +48,11 @@ Tell the person
   dibs progress "what you did or found" --task <name> --eta 30m    as often as you commit; then --blocked or --done
   dibs question "Ship 123 now?" --options yes,no --recommend yes -m why --one-way "testers get it at once"
                                              only one-way doors reach the person; the same command plus --wait reads the answer
-  dibs decisions --project --about "words"   what's already decided for this project; dibs question answers from it first
   dibs say "done: tests pass"                an FYI in your thread, no question
 
 Other agents and their jobs
   dibs tell <agent> "..."                    a message that reaches it with its next tool call (or dibs say --to <agent>)
   dibs tell <agent> "..." --wait 5m          ...and wait for its answer, which it prints (exit 75: none in time)
-  dibs who knows src/payments                which agents edited, held, ran or posted about it lately, best first
-  dibs tell --who-knows src/payments "..."   ask the best of them that's running, in place of a name (exit 1: nobody)
   dibs tell --all "..."                      every agent running here
   dibs handoff "title" --to <agent> -m "context"   hand a task over (no --to: whichever agent takes it first)
   dibs halt --for 7m -m "why"                no new dibs job starts until then; running ones go on (dibs halt off lifts it)
@@ -69,12 +64,13 @@ Look around
   dibs when sim                              when you'd get it, without joining the queue
   dibs who sim  |  dibs mine  |  dibs history   who has it, what you have (exit 1: nothing), what happened this week
   dibs recap --since 2h                      what the other agents finished, got stuck on and decided lately
+  dibs trail --since 2h                      what agents committed, merged, shipped and tested, as dibs saw it
   dibs yield web-app                         let another agent go first
 
 Set up
   dibs pace quiet|normal|max                 how hard dibs drives this machine
-  dibs guard install [--for tool]            make agents use dibs when they forget: Claude Code, or codex, gemini, cursor, opencode
-  dibs init                                  point your agents' instruction files at dibs.md (install does it)
+  dibs guard install                         make Claude Code agents use dibs when they forget
+  dibs init                                  point your agents' CLAUDE.md and AGENTS.md at dibs.md (install does it)
   dibs machines                              other machines in the group
 
 Priority: -p urgent|high|normal|low|idle (urgent and high need -m "why"). Due by a time: --by 23:30.
@@ -111,6 +107,9 @@ ask without joining the queue
   dibs history [--since 7d] [--json]       what happened: busy time, waits and who waited, by resource, agent and hour
   dibs recap [--since 2h|09:00] [--json]   what happened since your last look: tasks done and stuck, failed runs, decisions
                                            made without you, notes (an agent's look starts 12h back and moves nothing)
+  dibs trail [--since 2h|09:00] [--agent <name>] [--json]
+                                           what agents did, as dibs saw it (not their words): commits, pushes, merges,
+                                           tags, releases, pull requests, App Store Connect uploads, test suites, deploys
   dibs stats [--json]                      waits against run times, today and the last 7 days: median and 90% by resource
   dibs stats --me | --agent <name> [--since 30d] [--json]
                                            per agent and resource: run and wait time, failures by exit code, what held
@@ -122,13 +121,6 @@ work with other agents
   dibs yield <agent> [<res>]               let another agent go first (and release your hold on what they need)
   dibs tell <agent> "..." --wait 5m        a message, then wait for that agent's answer (dibs say --to you) and print only it;
                                            exit 75: no answer in time (the message stays with them)
-  dibs who knows <path|words> [--all] [--json]
-                                           which agents know it, best first, and why: files they edited or read, file
-                                           leases, runs (dibs who knows "iOS build"), progress tasks, session titles and
-                                           branches. No model reads anything. Exit 1: nobody matched
-  dibs tell --who-knows <path|words> "..." [--wait 5m]
-                                           the same message dibs tell sends, to the best match that's still running
-                                           (listening first); it hears why it was picked. Exit 1: nobody fits, nothing sent
   dibs tell --all "..."                    the same message to every agent running here (Claude Code sessions, their recent
                                            subagents, and listeners outside Claude Code)
   dibs handoff "title" [--to <agent>] [-m "context"]
@@ -153,14 +145,6 @@ ask the person (one-way doors only)
   dibs questions [--json]                  open questions first, by priority then age
   dibs answer <id> <text>                  answer one with an option or any words (words reach the asker as a message too)
   dibs questions dismiss <id>              dismiss one; its waiting agent gets exit 75
-                                           A past decision that clearly matches, in this project, answers instead of the person
-                                           (stdout as an answer; one-way doors only from the person's own): --again asks anyway
-  dibs decide "use Postgres 16 for staging" -m why [--tags a,b] [--everywhere]
-                                           keep a decision for this project (or every project) for agents to look up
-  dibs decisions [--about words] [--project] [--all] [--json]
-                                           every answered question, two-way door and kept decision, closest first with --about;
-                                           --project: this folder's project only; --all: revoked ones too
-  dibs decisions revoke <id> [-m why]      take one back: it's never cited again
   dibs hours [09:00-23:00|off] [--json]    the person's hours: outside them, questions below urgent wait for morning
   dibs say "..." [--as label] [--to person] an FYI to the person in your thread: progress, done, blocked on X.
                                            --to person: a reply to what they said (the desk's answers); --to <agent>: a message to that agent,
@@ -250,11 +234,9 @@ other
   dibs throttle [--watch]                  move CPU hogs running outside dibs to background priority when the machine is hot
   dibs setup scratch [--size 40G]          print the one-time commands for a capped volume for build output (--check: how full)
   dibs changes                             what changed in recent versions
-  dibs guard install|remove|status|check|serve   a hook that runs heavy commands through dibs when an agent forgets,
-                                           in Claude Code, or --for codex, gemini, cursor or opencode (a plugin there)
+  dibs guard install|remove|status|check|serve   a Claude Code hook that runs heavy commands through dibs when an agent forgets
   dibs init [--repo] [--remove]            write dibs.md (the agent instructions) and a note pointing at it in ~/.claude/CLAUDE.md,
-                                           ~/.codex/AGENTS.md, ~/.gemini/GEMINI.md, OpenCode's AGENTS.md and this repo's CLAUDE.md
-                                           and AGENTS.md, each tool's only where it's set up (install does it; --repo makes
+                                           ~/.codex/AGENTS.md and this repo's CLAUDE.md and AGENTS.md (install does it; --repo makes
                                            this repo's CLAUDE.md; --remove takes it all out; DIBS_NO_AGENT_NOTES=1 skips it)
 
 flags
@@ -311,7 +293,7 @@ other jobs, or its wait limit ran out on disk (low disk otherwise just means you
 76 lost the coordinator or the other machine before the job started (safe to send again),
 77 lost it after the job started on another machine (it may have run: check before running it again),
 127 command didn't start, 2 bad usage (also: you already have this exact command waiting or running),
-1 nothing matched (mine, release, a handoff already taken, who knows), 3 dibs listen heard nothing in time, 70 dibs itself crashed (a bug in dibs; report it: dibs ask "...").
+1 nothing matched (mine, release, a handoff already taken), 3 dibs listen heard nothing in time, 70 dibs itself crashed (a bug in dibs; report it: dibs ask "...").
 A job sent to another machine takes the git working copy (tracked files plus new ones git doesn't ignore;
 outside git, the folder minus build output). .env files, keys and certificates never leave this machine.
 Config: ${paths.config}`;
@@ -405,7 +387,7 @@ const ALIASES = { done: 'release', renew: 'hold', news: 'changes', cool: 'thrott
 const VERBS = new Set(['run', 'hold', 'release', 'when', 'why', 'mine', 'who', 'yield', 'ask', 'requests', 'port', 'throttle', 'changes', 'status', 'help',
   'machines', 'serve', 'join', 'leave', 'worker', 'service', 'invite', 'kick', 'limit', 'guard', 'sims', 'pace', 'setup', 'history', 'stats',
   'question', 'questions', 'answer', 'hours', 'say', 'tell', 'threads', 'listen', 'boost', 'pause', 'resume', 'stop', 'cap', 'later',
-  'progress', 'web', 'pair', 'relay', 'connect', 'alerts', 'init', 'halt', 'handoff', 'council', 'recap', 'decide', 'decisions']);
+  'progress', 'web', 'pair', 'relay', 'connect', 'alerts', 'init', 'halt', 'handoff', 'council', 'recap', 'trail']);
 
 // A job sent from another machine ends when the worker that started it does,
 // even if the worker was killed outright and couldn't say so.
@@ -448,8 +430,7 @@ async function main() {
   if (verb === 'changes') return console.log(changelog().slice(0, 3).map(c => `${c.version}\n${c.body}`).join('\n\n'));
   // The hook runs on every Bash call: no config file writes, no what's-new notice.
   if (verb === 'guard') {
-    const tools = argv.includes('--for') ? ` --for ${argv[argv.indexOf('--for') + 1]}` : '';
-    if (argv[1] === 'install' || argv[1] === 'remove') (await import('../src/owner.mjs')).logChange(`guard ${argv[1]}${tools}`);
+    if (argv[1] === 'install' || argv[1] === 'remove') (await import('../src/owner.mjs')).logChange(`guard ${argv[1]}`);
     return (await lazy('guard')).guard(argv.slice(1));
   }
   // src/thin.sh's own calls, not commands anyone types (src/broker.mjs).
@@ -517,7 +498,7 @@ async function main() {
     case 'when': { const o = profiled(parse(rest), cfg); checkNames(o.res, cfg); return when(o, cfg); }
     case 'why': return why(parse(rest), cfg);
     case 'mine': return mine(parse(rest), cfg);
-    case 'who': return rest[0] === 'knows' ? (await lazy('route')).whoKnows(rest.slice(1)) : who(parse(rest), cfg);
+    case 'who': return who(parse(rest), cfg);
     case 'yield': return yieldTo(parse(rest));
     case 'ask': return ask(rest, cfg);
     case 'requests': return requests(parse(rest));
@@ -534,8 +515,6 @@ async function main() {
     case 'questions': return questions(rest, cfg);
     case 'answer': return answer(rest);
     case 'hours': return hoursCmd(rest, cfg);
-    case 'decide': return (await lazy('decisions')).decide(rest);
-    case 'decisions': return (await lazy('decisions')).decisions(rest);
     case 'say': return say(rest);
     case 'progress': return (await lazy('progress')).post(rest);
     case 'web': return (await lazy('web')).web(rest);
@@ -548,6 +527,7 @@ async function main() {
     case 'handoff': return (await lazy('handoffs')).handoff(rest);
     case 'council': return (await lazy('council')).council(rest);
     case 'recap': return (await lazy('recap')).recap(rest);
+    case 'trail': return (await lazy('trail')).trail(rest);
     case 'threads': return threads(rest);
     case 'listen': return listen(rest);
     case 'boost': return boost(rest, cfg);
@@ -573,6 +553,7 @@ async function readOne(argv) {
   if (verb === 'progress' && (only('--json') || only('--json', '-n', COUNT))) return (await lazy('progress')).post(rest);
   if (verb === 'later' && only('list', '--json')) return later(rest, cfg, parse);
   if (verb === 'recap' && (only('--json') || only('--json', '--since', /^\d+[mhd]$/))) return (await lazy('recap')).recap(rest);
+  if (verb === 'trail' && (only('--json') || only('--json', '--since', /^\d+[mhd]$/))) return (await lazy('trail')).trail(rest);
   if (verb === 'history' && only('--json', '--since', /^\d+[mhd]$/)) return (await lazy('history')).history(parse(rest), cfg);
   if (verb === 'stats' && rest[0] === '--json' && (only('--json', '--since', /^\d+[mhd]$/) || only('--json', '--since', /^\d+[mhd]$/, '--agent', /^[^-]/)))
     return (await lazy('stats')).stats(rest, cfg);

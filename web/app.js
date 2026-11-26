@@ -212,6 +212,8 @@
     if (a.jobs.some(j => j.state === 'running' || j.state === 'paused')) return 'running';
     if (a.jobs.length) return 'waiting';
     if (a.lastPost && now - a.lastPost.at < FRESH) return 'busy';
+    // A commit or a passing suite dibs saw is as good a sign of work as a post.
+    if (a.trail?.length && now - a.trail.at(-1).at < FRESH) return 'busy';
     return 'idle';
   }
 
@@ -375,8 +377,9 @@
       b.append(el('span', `dot ${stateOf(a, now)}`), el('span', 'rail-name', a.who));
       const n = a.jobs.length;
       // Listening: a message to it wakes it now (dibs listen), so it reads first when there's no job.
-      b.append(el('span', 'rail-meta', n ? `${n} job${n > 1 ? 's' : ''}` : a.listening ? 'listening' : a.lastPost ? ago(now - a.lastPost.at) : ''));
-      b.title = a.lastPost ? `Last post ${ago(now - a.lastPost.at)}: ${a.lastPost.text}` : a.who;
+      const seen = a.trail?.at(-1);
+      b.append(el('span', 'rail-meta', n ? `${n} job${n > 1 ? 's' : ''}` : a.listening ? 'listening' : a.lastPost ? ago(now - a.lastPost.at) : seen ? ago(now - seen.at) : ''));
+      b.title = [a.lastPost && `Last post ${ago(now - a.lastPost.at)}: ${a.lastPost.text}`, seen && `Seen by dibs ${ago(now - seen.at)}: ${seen.text}`].filter(Boolean).join('\n') || a.who;
       return b;
     }));
     document.querySelector('.rail-row[data-agent=""]').setAttribute('aria-current', String(!chosen));
@@ -865,6 +868,8 @@
       ...r.stuck.filter(mine).map(x => ({ dot: 'blocked', head: `${x.who} is stuck`, text: `${x.task}: ${x.text}`, at: x.at, open: () => go('progress', x.who) })),
       ...r.failed.filter(mine).map(x => ({ dot: 'running', head: `${x.who} missed a deadline`, text: `${x.what} failed (exit ${x.code}).`, at: x.at, open: () => go('history', '') })),
       ...r.done.filter(mine).map(x => ({ dot: 'busy', head: `${x.who} finished ${x.task}`, text: x.text, at: x.at, open: () => go('progress', x.who) })),
+      // What dibs saw an agent ship (src/trail.mjs): its record, so it says so.
+      ...(r.shipped || []).filter(mine).map(x => ({ dot: 'busy', head: `${x.who} shipped`, text: `${x.text}${x.repo ? ` in ${x.repo}` : ''}. Seen by dibs.`, at: x.at, open: () => go('progress', x.who) })),
       ...r.decided.filter(mine).map(x => ({ dot: 'idle', head: `${x.who} decided without you`, text: `${x.text} ${x.answer}.`, at: x.at, open: () => go('questions', '') })),
     ] : [];
     const notes = r ? r.notes.filter(mine).reduce((k, x) => k + x.n, 0) : 0;
@@ -1024,8 +1029,8 @@
   function progressView() {
     const box = $('v-progress');
     const now = data.now;
-    $('summary').textContent = "What agents say they're working on, in their own words.";
-    const agents = data.agents.filter(a => a.tasks.length && (!chosen || a.who === chosen));
+    $('summary').textContent = "What agents say they're working on, in their own words, and what dibs saw them do.";
+    const agents = data.agents.filter(a => (a.tasks.length || a.trail?.length) && (!chosen || a.who === chosen));
     const out = [];
     if (!agents.length) out.push(quiet(chosen ? `${chosen} hasn't posted progress in the last day.` : 'No progress posted yet.', 'Agents post here as they work: dibs progress "what just happened" --task name --eta 20m'));
     for (const a of agents) {
@@ -1034,7 +1039,7 @@
       const ks = [...a.tasks].sort((x, y) => y.last - x.last);
       const open = ks.filter(k => k.state !== 'done' && k.state !== 'expired').length, late = ks.filter(k => taskLate(k, now)).length;
       const names = el('div');
-      names.append(el('h2', null, a.who), el('p', 'agent-sum', [open ? `${open} open` : 'nothing open', late && `${late} late`, a.lastPost && `last posted ${ago(now - a.lastPost.at)}`].filter(Boolean).join(' · ')));
+      names.append(el('h2', null, a.who), el('p', 'agent-sum', [ks.length && (open ? `${open} open` : 'nothing open'), late && `${late} late`, a.lastPost && `last posted ${ago(now - a.lastPost.at)}`, !a.lastPost && 'never posted'].filter(Boolean).join(' · ')));
       head.append(tile(a.who), names);
       const card = el('div', 'card rows');
       for (const k of ks) {
@@ -1058,7 +1063,9 @@
         }
         card.append(row);
       }
-      block.append(head, card);
+      block.append(head);
+      if (ks.length) block.append(card);
+      if (a.trail?.length) block.append(trailCard(a.trail));
       out.push(block);
     }
     const posts = (side.posts || []).filter(p => !chosen || p.who === chosen).reverse();
@@ -1071,6 +1078,19 @@
       return;
     }
     box.replaceChildren(...out);
+  }
+  // What dibs saw the agent do, newest first (src/trail.mjs): commits, merges, releases, uploads,
+  // test suites and deploys, from git, its transcript and dibs run. Labelled as dibs's record, so
+  // it's never read as the agent's own words.
+  function trailCard(items) {
+    const card = el('div', 'card trail');
+    card.append(el('p', 'trail-head', 'Seen by dibs'));
+    for (const x of [...items].reverse()) {
+      const li = el('div', `earlier-post${x.ok ? '' : ' failed'}`);
+      li.append(el('time', null, clock(x.at)), el('span', null, `${x.text}${x.repo ? ` in ${x.repo}` : ''}`));
+      card.append(li);
+    }
+    return card;
   }
   // An empty screen: what's missing, and how it fills.
   // While a view's data is on its way: a small spinner, shown only once the wait

@@ -118,7 +118,7 @@ When dibs's hook sees a heavy command outside `dibs run`, it rewrites it into th
 
 ### Looking without joining the line
 
-`dibs` (the board, whose `Limits` line has memory, disk and swap), `dibs when sim`, `dibs who sim`, `dibs why`, `dibs mine`, `dibs history` (the last 7 days), `dibs recap --since 2h` (what other agents finished, got stuck on and decided lately). Every command and flag: `dibs help all`. Something wrong with dibs, or a question about it: `dibs ask "..."`, or SendMessage the maintainer its answer names. When dibs says it was updated, read what changed with `dibs changes` and follow it.
+`dibs` (the board, whose `Limits` line has memory, disk and swap), `dibs when sim`, `dibs who sim`, `dibs why`, `dibs mine`, `dibs history` (the last 7 days), `dibs recap --since 2h` (what other agents finished, got stuck on and decided lately), `dibs trail --since 2h --agent <name>` (what dibs saw agents commit, merge, tag, release, upload, test and deploy: its record, not their words; give suites and deploys a clear `-m`, since that's the name they go by there). Every command and flag: `dibs help all`. Something wrong with dibs, or a question about it: `dibs ask "..."`, or SendMessage the maintainer its answer names. When dibs says it was updated, read what changed with `dibs changes` and follow it.
 
 ### Overriding jobs and settings
 

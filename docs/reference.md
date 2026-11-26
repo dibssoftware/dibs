@@ -61,7 +61,8 @@ dibs alerts             # what's wrong and the one fix for each: long waits, mem
 dibs alerts dismiss <id>   # close one for a day; it comes back if its cause is still there
 dibs listen                                    # an agent waits for a message (run_in_background), as long as its session lives
 dibs history            # the last 7 days: busy time, waits and who waited, by resource, agent and hour
-dibs recap              # since your last look: tasks done and stuck, deadlines missed, decisions made without you, notes
+dibs recap              # since your last look: tasks done and stuck, deadlines missed, decisions made without you, notes, and what dibs saw agents ship
+dibs trail --since 2h   # what agents did, as dibs saw it (not their words): commits, pushes, merges, tags, releases, pull requests, App Store Connect uploads, test suites, deploys
 dibs stats              # waits against run times, today and the last 7 days: the share of jobs that waited longer than they ran
 dibs stats --me         # your own: jobs, run and wait time, failures by exit code, what held you back, top commands, ETAs met (--agent <name>, --since 30d, --json)
 dibs later sim --at 02:00 -m "snapshot suite" -- ./snapshots.sh   # run it tonight; returns at once with its id
@@ -97,7 +98,8 @@ Open http://127.0.0.1:7421 and type the code. The rail on the left switches betw
 - **Messages**: one thread per agent. What you send reaches the agent with its next tool call.
 - **Stats**: run and wait time by agent and by resource, how often jobs waited longer than they ran, failures by exit code, what held jobs back, top commands, ETAs met, a daily trend, a day-by-hour heatmap, and the machine's load, memory and disk over time. Agents get the same numbers from `dibs stats --me`.
 - **Scheduled**: `dibs later` runs coming up and ended this week; cancel one.
-- **While you were away**: back after 15 minutes or more, the page starts with what agents finished, what they're stuck on, what missed a deadline and what they decided without you. `dibs recap` says the same in a terminal, and your phone gets a notification when an agent finishes a task or says it's stuck.
+- **While you were away**: back after 15 minutes or more, the page starts with what agents finished, what they're stuck on, what missed a deadline and what they decided without you. `dibs recap` says the same in a terminal, and your phone gets a notification when an agent finishes a task or says it's stuck, or when dibs sees one merge into main, tag a version, publish a release or upload a build.
+- **Seen by dibs**: each agent's commits, merges, tags, releases, pull requests, uploads to App Store Connect, test suites and deploys, kept by dibs whether or not the agent posts progress, on the Progress view and in the agent's thread. The guard hook notes each attempt before it runs; dibs shows it only once the repo's reflog or the agent's transcript says it happened, and suites and deploys come from `dibs run`'s own record (with the `-m` you gave). It's always labelled as dibs's record, never as the agent's words. `"guard": { "trail": false }` in `~/.dibs/config.json` turns the noting off.
 - **History**: `dibs history` for the past day, week or 30 days, and every override with who made it.
 - **Settings**: the speed (`dibs pace`), your hours, and the Claude Code hook.
 

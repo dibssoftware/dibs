@@ -42,7 +42,7 @@ import { boardJson, paceJson } from './commands.mjs';
 import { questionsJson, hours as hoursOf } from './questions.mjs';
 import { threadsJson } from './talk.mjs';
 import { recapNow, sinceOf } from './recap.mjs';
-import { decisionsJson } from './decisions.mjs';
+import { trailNow } from './trail.mjs';
 import { laterJson } from './later.mjs';
 import { guardJson } from './guard.mjs';
 import { servicesJson } from './service.mjs';
@@ -360,14 +360,19 @@ function recentRuns(t = now()) {
   return out;
 }
 
-function people(b, posts) {
+// What dibs saw each agent do in the last day (src/trail.mjs), newest last: commits, merges,
+// releases, uploads, test suites, deploys. Marked auto: dibs's record, not the agent's words.
+const TRAIL_SHOWN = 12;
+const trailDay = t => fresh('trail', () => trailNow({ since: t - DAY, t }), EVENTS_FRESH);
+
+function people(b, posts, trail = []) {
   const ts = taskList(posts);
-  const names = new Set([...b.jobs.map(x => x.who), ...b.later.map(x => x.who), ...ts.map(x => x.who), ...(b.listening || [])]);
+  const names = new Set([...b.jobs.map(x => x.who), ...b.later.map(x => x.who), ...ts.map(x => x.who), ...(b.listening || []), ...trail.map(x => x.who)]);
   const last = new Map();
   for (const p of posts) last.set(p.who, p);
   return [...names].map(who => ({
     who, jobs: b.jobs.filter(x => x.who === who), later: b.later.filter(x => x.who === who), tasks: ts.filter(x => x.who === who),
-    lastPost: last.get(who) || null, listening: (b.listening || []).includes(who),
+    lastPost: last.get(who) || null, listening: (b.listening || []).includes(who), trail: trail.filter(x => x.who === who).slice(-TRAIL_SHOWN),
   })).sort((a, b2) => (b2.lastPost?.at || 0) - (a.lastPost?.at || 0) || b2.jobs.length - a.jobs.length);
 }
 
@@ -529,14 +534,14 @@ function historyOf(since, b, t = now()) {
 // go only from a phone paired with --allow-talk, each call signed after Face ID.
 // The paired devices list (/api/paired) is here so the dibs app can show who else can reach
 // this Mac; signing one out is a talk call.
-const REMOTE_READ = new Set(['/api/board', '/api/posts', '/api/questions', '/api/threads', '/api/later', '/api/recap', '/api/decisions', '/api/history', '/api/stats', '/api/settings', '/api/machines', '/api/paired']);
+const REMOTE_READ = new Set(['/api/board', '/api/posts', '/api/questions', '/api/threads', '/api/later', '/api/recap', '/api/history', '/api/stats', '/api/settings', '/api/machines', '/api/paired']);
 // Only for a device paired with --allow-actions. Marking a thread read (/api/read) is here, not
 // with the talk calls: it tells no agent anything, so a phone can do it on opening a thread
 // without asking for Face ID.
 // Dismissing an alert and setting the hours change what the person is shown and when, and
-// tell no agent anything. Nor does revoking a decision: the next agent to ask is just asked.
+// tell no agent anything.
 const REMOTE_ACT = [/^\/api\/jobs\/[^/]+\/(boost|pause|resume|stop)$/, /^\/api\/cap$/, /^\/api\/pace$/, /^\/api\/later\/[^/]+\/cancel$/, /^\/api\/read$/,
-  /^\/api\/alerts\/dismiss$/, /^\/api\/hours$/, /^\/api\/decisions\/[^/]+\/revoke$/];
+  /^\/api\/alerts\/dismiss$/, /^\/api\/hours$/];
 // Any paired device, about itself only: the dibs app signing up for notifications (src/relay.mjs
 // registerPush, which handles it before api(), on the session's own device record).
 const REMOTE_SELF = new Set(['/api/push']);
@@ -593,8 +598,8 @@ export async function api({ method = 'GET', path: where = '/', body = null, sess
         // the one view that lists them; the agents still carry each one's tasks and last post.
         // The page's first paint through the relay waits on a third of the bytes.
         const named = { computer: await computerName() };
-        if (q.get('posts') === '0') return ok({ ...b, ...named, jobs: b.jobs.map(plainJob), agents: people(b, posts), posts: [], postsApart: true, recent: fresh('recent', () => recentRuns(t), EVENTS_FRESH), now: t, ...caller });
-        return ok({ ...b, ...named, jobs: b.jobs.map(plainJob), agents: people(b, posts), posts, now: t, ...caller });
+        if (q.get('posts') === '0') return ok({ ...b, ...named, jobs: b.jobs.map(plainJob), agents: people(b, posts, trailDay(t)), posts: [], postsApart: true, recent: fresh('recent', () => recentRuns(t), EVENTS_FRESH), now: t, ...caller });
+        return ok({ ...b, ...named, jobs: b.jobs.map(plainJob), agents: people(b, posts, trailDay(t)), posts, now: t, ...caller });
       }
       if (route === '/api/posts') return ok(readPosts({ since: now() - DAY, limit: POSTS_SHOWN }).map(shown));
       if (route === '/api/questions') return ok(scrub(fresh('questions', () => questionsJson(loadConfig()))));
@@ -605,8 +610,6 @@ export async function api({ method = 'GET', path: where = '/', body = null, sess
       if (route === '/api/later') return ok(scrub(fresh('later', () => laterJson()).jobs));
       // ?since=<ms>: the browser's own last look (the page keeps it), so each device catches up from its own.
       if (route === '/api/recap') return ok(scrub(recapNow(sinceOf(Number(q.get('since'))))));
-      // Every decision kept, newest first, revoked ones marked; ?about=words: the closest first.
-      if (route === '/api/decisions') return ok(fresh(`decisions ${q.get('about') || ''}`, () => decisionsJson({ about: String(q.get('about') || '').slice(0, 200) })));
       if (route === '/api/history') {
         const since = spanOf(q.get('since'));
         return ok(fresh(`history ${since}`, () => historyOf(since, board()), EVENTS_FRESH));
@@ -655,9 +658,6 @@ export async function api({ method = 'GET', path: where = '/', body = null, sess
     if (route === '/api/alerts/dismiss') return gone(await act(['alerts', 'dismiss', /^[\w:#.-]{1,80}$/.test(String(a.id)) ? String(a.id) : bad('dismiss an alert by its id')]), /^No open alert matches/);
     const qa = route.match(/^\/api\/questions\/([^/]+)\/(answer|dismiss)$/);
     if (qa) return qa[2] === 'answer' ? act(['answer', qidOf(qa[1]), words(textOf(a.text, MAX_MESSAGE, 'the answer'))]) : act(['questions', 'dismiss', qidOf(qa[1])]);
-    // Taking a decision back tells no agent anything; the next one to ask just gets asked.
-    const dr = route.match(/^\/api\/decisions\/([^/]+)\/revoke$/);
-    if (dr) return act(['decisions', 'revoke', /^\d{1,9}$/.test(dr[1]) ? String(Number(dr[1])) : bad('a decision id is a number'), ...reasonOf(a.reason)]);
     // The relay connector signs a phone up for notifications itself; nothing else may.
     if (route === '/api/push') return { status: 403, json: { error: 'Only the dibs app on a paired phone signs up for notifications, and it does that itself.' } };
     if (route === '/api/tell') return act(['tell', nameOf(a.to), words(textOf(a.text, MAX_MESSAGE, 'the message'))]);
@@ -732,7 +732,7 @@ export async function api({ method = 'GET', path: where = '/', body = null, sess
 // MCP tools. Each answers in plain text a model reads well, plus the same as data.
 const TOOLS = [
   { name: 'board', description: 'What every agent on this machine is doing right now through dibs: running, paused and waiting jobs with their resource, purpose, start time and expected end or start, plus scheduled runs and what is holding new jobs back.', inputSchema: { type: 'object', properties: {} } },
-  { name: 'agents', description: 'One entry per agent: its jobs, its tasks with their latest progress and expected finish time (from dibs progress posts), and when it last posted.', inputSchema: { type: 'object', properties: {} } },
+  { name: 'agents', description: 'One entry per agent: its jobs, its tasks with their latest progress and expected finish time (from dibs progress posts), when it last posted, and what dibs saw it do itself: commits, merges, releases, uploads, test suites and deploys.', inputSchema: { type: 'object', properties: {} } },
   { name: 'progress', description: 'Progress posts agents wrote with dibs progress, newest last. Filter by agent name and by how far back to look.', inputSchema: { type: 'object', properties: { agent: { type: 'string', description: 'session name, as on the board' }, since_minutes: { type: 'number', description: 'only posts newer than this many minutes (default 180)' }, limit: { type: 'number', description: 'at most this many posts (default 100, max 400)' } } } },
   { name: 'agent', description: "One agent's whole picture: its jobs, its tasks and every progress post it wrote in the last day.", inputSchema: { type: 'object', properties: { name: { type: 'string', description: 'session name, as on the board' } }, required: ['name'] } },
   { name: 'questions', description: 'Questions agents asked the person that are still open: who asked, what, the options offered and the recommended one, how urgent, and how long it has waited.', inputSchema: { type: 'object', properties: {} } },
@@ -765,10 +765,11 @@ async function callTool(name, a = {}) {
     return { text: lines.join('\n'), data: b };
   }
   if (name === 'agents') {
-    const ps = people(b, readPosts({ since: t - DAY }));
+    const ps = people(b, readPosts({ since: t - DAY }), trailDay(t));
     if (!ps.length) return { text: 'No agent has a job or a progress post in the last day.', data: [] };
     return { text: ps.map(p => [`== ${oneLine(p.who)}${p.lastPost ? ` (last posted ${when(p.lastPost.at, t)})` : ''}`,
-      ...p.tasks.slice(0, 6).map(k => `task ${taskText(k, t)}`), ...p.jobs.map(x => `job ${jobText(x, t)}`)].join('\n')).join('\n\n'), data: ps.map(x => ({ ...x, lastPost: x.lastPost && shown(x.lastPost) })) };
+      ...p.tasks.slice(0, 6).map(k => `task ${taskText(k, t)}`), ...p.jobs.map(x => `job ${jobText(x, t)}`),
+      ...p.trail.slice(-4).map(x => `seen by dibs ${clock(x.at)}: ${oneLine(x.text)}`)].join('\n')).join('\n\n'), data: ps.map(x => ({ ...x, lastPost: x.lastPost && shown(x.lastPost) })) };
   }
   if (name === 'progress') {
     const mins = Number(a.since_minutes) > 0 ? Number(a.since_minutes) : 180;
@@ -779,10 +780,11 @@ async function callTool(name, a = {}) {
   }
   if (name === 'agent') {
     if (typeof a.name !== 'string' || !a.name) throw fail(400, 'name is required', { rpc: -32602 });
-    const p = people(b, readPosts({ since: t - DAY })).find(x => x.who === a.name);
+    const p = people(b, readPosts({ since: t - DAY }), trailDay(t)).find(x => x.who === a.name);
     if (!p) return { text: `No agent called ${a.name} has a job or a post in the last day. The agents tool lists who does.`, data: null };
     const posts = readPosts({ since: t - DAY, agent: a.name }).map(shown);
-    return { text: [`== ${oneLine(p.who)}`, ...p.tasks.map(k => `task ${taskText(k, t)}`), ...p.jobs.map(x => `job ${jobText(x, t)}`), '', 'Posts:',
+    return { text: [`== ${oneLine(p.who)}`, ...p.tasks.map(k => `task ${taskText(k, t)}`), ...p.jobs.map(x => `job ${jobText(x, t)}`),
+      ...(p.trail.length ? ['', 'Seen by dibs (not its words):', ...p.trail.map(x => `${clock(x.at)} ${oneLine(x.text)}`)] : []), '', 'Posts:',
       ...posts.map(x => `${clock(x.at)}${x.task ? ` [${oneLine(x.task)}]` : ''}: ${oneLine(x.text)}`)].join('\n'), data: { ...p, lastPost: p.lastPost && shown(p.lastPost), posts } };
   }
   if (name === 'stats') {

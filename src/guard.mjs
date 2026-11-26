@@ -387,6 +387,11 @@ export const guardConfig = () => dibsConfig().guard ?? {};
 // loaded only for those: a Bash call still pays for this module alone.
 const AGENT_EVENT = input => ['Agent', 'Task'].includes(input?.tool_name) || ['SubagentStart', 'SubagentStop'].includes(input?.hook_event_name);
 
+// A Bash command that may be a milestone for the trail (src/trailnote.mjs, loaded only for these):
+// a commit, push, merge or tag, a GitHub release or pull request, an upload to App Store Connect,
+// a publish. Loose on purpose: a near miss costs one small module, a miss costs the person a line.
+const TRAIL_HINT = /\bgit\b[^\n;|&]*\b(commit|push|merge|tag)\b|\bgh\s+(release|pr)\s|-exportArchive|\baltool\b|\basc\s+(builds\s+upload|publish)\b|\bfastlane\b|\beas\s+submit\b|\b(npm|pnpm|yarn)\b[^\n;|&]*\bpublish\b/;
+
 // `dibs` when it's on PATH, so the rewritten command reads the way agents
 // write it; otherwise this copy's full path.
 export function dibsCommand() {
@@ -544,6 +549,11 @@ export async function decide(input) {
   try {
     if (AGENT_EVENT(input)) out = (await import('./agents.mjs')).agentHook(input, dibsConfig());
     else if (!STOP_EVENT(input) && !START_EVENT(input)) out = respond(input, guardConfig(), dibsCommand());
+  } catch (e) { logError(e, input); }
+  // What may be a milestone goes on the trail, unless the guard turned the command away: then it never runs.
+  try {
+    if (input?.tool_name === 'Bash' && TRAIL_HINT.test(input.tool_input?.command || '') && out?.hookSpecificOutput?.permissionDecision !== 'deny'
+      && guardConfig().trail !== false) (await import('./trailnote.mjs')).note(input, split);
   } catch (e) { logError(e, input); }
   // A new session, or a subagent's first start, hears the few rules that keep it out of trouble (src/primer.mjs).
   try { if (START_EVENT(input)) out = (await import('./primer.mjs')).primer(input, out); } catch (e) { logError(e, input); }

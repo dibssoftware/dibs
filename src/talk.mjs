@@ -24,6 +24,7 @@ import { takeAgent, talkKey } from './files.mjs';
 import { asked, forYou } from './questions.mjs';
 import { about as aboutAgent } from './about.mjs';
 import { read as readPosts, tasks as progressTasks } from './progress.mjs';
+import { trailNow } from './trail.mjs';
 import { named, minutes, lower } from './plain.mjs';
 import { bold, dim, columns } from './style.mjs';
 import { underLock, commit, commitAll } from './lock.mjs';
@@ -917,8 +918,11 @@ function oneEach(list) {
 
 // Past this, a session's progress task isn't what it's doing any more, even if never closed.
 const TASK_SHOWN_FOR = 6 * 36e5;
+// What dibs saw a thread's agent do (src/trail.mjs), newest last, for the phone: its own record, not the agent's words.
+const TRAIL_SHOWN = 10;
 function describe(list, t) {
   const started = new Map(sessionFiles().map(f => [f.sessionId, f.started]));
+  const seen = trailNow({ since: t - TASK_SHOWN_FOR, t });
   const open = progressTasks(readPosts({ since: t - TASK_SHOWN_FOR }), t).filter(k => k.session && (k.state === 'doing' || k.state === 'done'));
   return list.map(th => {
     const about = th.session ? aboutAgent(th.session, th.agentId, { started: th.agentId === MAIN ? started.get(th.session) || null : null }) : null;
@@ -927,7 +931,9 @@ function describe(list, t) {
     // Claude Code marks a subagent finished before dibs hears it stop (its session still runs),
     // so its thread said "working" a day after it was done.
     const done = about?.finished && th.agentId !== MAIN && { alive: false, reach: 'ended', working: 'idle' };
-    return { ...th, ...done, ...(about && { about }), ...(task && { task }) };
+    // A run's end names no session: it goes to the thread of the main agent of that name.
+    const trail = seen.filter(x => (x.session ? x.session === th.session && (x.agentId || MAIN) === th.agentId : th.agentId === MAIN && x.who === th.to)).slice(-TRAIL_SHOWN);
+    return { ...th, ...done, ...(about && { about }), ...(task && { task }), ...(trail.length && { trail }) };
   });
 }
 
