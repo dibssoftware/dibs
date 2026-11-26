@@ -1,6 +1,6 @@
 // dibs recap: what happened while the person was away, in one place. Tasks agents closed, tasks
 // they say are stuck, runs that failed and stayed failed, how many finished fine, what agents
-// decided without asking, and who left the person notes. The page, the apps and the terminal all
+// decided without asking, who left the person notes, and what agents spent (src/spend.mjs). The page, the apps and the terminal all
 // read this one summary (src/web.mjs serves it as /api/recap), so "while you were away" means the
 // same thing everywhere.
 //
@@ -16,6 +16,7 @@ import { read as readPosts, tasks } from './progress.mjs';
 import { questionsJson } from './questions.mjs';
 import { threadsJson } from './talk.mjs';
 import { actor } from './owner.mjs';
+import { spentBetween, money, capName } from './spend.mjs';
 import { now, dur, clock, die, deadline } from './util.mjs';
 import { bold, dim, red } from './style.mjs';
 
@@ -28,17 +29,14 @@ const LONGEST = 3 * 864e5;
 const SHOWN = 6;
 
 // What happened between since and t. Pure over its inputs, so tests hand them in.
-// me: with two or more people, the person reading. Every item then names its agent's owner, and
-// the reader's own come first in each list; everyone's stay in it.
-export function recapOf({ since, t = now(), posts, events, questions, threads, me = null }) {
+// spend: what was spent meanwhile and the caps near or past ({ total, byProject, byAgent, near }), or none.
+export function recapOf({ since, t = now(), posts, events, questions, threads, spend = null }) {
   const ks = tasks(posts.filter(p => p.at <= t), t);
   const name = k => k.task || k.project || 'untitled';
-  const owners = new Map(threads.filter(th => th.owner).map(th => [th.to, th.owner]));
-  const own = (who, o) => { const x = o || owners.get(who); return x ? { owner: x } : {}; };
   const done = ks.filter(k => k.state === 'done' && k.doneAt > since)
-    .map(k => ({ who: k.who, task: name(k), text: k.text, at: k.doneAt, ...own(k.who, k.owner) }));
+    .map(k => ({ who: k.who, task: name(k), text: k.text, at: k.doneAt }));
   const stuck = ks.filter(k => k.state === 'blocked' && k.last > since)
-    .map(k => ({ who: k.who, task: name(k), text: k.text, at: k.last, ...own(k.who, k.owner) }));
+    .map(k => ({ who: k.who, task: name(k), text: k.text, at: k.last }));
   // A run that failed and then passed is fixed: only the ones still failing are news. One stopped
   // by a signal (128 and up: someone's kill, a timeout) was stopped, not failed.
   const ends = events.filter(e => e.kind === 'end' && e.type === 'run' && e.at > since && e.at <= t);
@@ -47,51 +45,46 @@ export function recapOf({ since, t = now(), posts, events, questions, threads, m
   const failing = [...lastOf.values()].filter(e => e.code != null && e.code !== 0 && e.code < 128);
   // An agent fixes its own failed runs; one with a deadline (--by) was promised to the person.
   const failed = failing.filter(e => e.due)
-    .map(e => ({ who: e.who, what: e.purpose || e.cmd || (e.res || []).join(','), res: e.res || [], code: e.code, at: e.at, due: e.due, ...own(e.who) }));
+    .map(e => ({ who: e.who, what: e.purpose || e.cmd || (e.res || []).join(','), res: e.res || [], code: e.code, at: e.at, due: e.due }));
   const ran = ends.filter(e => e.code === 0).length;
   const decided = questions.filter(q => q.state === 'decided' && (q.answeredAt || q.asked) > since && (q.answeredAt || q.asked) <= t)
-    .map(q => ({ who: q.agent || q.who, text: q.text, answer: q.answer, id: q.id, at: q.answeredAt || q.asked, ...own(q.agent || q.who, q.owner) }));
+    .map(q => ({ who: q.agent || q.who, text: q.text, answer: q.answer, id: q.id, at: q.answeredAt || q.asked }));
   const notes = [];
   for (const th of threads) {
     const n = th.messages.filter(m => m.from === 'agent' && m.kind === 'note' && m.at > since && m.at <= t).length;
-    if (n) notes.push({ who: th.to, n, at: th.last, ...own(th.to, th.owner) });
+    if (n) notes.push({ who: th.to, n, at: th.last });
   }
-  const others = x => (me && x.owner !== me ? 1 : 0);
-  const newest = (a, b) => others(a) - others(b) || b.at - a.at;
+  const newest = (a, b) => b.at - a.at;
+  // Caps near their limit come with what was spent meanwhile; on their own they are no news.
+  const spent = spend?.total ? spend : null;
   return {
     since, until: t, done: done.sort(newest), stuck: stuck.sort(newest), failed: failed.sort(newest), failing: failing.length, ran,
-    decided: decided.sort(newest), notes: notes.sort(newest),
-    empty: !done.length && !stuck.length && !failing.length && !ran && !decided.length && !notes.length,
-    ...(me && { you: me }),
+    decided: decided.sort(newest), notes: notes.sort(newest), spent,
+    empty: !done.length && !stuck.length && !failing.length && !ran && !decided.length && !notes.length && !spent,
   };
 }
 
 // The recap from what's on disk now.
-export function recapNow(since, t = now(), me = null) {
+export function recapNow(since, t = now()) {
   return recapOf({
-    since, t, me,
+    since, t,
     posts: readPosts({ since: since - 864e5 }),
     events: readEvents(t).filter(e => e.at > since),
     questions: questionsJson(loadConfig(), t).questions,
     threads: threadsJson(t).threads,
+    spend: spentBetween(since, t),
   });
 }
 
 // Where a recap starts: the last look, unless there's none or it's too old to catch up from.
 export const sinceOf = (seen, t = now()) => Number.isFinite(seen) && seen > 0 && seen < t && t - seen < LONGEST ? seen : t - RECENT;
 
-// Each named person keeps their own last look (people), beside the one person's (seen).
-const readLooks = () => { try { return JSON.parse(fs.readFileSync(FILE, 'utf8')); } catch { return {}; } };
-function lastLook(me) {
-  const j = readLooks();
-  const v = me ? j.people?.[me] : j.seen;
-  return typeof v === 'number' ? v : null;
+function lastLook() {
+  try { const j = JSON.parse(fs.readFileSync(FILE, 'utf8')); return typeof j.seen === 'number' ? j.seen : null; } catch { return null; }
 }
-function saveLook(t, me) {
-  const j = readLooks();
-  const next = me ? { ...j, people: { ...(j.people || {}), [me]: t } } : { ...j, seen: t };
+function saveLook(t) {
   const tmp = `${FILE}.${process.pid}`;
-  try { fs.writeFileSync(tmp, JSON.stringify(next)); fs.renameSync(tmp, FILE); } catch {}
+  try { fs.writeFileSync(tmp, JSON.stringify({ seen: t })); fs.renameSync(tmp, FILE); } catch {}
 }
 
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
@@ -106,12 +99,15 @@ export function lines(r, t = now()) {
     for (const x of list.slice(0, SHOWN)) out.push(`    ${line(x)}`);
     if (list.length > SHOWN) out.push(dim(`    and ${list.length - SHOWN} more (dibs recap --json)`));
   };
-  // Another person's agent says whose it is; the reader's own and everyone's with one person say nothing.
-  const by = x => (x.owner && x.owner !== r.you ? `${x.who} (${x.owner}'s)` : x.who);
-  section(red(`Stuck (${r.stuck.length})`), r.stuck, x => `${by(x)}, ${x.task}: ${cut(x.text)}`);
-  section(red(`Missed a deadline (${r.failed.length})`), r.failed, x => `${by(x)}: ${cut(x.what, 80)} (exit ${x.code}, ${clock(x.at)})`);
-  section(bold(`Done (${r.done.length})`), r.done, x => `${by(x)}, ${x.task}: ${cut(x.text)}`);
-  section(`Decided without you (${r.decided.length})`, r.decided, x => `#${x.id} ${by(x)}: ${cut(x.text, 70)} -> ${x.answer}`);
+  section(red(`Stuck (${r.stuck.length})`), r.stuck, x => `${x.who}, ${x.task}: ${cut(x.text)}`);
+  section(red(`Missed a deadline (${r.failed.length})`), r.failed, x => `${x.who}: ${cut(x.what, 80)} (exit ${x.code}, ${clock(x.at)})`);
+  section(bold(`Done (${r.done.length})`), r.done, x => `${x.who}, ${x.task}: ${cut(x.text)}`);
+  section(`Decided without you (${r.decided.length})`, r.decided, x => `#${x.id} ${x.who}: ${cut(x.text, 70)} -> ${x.answer}`);
+  if (r.spent) {
+    const by = list => list.slice(0, 3).map(x => `${x.name ?? '(no project)'} ${money(x.amount)}`).join(', ');
+    out.push('', `  ${bold(`Spent ${money(r.spent.total)}`)}${r.spent.total ? `: ${by(r.spent.byProject)}; by ${by(r.spent.byAgent)}` : ''}`);
+    for (const c of r.spent.near) out.push(red(`    ${capName(c)} ${c.per === 'day' ? 'today' : 'this month'}: ${money(c.used)} of its ${money(c.limit)} cap (${Math.round(c.pct * 100)}%)`));
+  }
   if (r.ran || r.failing || r.notes.length) out.push('');
   if (r.ran) out.push(`  ${plural(r.ran, 'run')} finished fine.`);
   if (r.failing) out.push(`  ${plural(r.failing, 'run')} failed and ${r.failing === 1 ? "hasn't" : "haven't"} passed since.`);
@@ -140,13 +136,11 @@ export function recap(args) {
     } else die(`dibs recap takes --since and --json, not ${a}`);
   }
   const t = now();
-  const who = actor();
-  const person = !who.agent;
-  const me = person && who.person ? who.person : null;
-  if (since == null) since = sinceOf(person ? lastLook(me) : null, t);
-  const r = recapNow(since, t, me);
+  const person = !actor().agent;
+  if (since == null) since = sinceOf(person ? lastLook() : null, t);
+  const r = recapNow(since, t);
   // The person's next recap starts here. An agent's look, or a --json reader's, moves nothing.
-  if (person && !json) saveLook(t, me);
+  if (person && !json) saveLook(t);
   if (json) return console.log(JSON.stringify(r));
   console.log(lines(r, t).join('\n'));
 }

@@ -42,6 +42,7 @@ With `dibs guard install`, an agent that forgets gets turned away with the exact
 - **On your phone.** `dibs connect` opens the same page on a phone or any browser, end to end encrypted, or through a dibs account that sees all your machines.
 - **Messages.** One thread per agent. You write to an agent and it reads it on its next step; agents write to each other the same way. `dibs listen` wakes an idle agent the moment a message arrives.
 - **Questions only when it can't be undone.** An agent asks with its recommendation and keeps working. You answer from the page, the Mac app or the terminal.
+- **Caps on what agents spend.** Agents record ad budgets, cloud bills and paid API runs as they commit them, and check first with `dibs spend check`. You set caps per day or month, per project or category; past one, the agent has to ask you. Your phone hears at 80%.
 - **Alerts with the fix.** When something goes wrong (a long wait, a stuck job, memory holding work back, a full disk), dibs says what and the one thing to do about it.
 - **Your own Claude can see it.** The page is also an MCP server, so you can ask Claude "what are my agents doing?".
 - **More than one machine.** Add another computer with `dibs connect --machine`, and agents send work to whichever machine is free.

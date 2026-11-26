@@ -19,7 +19,7 @@ import { run, notifyOnExit, hold, release, when, why, mine, who, yieldTo, ask, r
 import { remoteRun, join, machines } from '../src/remote.mjs';
 import { sims } from '../src/simpool.mjs';
 import { question, questions, answer, hoursCmd } from '../src/questions.mjs';
-import { say, tell, threads, noticesFor, listen, project } from '../src/talk.mjs';
+import { say, tell, threads, noticesFor, listen } from '../src/talk.mjs';
 import { bytes, ms, deadline, die, noSpace, fullDisk, setCaller, lastDie, lastDieCode, lastDieAt } from '../src/util.mjs';
 import { event } from '../src/events.mjs';
 import { fileRes, isFiles, resList } from '../src/files.mjs';
@@ -49,14 +49,13 @@ Tell the person
   dibs question "Ship 123 now?" --options yes,no --recommend yes -m why --one-way "testers get it at once"
                                              only one-way doors reach the person; the same command plus --wait reads the answer
   dibs say "done: tests pass"                an FYI in your thread, no question
+  dibs spend check 50 --on apple-ads -m why  before committing money: exit 0 within the caps, else the person decides
 
 Other agents and their jobs
   dibs tell <agent> "..."                    a message that reaches it with its next tool call (or dibs say --to <agent>)
   dibs tell <agent> "..." --wait 5m          ...and wait for its answer, which it prints (exit 75: none in time)
   dibs tell --all "..."                      every agent running here
-  dibs handoff "title" --to <agent> -m "context"   hand a task over (no --to: whichever agent on your project takes it first)
-  dibs project <name>                        say which product you work on: work for it can be offered to you when idle
-  dibs work next                             claim the next piece of shared work; dibs work done <id> closes it with proof
+  dibs handoff "title" --to <agent> -m "context"   hand a task over (no --to: whichever agent takes it first)
   dibs halt --for 7m -m "why"                no new dibs job starts until then; running ones go on (dibs halt off lifts it)
   dibs boost <id> high -m "why"              move a job up (urgent|high|normal|low|idle); --owner <its session> if not yours
 
@@ -122,33 +121,11 @@ work with other agents
   dibs tell --all "..."                    the same message to every agent running here (Claude Code sessions, their recent
                                            subagents, and listeners outside Claude Code)
   dibs handoff "title" [--to <agent>] [-m "context"]
-                                           hand a task to that agent, or to whichever agent on your project (dibs project) takes
-                                           it first. It hears it as a message; you hear when it's taken and when it's done
-  dibs handoff take|done|back|cancel <id>  take one (w3); finish it (done w3 "what you did"); give it back ("why"): open to
+                                           hand a task to that agent, or to whichever agent takes it first. It hears it as a
+                                           message; you hear when it's taken and when it's done, with its note
+  dibs handoff take|done|back|cancel <id>  take one (h3); finish it (done h3 "what you did"); give it back ("why"): open to
                                            any agent again; drop it. A taker whose session ends gives it back on its own
   dibs handoff list [--all] [--json]       open and taken handoffs (--all: closed ones too)
-
-shared work (one item per job, claimed by one agent at a time; handoffs are items too, and h3 still means w3)
-  dibs work [list] [--takeable] [--all] [--json]
-                                           what's in flight: who has what, what's blocked and why, what's done and
-                                           its proof. Progress tasks show here too
-  dibs work add "title" [--goal "done when..."] [-m "context"] [--after w2,w5] [--files 'src/auth/**'] [--to <agent>]
-                                           work any agent can claim (--to: that one). --after: it can't be claimed until
-                                           those are done. --files: dibs work next skips it while another agent edits them.
-                                           It's for your project (--project <name> for another); --no-pickup: never offered
-  dibs project [<name>|off] [--json]       which product you work on. Items and handoffs for anyone go only to agents on
-                                           the project of whoever made them; an agent on none is offered nothing
-  dibs work pickup [on|off]                offer open items to agents listening with nothing on, on the item's project.
-                                           Unclaimed in 10 minutes, it goes to the next. Off unless turned on
-  dibs work next | claim <id>              claim the oldest item you can take, or that one (exit 1: none, or taken)
-  dibs work done <id> ["what you did"] [--commit <sha>] [--url <url>] [--build <n>]
-                                           close it. dibs attaches proof it checked: your last dibs run that passed since
-                                           you claimed it, and your commit (HEAD if made since, or --commit, which must
-                                           exist). --url and --build are kept as your word. Shown as "done, proved by: ..."
-                                           or "done, no proof"
-  dibs work block <id> "why" [--after w7] | unblock <id> | back <id> ["why"] | drop <id> ["why"] | show <id> [--json]
-  dibs progress "..." --task w3 [--done|--blocked]
-                                           posts under an item's id are its log; --done closes it, --blocked blocks it
   dibs halt [--for 7m|--until 14:30] -m "why"   no new dibs job starts on this machine until then (no time: until lifted);
                                            running ones go on. Every agent running here is told. dibs halt off lifts it;
                                            dibs halt says whether one is on
@@ -169,6 +146,22 @@ ask the person (one-way doors only)
   dibs say "..." [--as label] [--to person] an FYI to the person in your thread: progress, done, blocked on X.
                                            --to person: a reply to what they said (the desk's answers); --to <agent>: a message to that agent,
                                            the same as dibs tell
+
+money (the ledger is what agents and dibs record; dibs reads no bills)
+  dibs spend check <amount> --on <category> -m "why" [--project p] [--recommend yes|no] [--timeout 10m] [--no-wait]
+                                           before committing money: exit 0 within every cap that covers it. Over one, the
+                                           person decides (a one-way door, waited for like question --wait): yes is exit 0,
+                                           anything else is printed and exits 78; no answer in time is 75
+  dibs spend <amount> --on <category> -m "what" [--project p] [--against s3]
+                                           record money as you commit it (the project is the repo's unless --project).
+                                           --against draws a payment from a hold. Prints its id (s4)
+  dibs spend hold <amount> --on <category> -m "what" [--for 30d]
+                                           a budget you're about to set: counts against caps until closed or --for runs out
+  dibs spend close <id>                    end a hold; what's left of it stops counting
+  dibs spend cap <amount|off> --per day|month [--on <category>] [--project p]
+                                           a cap on all spend, a category, a project or both; past 80% the person's phone hears
+  dibs spend [--since 30d] [--json]        this month: caps, spend by project, agent and category, open holds, the latest
+  On-demand VMs record their own time (machines.ondemand "perHour" in config.json)
 
 progress (post as often as you commit)
   dibs progress "..." [--task <name>] [--eta 30m|17:30] [--done|--blocked]
@@ -209,10 +202,9 @@ talk with your agents
   dibs tell <agent> "..."                  a message for that agent: it gets it with its next tool call, or as it
                                            finishes its turn (needs dibs guard install). From an agent, it says which agent sent it
   dibs tell desk "..."                     to the agent config.json names as "desk": it answers with dibs say --to person
-  dibs listen [--for 30m] [--json]         waits until a message, an answer, a notice you should act on or a work item offered
-                                           to you is queued, prints all of it and exits 0; no time limit unless --for (exit 3:
-                                           none in time), and it ends quietly with your session. A dibs update doesn't end it,
-                                           and a second one waits behind the first instead of ending it. Start it with run_in_background at the start of
+  dibs listen [--for 30m] [--json]         waits until a message, an answer or a notice is queued for you, prints all of it
+                                           and exits 0; no time limit unless --for (exit 3: none in time), and it ends quietly
+                                           with your session. Start it with run_in_background at the start of
                                            a session and again each time it exits: its exit wakes you even while idle
   dibs council "question" [--voices a,b] [--via claude,codex] [--mode merge|critique|debate]
                                            ask several headless agents at once, each with its own system prompt and model,
@@ -314,7 +306,8 @@ other jobs, or its wait limit ran out on disk (low disk otherwise just means you
 76 lost the coordinator or the other machine before the job started (safe to send again),
 77 lost it after the job started on another machine (it may have run: check before running it again),
 127 command didn't start, 2 bad usage (also: you already have this exact command waiting or running),
-1 nothing matched (mine, release, a handoff or work item already taken, dibs work next with nothing free), 3 dibs listen heard nothing in time, 70 dibs itself crashed (a bug in dibs; report it: dibs ask "...").
+1 nothing matched (mine, release, a handoff already taken), 3 dibs listen heard nothing in time,
+78 dibs spend check: over a cap and the person didn't say yes (don't spend it), 70 dibs itself crashed (a bug in dibs; report it: dibs ask "...").
 A job sent to another machine takes the git working copy (tracked files plus new ones git doesn't ignore;
 outside git, the folder minus build output). .env files, keys and certificates never leave this machine.
 Config: ${paths.config}`;
@@ -408,7 +401,7 @@ const ALIASES = { done: 'release', renew: 'hold', news: 'changes', cool: 'thrott
 const VERBS = new Set(['run', 'hold', 'release', 'when', 'why', 'mine', 'who', 'yield', 'ask', 'requests', 'port', 'throttle', 'changes', 'status', 'help',
   'machines', 'serve', 'join', 'leave', 'worker', 'service', 'invite', 'kick', 'limit', 'guard', 'sims', 'pace', 'setup', 'history', 'stats',
   'question', 'questions', 'answer', 'hours', 'say', 'tell', 'threads', 'listen', 'boost', 'pause', 'resume', 'stop', 'cap', 'later',
-  'progress', 'web', 'pair', 'relay', 'connect', 'alerts', 'init', 'halt', 'handoff', 'council', 'recap', 'work', 'project']);
+  'progress', 'web', 'pair', 'relay', 'connect', 'alerts', 'init', 'halt', 'handoff', 'council', 'recap', 'spend']);
 
 // A job sent from another machine ends when the worker that started it does,
 // even if the worker was killed outright and couldn't say so.
@@ -546,12 +539,11 @@ async function main() {
     case 'tell': return tell(rest);
     case 'halt': return (await lazy('halt')).halt(rest);
     case 'handoff': return (await lazy('handoffs')).handoff(rest);
-    case 'work': return (await lazy('work')).work(rest);
     case 'council': return (await lazy('council')).council(rest);
     case 'recap': return (await lazy('recap')).recap(rest);
+    case 'spend': return (await lazy('spend')).spend(rest);
     case 'threads': return threads(rest);
     case 'listen': return listen(rest);
-    case 'project': return project(rest);
     case 'boost': return boost(rest, cfg);
     case 'pause': return pause(rest, cfg);
     case 'resume': return resume(rest);
@@ -574,7 +566,7 @@ async function readOne(argv) {
   if (verb === 'threads' && only('--json')) return threads(rest);
   if (verb === 'progress' && (only('--json') || only('--json', '-n', COUNT))) return (await lazy('progress')).post(rest);
   if (verb === 'later' && only('list', '--json')) return later(rest, cfg, parse);
-  if (verb === 'work' && (only('list', '--json') || only('list', '--all', '--json'))) return (await lazy('work')).work(rest);
+  if (verb === 'spend' && only('--json')) return (await lazy('spend')).spend(rest);
   if (verb === 'recap' && (only('--json') || only('--json', '--since', /^\d+[mhd]$/))) return (await lazy('recap')).recap(rest);
   if (verb === 'history' && only('--json', '--since', /^\d+[mhd]$/)) return (await lazy('history')).history(parse(rest), cfg);
   if (verb === 'stats' && rest[0] === '--json' && (only('--json', '--since', /^\d+[mhd]$/) || only('--json', '--since', /^\d+[mhd]$/, '--agent', /^[^-]/)))

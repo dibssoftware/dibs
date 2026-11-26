@@ -20,7 +20,6 @@ import path from 'node:path';
 import { HOME, paths, loadConfig } from './config.mjs';
 import { identity, isMine, makeAlive, pstart, tag } from './proc.mjs';
 import { actor, logChange } from './owner.mjs';
-import { readPeople, several, find, ownerOf, hoursCfg } from './people.mjs';
 import { KEEP_PLACE } from './state.mjs';
 import { PRIORITY_SHIFT, PRIORITIES, priority } from './schedule.mjs';
 import { defaultMaxWait } from './acquire.mjs';
@@ -115,16 +114,13 @@ export function offHours(cfg, t = now()) {
   const a = minutes(h.start), b = minutes(h.end);
   return a <= b ? at < a || at >= b : at < a && at >= b;
 }
-// A question for one person waits for that person's hours, when they set their own.
-const held = (q, cfg, t) => q.state === OPEN && q.prio !== 'urgent' && offHours(q.for ? hoursCfg(cfg, q.for) : cfg, t);
+const held = (q, cfg, t) => q.state === OPEN && q.prio !== 'urgent' && offHours(cfg, t);
 
 // The same idea as the queue's rank: arrival time, moved by priority.
 const rank = q => q.asked - (PRIORITY_SHIFT[q.prio] || 0);
 // Open ones first, the ones for now before the held ones, then the closed ones newest first.
-// me: with two or more people, the person looking, whose questions come before everyone else's.
-function ordered(list, cfg, t, me = null) {
-  const others = q => (me && q.for && q.for !== me ? 1 : 0);
-  const open = list.filter(q => q.state === OPEN).sort((a, b) => others(a) - others(b) || held(a, cfg, t) - held(b, cfg, t) || rank(a) - rank(b) || a.id - b.id);
+function ordered(list, cfg, t) {
+  const open = list.filter(q => q.state === OPEN).sort((a, b) => held(a, cfg, t) - held(b, cfg, t) || rank(a) - rank(b) || a.id - b.id);
   const closed = list.filter(q => q.state !== OPEN).sort((a, b) => (b.answeredAt || 0) - (a.answeredAt || 0));
   return [...open, ...closed];
 }
@@ -134,14 +130,10 @@ const shown = (q, cfg, t) => ({
   id: q.id, who: q.who, agent: q.agent, session: q.session, text: q.text, options: q.options, prio: q.prio, purpose: q.purpose,
   asked: q.asked, due: q.due, state: q.state, answer: q.answer, answeredAt: q.answeredAt, answeredBy: q.answeredBy, waiting: !!q.pid, held: held(q, cfg, t),
   recommend: q.recommend ?? null, why: q.purpose || null, oneWay: !!q.oneWay, cantUndo: q.cantUndo ?? null, needsYou: q.needsYou ?? null, freeText: !!q.freeText,
-  // Only with two or more people: who it's for, whether only they may answer, and who did.
-  ...(q.owner && { owner: q.owner }), ...(q.for && { for: q.for, onlyFor: !!q.onlyFor }), ...(q.answeredPerson != null && { answeredPerson: q.answeredPerson }),
 });
 
 // What `dibs questions --json` prints. dibs web reads it without the lock, as forYou does.
-// me: the person looking (two or more people), whose questions come first.
-export function questionsJson(cfg, t = now(), list = null, me = null) {
-  list ??= ordered(asked(t).map(q => ({ ...q })), cfg, t, me);
+export function questionsJson(cfg, t = now(), list = ordered(asked(t).map(q => ({ ...q })), cfg, t)) {
   return { questions: list.map(q => shown(q, cfg, t)), hours: hours(cfg), open: list.filter(q => q.state === OPEN).length };
 }
 
@@ -171,7 +163,6 @@ function parseAsk(args) {
     else if (a === '--timeout') o.timeout = ms(next());
     else if (a === '--wait') o.wait = true;
     else if (a === '--as') o.as = next();
-    else if (a === '--for') o.for = next();
     else if (a.startsWith('-') && a.length > 1) die(`unknown flag ${a}. Every flag: dibs help all`);
     else o.words.push(a);
   }
@@ -199,21 +190,17 @@ function junk(o) {
   if (o.needsYou != null && !realWords(o.needsYou)) return `--needs-you says what only the person can do, in a short sentence ("sign in to GitHub in the bison tab"), not "${o.needsYou}". Nothing was asked.`;
   if (o.oneWay != null && o.needsYou != null) return 'a question is --one-way or --needs-you, not both. Nothing was asked.';
   if (o.oneWay != null && !realWords(o.oneWay)) return `--one-way says what can't be undone, in a short sentence ("deleting the branch loses 3 unmerged commits"), not "${o.oneWay}". Nothing was asked.`;
-  if (o.for != null && o.oneWay == null && o.needsYou == null) return `--for ${o.for} names who must answer, and only a --one-way or --needs-you question reaches anyone. Nothing was asked.`;
   return null;
 }
 
 // dibs question "text" --recommend <option> -m why [--one-way "what can't be undone" | --needs-you "what only the person can do"] [--options a,b] [-p prio] [--wait] [--timeout 2h]
-export async function question(args, cfg) {
+// Returns the answer, when there is one. print: false keeps stdout for the caller (dibs spend check).
+export async function question(args, cfg, { print = true } = {}) {
+  const out = x => { if (print) console.log(x); };
   const o = parseAsk(args);
   const bad = junk(o);
   if (bad) die(bad);
   if (o.options) o.recommend = o.options.find(x => x.toLowerCase() === o.recommend.toLowerCase());
-  // Who it's for: the person --for names (only they may answer), else, with two or more people, the asker's owner.
-  const people = readPeople();
-  if (o.for != null && !find(people, o.for)) die(`nobody called ${o.for} here. ${Object.keys(people).length ? `People: ${Object.keys(people).join(', ')}.` : 'Nobody is named on this machine (dibs people).'} Nothing was asked.`);
-  const owner = several(people) ? ownerOf({ p: people })?.name || null : null;
-  const forWho = o.for != null ? find(people, o.for) : owner;
   const id = identity(o);
   const limit = o.wait ? o.timeout ?? defaultMaxWait() : o.timeout ?? Infinity;
   const t = now();
@@ -230,8 +217,7 @@ export async function question(args, cfg) {
             agentId: by?.agentId || null,
             spid: id.spid, sstart: id.sstart, text: o.text, options: o.options || null, prio: o.prio || 'normal', purpose: o.purpose || '',
             asked: t, due, state: OPEN, answer: null, answeredAt: null, waits: !!o.wait, recommend: o.recommend,
-            oneWay: o.oneWay != null || o.needsYou != null, cantUndo: o.oneWay ?? null, ...(o.needsYou != null && { needsYou: o.needsYou }),
-            ...(owner && { owner }), ...(forWho && { for: forWho }), ...(o.for != null && { onlyFor: true }) };
+            oneWay: o.oneWay != null || o.needsYou != null, cantUndo: o.oneWay ?? null, ...(o.needsYou != null && { needsYou: o.needsYou }) };
       // A two-way door: nobody is asked. The recommendation is the answer, now.
       if (!q.oneWay) Object.assign(q, { state: DECIDED, answer: o.recommend, answeredAt: t, decidedBy: id.agent || id.who, collected: true });
       s.questions.push(q);
@@ -239,7 +225,6 @@ export async function question(args, cfg) {
       if (o.prio) q.prio = o.prio;
       if (o.options) q.options = o.options;
       if (o.purpose) q.purpose = o.purpose;
-      if (o.for != null) Object.assign(q, { for: forWho, onlyFor: true });
       // A session's question keeps its own --timeout; a later wait's limit is only the wait's.
       // (It once took the wait's --timeout as its own, so asking, then collecting with --wait
       // --timeout 1m, expired the question the moment that wait gave up.)
@@ -252,26 +237,25 @@ export async function question(args, cfg) {
     if (q.asked === t) event({ kind: 'override', act: 'decided', question: q.id, who: tag(q), answer: q.answer, why: q.purpose, by: q.decidedBy, byAgent: true });
     say(`decided by ${q.decidedBy}: two-way door, so nobody was asked. Go ahead with ${q.answer}. It's logged, and the person sees it as done; they'll message you if they want it otherwise.`
       + ' Bring a question to the person only when it can\'t be undone: --one-way "what can\'t be undone".');
-    console.log(q.answer);
-    return;
+    out(q.answer);
+    return q.answer;
   }
   if (!o.wait) {
-    console.log(q.id);
+    out(q.id);
     if (q.state === OPEN)
-      say(`question ${q.id} is queued for ${forName(q)}${heldNote(q, cfg)}. Keep working; to get the answer, run the same command with --wait.`);
+      say(`question ${q.id} is queued for the person${heldNote(q, cfg)}. Keep working; to get the answer, run the same command with --wait.`);
     else say(`question ${q.id} was already ${q.state}${q.answer != null ? `: ${q.answer}` : ''}. Run the same command with --wait to read the answer.`);
     return;
   }
-  say(`waiting for ${forName(q)} to answer question ${q.id}${heldNote(q, cfg)}. ${waitTerms(o, limit, t)}`);
+  say(`waiting for the person to answer question ${q.id}${heldNote(q, cfg)}. ${waitTerms(o, limit, t)}`);
   for (;;) {
     const cur = load().questions.find(x => x.id === q.id);
     if (cur?.state === 'answered') {
       locked(s => { const x = s.questions.find(x => x.id === q.id); if (x) x.collected = true; });
       // stdout stays the bare answer; who gave it goes beside it.
-      if (cur.answeredBy) say(`answered by ${cur.answeredBy}, an agent, not ${cur.for || 'the person'}.`);
-      else if (cur.answeredPerson != null && cur.answeredPerson !== cur.for) say(`answered by ${cur.answeredPerson || 'a person here dibs couldn\'t name'}${cur.for ? `, not ${cur.for}, who it was for` : ''}.`);
-      console.log(cur.answer);
-      return;
+      if (cur.answeredBy) say(`answered by ${cur.answeredBy}, an agent, not the person.`);
+      out(cur.answer);
+      return cur.answer;
     }
     if (!cur || cur.state !== OPEN) {
       locked(s => { const x = s.questions.find(x => x.id === q.id); if (x) x.collected = true; });
@@ -286,12 +270,7 @@ export async function question(args, cfg) {
   }
 }
 
-const forName = q => (q.for ? `${q.for}${q.onlyFor ? ' (only they may answer it)' : ''}` : 'the person');
-const heldNote = (q, cfg) => {
-  if (!held(q, cfg, now())) return '';
-  const h = hours(q.for ? hoursCfg(cfg, q.for) : cfg);
-  return ` (it's outside ${q.for ? `${q.for}'s` : "the person's"} hours, ${h.start} to ${h.end}, so it waits for ${h.start} unless it's urgent)`;
-};
+const heldNote = (q, cfg) => (held(q, cfg, now()) ? ` (it's outside the person's hours, ${cfg.hours.start} to ${cfg.hours.end}, so it waits for ${cfg.hours.start} unless it's urgent)` : '');
 
 function waitTerms(o, limit, t) {
   if (limit === Infinity)
@@ -308,16 +287,14 @@ export function questions(args, cfg) {
   const bad = args.find(a => a !== '--json');
   if (bad) die(`unknown ${bad.startsWith('-') ? 'flag' : 'word'} ${bad}. Try: dibs questions [--json], dibs questions dismiss <id>`);
   const t = now();
-  const me = actor();
-  const list = ordered(locked(s => s.questions.map(q => ({ ...q }))), cfg, t, me.agent ? null : me.person);
+  const list = ordered(locked(s => s.questions.map(q => ({ ...q }))), cfg, t);
   if (json) return console.log(JSON.stringify(questionsJson(cfg, t, list), null, 1));
   const open = list.filter(q => q.state === OPEN);
   const later = open.filter(q => held(q, cfg, t)).length;
-  const out = [bold(open.length ? `${open.length} open question${open.length > 1 ? 's' : ''}${later ? ` (${later} held until ${cfg.hours ? cfg.hours.start : 'their person\'s hours start'})` : ''}, most urgent first.` : 'No open questions.')];
+  const out = [bold(open.length ? `${open.length} open question${open.length > 1 ? 's' : ''}${later ? ` (${later} held until ${cfg.hours.start})` : ''}, most urgent first.` : 'No open questions.')];
   for (const q of open) {
     const flags = [q.prio !== 'normal' ? q.prio : '', q.pid ? 'an agent is waiting on it' : '', held(q, cfg, t) ? 'for tomorrow' : ''].filter(Boolean).join(', ');
-    const forWhom = q.for ? `, for ${q.for}${q.onlyFor ? ' only' : ''}` : '';
-    out.push('', `  #${q.id}  ${tag(q)} asked ${dur(t - q.asked)} ago${forWhom}${flags ? amber(`  [${flags}]`) : ''}`);
+    out.push('', `  #${q.id}  ${tag(q)} asked ${dur(t - q.asked)} ago${flags ? amber(`  [${flags}]`) : ''}`);
     out.push(wrap(`      ${q.text}${q.options ? `  (${q.options.join(' / ')})` : ''}`, '      '));
     if (q.recommend) out.push(wrap(`      They recommend ${q.recommend}${q.purpose ? `: ${q.purpose}` : ''}`, '      '));
     else if (q.purpose) out.push(dim(wrap(`      ${q.purpose}`, '      ')));
@@ -345,19 +322,11 @@ function close(idArg, verb, change) {
     const q = s.questions.find(x => x.id === n);
     if (!q) return { no: [`no question ${n}. See them: dibs questions`, 1] };
     if (q.state !== OPEN) return { no: [`question ${n} is already ${q.state}${q.answer != null ? ` ("${q.answer}")` : ''}`, 1] };
-    // The asker said only this person may answer (--for): not another person, not someone dibs
-    // can't name, and not an agent. The one thing an agent can't do for a person (the owner, 2026-11-26).
-    if (q.onlyFor && (who.agent || who.person !== q.for)) {
-      const you = who.agent ? `You're an agent (${who.name}): ask ${q.for} to answer it.` : who.person ? `You're ${who.person}.`
-        : `dibs can't tell who you are: if you are ${q.for}, set DIBS_PERSON=${q.for} or dibs people set ${q.for} --user <your macOS user>.`;
-      return { no: [`question ${n} is for ${q.for}, and only ${q.for} may answer it (the agent asked with --for ${q.for}). ${you} Nothing was changed.`, 2] };
-    }
     const no = change(q);
     if (no) return { no: [no, 2] };
     q.answeredAt = now();
     if (who.agent && q.state === 'answered') q.answeredBy = who.name;
     if (who.via) q.answeredVia = who.via;
-    if (!who.agent && who.person != null) q.answeredPerson = who.person;
     return { q: { ...q } };
   });
   if (r.no) die(...r.no);
@@ -386,27 +355,25 @@ function dismiss(args) {
   console.log(`dismissed question ${q.id} from ${tag(q)}`);
 }
 
-// "09:00-23:00" -> { start, end }, "off" -> false, anything else -> null.
-export function parseHours(word) {
-  if (word === 'off') return false;
-  const [start, end, extra] = String(word).split('-');
-  if (extra != null || readTime(start) == null || readTime(end) == null || readTime(start) === readTime(end)) return null;
-  return { start: start.padStart(5, '0'), end: end.padStart(5, '0') };
-}
-
 // dibs hours [09:00-23:00 | off] [--json]: show or set the person's working hours.
 export function hoursCmd(args, cfg) {
   const json = args.includes('--json');
   const word = args.find(a => a !== '--json');
   if (args.some(a => a.startsWith('-') && a !== '--json')) die('dibs hours takes 09:00-23:00, off, or --json');
   if (word) {
-    const set = parseHours(word) ?? die(`can't read hours "${word}". Use: dibs hours 09:00-23:00 (an end before the start runs past midnight), or dibs hours off`);
+    let set = null;
+    if (word !== 'off') {
+      const [start, end, extra] = word.split('-');
+      if (extra != null || readTime(start) == null || readTime(end) == null || readTime(start) === readTime(end))
+        die(`can't read hours "${word}". Use: dibs hours 09:00-23:00 (an end before the start runs past midnight), or dibs hours off`);
+      set = { start: start.padStart(5, '0'), end: end.padStart(5, '0') };
+    }
     const c = JSON.parse(fs.readFileSync(paths.config, 'utf8'));
-    c.hours = set || null;
+    c.hours = set;
     const tmp = `${paths.config}.${process.pid}`;
     fs.writeFileSync(tmp, JSON.stringify(c, null, 2) + '\n');
     fs.renameSync(tmp, paths.config);
-    logChange('hours', { hours: set || null, from: cfg.hours || null });
+    logChange('hours', { hours: set, from: cfg.hours || null });
     cfg = loadConfig();
   }
   const h = hours(cfg);

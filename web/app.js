@@ -119,7 +119,7 @@
   // What each view reads besides the board, and how fresh it has to be.
   function needs(v) {
     // Now with no agents yet says whether the hook is set up.
-    if (v === 'now') return [[TODAY, REPORT_MS], ...(away ? [[recapPath(), REPORT_MS]] : []), ...(data && !data.agents.length && !remote() ? [['/api/settings', FRESH_MS]] : [])];
+    if (v === 'now') return [[TODAY, REPORT_MS], ['/api/spend', FRESH_MS], ...(away ? [[recapPath(), REPORT_MS]] : []), ...(data && !data.agents.length && !remote() ? [['/api/settings', FRESH_MS]] : [])];
     if (v === 'schedule') return [[TODAY, REPORT_MS]];
     if (v === 'questions') return [['/api/questions', FRESH_MS]];
     if (v === 'progress') return data?.postsApart ? [['/api/posts', FRESH_MS]] : [];
@@ -128,7 +128,7 @@
     if (v === 'machines') return [['/api/machines', FRESH_MS], ...(T.remote ? [] : [['/api/machines/pairs', FRESH_MS]])];
     if (v === 'stats') return [[statsPath(), REPORT_MS]];
     if (v === 'history') return [[histPath(), REPORT_MS]];
-    if (v === 'settings') return [['/api/settings', FRESH_MS], ['/api/secrets', FRESH_MS], ...(T.remote ? [] : [['/api/paired', FRESH_MS], ['/api/accounts', FRESH_MS]])];
+    if (v === 'settings') return [['/api/settings', FRESH_MS], ...(T.remote ? [] : [['/api/paired', FRESH_MS], ['/api/accounts', FRESH_MS]])];
     return [];
   }
   // The open view's data, asked for when it's stale; drawn again once it lands.
@@ -148,13 +148,13 @@
     get threads() { return kept('/api/threads'); },
     get later() { return kept('/api/later'); },
     get recap() { return away ? kept(recapPath()) : null; },
+    get spend() { return kept('/api/spend'); },
     get machines() { return kept('/api/machines'); },
     get pairs() { return kept('/api/machines/pairs'); },
     get stats() { return kept(statsPath()); },
     get history() { return kept(histPath()); },
     get settings() { return kept('/api/settings'); },
     get paired() { return kept('/api/paired'); },
-    get secrets() { return kept('/api/secrets'); },
     get accounts() { return kept('/api/accounts'); },
     get today() { return kept(TODAY); },
   };
@@ -372,7 +372,7 @@
       const b = el('button', 'rail-row');
       b.dataset.agent = a.who;
       b.setAttribute('aria-current', String(a.who === chosen));
-      b.append(el('span', `dot ${stateOf(a, now)}`), el('span', 'rail-name', ownedName(a.who, a.owner)));
+      b.append(el('span', `dot ${stateOf(a, now)}`), el('span', 'rail-name', a.who));
       const n = a.jobs.length;
       // Listening: a message to it wakes it now (dibs listen), so it reads first when there's no job.
       b.append(el('span', 'rail-meta', n ? `${n} job${n > 1 ? 's' : ''}` : a.listening ? 'listening' : a.lastPost ? ago(now - a.lastPost.at) : ''));
@@ -494,8 +494,9 @@
     alertsSection(alerts, t);
     needsSection(needs, t);
     schedule(pick, t);
-    work(t);
+    handoffs(t);
     fileLocks(pick, t);
+    spendSection(side.spend);
     todayChart($('today'));
   }
 
@@ -864,8 +865,11 @@
     const rows = r ? [
       ...r.stuck.filter(mine).map(x => ({ dot: 'blocked', head: `${x.who} is stuck`, text: `${x.task}: ${x.text}`, at: x.at, open: () => go('progress', x.who) })),
       ...r.failed.filter(mine).map(x => ({ dot: 'running', head: `${x.who} missed a deadline`, text: `${x.what} failed (exit ${x.code}).`, at: x.at, open: () => go('history', '') })),
-      ...r.done.filter(mine).map(x => ({ dot: 'busy', head: `${x.who} finished ${x.task}`, text: [x.text, x.proof && `Done, ${x.proof.line}.`].filter(Boolean).join(' '), at: x.at, open: () => go('progress', x.who) })),
+      ...r.done.filter(mine).map(x => ({ dot: 'busy', head: `${x.who} finished ${x.task}`, text: x.text, at: x.at, open: () => go('progress', x.who) })),
       ...r.decided.filter(mine).map(x => ({ dot: 'idle', head: `${x.who} decided without you`, text: `${x.text} ${x.answer}.`, at: x.at, open: () => go('questions', '') })),
+      ...(r.spent && !chosen ? [{ dot: r.spent.near.length ? 'blocked' : 'idle', head: `Agents spent ${dollars(r.spent.total)}`, at: r.until,
+        text: [r.spent.byProject.slice(0, 3).map(x => `${x.name || 'no project'} ${dollars(x.amount)}`).join(', '),
+          ...r.spent.near.map(c => `${capOf(c)} is at ${Math.round(c.pct * 100)}% of its ${dollars(c.limit)} cap`)].join('. '), open: () => $('spend-sec').scrollIntoView({ block: 'start' }) }] : []),
     ] : [];
     const notes = r ? r.notes.filter(mine).reduce((k, x) => k + x.n, 0) : 0;
     const tail = r && !chosen ? [r.ran && `${r.ran} run${r.ran === 1 ? '' : 's'} finished fine`, r.failing && `${r.failing} failed and ${r.failing === 1 ? "hasn't" : "haven't"} passed since`].filter(Boolean) : [];
@@ -892,31 +896,53 @@
     foot.append(button('btn', 'Got it', () => { away = null; render(); }));
     $('recap').replaceChildren(...cards, foot);
   }
-  // Work items (dibs work, and handoffs, which are items too): what's blocked and why first, then
-  // who has what, what nobody has claimed, and what closed lately with its proof, so a done
-  // dibs checked reads apart from one it only has the agent's word for.
-  const WORK_ORDER = { blocked: 0, claimed: 1, open: 2, done: 3, dropped: 4 };
-  function work(now) {
-    const list = (data.work || []).filter(x => !chosen || [x.from, x.to, x.owner].includes(chosen))
-      .sort((a, b) => WORK_ORDER[a.state] - WORK_ORDER[b.state] || (b.closedAt || 0) - (a.closedAt || 0) || a.createdAt - b.createdAt);
-    $('work-sec').hidden = !list.length;
-    if (!list.length) return;
-    const n = st => list.filter(x => x.state === st).length;
-    $('work-note').textContent = [n('blocked') && `${n('blocked')} blocked`, n('claimed') && `${n('claimed')} in hand`, n('open') && `${n('open')} not claimed`]
-      .filter(Boolean).join(', ') || 'Nothing in flight';
-    $('work').replaceChildren(...list.map(x => {
+  // Money agents spent and recorded (dibs spend): caps first, with how full they are, then this
+  // month by project and by agent. Hidden until something is recorded or a cap is set.
+  const dollars = c => `$${(c / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  const capOf = c => (c.on && c.project ? `${c.on} for ${c.project}` : c.on || (c.project ? `Everything for ${c.project}` : 'All spend'));
+  function spendSection(sp) {
+    const m = sp?.month;
+    $('spend-sec').hidden = !sp || (!m.total && !m.held && !sp.caps.length);
+    if ($('spend-sec').hidden) return;
+    $('spend-note').textContent = `${dollars(m.total)} this month, ${dollars(sp.today.total)} today${m.held ? `, ${dollars(m.held)} held` : ''}`;
+    const rows = sp.caps.map(c => {
+      const r = el('div', 'lrow gauge');
+      const bad = c.pct >= 0.8;
+      const track = el('div', 'meter-track wide');
+      const fill = el('i', bad ? 'bad' : '');
+      fill.style.width = `${Math.max(2, Math.min(100, c.pct * 100))}%`;
+      track.append(fill);
+      const name = el('span', 'l-main');
+      name.append(el('b', null, capOf(c)), ` ${c.per === 'day' ? 'today' : 'this month'}`);
+      r.title = `Cap set by ${c.by}`;
+      r.append(name, track, el('span', `l-side${bad ? ' bad' : ''}`, `${dollars(c.used)} of ${dollars(c.limit)}`));
+      return r;
+    });
+    const by = (label, list, none) => {
+      if (!list.length) return;
       const r = el('div', 'lrow');
       const main = el('span', 'l-main');
-      main.append(el('span', 'mono', x.id), ' ', el('b', null, x.title));
-      if (x.state === 'blocked') main.append(el('span', 'sec-note hot', ` blocked: ${x.blocked}`));
-      const side = x.state === 'claimed' ? `${x.owner}, ${ago(now - x.claimedAt)}`
-        : x.state === 'blocked' ? (x.owner || 'nobody has it')
-          : x.state === 'open' ? (x.offer ? `offered to ${x.offer.to} ${ago(now - x.offer.at)}` : x.to ? `for ${x.to}, not claimed` : 'not claimed')
-            : x.state === 'done' ? `done, ${x.proof && x.proof.proved ? x.proof.line : 'no proof'}` : 'dropped';
-      const s = el('span', `l-side${x.state === 'done' && !(x.proof && x.proof.proved) ? ' hot' : ''}`, side);
-      r.title = [x.goal && `Done when: ${x.goal}`, x.context, `From ${x.from}`, x.proof && x.proof.line].filter(Boolean).join('\n');
-      r.append(main, s);
-      return r;
+      main.append(el('b', null, label), ` ${list.slice(0, 6).map(x => `${x.name || none} ${dollars(x.amount)}`).join(', ')}${list.length > 6 ? `, and ${list.length - 6} more` : ''}`);
+      r.append(main);
+      rows.push(r);
+    };
+    by('By project', m.byProject, 'no project');
+    by('By agent', m.byAgent, 'unknown');
+    $('spend').replaceChildren(...rows);
+  }
+  // Tasks agents handed to each other (dibs handoff): open ones and who has the taken ones.
+  function handoffs(now) {
+    const list = (data.handoffs || []).filter(x => !chosen || [x.from, x.to, x.taker].includes(chosen));
+    $('handoffs-sec').hidden = !list.length;
+    if (!list.length) return;
+    const open = list.filter(x => x.state === 'open').length;
+    $('handoffs-note').textContent = open ? `${open} not taken yet` : 'All taken';
+    $('handoffs').replaceChildren(...list.map(x => {
+      const row = el('div', 'row');
+      const where = x.state === 'taken' ? `${x.taker} took it ${ago(now - x.takenAt)}` : x.to ? `for ${x.to}, not taken yet` : 'for any agent, not taken yet';
+      row.append(el('b', null, x.title), el('span', 'sec-note', ` from ${x.from}, ${where}`));
+      if (x.context) row.title = x.context;
+      return row;
     }));
   }
   // The clock today; with the weekday within a week, the date further off, so yesterday's 6:40 PM doesn't read as later today.
@@ -1691,14 +1717,14 @@
         const reach = reachOf(x);
         const last = talkOf(x).at(-1);
         const top = el('span', 'thread-top');
-        const name = el('b', null, ownedName(sub(x) ? subName(x) : nameOfThread(x.to), x.owner));
+        const name = el('b', null, sub(x) ? subName(x) : nameOfThread(x.to));
         top.append(x.to === DESK ? el('span', 'desk-dot', 'd') : el('span', `dot ${reach === 'listening' || reach === 'working' ? 'busy' : 'idle'}`),
           name, el('span', x.unread ? 'rail-meta count-pill hot' : 'rail-meta', x.unread ? String(x.unread) : ago(data.now - x.last)));
         if (sub(x)) {
           top.insertBefore(subMark(), name.nextSibling);
           b.setAttribute('aria-label', `${subName(x)}, subagent of ${x.agent}`);
         }
-        b.append(top, ...aboutLines(x), el('span', 'thread-last', last ? `${last.from === 'person' ? `${personName(last)}: ` : ''}${last.text}` : REACH_SHORT[reach]));
+        b.append(top, ...aboutLines(x), el('span', 'thread-last', last ? `${last.from === 'person' ? 'You: ' : ''}${last.text}` : REACH_SHORT[reach]));
         b.addEventListener('click', pick(x.to));
         box.append(b);
       }
@@ -1933,16 +1959,10 @@
       .finally(() => { reading.delete(th.to); pull('/api/threads', 0).catch(() => {}); });
   }
 
-  // With two or more people (dibs people), the server says who is looking (you) and whose each agent
-  // is (owner): another person's agent says whose it is, and another person's words carry their name.
-  function youAre() { return side.threads?.you || data?.you || null; }
-  function ownedName(name, owner) { return owner && youAre() && owner !== youAre() ? `${name} (${owner}'s)` : name; }
-  function personName(m) { return m.person == null || m.person === youAre() ? 'You' : m.person || 'Someone here'; }
-
   function message(m, th, reach, receipt) {
     const mine = m.from === 'person';
     const li = el('li', `msg ${mine ? 'me' : 'them'}${m.kind === 'decided' ? ' sys' : ''}`);
-    const meta = el('span', 'msg-meta', `${mine ? personName(m) : nameOfThread(th.to)}, ${ago(data.now - m.at)}`);
+    const meta = el('span', 'msg-meta', `${mine ? 'You' : nameOfThread(th.to)}, ${ago(data.now - m.at)}`);
     let text = m.text;
     if (m.kind === 'question') text = `Asked: ${m.text}`;
     if (m.kind === 'decided') text = `Decided it themselves: ${m.text} ${m.answer ? `Chose ${m.answer}.` : ''}`;
@@ -2582,28 +2602,6 @@
 
   // ---- Settings --------------------------------------------------------------
 
-  // Credentials agents use unseen (dibs secret): names, who may use them, the last use. Never a
-  // value. Revoking only takes access away, so a phone that may act can do it too.
-  const listOf = rows => { const l = el('div', 'list'); l.append(...rows); return l; };
-  function secretRows() {
-    const j = side.secrets;
-    if (!j) return [loading('Loading secrets')];
-    if (!j.secrets.length) return [el('p', 'prose', 'None stored. With one stored, an agent runs a command with it (dibs secret run NAME -- ...) without ever seeing it, and the first use in a session asks you.')];
-    const rows = j.secrets.map(x => {
-      const r = el('div', 'row');
-      const last = x.last ? `last used ${ago(Date.now() - x.last.at)} by ${x.last.who}${x.last.ok ? '' : ' (refused)'}` : 'never used';
-      r.append(el('b', null, x.name), el('span', 'sec-note', ` ${x.rule}; ${last}`));
-      if (!remote() || data?.canAct) {
-        const b = button('link', 'Revoke', async () => {
-          if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = `Revoke ${x.name}? Click again`; return; }
-          await post('/api/secrets/revoke', { name: x.name }, `secret-${x.name}`);
-        });
-        r.append(' ', b);
-      }
-      return r;
-    });
-    return [el('p', 'prose', 'Only you approve a use and loosen a secret\'s rules. Change rules with dibs secret rules NAME.'), listOf(rows)];
-  }
   function settings() {
     const box = $('v-settings');
     const s = side.settings;
@@ -2654,7 +2652,6 @@
     }
     out.push(section('Claude Code hook', 'dibs guard install', hook, ...details.map(t => el('p', 'prose sub', t))));
 
-    out.push(section('Secrets', 'dibs secret set NAME', ...secretRows()));
     out.push(section('The dibs page', T.remote ? null : 'dibs pair', ...pairing()));
     out.push(section('Your dibs account', 'Sign in at app.dibs.cc/account and every browser you use opens this Mac, end to end encrypted. A new browser gets the account\'s key from here once you type the code it shows.', ...accounts()));
     box.replaceChildren(...out);

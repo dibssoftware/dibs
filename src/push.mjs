@@ -1,7 +1,7 @@
 // Notifications on the person's phone (the dibs iPhone app) when something reaches them: a
 // question only they can answer (--one-way or --needs-you), a note or reply an agent leaves them,
 // a handoff no agent took, a hold on new jobs an agent put on, a task an agent finished or says it's
-// stuck on. The relay connector (src/relay.mjs) runs this once a second and sends what it finds to
+// stuck on, spend past 80% of a cap (src/spend.mjs). The relay connector (src/relay.mjs) runs this once a second and sends what it finds to
 // the relay, which hands it to Apple.
 //
 // Neither the relay nor Apple reads a word of it. Each phone that asked for notifications gave this
@@ -24,6 +24,7 @@ import { handoffsNow } from './handoffs.mjs';
 import { read as readPosts, tasks, FILE as PROGRESS } from './progress.mjs';
 import { peek } from './state.mjs';
 import { halted, haltUntil } from './schedule.mjs';
+import { capsNear, money } from './spend.mjs';
 import { now } from './util.mjs';
 
 // What's been sent (or was there before notifications were on): keys of things that still exist.
@@ -101,20 +102,27 @@ export function gather(cfg = loadConfig(), t = now()) {
     const kind = k.state === 'done' ? 'done' : 'stuck';
     out.push({ key: `${kind}:${k.who}:${k.agentId || ''}:${k.task || k.project || ''}:${at}`, kind, who: k.who, text: k.task ? `${k.task}: ${k.text}` : k.text, thread: k.who, held: off });
   }
+  // Spend nearing a cap: once at NEAR and once past it, each period.
+  for (const c of capsNear(t)) {
+    const over = c.used > c.limit;
+    out.push({ key: `spend:${c.per}:${c.on || ''}:${c.project || ''}:${c.since}:${over ? 'over' : 'near'}`, kind: 'spend', who: c.name,
+      text: `${money(c.used)} of the ${money(c.limit)} cap ${c.per === 'day' ? 'today' : 'this month'} (${Math.round(c.pct * 100)}%), spent or held.`, held: off, over });
+  }
   const h = halted(peek(), t);
   // Only an agent's hold: the person knows about their own.
   if (h?.by && !h.by.startsWith('the person')) out.push({ key: `halt${h.at}`, kind: 'halt', who: h.by, text: h.reason || `No new jobs start ${haltUntil(h)}.`, held: off });
   return out;
 }
 
-const TITLES = { question: w => `${w} asks`, needs: w => `${w} needs you`, note: w => w, handoff: w => `Nobody took ${w}'s handoff`, done: w => `${w} finished`, stuck: w => `${w} is stuck`, halt: w => `${w} put new jobs on hold` };
+const TITLES = { question: w => `${w} asks`, needs: w => `${w} needs you`, note: w => w, handoff: w => `Nobody took ${w}'s handoff`, done: w => `${w} finished`, stuck: w => `${w} is stuck`, halt: w => `${w} put new jobs on hold`,
+  spend: (w, x) => (x.over ? `Spend on ${w} passed its cap` : `Spend on ${w} is near its cap`) };
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 // What one notification says about these things, and where tapping it goes.
 export function describe(items) {
   if (items.length === 1) {
     const [x] = items;
-    return { v: 1, kind: x.kind, title: cut(TITLES[x.kind](x.who), TITLE_MAX), body: cut(x.text, BODY_MAX),
+    return { v: 1, kind: x.kind, title: cut(TITLES[x.kind](x.who, x), TITLE_MAX), body: cut(x.text, BODY_MAX),
       ...(x.q && { q: x.q }), ...(x.thread && { thread: x.thread }), ...(x.options && x.kind === 'question' && { options: x.options.slice(0, 4).map(o => cut(o, 40)) }) };
   }
   const count = k => items.filter(x => x.kind === k).length;
@@ -139,7 +147,7 @@ function writeSeen(seen) {
 
 // What a change to any of the sources looks like from outside: their files' times, and the minute
 // (the person's hours start on one, and a handoff turns ten minutes old on one).
-const SOURCES = ['questions.json', 'messages.json', 'handoffs.json'].map(f => path.join(HOME, f)).concat(paths.state, paths.config, PROGRESS);
+const SOURCES = ['questions.json', 'messages.json', 'handoffs.json', 'spend.json'].map(f => path.join(HOME, f)).concat(paths.state, paths.config, PROGRESS);
 const mtime = f => { try { return fs.statSync(f).mtimeMs; } catch { return 0; } };
 
 // The connector's notifier. phones(): paired devices with a push registration, [{ did, rth, tok,

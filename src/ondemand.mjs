@@ -31,6 +31,7 @@ import { fileURLToPath } from 'node:url';
 import { HOME } from './config.mjs';
 import { event } from './events.mjs';
 import { ms, now, log } from './util.mjs';
+import { recordFor } from './spend.mjs';
 import { VERSION } from './version.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -73,9 +74,23 @@ export function ondemandOf(cfg) {
     if (typeof m.registry !== 'string' || !m.registry) throw new Error(`${at}: registry is the file that says who owns which VM, like "~/boat/VMS.md"`);
     if (typeof m.match !== 'string' || !m.match.trim()) throw new Error(`${at}: match is a word in the Use column of this VM's row, like "dibs"`);
     if (m.create != null && !SIZES[m.create?.max]) throw new Error(`${at}: create is { "max": "small" }, "default" or "large": the biggest VM dibs may make for a job bigger than this one`);
+    if (m.perHour != null && !perHourOk(m.perHour)) throw new Error(`${at}: perHour is what an hour of it costs, like 0.12, or one price per size: { "small": 0.06, "default": 0.12, "large": 0.24 }`);
     return { name: m.name, provider: m.provider, registry: m.registry.replace(/^~(?=\/)/, os.homedir()), match: m.match.trim(), owner: m.owner || null,
-      idleStop: idleStopOf(m.idleStop, at), cores: m.cores ?? 4, memTotal: m.mem ? Number(m.mem) : 8 * 1024 ** 3, create: m.create ? { max: m.create.max } : null };
+      idleStop: idleStopOf(m.idleStop, at), cores: m.cores ?? 4, memTotal: m.mem ? Number(m.mem) : 8 * 1024 ** 3, create: m.create ? { max: m.create.max } : null,
+      ...(m.perHour != null && { perHour: m.perHour }) };
   });
+}
+
+// What an hour costs, from config: one price, or one per boat size. Prices are dollars.
+const perHourOk = p => (typeof p === 'number' ? p >= 0 : p && typeof p === 'object' && Object.entries(p).every(([k, v]) => SIZES[k] && typeof v === 'number' && v >= 0));
+// The price of an hour of this VM, or null when config doesn't say. A temporary VM is the size it
+// was made in; the dedicated one, the size its cores say.
+export function hourly(vm) {
+  const p = vm.perHour;
+  if (typeof p === 'number') return p;
+  if (!p) return null;
+  const size = vm.type || Object.keys(SIZES).find(k => SIZES[k].cores === vm.cores);
+  return p[size] ?? null;
 }
 
 // How long it may sit idle before it's stopped. Every idle second is billed:
@@ -346,6 +361,7 @@ export function ondemand(list, srv, { port, tick = TICK, log: say = log, clock =
       notes: `Created ${hhmm()} by dibs (${type}); dibs deletes it, and this row, when its jobs end` });
     Object.assign(w, { cores: SIZES[type].cores, memTotal: SIZES[type].mem });
     vm.cantWake = null;
+    vm.type = type;
     event({ kind: 'ondemand', act: 'create', name: vm.name, id, type, ms: vm.resumeMs });
     return { id };
   };
@@ -434,7 +450,14 @@ export function ondemand(list, srv, { port, tick = TICK, log: say = log, clock =
       if (r.code) say(`${vm.name}: boat stop failed (${r.err}). Its own auto-stop still ends it within the hour.`);
       else noteVm(vm, vm.id, `Stopped ${hhmm()} by dibs (${why})`);
     }
-    event({ kind: 'ondemand', act: vm.temp ? 'delete' : 'stop', name: vm.name, id: vm.id, why, billed: vm.upSince ? Math.round((now() - vm.upSince) / 1000) : null, ok: !r.code });
+    const billed = vm.upSince ? Math.round((now() - vm.upSince) / 1000) : null;
+    event({ kind: 'ondemand', act: vm.temp ? 'delete' : 'stop', name: vm.name, id: vm.id, why, billed, ok: !r.code });
+    // Every second it ran was billed: into the spend ledger, when config says what an hour costs.
+    const rate = hourly(vm);
+    if (billed && rate != null) {
+      const amount = Math.round(billed / 3600 * rate * 100);
+      if (amount > 0) recordFor('dibs', { amount, on: 'boat', note: `${vm.name}${vm.type ? ` (${vm.type})` : ''} up ${Math.round(billed / 60)}m${vm.id ? `, ${vm.id}` : ''}` });
+    }
     const w = workers.get(vm.name);
     if (w) Object.assign(w, { running: [], busy: {}, seen: 0, lost: false }, vm.temp ? { cores: vm.cores, memTotal: vm.memTotal } : {});
     Object.assign(vm, { upSince: null, idleSince: null, waitingSince: null, extended: 0 }, vm.temp ? { id: null } : {});

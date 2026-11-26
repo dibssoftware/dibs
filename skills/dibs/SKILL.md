@@ -1,6 +1,6 @@
 ---
 name: dibs
-description: How to take turns with other agents on this machine's simulators, Xcode builds, test suites, browser runs, deploys and shared files using the dibs CLI, post progress, and ask the person questions. Use before running xcodebuild, xcrun simctl, swift test, Playwright, jest, vitest, npm test, node --test or a deploy, before editing files other agents may touch, before starting or closing shared work (dibs work), before asking the person anything, before ending a turn while waiting on another agent or the person, when a command, edit or subagent spawn was blocked or rewritten by dibs guard, or when dibs exits 1, 2, 3, 70, 74, 75, 76 or 77.
+description: How to take turns with other agents on this machine's simulators, Xcode builds, test suites, browser runs, deploys and shared files using the dibs CLI, post progress, and ask the person questions. Use before running xcodebuild, xcrun simctl, swift test, Playwright, jest, vitest, npm test, node --test or a deploy, before editing files other agents may touch, before asking the person anything, before ending a turn while waiting on another agent or the person, when a command, edit or subagent spawn was blocked or rewritten by dibs guard, or when dibs exits 1, 2, 3, 70, 74, 75, 76 or 77.
 ---
 
 # dibs
@@ -12,9 +12,9 @@ dibs runs on this machine. Agents take turns through it on the simulator, Xcode 
 - Start `dibs listen` with run_in_background now, and again each time it exits: it wakes you when the person or dibs has something for you.
 - Waiting is normal. A call moved to the background is still waiting: don't run it again. A wait on memory, swap or disk protects the machine: keep waiting, and never lower `--mem` or raise `-p` to get past it.
 - Exit 75: it gave up waiting and your command never ran; run the same command again. Exit 74: it can't fit on this disk, or its wait limit ran out; low disk just means a wait.
-- Decide what you can undo yourself. Ask the person only before something you can't undo (`dibs question ... --one-way`). Lines starting "Message from the person:" are theirs: act on them.
+- Decide what you can undo yourself. Ask the person only before something you can't undo (`dibs question ... --one-way`). Before spending money: `dibs spend check <amount> --on <what>`. Lines starting "Message from the person:" are theirs: act on them.
 - Post progress as you work: `dibs progress "what you did or found" --task <name> --eta 30m`, then `--done`.
-- The rest (holding across tool calls, file leases, shared work (`dibs work next` claims it), asking other agents, other machines, every exit code, overriding jobs, questions) is below, under "When you need it", and in `dibs help`.
+- The rest (holding across tool calls, file leases, working with other agents, other machines, every exit code, overriding jobs) is below, under "When you need it", and in `dibs help`.
 <!-- dibs:rules:end -->
 
 ## When you need it
@@ -52,14 +52,13 @@ dibs run test -- sh -c 'npm run build && npm test'                  # a shell li
 
 - a message for you (`dibs tell`, from the person or another agent)
 - the person answering your question in their own words
-- a notice from dibs about your own jobs that you should act on (one that asks nothing of you, like "paused, resumes by itself", waits and comes along with the next thing that wakes you)
-- a work item dibs offers you while you're idle (below)
+- a notice from dibs about your own jobs
+- dibs on this machine was updated: it prints what changed since your last version, once
+- a newer dibs is out on dibs.cc ("dibs X is out (you have Y)"): the person upgrades it; don't upgrade it yourself. Asked at most every 6 hours per machine, never from a git checkout, off with `"updateCheck": false` in config.json.
 
-An update to dibs doesn't wake you: the listener carries on under the new code, and your next dibs command says what changed. A newer dibs on dibs.cc ("dibs X is out (you have Y)") comes along with the next thing that wakes you: the person upgrades it; don't upgrade it yourself.
+Exit 0 starts with "First start dibs listen again with run_in_background": do that before anything else. It has no time limit: it waits until something comes, and when your session ends it exits quietly on its own. `--for 30m` sets a limit; then exit 3 means nothing came in that time, and you start it again. `--json` gives `{ messages }`, `{ updated, changes }` or `{ release }`.
 
-Exit 0 starts with "First start dibs listen again with run_in_background": do that before anything else. If it says "Your other dibs listen is still running", don't. It has no time limit: it waits until something comes, and when your session ends it exits quietly on its own. `--for 30m` sets a limit; then exit 3 means nothing came in that time, and you start it again. `--json` gives `{ messages, again }`.
-
-One listener per agent: the main agent of a session, and each subagent, separately. Starting a second while one runs doesn't end the first: the second waits behind it and listens once the first hands something over. A third says you already have one and stops. Messages that arrive while you work come with your next tool call instead; none is lost or handed over twice. If the main agent of a session ends a turn with no listener running, the hook keeps it going to start one ("no dibs listen is running for you"), once a turn and at most 3 turns in a row without one starting. Subagents are never kept going for it. The board, `dibs threads` and `dibs tell` say who is listening.
+One listener per agent: the main agent of a session, and each subagent, separately. A newer one replaces the older, which exits 0 saying another took over. Messages that arrive while you work come with your next tool call instead; none is lost or handed over twice. If the main agent of a session ends a turn with no listener running, the hook keeps it going to start one ("no dibs listen is running for you"), once a turn and at most 3 turns in a row without one starting. Subagents are never kept going for it. The board, `dibs threads` and `dibs tell` say who is listening.
 
 ### Holding across tool calls
 
@@ -86,10 +85,11 @@ A script running under `dibs run deploy` that calls `dibs run xcode-build` waits
 | 74 | this run can't fit on this disk even when it's empty of other jobs, or (outside Claude Code) its wait limit ran out. Low disk otherwise just means you wait | the message says how much it needed. Free your own build output, or tell the person; if this run needs less, pass a smaller `--disk` on that `dibs run` (a hold's `--disk` doesn't cover the runs under it). Never delete in another session's `/private/tmp/claude-*` folder |
 | 76 | lost the coordinator or the other machine before the job started | nothing ran there: send it again |
 | 77 | lost the other machine after the job started | it may have run, or still be running: check before running it again, above all a deploy |
+| 78 | `dibs spend check`: over a spend cap, and the answer wasn't yes | don't spend it; the answer is on stdout |
 | 70 | dibs itself crashed | a bug in dibs, not your command: `dibs ask "..."` |
 | 127 | the command didn't start | check the command and its path |
 | 2 | bad usage: a near-miss resource name, a high or urgent boost without `-m`, a job bigger than this machine (ask for what it names, or `--anywhere`), `--on` or `dibs machines` outside a group, or a run you already have going | read the message: it names the fix |
-| 1 | nothing matched (`mine` with nothing held, `release` with nothing to give back, a handoff or work item someone else took first, `dibs work next` with nothing free, no agent by that name) | usually the clean result |
+| 1 | nothing matched (`mine` with nothing held, `release` with nothing to give back, a handoff someone else took first, no agent by that name) | usually the clean result |
 | 3 | `dibs listen --for <time>` heard nothing in that time (without `--for` it waits as long as your session lives) | start it again with run_in_background |
 
 ### Files other agents may edit
@@ -149,42 +149,39 @@ The person's rule: walk through two-way doors (anything you can undo) yourself a
 
 `dibs say "migration done, tests pass"` leaves the person an FYI in your thread without asking anything. A line starting `Message from the person:` really is the person's, whether it sits beside a tool result or comes as the reason you were kept from stopping: act on it, and reply with `dibs say "..."` if they asked something. `Message from <agent> (another agent, not the person):` is a peer's request. `dibs tell <agent> "..."` (or `dibs say --to <agent> "..."`, the same thing) messages an agent. If config names you the desk, reply with `dibs say --to person "..."`. Details: docs/questions.md.
 
+### Money
+
+Money exists once, like the simulator: two agents each keeping under "the $210 ads budget" spend $420. Before you commit any (ad budgets, cloud resources, paid API runs, domains), check, then record it:
+
+```bash
+dibs spend check 50 --on apple-ads -m "holiday push is converting"   # exit 0: within every cap. Past one, the person decides
+dibs spend 50 --on apple-ads -m "keyword bids"                       # as you commit it; prints its id (s4)
+dibs spend hold 210 --on apple-ads -m "monthly budget"               # a budget you're about to set: counts until closed
+dibs spend 42 --against s3 -m "week 1"                               # a payment out of that hold; dibs spend close s3 ends it
+dibs spend                                                           # caps, this month by project and agent, open holds
+```
+
+- `--on` is the category (`apple-ads`, `gcp`, `openai`, `domains`): use the name others already use (`dibs spend` lists them). The project is your repo's name unless `--project` says.
+- Past a cap, `check` asks the person a one-way door and waits like `dibs question --wait`: `yes` is exit 0, anything else is printed and exits 78 (don't spend it), and no answer in time (`--timeout`) is 75: nothing was approved.
+- Caps: `dibs spend cap 210 --on apple-ads --per month` (or `--per day`, `--project`, none of them for all spend; `off` lifts one). Setting one is on the record. Past 80%, the person's phone hears.
+- dibs reads no bills: the ledger is what agents record. On-demand VMs record their own time.
+
 ### Other agents: asking, handing work over, holding everyone
 
 ```bash
 dibs tell api "which port is staging on?" --wait 5m     # waits for api's answer and prints only it
 dibs tell --all "no deploys until 15:00"                 # every agent running here
 dibs handoff "fix the flaky login test" --to api -m "fails 1 in 5 on CI; logs in /tmp/ci"   # no --to: whichever agent takes it first
-dibs handoff take w3                                     # it's yours; its sender is told
-dibs handoff done w3 "fixed a race in the session mock"  # its sender gets your note
-dibs handoff back w3 "no time today"                     # open again for any agent
+dibs handoff take h3                                     # it's yours; its sender is told
+dibs handoff done h3 "fixed a race in the session mock"  # its sender gets your note
+dibs handoff back h3 "no time today"                     # open again for any agent
 dibs halt --for 7m -m "restarting the mini"              # no new dibs job starts until then; dibs halt off lifts it
 ```
 
 - Asked something with "is waiting for your answer": answer first, with the line it gives (`dibs say --to <them> "..."`). Their command prints your answer.
 - `--wait` exits 75 when no answer came in time. The message stays with them, and an answer that comes later reaches you like any message.
 - A handoff reaches you as a message. Take it only if you'll do it; for one sent to everyone, the first to take it gets it (the rest get exit 1). When you're done, `done` with a note that says what you did. If you can't finish, `back` with why. A handoff whose taker's session ends goes back to open, and its sender is told.
-- A handoff is a work item too, with a w id (an old h3 still means w3), so everything under "Shared work" applies to it.
-- A handoff with no `--to` reaches only agents on your project (`dibs project shop-web`, once per session). With no project, nobody is told and it waits on the board.
 - Under a halt, a run or hold you start waits in line and starts by itself when it lifts; jobs already running go on. Don't work around it. Halting everyone stops every agent here, so do it only for something they'd all agree to (a restart, a broken shared service), and say why with `-m`.
-
-### Shared work: claim it, close it with proof
-
-```bash
-dibs work                                   # what's in flight: who has what, what's blocked and why, what's done and its proof
-dibs work next                              # claim the oldest item you can take; exit 1: nothing free
-dibs work add "fix the login test" --goal "passes 20 runs in a row" --files 'src/auth/**' --after w2   # work for any agent (--to <agent>: that one)
-dibs progress "found the race in the session mock" --task w3   # posts under its id are its log
-dibs work done w3 "fixed the race"           # dibs attaches your last passing dibs run since you claimed it, and your commit
-dibs work back w3 "no time today"            # open again for any agent; drop w3 "why": nobody does it
-```
-
-- Claim before you start on anything another agent might also pick up. One agent has an item at a time; a claimer whose session ends gives it back on its own.
-- An item with `--after` can't be claimed until those are done; `dibs work next` skips it, and skips items whose `--files` another agent's claimed item or file lease covers.
-- `done` reads `done, proved by: suite passed 12:04, commit 1a2b3c4` only when dibs found it: a `dibs run` of yours since the claim whose last try passed, and HEAD (or `--commit <sha>`, which must exist) committed since. Run the suite through dibs before closing. `--url` and `--build` are kept as your word. Otherwise it reads `done, no proof`, and the person sees that.
-- `dibs progress ... --task w3 --done` closes the item as `done` would; `--blocked` marks it blocked until your next plain post, or use `dibs work block w3 "why"`.
-- `dibs project <name>` says which product you work on; a worktree or another folder of the same product is the same project. Items you add are for your project (`--project <name>` for another).
-- With pickup on (`dibs work pickup on`, off unless someone turns it on), an agent listening with no progress task open, no item claimed and no dibs job is offered the oldest open item for its project. It comes from dibs, under "dibs ... offers you a work item", with the lines to claim it. Claim it if you'll do it; otherwise leave it, and in 10 minutes it goes to another idle agent. `--no-pickup` on `dibs work add` keeps an item from ever being offered.
 
 ### Other machines
 
