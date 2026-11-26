@@ -77,7 +77,7 @@ test('a full OAuth + PKCE sign-in through the relay, then tools/list and tools/c
   const t = await signIn();
   const list = await rpc(t.access_token, 'tools/list');
   assert.equal(list.status, 200, list.body);
-  assert.deepEqual(list.json.result.tools.map(x => x.name).sort(), ['agent', 'agents', 'board', 'history', 'machines', 'messages', 'progress', 'questions', 'resource', 'stats']);
+  assert.deepEqual(list.json.result.tools.map(x => x.name).sort(), ['agent', 'agents', 'board', 'history', 'machines', 'messages', 'progress', 'questions', 'resource', 'stats', 'work']);
   const call = await rpc(t.access_token, 'tools/call', { name: 'board', arguments: {} });
   assert.equal(call.status, 200, call.body);
   assert.match(call.json.result.content[0].text, /No jobs running or waiting|Machine/);

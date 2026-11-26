@@ -110,7 +110,7 @@ test('an MCP client signs in with a code, PKCE and refresh, then reads the agent
   assert.equal(init.result.serverInfo.name, 'dibs');
   assert.equal((await mcp(w, tok.access_token, { jsonrpc: '2.0', method: 'notifications/initialized' })).status, 202);
   const tools = (await (await mcp(w, tok.access_token, { jsonrpc: '2.0', id: 2, method: 'tools/list' })).json()).result.tools.map(x => x.name);
-  assert.deepEqual(tools.sort(), ['agent', 'agents', 'board', 'history', 'machines', 'messages', 'progress', 'questions', 'resource', 'stats']);
+  assert.deepEqual(tools.sort(), ['agent', 'agents', 'board', 'history', 'machines', 'messages', 'progress', 'questions', 'resource', 'stats', 'work']);
   const agents = (await (await mcp(w, tok.access_token, { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'agents', arguments: {} } })).json()).result;
   assert.match(agents.content[0].text, /fish/);
   assert.match(agents.content[0].text, /testflight .*expected done/);

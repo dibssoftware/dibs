@@ -30,14 +30,14 @@ export function commitOf(cwd, ref) {
   return { sha, at: Number(ct) * 1000, subject: (subject || '').slice(0, 120) };
 }
 
-// The newest run of who's that passed since `since`, preferring a test suite. Only each command's
-// last run counts: one that passed and then failed proves nothing.
+// The newest run of who's that passed since `since`, preferring a test suite. Only the last run on
+// each resource counts: a suite that passed and then failed proves nothing, even run another way.
 function passedRun({ who, since, t, events }) {
   if (!who) return null;
   const last = new Map();
   for (const e of events) {
     if (e.kind !== 'end' || e.type !== 'run' || e.who !== who || e.at < since || e.at > t) continue;
-    last.set(e.key || e.cmd || `${e.id}`, e);
+    last.set((e.res || []).join(','), e);
   }
   const passed = [...last.values()].filter(e => e.code === 0).sort((a, b) => b.at - a.at);
   const e = passed.find(e => (e.res || []).includes('test')) || passed[0];

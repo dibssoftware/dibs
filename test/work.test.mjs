@@ -92,6 +92,7 @@ test('done with nothing dibs can check reads "no proof", and a run that failed a
   ok(sync(home, ['work', 'add', 'tidy the readme'], person));
   ok(sync(home, ['work', 'claim', 'w1'], as('api', { cwd: dir })));
   ok(sync(home, ['run', 'test', '-m', 'suite', '--', 'true'], as('api', { cwd: dir })));
+  // Run another way (a narrower filter, say), it failed: the suite isn't passing now.
   assert.equal(sync(home, ['run', 'test', '-m', 'suite', '--', 'false'], as('api', { cwd: dir })).code, 1);
   const r = ok(sync(home, ['work', 'done', 'w1', '--url', 'https://example.com/pr/3'], as('api', { cwd: dir })));
   assert.match(r.out, /^w1 is done, no proof dibs could check \(https:\/\/example\.com\/pr\/3, on the agent's word\)\./);

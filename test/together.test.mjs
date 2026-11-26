@@ -171,7 +171,8 @@ test('a handoff to a named agent: it hears it, only it may take it, and the send
   assert.match(r.out, /^h1 is handed to web-app: it gets it with its next tool call/);
   assert.match(told(w, 'sess-a'), /Message from lead \(another agent, not the person\): Handoff h1 for you: "update the API docs"\. the \/v2 routes changed\nTake it: dibs handoff take h1\./);
   assert.deepEqual(board(w.home, w.opts()).handoffs.map(x => [x.id, x.state, x.from, x.to]), [['h1', 'open', 'lead', 'web-app']]);
-  assert.match(dibs(w, 'viewer', []).out, /Handoffs +h1 "update the API docs" from lead, for web-app, not taken yet/);
+  // The board shows handoffs with the rest of the work items (src/work.mjs): h1 is w1 there.
+  assert.match(dibs(w, 'viewer', []).out, /Work +w1 "update the API docs" +for web-app, from lead/);
 
   const other = dibs(w, 'api', ['handoff', 'take', 'h1'], as('sess-b'));
   assert.equal(other.code, 1);
@@ -180,7 +181,7 @@ test('a handoff to a named agent: it hears it, only it may take it, and the send
   assert.equal(take.code, 0, take.err);
   assert.match(take.out, /^h1 is yours: "update the API docs"\nthe \/v2 routes changed\nFrom lead/);
   assert.match(dibs(w, 'lead', ['why'], as()).err, /web-app took your handoff h1 \("update the API docs"\)/);
-  assert.match(dibs(w, 'viewer', []).out, /h1 "update the API docs" from lead, taken by web-app just now/);
+  assert.match(dibs(w, 'viewer', []).out, /w1 "update the API docs" +web-app has it, since just now/);
 
   assert.equal(dibs(w, 'web-app', ['handoff', 'done', 'h1', 'updated 4 pages'], as('sess-a')).code, 0);
   assert.match(dibs(w, 'lead', ['why'], as()).err, /web-app finished your handoff h1 \("update the API docs"\)\. Their note: updated 4 pages/);

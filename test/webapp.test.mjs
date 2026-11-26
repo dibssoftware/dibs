@@ -306,7 +306,7 @@ test('the page\'s stats and history, and the MCP stats tool, read the same numbe
   const tok = await (await fetch(`${w.base}/oauth/token`, { method: 'POST', body: new URLSearchParams({ grant_type: 'authorization_code', code: g, client_id: reg.client_id, redirect_uri: redirect, code_verifier: verifier }) })).json();
   const rpc = async body => (await fetch(`${w.base}/mcp`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tok.access_token}` }, body: JSON.stringify(body) })).json();
   const tools = (await rpc({ jsonrpc: '2.0', id: 1, method: 'tools/list' })).result.tools.map(x => x.name).sort();
-  assert.deepEqual(tools, ['agent', 'agents', 'board', 'history', 'machines', 'messages', 'progress', 'questions', 'resource', 'stats']);
+  assert.deepEqual(tools, ['agent', 'agents', 'board', 'history', 'machines', 'messages', 'progress', 'questions', 'resource', 'stats', 'work']);
   const r = (await rpc({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'stats', arguments: { agent: 'a1', since: '1d' } } })).result;
   assert.match(r.content[0].text, /^a1, /);
   assert.match(r.content[0].text, /1 failed/);
