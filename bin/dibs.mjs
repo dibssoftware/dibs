@@ -52,6 +52,10 @@ Tell the person
 
 Other agents and their jobs
   dibs tell <agent> "..."                    a message that reaches it with its next tool call (or dibs say --to <agent>)
+  dibs tell <agent> "..." --wait 5m          ...and wait for its answer, which it prints (exit 75: none in time)
+  dibs tell --all "..."                      every agent running here
+  dibs handoff "title" --to <agent> -m "context"   hand a task over (no --to: whichever agent takes it first)
+  dibs halt --for 7m -m "why"                no new dibs job starts until then; running ones go on (dibs halt off lifts it)
   dibs boost <id> high -m "why"              move a job up (urgent|high|normal|low|idle); --owner <its session> if not yours
 
 Look around
@@ -59,6 +63,7 @@ Look around
   dibs why                                   where you are in the queue and what you're waiting for
   dibs when sim                              when you'd get it, without joining the queue
   dibs who sim  |  dibs mine  |  dibs history   who has it, what you have (exit 1: nothing), what happened this week
+  dibs recap --since 2h                      what the other agents finished, got stuck on and decided lately
   dibs yield web-app                         let another agent go first
 
 Set up
@@ -99,6 +104,8 @@ ask without joining the queue
   dibs alerts [--json] [--all]             what's wrong, each with its fix: long waits, memory holding work back, stuck or failed
                                            jobs, dibs's services and hook, a full disk. dibs alerts dismiss <id|all> closes one for a day
   dibs history [--since 7d] [--json]       what happened: busy time, waits and who waited, by resource, agent and hour
+  dibs recap [--since 2h|09:00] [--json]   what happened since your last look: tasks done and stuck, failed runs, decisions
+                                           made without you, notes (an agent's look starts 12h back and moves nothing)
   dibs stats [--json]                      waits against run times, today and the last 7 days: median and 90% by resource
   dibs stats --me | --agent <name> [--since 30d] [--json]
                                            per agent and resource: run and wait time, failures by exit code, what held
@@ -108,6 +115,19 @@ ${LATER_HELP}
 
 work with other agents
   dibs yield <agent> [<res>]               let another agent go first (and release your hold on what they need)
+  dibs tell <agent> "..." --wait 5m        a message, then wait for that agent's answer (dibs say --to you) and print only it;
+                                           exit 75: no answer in time (the message stays with them)
+  dibs tell --all "..."                    the same message to every agent running here (Claude Code sessions, their recent
+                                           subagents, and listeners outside Claude Code)
+  dibs handoff "title" [--to <agent>] [-m "context"]
+                                           hand a task to that agent, or to whichever agent takes it first. It hears it as a
+                                           message; you hear when it's taken and when it's done, with its note
+  dibs handoff take|done|back|cancel <id>  take one (h3); finish it (done h3 "what you did"); give it back ("why"): open to
+                                           any agent again; drop it. A taker whose session ends gives it back on its own
+  dibs handoff list [--all] [--json]       open and taken handoffs (--all: closed ones too)
+  dibs halt [--for 7m|--until 14:30] -m "why"   no new dibs job starts on this machine until then (no time: until lifted);
+                                           running ones go on. Every agent running here is told. dibs halt off lifts it;
+                                           dibs halt says whether one is on
   dibs ask "..."                           send a request or bug report to whoever maintains dibs
 
 ask the person (one-way doors only)
@@ -153,6 +173,8 @@ the person's page and MCP server
   dibs pair --remote [--allow-actions]     a one-time QR code, and a code to type, to pair a phone or any browser with https://app.dibs.cc,
                                            end-to-end encrypted through the relay (dibs service install relay keeps it connected).
                                            It can only look unless --allow-actions; the hook and hours never change remotely
+  dibs pair --remote --allow-talk          the same, and that phone may also message agents and answer their questions,
+                                           asking for Face ID every time; agents read it as the person via that phone
   dibs relay [--url wss://app.dibs.cc]     the relay connection itself, in the foreground
   dibs relay mcp on|off                    let MCP clients (another Claude account's connectors) reach this Mac's read-only MCP at
                                            https://mcp.dibs.cc/mcp through the relay, signing in with a dibs pair code. Off by default
@@ -262,12 +284,12 @@ A profile is a name for a resource with its ports and sizes, set once in config.
 files:<path or glob> is a file lease: while you hold it, dibs guard turns away other sessions' edits and writes there.
 sim is the one shared booted simulator. sim-own boots a private one for your command: its udid is in $SIM, its name in $SIM_NAME.
 Exit codes: the command's own, or 75 gave up waiting (NOT a failure: your command never started; run the
-same command again within 2 minutes to keep your place), 74 this run can't fit on this disk even empty of
+same command again within 2 minutes to keep your place; for dibs tell --wait and dibs question --wait: no answer in time), 74 this run can't fit on this disk even empty of
 other jobs, or its wait limit ran out on disk (low disk otherwise just means you wait),
 76 lost the coordinator or the other machine before the job started (safe to send again),
 77 lost it after the job started on another machine (it may have run: check before running it again),
 127 command didn't start, 2 bad usage (also: you already have this exact command waiting or running),
-1 nothing matched (mine, release), 3 dibs listen heard nothing in time, 70 dibs itself crashed (a bug in dibs; report it: dibs ask "...").
+1 nothing matched (mine, release, a handoff already taken), 3 dibs listen heard nothing in time, 70 dibs itself crashed (a bug in dibs; report it: dibs ask "...").
 A job sent to another machine takes the git working copy (tracked files plus new ones git doesn't ignore;
 outside git, the folder minus build output). .env files, keys and certificates never leave this machine.
 Config: ${paths.config}`;
@@ -361,7 +383,7 @@ const ALIASES = { done: 'release', renew: 'hold', news: 'changes', cool: 'thrott
 const VERBS = new Set(['run', 'hold', 'release', 'when', 'why', 'mine', 'who', 'yield', 'ask', 'requests', 'port', 'throttle', 'changes', 'status', 'help',
   'machines', 'serve', 'join', 'leave', 'worker', 'service', 'invite', 'kick', 'limit', 'guard', 'sims', 'pace', 'setup', 'history', 'stats',
   'question', 'questions', 'answer', 'hours', 'say', 'tell', 'threads', 'listen', 'boost', 'pause', 'resume', 'stop', 'cap', 'later',
-  'progress', 'web', 'pair', 'relay', 'connect', 'alerts', 'init', 'council']);
+  'progress', 'web', 'pair', 'relay', 'connect', 'alerts', 'init', 'halt', 'handoff', 'council', 'recap']);
 
 // A job sent from another machine ends when the worker that started it does,
 // even if the worker was killed outright and couldn't say so.
@@ -497,7 +519,10 @@ async function main() {
     case 'init': return (await lazy('notes')).init(rest);
     case 'relay': return (await lazy('relay')).relay(rest);
     case 'tell': return tell(rest);
+    case 'halt': return (await lazy('halt')).halt(rest);
+    case 'handoff': return (await lazy('handoffs')).handoff(rest);
     case 'council': return (await lazy('council')).council(rest);
+    case 'recap': return (await lazy('recap')).recap(rest);
     case 'threads': return threads(rest);
     case 'listen': return listen(rest);
     case 'boost': return boost(rest, cfg);
@@ -522,6 +547,7 @@ async function readOne(argv) {
   if (verb === 'threads' && only('--json')) return threads(rest);
   if (verb === 'progress' && (only('--json') || only('--json', '-n', COUNT))) return (await lazy('progress')).post(rest);
   if (verb === 'later' && only('list', '--json')) return later(rest, cfg, parse);
+  if (verb === 'recap' && (only('--json') || only('--json', '--since', /^\d+[mhd]$/))) return (await lazy('recap')).recap(rest);
   if (verb === 'history' && only('--json', '--since', /^\d+[mhd]$/)) return (await lazy('history')).history(parse(rest), cfg);
   if (verb === 'stats' && rest[0] === '--json' && (only('--json', '--since', /^\d+[mhd]$/) || only('--json', '--since', /^\d+[mhd]$/, '--agent', /^[^-]/)))
     return (await lazy('stats')).stats(rest, cfg);

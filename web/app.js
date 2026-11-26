@@ -67,6 +67,20 @@
   // left out, nothing older than a day is drawn, and signing out or unpairing clears them.
   const cache = new Map(), inflight = new Map();
   const STORED = /^\/api\/(stats|history)\b/;
+  // The person's last look at this page, kept in this browser: each device catches up from its own.
+  // Back after AWAY_MS or more, the Now view starts with what happened meanwhile.
+  const LOOK = 'dibs:look';
+  const AWAY_MS = 15 * 6e4;
+  let away = null;
+  const looked = () => { try { localStorage.setItem(LOOK, String(Date.now())); } catch {} };
+  function back() {
+    let last = null;
+    try { last = Number(localStorage.getItem(LOOK)) || null; } catch {}
+    if (last && Date.now() - last >= AWAY_MS && !away) away = last;
+    looked();
+  }
+  const recapPath = () => `/api/recap?since=${away}`;
+  back();
   const STORED_FOR = 24 * 36e5;
   const NAME_KEYS = new Set(['who', 'by', 'to', 'act', 'kind', 'type', 'verb', 'rule', 'prio', 'res', 'since', 'name', 'label', 'state', 'id']);
   const numbersAndNames = (x, k) => (Array.isArray(x) ? (x.every(y => typeof y === 'string') && !NAME_KEYS.has(k) ? [] : x.map(y => numbersAndNames(y, k)))
@@ -105,7 +119,7 @@
   // What each view reads besides the board, and how fresh it has to be.
   function needs(v) {
     // Now with no agents yet says whether the hook is set up.
-    if (v === 'now') return [[TODAY, REPORT_MS], ...(data && !data.agents.length && !remote() ? [['/api/settings', FRESH_MS]] : [])];
+    if (v === 'now') return [[TODAY, REPORT_MS], ...(away ? [[recapPath(), REPORT_MS]] : []), ...(data && !data.agents.length && !remote() ? [['/api/settings', FRESH_MS]] : [])];
     if (v === 'schedule') return [[TODAY, REPORT_MS]];
     if (v === 'questions') return [['/api/questions', FRESH_MS]];
     if (v === 'progress') return data?.postsApart ? [['/api/posts', FRESH_MS]] : [];
@@ -133,6 +147,7 @@
     get posts() { return data?.postsApart ? kept('/api/posts') : data?.posts; },
     get threads() { return kept('/api/threads'); },
     get later() { return kept('/api/later'); },
+    get recap() { return away ? kept(recapPath()) : null; },
     get machines() { return kept('/api/machines'); },
     get pairs() { return kept('/api/machines/pairs'); },
     get stats() { return kept(statsPath()); },
@@ -474,6 +489,7 @@
     summary(jobs, running, waiting, working, data.agents.length);
     firstRun();
     capRow();
+    recapSection(side.recap);
     alertsSection(alerts, t);
     needsSection(needs, t);
     schedule(pick, t);
@@ -838,6 +854,42 @@
       card.append(acts);
       return card;
     }));
+  }
+  // What happened while the person was away, from the Mac's recap (src/recap.mjs): what's stuck
+  // and what missed its deadline first, then what finished, then what was decided without them.
+  // Each row opens where it happened; Got it puts the card away until the next time away.
+  function recapSection(r) {
+    const mine = x => !chosen || x.who === chosen;
+    const rows = r ? [
+      ...r.stuck.filter(mine).map(x => ({ dot: 'blocked', head: `${x.who} is stuck`, text: `${x.task}: ${x.text}`, at: x.at, open: () => go('progress', x.who) })),
+      ...r.failed.filter(mine).map(x => ({ dot: 'running', head: `${x.who} missed a deadline`, text: `${x.what} failed (exit ${x.code}).`, at: x.at, open: () => go('history', '') })),
+      ...r.done.filter(mine).map(x => ({ dot: 'busy', head: `${x.who} finished ${x.task}`, text: x.text, at: x.at, open: () => go('progress', x.who) })),
+      ...r.decided.filter(mine).map(x => ({ dot: 'idle', head: `${x.who} decided without you`, text: `${x.text} ${x.answer}.`, at: x.at, open: () => go('questions', '') })),
+    ] : [];
+    const notes = r ? r.notes.filter(mine).reduce((k, x) => k + x.n, 0) : 0;
+    const tail = r && !chosen ? [r.ran && `${r.ran} run${r.ran === 1 ? '' : 's'} finished fine`, r.failing && `${r.failing} failed and ${r.failing === 1 ? "hasn't" : "haven't"} passed since`].filter(Boolean) : [];
+    $('recap-sec').hidden = !rows.length && !notes && !tail.length;
+    if ($('recap-sec').hidden) return;
+    $('recap-note').textContent = `Since ${clockOf(r.since)}`;
+    const SHOW = 6;
+    const cards = rows.slice(0, SHOW).map(x => {
+      const card = el('article', 'need card recap-row');
+      const head = el('div', 'need-head');
+      const title = el('h3', 'need-title');
+      title.append(el('span', `dot ${x.dot}`), ' ', el('b', null, x.head));
+      head.append(title, el('span', 'need-ago', clockOf(x.at)));
+      card.append(head, el('p', 'need-text', x.text));
+      card.tabIndex = 0;
+      card.addEventListener('click', x.open);
+      card.addEventListener('keydown', e => { if (e.key === 'Enter') x.open(); });
+      return card;
+    });
+    const foot = el('div', 'need-acts recap-foot');
+    const line = [...tail, rows.length > SHOW && `${rows.length - SHOW} more in Progress`].filter(Boolean).join('. ');
+    if (line) foot.append(el('span', 'sec-note', `${line}.`));
+    if (notes) foot.append(button('link', `${notes} note${notes === 1 ? '' : 's'} for you`, () => go('messages', '')));
+    foot.append(button('btn', 'Got it', () => { away = null; render(); }));
+    $('recap').replaceChildren(...cards, foot);
   }
   // Tasks agents handed to each other (dibs handoff): open ones and who has the taken ones.
   function handoffs(now) {
@@ -2911,7 +2963,12 @@
     resized = requestAnimationFrame(() => data && render());
   });
   addEventListener('hashchange', () => { const [v, who] = parseHash(); if (v !== view || who !== chosen) go(v, who); });
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) return looked();
+    back();
+    load();
+  });
+  addEventListener('pagehide', looked);
   // On a phone the views are one sideways row: a fade at whichever edge has more past it.
   function edges() {
     const v = $('views');

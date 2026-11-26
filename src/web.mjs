@@ -41,6 +41,7 @@ import { underLock, commit } from './lock.mjs';
 import { boardJson, paceJson } from './commands.mjs';
 import { questionsJson, hours as hoursOf } from './questions.mjs';
 import { threadsJson } from './talk.mjs';
+import { recapNow, sinceOf } from './recap.mjs';
 import { laterJson } from './later.mjs';
 import { guardJson } from './guard.mjs';
 import { servicesJson } from './service.mjs';
@@ -527,7 +528,7 @@ function historyOf(since, b, t = now()) {
 // go only from a phone paired with --allow-talk, each call signed after Face ID.
 // The paired devices list (/api/paired) is here so the dibs app can show who else can reach
 // this Mac; signing one out is a talk call.
-const REMOTE_READ = new Set(['/api/board', '/api/posts', '/api/questions', '/api/threads', '/api/later', '/api/history', '/api/stats', '/api/settings', '/api/machines', '/api/paired']);
+const REMOTE_READ = new Set(['/api/board', '/api/posts', '/api/questions', '/api/threads', '/api/later', '/api/recap', '/api/history', '/api/stats', '/api/settings', '/api/machines', '/api/paired']);
 // Only for a device paired with --allow-actions. Marking a thread read (/api/read) is here, not
 // with the talk calls: it tells no agent anything, so a phone can do it on opening a thread
 // without asking for Face ID.
@@ -601,6 +602,8 @@ export async function api({ method = 'GET', path: where = '/', body = null, sess
         return ok(scrub({ ...j, threads: j.threads.map(th => ({ ...th, messages: th.messages.slice(-THREAD_SHOWN) })) }));
       }
       if (route === '/api/later') return ok(scrub(fresh('later', () => laterJson()).jobs));
+      // ?since=<ms>: the browser's own last look (the page keeps it), so each device catches up from its own.
+      if (route === '/api/recap') return ok(scrub(recapNow(sinceOf(Number(q.get('since'))))));
       if (route === '/api/history') {
         const since = spanOf(q.get('since'));
         return ok(fresh(`history ${since}`, () => historyOf(since, board()), EVENTS_FRESH));

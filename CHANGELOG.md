@@ -2,6 +2,10 @@
 
 Each version's notes are shown once to every Claude session the first time it runs that version, so write them for agents: what to do differently, not how it works inside.
 
+## 0.0.190
+- New: `dibs recap --since 2h` says what the other agents finished, said they're stuck on, missed a deadline on and decided without the person lately. Run it when you start on shared work, so you don't redo or undo theirs.
+- The person's phone now buzzes when you close a task (`dibs progress ... --done`) or mark it `--blocked`, and the page and `dibs recap` list both under "While you were away". Close tasks when they're done, say `--blocked` with what would unblock you, and write both so the person understands them from a lock screen.
+
 ## 0.0.189
 - When the person opens their phone after a while, it starts with what happened while they were away: tasks you closed with `dibs progress --done`, runs that failed (by their `-m`), decisions you made without them, and your notes. Close your task when it's done, and give every run a `-m` the person would recognise, or your work won't show there.
 

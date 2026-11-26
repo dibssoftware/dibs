@@ -809,6 +809,12 @@ button.lrow:hover { background: var(--hover); }
 .need-text { margin: 6px 0 12px; color: var(--ink-2); overflow-wrap: anywhere; }
 .need-acts { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .need-acts .link { font-size: 13px; margin-left: 4px; }
+.recap-row { cursor: pointer; }
+@media (hover: hover) { .recap-row:hover { background: color-mix(in srgb, var(--surface-solid), var(--ink) 3%); } }
+.recap-row:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.recap-row .need-text { margin-bottom: 0; }
+.recap-foot { padding: 4px 2px 0; }
+.recap-foot .btn { margin-left: auto; }
 
 /* Progress: a block per agent, its tasks in one card. */
 .tile { flex: none; display: inline-grid; place-items: center; width: var(--size); height: var(--size); border-radius: 50%; font-size: calc(var(--size) * 0.38); font-weight: 750; letter-spacing: 0; }
