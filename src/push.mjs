@@ -154,7 +154,7 @@ function writeSeen(seen, sent = readPush().sent) {
 
 // What a change to any of the sources looks like from outside: their files' times, and the minute
 // (the person's hours start on one, and a handoff turns ten minutes old on one).
-const SOURCES = ['questions.json', 'messages.json', 'handoffs.json'].map(f => path.join(HOME, f)).concat(paths.state, paths.config, PROGRESS);
+const SOURCES = ['questions.json', 'messages.json', 'handoffs.json', 'rules.json'].map(f => path.join(HOME, f)).concat(paths.state, paths.config, PROGRESS);
 const mtime = f => { try { return fs.statSync(f).mtimeMs; } catch { return 0; } };
 
 // The connector's notifier. phones(): paired devices with a push registration, [{ did, rth, tok,
