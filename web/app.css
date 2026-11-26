@@ -1016,3 +1016,8 @@ button.prog { cursor: pointer; }
 @keyframes dibs-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .status.busy::before { animation: none; border-right-color: currentColor; opacity: 0.6; } }
 .human-frame { position: absolute; left: -10px; top: -10px; width: 1px; height: 1px; border: 0; opacity: 0; pointer-events: none; }
+/* Work an agent left unfinished: its package reads as the agent's record, wrapped, in the page's mono size. */
+.carry details { margin: 6px 0; }
+.carry summary { cursor: pointer; font-size: 13px; }
+.carry-text { white-space: pre-wrap; font-size: 12px; line-height: 1.45; margin: 6px 0 0; max-height: 320px; overflow: auto; }
+.carry select { font: inherit; font-size: 13px; padding: 4px 6px; }

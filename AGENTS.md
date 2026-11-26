@@ -74,6 +74,7 @@ Always run the suite through dibs: it spawns real processes and coordinators, an
 | `CLAUDE_CODE_CHILD_SESSION`, `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS`, `CLAUDE_CODE_SIMPLE` | whether dibs thinks a Claude Code tool call is waiting (no limit). test/helpers.mjs clears them; set them per test |
 | `DIBS_PAIR_PORT` | the UDP port a coordinator answers pairing lookups on and `dibs join <code>` broadcasts to (default the coordinator's port, 7420), so a test's coordinator on a free port can be found |
 | `DIBS_TAILSCALE` | the Tailscale CLI `dibs join <code>` asks for peers; `none` for no Tailscale, so tests never reach a real tailnet |
+| `DIBS_CARRY_GRACE` | ms a session's transcript must be still, once its process is gone, before dibs hands its unfinished work on (default 2 min, src/carry.mjs), so a test sees it at once |
 | `DIBS_LISTEN_POLL` | ms between `dibs listen`'s looks at its queue and its session (default 5000), so a test sees a listener notice its session is gone in a second |
 | `DIBS_SERVE_TIMING` | shorter coordinator timeouts (beatHold, workerLost, clientLost) |
 | `DIBS_CLAUDE_SETTINGS` | settings.json path for `dibs guard install` |
@@ -139,6 +140,7 @@ src/questions.mjs   dibs question, questions, answer, hours: agents queuing ques
 src/vault.mjs       dibs secret: credentials agents use unseen; values in the Keychain (or an encrypted file), names, rules and uses in vault.json
 src/prints.mjs      fingerprints of stored values, for the guard, event redaction and remote jobs to spot one without loading it
 src/talk.mjs        dibs say, tell, threads: one thread per agent, and handing the person's messages over in the hook (its own file and lock)
+src/carry.mjs       work outlives the session: a session found ended with work open becomes a handoff of what dibs knows, offered to a listener in the same repo, else shown to the person
 src/notices.mjs     dibs's notices to an agent about its own jobs (stuck, over its memory, paused), and the duplicate-run check; detection lives in acquire, plain and measure
 src/primer.mjs      the few lines every new session and subagent hears about dibs, from the hook's SessionStart
 src/answers.mjs     dibs ask: the closest passages from the docs

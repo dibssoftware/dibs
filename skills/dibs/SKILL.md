@@ -175,12 +175,14 @@ dibs handoff "fix the flaky login test" --to api -m "fails 1 in 5 on CI; logs in
 dibs handoff take h3                                     # it's yours; its sender is told
 dibs handoff done h3 "fixed a race in the session mock"  # its sender gets your note
 dibs handoff back h3 "no time today"                     # open again for any agent
+dibs handoff give h7 web-app                             # an open one is that agent's to take; it hears it now
 dibs halt --for 7m -m "restarting the mini"              # no new dibs job starts until then; dibs halt off lifts it
 ```
 
 - Asked something with "is waiting for your answer": answer first, with the line it gives (`dibs say --to <them> "..."`). Their command prints your answer.
 - `--wait` exits 75 when no answer came in time. The message stays with them, and an answer that comes later reaches you like any message.
 - A handoff reaches you as a message. Take it only if you'll do it; for one sent to everyone, the first to take it gets it (the rest get exit 1). When you're done, `done` with a note that says what you did. If you can't finish, `back` with why. A handoff whose taker's session ends goes back to open, and its sender is told.
+- Work outlives its session. When a session ends (a full context, a crash, a closed window) and its last progress post wasn't `--done`, or it had taken a handoff, dibs makes a handoff of it with what it knows: the folder and branch, uncommitted files and unpushed commits, the open task and its last posts, unanswered questions, files it held. An agent listening in the same project hears it first, as a message from dibs (not the person); else the person gives it to an agent or drops it. Offered one: take it if you'll finish it, else `back` with why. Close tasks with `--done` when they're done, so a session that ends cleanly leaves nothing behind.
 - Under a halt, a run or hold you start waits in line and starts by itself when it lifts; jobs already running go on. Don't work around it. Halting everyone stops every agent here, so do it only for something they'd all agree to (a restart, a broken shared service), and say why with `-m`.
 
 ### Other machines

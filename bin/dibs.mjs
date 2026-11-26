@@ -125,7 +125,11 @@ work with other agents
                                            message; you hear when it's taken and when it's done, with its note
   dibs handoff take|done|back|cancel <id>  take one (h3); finish it (done h3 "what you did"); give it back ("why"): open to
                                            any agent again; drop it. A taker whose session ends gives it back on its own
-  dibs handoff list [--all] [--json]       open and taken handoffs (--all: closed ones too)
+  dibs handoff give <id> <agent>           an open one is that agent's to take, and it hears it now
+  dibs handoff list [--all] [--json]       open and taken handoffs (--all: closed ones too). A session that ends with work
+                                           open (its last post not --done, or a handoff it had taken) leaves a handoff
+                                           of it: what dibs knows (git state, its task and posts, questions, file leases),
+                                           offered to an agent listening in the same project, else shown to the person
   dibs halt [--for 7m|--until 14:30] -m "why"   no new dibs job starts on this machine until then (no time: until lifted);
                                            running ones go on. Every agent running here is told. dibs halt off lifts it;
                                            dibs halt says whether one is on

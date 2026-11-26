@@ -244,7 +244,12 @@ export async function throttle(o, cfg) {
     // Alerts open and close even while nobody looks at the board (src/alerts.mjs); the scan itself keeps its pace.
     scanAlerts({ s: peek(), cfg, hist: history(), watcher: true });
     // Open progress tasks gone quiet or past their ETA: their agents hear about it (src/notices.mjs).
-    if (now() - nudged >= SAMPLE_EVERY) { nudged = now(); progressScan(); }
+    if (now() - nudged >= SAMPLE_EVERY) {
+      nudged = now();
+      progressScan();
+      // Sessions that ended mid-task: their work becomes a handoff (src/carry.mjs). Loaded only here, and not waited on: it reads git.
+      import('./carry.mjs').then(m => m.sweepSoon()).catch(e => fs.appendFileSync(LOG, `${new Date().toISOString()} couldn't look for work left unfinished: ${e.message}\n`));
+    }
     if (now() - sampled >= SAMPLE_EVERY) {
       sampled = now();
       const m = machine();

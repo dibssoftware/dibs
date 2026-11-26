@@ -938,12 +938,48 @@
     const open = list.filter(x => x.state === 'open').length;
     $('handoffs-note').textContent = open ? `${open} not taken yet` : 'All taken';
     $('handoffs').replaceChildren(...list.map(x => {
+      if (x.carry) return carried(x, now);
       const row = el('div', 'row');
       const where = x.state === 'taken' ? `${x.taker} took it ${ago(now - x.takenAt)}` : x.to ? `for ${x.to}, not taken yet` : 'for any agent, not taken yet';
       row.append(el('b', null, x.title), el('span', 'sec-note', ` from ${x.from}, ${where}`));
       if (x.context) row.title = x.context;
       return row;
     }));
+  }
+  // Work an agent left unfinished when its session ended: what dibs knows of it, and the person's
+  // two moves, give it to an agent or drop it. Giving sends that agent work, so it needs talk.
+  function carried(x, now) {
+    const c = x.carry, key = `handoff-${x.id}`;
+    const row = el('div', 'row carry');
+    const where = x.state === 'taken' ? `${x.taker} took it ${ago(now - x.takenAt)}` : x.to ? `given to ${x.to}, not taken yet`
+      : c.offered && !c.returned ? `offered to ${c.offered}, not taken yet` : 'nobody has it';
+    row.append(el('b', null, `${c.who} stopped mid-task: ${x.title}`), el('span', 'sec-note', ` ${ago(now - c.stoppedAt)}, ${where}`));
+    const facts = [c.branch && `branch ${c.branch}`, c.changed ? `${plural(c.changed, 'file')} not committed` : null,
+      c.unpushed ? `${plural(c.unpushed, 'commit')} not pushed` : null].filter(Boolean);
+    if (facts.length) row.append(el('p', 'sec-note', facts.join(', ')));
+    const more = el('details');
+    more.append(el('summary', null, 'What dibs knows'), el('pre', 'carry-text', c.text));
+    row.append(more);
+    if (x.state !== 'open') return row;
+    const acts = el('div', 'need-acts');
+    if (canTalk()) {
+      const names = [...new Set([...(data.listening || []), ...(data.agents || []).map(a => a.who)])].filter(n => n !== c.who);
+      if (names.length) {
+        const pick = el('select');
+        pick.setAttribute('aria-label', 'Agent to give it to');
+        for (const n of names) pick.append(el('option', null, n));
+        const give = button('btn primary', 'Give to agent', () => post(`/api/handoffs/${x.id}/give`, { to: pick.value }, key));
+        give.disabled = busy.has(key);
+        acts.append(pick, give);
+      }
+    }
+    if (canAct()) {
+      const drop = button('btn quiet', 'Drop it', () => post(`/api/handoffs/${x.id}/drop`, {}, key));
+      drop.disabled = busy.has(key);
+      acts.append(drop);
+    }
+    if (acts.childNodes.length) row.append(acts);
+    return row;
   }
   // The clock today; with the weekday within a week, the date further off, so yesterday's 6:40 PM doesn't read as later today.
   function clockOf(ms) {
