@@ -53,4 +53,14 @@ struct TimelineTests {
         #expect(!Timeline.divider(now.addingTimeInterval(-3 * 86400), now: now, calendar: cal).hasPrefix("Yesterday"))
         #expect(Timeline.divider(now.addingTimeInterval(-30 * 86400), now: now, calendar: cal).contains(","))
     }
+
+    @Test func aYesOrNoQuestionTheAgentEndedOnGetsOneTapAnswersUntilThePersonReplies() {
+        let ask = text("Want me to add those 5 at the same $3 bid? Yes or no.", .note, at: 0)
+        #expect(Timeline.quickReplies([ask]) == ["Yes", "No"])
+        #expect(Timeline.quickReplies([text("Done. Should I ship it?", .note, at: 0)]) == ["Yes", "No"])
+        #expect(Timeline.quickReplies([ask, text("Yes", .mine, at: 1)]).isEmpty)
+        #expect(Timeline.quickReplies([text("Staging or prod?", .note, at: 0)]).isEmpty)
+        #expect(Timeline.quickReplies([text("What should the title say?", .note, at: 0)]).isEmpty)
+        #expect(Timeline.quickReplies([text("Tests pass.", .note, at: 0)]).isEmpty)
+    }
 }

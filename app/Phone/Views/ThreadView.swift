@@ -41,6 +41,10 @@ struct ThreadView: View {
         .toolbar(.hidden, for: .tabBar)
         .modifier(Chrome(thread: thread, who: who, about: $about))
         .sheet(isPresented: $about) { aboutSheet }
+        // The sheet over a raised keyboard was half hidden (TestFlight feedback, build 8).
+        .onChange(of: about) { _, open in
+            if open { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) }
+        }
         .onAppear { store.opened(to) }
         .onChange(of: thread?.last) { store.opened(to) }
         // Again whenever its task moves on or it says something, so a new post shows without a pull.
@@ -71,7 +75,7 @@ struct ThreadView: View {
             }
             .defaultScrollAnchor(.bottom)
             .scrollDismissesKeyboard(.interactively)
-            .scrollEdgeEffectStyle(.hard, for: .top)
+            .scrollEdgeEffectStyle(.soft, for: .top)
             .onChange(of: entries.count) { withAnimation(.snappy) { reader.scrollTo("end", anchor: .bottom) } }
         }
         .refreshable { await store.refreshNow(); await loadPosts() }
@@ -209,10 +213,10 @@ private struct WorkStrip: View {
                     Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(Palette.ink3)
                 }
                 .padding(.horizontal, 14)
-                .padding(.vertical, 9)
+                .padding(.vertical, 8)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .card(radius: 14)
                 .contentShape(.rect)
+                .glassEffect(.regular.tint(Palette.canvas.opacity(0.7)).interactive(), in: .rect(cornerRadius: 18))
             }
             .buttonStyle(.plain)
             .padding(.horizontal, 12)
@@ -484,35 +488,49 @@ private struct Composer: View {
                     Text(reach.sentence).font(Typeface.footnote).foregroundStyle(Palette.ink2).padding(.horizontal, 6)
                 }
                 let empty = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                // One field with the send button inside it, as in Messages.
-                HStack(alignment: .bottom, spacing: 6) {
-                    TextField("Message \(store.who(to).name)", text: $text, axis: .vertical)
-                        .font(Typeface.body)
-                        .lineLimit(1 ... 6)
-                        .focused($focused)
-                        .padding(.leading, 14)
-                        .padding(.vertical, 9)
-                    Button {
-                        Task { await send() }
-                    } label: {
-                        Image(systemName: sending ? "ellipsis" : "arrow.up")
-                            .font(.callout.weight(.bold))
-                            .foregroundStyle(.white)
-                            .frame(width: 30, height: 30)
-                            .background(Palette.accent, in: Circle())
-                            .contentShape(Circle())
+                // The agent asked a yes or no question in its own words: answer it in one tap.
+                let replies = Timeline.quickReplies(store.conversation(to))
+                if !replies.isEmpty && empty && !sending {
+                    HStack(spacing: 8) {
+                        ForEach(replies, id: \.self) { r in
+                            Button(r) { Task { await send(r) } }
+                                .font(Typeface.callout.weight(.semibold))
+                                .buttonStyle(.glass)
+                        }
                     }
-                    .buttonStyle(.plain)
-                    .opacity(empty && !sending ? 0 : 1)
-                    .scaleEffect(empty && !sending ? 0.6 : 1)
-                    .animation(.snappy(duration: 0.2), value: empty)
-                    .disabled(sending || empty)
-                    .padding(.trailing, 5)
-                    .padding(.bottom, 5)
-                    .accessibilityLabel(sending ? "Sending" : "Send")
+                    .padding(.horizontal, 2)
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
                 }
-                .background(Palette.surface, in: .rect(cornerRadius: 21, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 21, style: .continuous).strokeBorder(Palette.hairline, lineWidth: 1))
+                // One glass field with the send button inside it, as in Messages.
+                GlassEffectContainer(spacing: 8) {
+                    HStack(alignment: .bottom, spacing: 6) {
+                        TextField("Message \(store.who(to).name)", text: $text, axis: .vertical)
+                            .font(Typeface.body)
+                            .lineLimit(1 ... 6)
+                            .focused($focused)
+                            .padding(.leading, 16)
+                            .padding(.vertical, 11)
+                        if !empty || sending {
+                            Button {
+                                Task { await send() }
+                            } label: {
+                                Image(systemName: sending ? "ellipsis" : "arrow.up")
+                                    .font(.callout.weight(.bold))
+                                    .frame(width: 30, height: 30)
+                            }
+                            .buttonStyle(.glassProminent)
+                            .buttonBorderShape(.circle)
+                            .tint(Palette.accent)
+                            .disabled(sending || empty)
+                            .padding(.trailing, 5)
+                            .padding(.bottom, 5)
+                            .transition(.scale(scale: 0.5).combined(with: .opacity))
+                            .accessibilityLabel(sending ? "Sending" : "Send")
+                        }
+                    }
+                    .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 22))
+                }
+                .animation(.snappy(duration: 0.2), value: empty)
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
@@ -520,12 +538,12 @@ private struct Composer: View {
         }
     }
 
-    private func send() async {
-        let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    private func send(_ reply: String? = nil) async {
+        let words = (reply ?? text).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !words.isEmpty else { return }
         sending = true
         if await store.tell(to, words) {
-            text = ""
+            if reply == nil { text = "" }
             sent += 1
         }
         sending = false

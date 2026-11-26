@@ -67,6 +67,22 @@ enum Timeline {
         return out
     }
 
+    // One-tap answers to a yes or no question the agent asked in its own words ("Want me to add
+    // those 5? Yes or no."), while the person hasn't answered since. Plain matching, no model:
+    // only a question its last text ends on, phrased as one that takes a yes or a no.
+    static func quickReplies(_ items: [ChatItem]) -> [String] {
+        guard let last = items.last(where: { $0.kind != .decided }), last.kind == .note else { return [] }
+        let t = last.text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if t.hasSuffix("yes or no?") || t.hasSuffix("yes or no.") || t.hasSuffix("yes or no") || t.hasSuffix("(yes/no)") || t.hasSuffix("y/n?") { return ["Yes", "No"] }
+        // The last sentence is a question that opens the way yes or no questions do.
+        guard t.hasSuffix("?") else { return [] }
+        let sentence = t.dropLast().split(whereSeparator: { ".!?\n".contains($0) }).last.map(String.init)?.trimmingCharacters(in: .whitespaces) ?? ""
+        // "A or B?" isn't a yes or no question.
+        if sentence.contains(" or ") { return [] }
+        let openers = ["should i", "should we", "shall i", "shall we", "want me to", "do you want", "can i", "may i", "ok to", "okay to", "go ahead", "ready to", "is it ok", "is that ok", "sound good", "does that work", "good to go", "ship it", "proceed"]
+        return openers.contains(where: { sentence.hasPrefix($0) || sentence.contains(", \($0)") }) ? ["Yes", "No"] : []
+    }
+
     // "Today 12:05 PM", "Yesterday 9:10 PM", "Tue 9:10 PM", "Nov 12, 9:10 PM".
     static func divider(_ d: Date, now: Date = .now, calendar: Calendar = .current) -> String {
         let time = d.formatted(date: .omitted, time: .shortened)
