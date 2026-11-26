@@ -24,70 +24,265 @@ struct ThreadView: View {
         .padding(.bottom, 4)
     }
 
+    @State private var posts: [ProgressPost] = []
+    @State private var about = false
+
+    private var entries: [Timeline.Entry] { Timeline.build(items, posts: posts) }
+    private var working: Bool { thread.map { Describe.now($0) != nil } ?? false }
+
     var body: some View {
+        conversation
+        // A bar of its own under the title: the conversation scrolls beneath it, as beneath the title.
+        .safeAreaBar(edge: .top) {
+            if let thread { WorkStrip(thread: thread) { about = true } }
+        }
+        .backdrop()
+        .safeAreaInset(edge: .bottom) { Composer(to: to, reach: thread?.reach ?? .working) }
+        .toolbar(.hidden, for: .tabBar)
+        .modifier(Chrome(thread: thread, who: who, about: $about))
+        .sheet(isPresented: $about) { aboutSheet }
+        .onAppear { store.opened(to) }
+        .onChange(of: thread?.last) { store.opened(to) }
+        // Again whenever its task moves on or it says something, so a new post shows without a pull.
+        .task(id: "\(thread?.task?.at ?? 0) \(thread?.last ?? 0)") { await loadPosts() }
+    }
+
+    private var conversation: some View {
         ScrollViewReader { reader in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 10) {
-                    StatusBanners(hold: false)
-                    if who.isSub { subLine }
-                    if let thread, thread.about != nil || thread.task != nil || !Describe.myJobs(thread, board: store.board).isEmpty {
-                        AboutCard(thread: thread, sub: who.isSub)
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    StatusBanners(hold: false).padding(.bottom, 10)
+                    ForEach(entries) { e in
+                        row(e).padding(.top, gap(e))
                     }
-                    if let thread { AgentPosts(thread: thread) }
-                    // Texts in a row read as one run, as in Messages: close together, the status under the last
-                    // (or under any whose status differs from the next).
-                    ForEach(Array(items.enumerated()), id: \.element.id) { i, item in
-                        let next = i + 1 < items.count ? items[i + 1] : nil
-                        let prev = i > 0 ? items[i - 1] : nil
-                        let runOn = item.kind == .mine && next?.kind == .mine
-                        Bubble(item: item, name: who.name, status: runOn && next?.shortDelivery == item.shortDelivery ? nil : item.shortDelivery)
-                            .padding(.top, item.kind == .mine && prev?.kind == .mine ? -7 : 0)
-                    }
-                    if items.isEmpty {
+                    if items.isEmpty && posts.isEmpty {
                         Text("Nothing between you and \(who.name) yet. What you write reaches it as your words.")
                             .font(Typeface.callout).foregroundStyle(Palette.ink2)
                             .padding(.top, 12)
                     }
+                    if working {
+                        Typing().padding(.top, 12).transition(.opacity.combined(with: .scale(scale: 0.8, anchor: .bottomLeading)))
+                    }
                     Color.clear.frame(height: 1).id("end")
                 }
-                .padding(.horizontal, 16)
+                .animation(.snappy, value: working)
+                .padding(.horizontal, 14)
                 .padding(.vertical, 12)
             }
             .defaultScrollAnchor(.bottom)
+            .scrollDismissesKeyboard(.interactively)
             .scrollEdgeEffectStyle(.hard, for: .top)
-            .onChange(of: items.count) { reader.scrollTo("end", anchor: .bottom) }
+            .onChange(of: entries.count) { withAnimation(.snappy) { reader.scrollTo("end", anchor: .bottom) } }
         }
-        .backdrop()
-        .safeAreaInset(edge: .bottom) { Composer(to: to, reach: thread?.reach ?? .working) }
-        .navigationTitle(who.name)
-        .navigationBarTitleDisplayMode(.inline)
-        // A solid bar, the canvas's color: the conversation never shows through the title.
-        .toolbarBackground(Palette.canvas, for: .navigationBar)
-        .toolbarBackgroundVisibility(.visible, for: .navigationBar)
-        .toolbar {
-            ToolbarItem(placement: .principal) {
-                // What it's for leads, as everywhere else; its name and state under it.
-                VStack(spacing: 1) {
-                    HStack(spacing: 5) {
-                        Text(thread.flatMap(Describe.headline) ?? who.name).font(Typeface.headline).foregroundStyle(Palette.ink).lineLimit(1)
-                        if who.isSub { SubMark() }
+        .refreshable { await store.refreshNow(); await loadPosts() }
+    }
+
+    @ViewBuilder private var aboutSheet: some View {
+        if let thread {
+            NavigationStack {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) {
+                        if who.isSub { subLine }
+                        AboutCard(thread: thread, sub: who.isSub)
+                        AgentPosts(thread: thread)
                     }
-                    if let thread {
-                        (Text(Describe.headline(thread) != nil ? "\(who.name) · " : "").foregroundStyle(Palette.ink3)
-                            + Text(Inbox.state(of: thread)).foregroundStyle(thread.reach.hears ? Palette.working : Palette.ink3))
-                            .font(Typeface.footnote)
-                            .lineLimit(1)
-                    }
+                    .padding(16)
                 }
-                .frame(maxWidth: 260)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("\(who.spoken), \(thread.map(Inbox.state(of:)) ?? "")")
-                .accessibilityAddTraits(.isHeader)
+                .backdrop()
+                .navigationTitle(who.name)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { about = false } } }
+            }
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+        }
+    }
+
+    @ViewBuilder private func row(_ e: Timeline.Entry) -> some View {
+        switch e {
+        case .time(let d):
+            Text(Timeline.divider(d))
+                .font(Typeface.label).tracking(0.2)
+                .foregroundStyle(Palette.ink3)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 4)
+        case .text(let item, let first, let last):
+            Bubble(item: item, name: who.name, first: first, last: last)
+        case .post(let p):
+            PostLine(post: p)
+        }
+    }
+
+    // Close within a run, apart between runs, as in Messages.
+    private func gap(_ e: Timeline.Entry) -> CGFloat {
+        switch e {
+        case .time: 14
+        case .text(_, let first, _): first ? 10 : 2
+        case .post: 8
+        }
+    }
+
+    private func loadPosts() async {
+        guard let thread else { return }
+        // One post this app can't read doesn't cost the rest.
+        guard let list = await store.read([Lenient<ProgressPost>].self, "/api/posts") else { return }
+        posts = Describe.posts(thread, list.compactMap(\.value))
+    }
+}
+
+
+// The title bar: what the agent is for, its name and state under it; tapping it shows everything
+// about the agent, as a contact card does in Messages. Solid, the canvas's color.
+private struct Chrome: ViewModifier {
+    let thread: AgentThread?
+    let who: Inbox.Who
+    @Binding var about: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .navigationTitle(who.name)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(Palette.canvas, for: .navigationBar)
+            .toolbarBackgroundVisibility(.visible, for: .navigationBar)
+            .toolbar {
+                ToolbarItem(placement: .principal) {
+                    // What it's for leads, as everywhere else; its name and state under it. Tapping it
+                    // shows everything about the agent, as a contact card does in Messages.
+                    Button { about = true } label: {
+                        VStack(spacing: 1) {
+                            HStack(spacing: 5) {
+                                Text(thread.flatMap(Describe.headline) ?? who.name).font(Typeface.headline).foregroundStyle(Palette.ink).lineLimit(1)
+                                if who.isSub { SubMark() }
+                            }
+                            if let thread {
+                                (Text(Describe.headline(thread) != nil ? "\(who.name) · " : "").foregroundStyle(Palette.ink3)
+                                    + Text(Inbox.state(of: thread)).foregroundStyle(thread.reach.hears ? Palette.working : Palette.ink3)
+                                    + Text(" \(Image(systemName: "chevron.right"))").foregroundStyle(Palette.ink3))
+                                    .font(Typeface.footnote)
+                                    .lineLimit(1)
+                            }
+                        }
+                        .frame(maxWidth: 260)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("\(who.spoken), \(thread.map(Inbox.state(of:)) ?? "")")
+                    .accessibilityHint("Shows what it's for, what it's doing and what it was asked")
+                    .accessibilityAddTraits([.isHeader, .isButton])
+                }
+            }
+    }
+}
+
+// Under the title: what the agent is doing this minute, else the task it's on, in one line that
+// stays put while the conversation scrolls. Tapping it shows everything about the agent.
+private struct WorkStrip: View {
+    let thread: AgentThread
+    let open: () -> Void
+
+    var body: some View {
+        let now = Describe.now(thread)
+        let task = Describe.task(thread)
+        if now != nil || task != nil {
+            Button(action: open) {
+                HStack(spacing: 10) {
+                    if now != nil {
+                        Pulse(color: Palette.working)
+                    } else {
+                        Image(systemName: task?.done == true ? "checkmark.circle.fill" : "circle.dotted")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(task?.done == true ? Palette.working : task?.late == true ? Palette.accent : Palette.ink3)
+                    }
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(now?.text ?? task?.text ?? "")
+                            .font(Typeface.callout.weight(.medium))
+                            .foregroundStyle(Palette.ink)
+                            .lineLimit(1)
+                        if let task, now != nil || task.name != nil {
+                            Text([task.name, now != nil ? task.text : nil, task.due].compactMap { $0 }.joined(separator: " · "))
+                                .font(Typeface.footnote)
+                                .foregroundStyle(task.late ? Palette.accent : Palette.ink3)
+                                .lineLimit(1)
+                        }
+                    }
+                    Spacer(minLength: 4)
+                    Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(Palette.ink3)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 9)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .card(radius: 14)
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .padding(.horizontal, 12)
+            .padding(.top, 6)
+            .padding(.bottom, 4)
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel([now.map { "Now: \($0.text)" }, task.map { "Task: \($0.name.map { "\($0), " } ?? "")\($0.text)\($0.due.map { ", \($0)" } ?? "")" }].compactMap { $0 }.joined(separator: ". "))
+            .accessibilityAddTraits(.isButton)
+        }
+    }
+}
+
+// A green dot that breathes while the agent works.
+private struct Pulse: View {
+    let color: Color
+    var body: some View {
+        Circle().fill(color).frame(width: 8, height: 8)
+            .phaseAnimator([false, true]) { dot, on in
+                dot.background(Circle().fill(color.opacity(on ? 0 : 0.35)).scaleEffect(on ? 2.6 : 1))
+            } animation: { _ in .easeOut(duration: 1.4) }
+            .frame(width: 14, height: 14)
+            .accessibilityHidden(true)
+    }
+}
+
+// Three dots in a bubble while the agent works, where its next text will appear.
+private struct Typing: View {
+    var body: some View {
+        HStack(spacing: 4) {
+            ForEach(0 ..< 3, id: \.self) { i in
+                Circle().fill(Palette.ink3).frame(width: 7, height: 7)
+                    .phaseAnimator([0.35, 1.0]) { dot, o in dot.opacity(o) } animation: { _ in
+                        .easeInOut(duration: 0.55).delay(Double(i) * 0.18)
+                    }
             }
         }
-        .onAppear { store.opened(to) }
-        .onChange(of: thread?.last) { store.opened(to) }
-        .refreshable { await store.refreshNow() }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .background(Palette.theirs, in: .rect(cornerRadius: 20))
+        .accessibilityLabel("Working")
+    }
+}
+
+// One progress post, between the texts at the time it was posted: the agent's own words on what
+// it did, small, so the conversation stays the conversation.
+private struct PostLine: View {
+    let post: ProgressPost
+    @State private var whole = false
+
+    var body: some View {
+        let state = post.state
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: state == "done" ? "checkmark.circle.fill" : state == "blocked" ? "exclamationmark.circle.fill" : "arrow.right.circle")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(state == "done" ? Palette.working : state == "blocked" ? Palette.accent : Palette.ink3)
+            (Text(post.task.map { "\($0)\(state == "doing" ? "" : ", \(state)"): " } ?? (state == "doing" ? "" : "\(state.capitalized): "))
+                .font(Typeface.footnote.weight(.semibold))
+                .foregroundStyle(state == "blocked" ? Palette.accent : Palette.ink2)
+             + Text(post.text).font(Typeface.footnote).foregroundStyle(Palette.ink2))
+                .lineLimit(whole ? nil : 2)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.horizontal, 6)
+        .padding(.trailing, 40)
+        .contentShape(.rect)
+        .onTapGesture { withAnimation(.snappy) { whole.toggle() } }
+        .contextMenu { Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = post.text } }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Progress\(post.task.map { " on \($0)" } ?? ""), \(state): \(post.text)")
     }
 }
 
@@ -156,7 +351,8 @@ private struct Bubble: View {
     @Environment(PhoneStore.self) private var store
     let item: ChatItem
     let name: String
-    var status: String?
+    var first = true
+    var last = true
 
     // A question still waiting on the person: the same ticket as Needs you, answered right here.
     private var open: Question? {
@@ -176,63 +372,89 @@ private struct Bubble: View {
         }
     }
 
+    // Rounded all round, but squared off toward the speaker where the run goes on, as in Messages.
+    private func shape(mine: Bool) -> UnevenRoundedRectangle {
+        let big: CGFloat = 20, small: CGFloat = 6
+        return UnevenRoundedRectangle(
+            topLeadingRadius: !mine && !first ? small : big,
+            bottomLeadingRadius: !mine && !last ? small : big,
+            bottomTrailingRadius: mine && !last ? small : big,
+            topTrailingRadius: mine && !first ? small : big,
+            style: .continuous)
+    }
+
+    // Agents write markdown: code, bold and links read as such; anything else stays as written.
+    private var words: AttributedString {
+        (try? AttributedString(markdown: item.text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(item.text)
+    }
+
     private var mine: some View {
-        VStack(alignment: .trailing, spacing: 4) {
-            Text(item.text)
+        VStack(alignment: .trailing, spacing: 3) {
+            Text(words)
                 .font(Typeface.body)
-                .foregroundStyle(Palette.ink)
-                .padding(.horizontal, 13)
+                .foregroundStyle(Palette.onInk)
+                .tint(Palette.onInk)
+                .padding(.horizontal, 14)
                 .padding(.vertical, 9)
-                .background(Palette.mine, in: .rect(cornerRadius: 18))
-            if let status {
-                Text(status).font(Typeface.footnote).foregroundStyle(item.queued ? Palette.accent : Palette.ink3)
+                .background(Palette.ink, in: shape(mine: true))
+                .contextMenu { copy }
+            if last, let status = item.shortDelivery {
+                Text(status)
+                    .font(Typeface.label)
+                    .foregroundStyle(item.queued ? Palette.accent : Palette.ink3)
+                    .padding(.trailing, 4)
             }
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
-        .padding(.leading, 48)
+        .padding(.leading, 56)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("You: \(item.text). \(item.delivery ?? "")")
     }
 
     private var theirs: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(item.text)
+        VStack(alignment: .leading, spacing: 4) {
+            Text(words)
                 .font(Typeface.body)
                 .foregroundStyle(Palette.ink)
-                .textSelection(.enabled)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 9)
+                .background(Palette.theirs, in: shape(mine: false))
+                .contextMenu { copy }
             if let q = item.question {
-                if q.open {
-                    NavigationLink(value: Route.question(q.id)) {
-                        Text("Answer").font(Typeface.callout.weight(.semibold))
+                Group {
+                    if q.open {
+                        NavigationLink(value: Route.question(q.id)) {
+                            Text("Answer").font(Typeface.callout.weight(.semibold))
+                        }
+                        .buttonStyle(.dibsPrimary)
+                    } else if let answer = q.answer {
+                        Label("You answered \(answer)", systemImage: "arrowshape.turn.up.left.fill")
+                            .font(Typeface.footnote).foregroundStyle(Palette.ink2)
+                    } else {
+                        Text(q.state == "dismissed" ? "You let it go." : "Closed without an answer.").font(Typeface.footnote).foregroundStyle(Palette.ink3)
                     }
-                    .buttonStyle(.dibsPrimary)
-                } else if let answer = q.answer {
-                    Text("You answered: \(answer)").font(Typeface.footnote).foregroundStyle(Palette.ink2)
-                } else {
-                    Text(q.state == "dismissed" ? "You let it go." : "Closed without an answer.").font(Typeface.footnote).foregroundStyle(Palette.ink3)
                 }
-            }
-            Text(item.date, format: .relative(presentation: .named)).font(Typeface.footnote).foregroundStyle(Palette.ink3)
-        }
-        .padding(.horizontal, 13)
-        .padding(.vertical, 10)
-        .background(Palette.surface, in: .rect(cornerRadius: 18))
-        .overlay(alignment: .leading) {
-            if item.kind == .ask && item.question?.open == true {
-                Capsule().fill(Palette.accent).frame(width: 3).padding(.vertical, 12)
+                .padding(.leading, 6)
             }
         }
-        .padding(.trailing, 32)
-        .accessibilityElement(children: .contain)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.trailing, 56)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(name): \(item.text)")
+    }
+
+    private var copy: some View {
+        Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = item.text }
     }
 
     private var decided: some View {
         Text("Decided without you: \(item.text)\(item.chose.map { " Chose \($0)." } ?? "")")
             .font(Typeface.footnote)
-            .foregroundStyle(Palette.ink2)
+            .foregroundStyle(Palette.ink3)
             .frame(maxWidth: .infinity, alignment: .center)
             .multilineTextAlignment(.center)
             .padding(.horizontal, 24)
+            .padding(.vertical, 4)
     }
 }
 
@@ -261,33 +483,36 @@ private struct Composer: View {
                 if focused && !reach.hears {
                     Text(reach.sentence).font(Typeface.footnote).foregroundStyle(Palette.ink2).padding(.horizontal, 6)
                 }
-                GlassEffectContainer(spacing: 8) {
-                    HStack(alignment: .bottom, spacing: 8) {
-                        TextField("Message", text: $text, axis: .vertical)
-                            .font(Typeface.body)
-                            .lineLimit(1 ... 6)
-                            .focused($focused)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 10)
-                            .card(radius: 20)
-                        let empty = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                        Button {
-                            Task { await send() }
-                        } label: {
-                            Image(systemName: sending ? "ellipsis" : "arrow.up")
-                                .font(.body.weight(.bold))
-                                .foregroundStyle(empty ? Palette.ink3 : .white)
-                                .frame(width: 42, height: 42)
-                                .background(empty ? Palette.sunken : Palette.accent, in: Circle())
-                                .overlay(Circle().strokeBorder(empty ? Palette.hairline : .clear, lineWidth: 1))
-                                .contentShape(Circle())
-                        }
-                        .buttonStyle(.plain)
-                        .animation(.snappy(duration: 0.18), value: empty)
-                        .disabled(sending || empty)
-                        .accessibilityLabel(sending ? "Sending" : "Send")
+                let empty = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                // One field with the send button inside it, as in Messages.
+                HStack(alignment: .bottom, spacing: 6) {
+                    TextField("Message \(store.who(to).name)", text: $text, axis: .vertical)
+                        .font(Typeface.body)
+                        .lineLimit(1 ... 6)
+                        .focused($focused)
+                        .padding(.leading, 14)
+                        .padding(.vertical, 9)
+                    Button {
+                        Task { await send() }
+                    } label: {
+                        Image(systemName: sending ? "ellipsis" : "arrow.up")
+                            .font(.callout.weight(.bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 30, height: 30)
+                            .background(Palette.accent, in: Circle())
+                            .contentShape(Circle())
                     }
+                    .buttonStyle(.plain)
+                    .opacity(empty && !sending ? 0 : 1)
+                    .scaleEffect(empty && !sending ? 0.6 : 1)
+                    .animation(.snappy(duration: 0.2), value: empty)
+                    .disabled(sending || empty)
+                    .padding(.trailing, 5)
+                    .padding(.bottom, 5)
+                    .accessibilityLabel(sending ? "Sending" : "Send")
                 }
+                .background(Palette.surface, in: .rect(cornerRadius: 21, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 21, style: .continuous).strokeBorder(Palette.hairline, lineWidth: 1))
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)

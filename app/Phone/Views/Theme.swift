@@ -13,7 +13,10 @@ enum Palette {
     static let ink2 = dynamic(light: 0x55555B, dark: 0xB4B4BA)
     static let ink3 = dynamic(light: 0x8E8E94, dark: 0x7A7A80)
     static let accent = dynamic(light: 0xE01A10, dark: 0xFF4A3D)
-    static let mine = dynamic(light: 0xFFDCD8, dark: 0x4A1410)
+    // The agent's bubbles: a step down from the canvas, as Messages' grey.
+    static let theirs = dynamic(light: 0xE6E6E3, dark: 0x262628)
+    // Text on an ink fill: the person's own bubbles.
+    static let onInk = dynamic(light: 0xFFFFFF, dark: 0x111113)
     static let working = dynamic(light: 0x00A85A, dark: 0x22D47B)
     static let yellow = Color(uiColor: rgb(0xFFB000))
     // Washes behind a block that needs the person (red) or says the Mac is holding back (yellow).

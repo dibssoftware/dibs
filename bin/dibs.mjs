@@ -7,6 +7,8 @@
 // wait starts Node twice (to get in line, then to run), 75 ms more, for a wait
 // that won't happen.
 // dibs: take turns on shared machine resources so parallel agents stop colliding.
+// First: every later import may ask where it is.
+import '../src/cwd.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';

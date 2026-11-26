@@ -5,7 +5,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 // helpers first: it points DIBS_HOME at a temp folder before any src module loads.
-import { tmp, sync, HOME } from './helpers.mjs';
+import { tmp, sync, env, BIN, HOME } from './helpers.mjs';
+import { spawnSync } from 'node:child_process';
 import { recapOf, sinceOf } from '../src/recap.mjs';
 import { gather, describe } from '../src/push.mjs';
 import * as web from '../src/web.mjs';
@@ -102,4 +103,16 @@ test('the phone hears when an agent finishes a task or says it is stuck, once pe
     assert.equal(describe(got.filter(x => x.kind === 'done')).title, 'a1 finished');
     assert.equal(describe(got).title, '1 stuck, 1 finished');
   } finally { fs.rmSync(file, { force: true }); }
+});
+
+// 2026-11-17: an agent's worktree was removed while its shell sat in it, and dibs crashed (exit 70).
+test('dibs run from a folder that was deleted says so and runs nothing, instead of crashing', { skip: process.platform === 'win32' && 'Windows will not delete a folder a process is in' }, t => {
+  const home = tmp(t, 'gone');
+  const dir = fs.mkdtempSync(path.join(home, 'cwd-'));
+  const marker = path.join(home, 'ran');
+  // The shell steps into the folder, deletes it, then calls dibs from there.
+  const r = spawnSync('/bin/sh', ['-c', `cd "${dir}" && rmdir "${dir}" && "${process.execPath}" "${BIN}" run test -- touch "${marker}"`], { env: env(home), encoding: 'utf8' });
+  assert.equal(r.status, 2, r.stderr);
+  assert.match(r.stderr, /the folder you're in no longer exists/);
+  assert.equal(fs.existsSync(marker), false);
 });

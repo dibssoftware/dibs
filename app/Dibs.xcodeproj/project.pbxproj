@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		00266BE23808BD2C8F2F1040 /* Timeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = 04E379D7BFE20559B6A375A0 /* Timeline.swift */; };
 		019E74C7DCCE8B07C1C5E90F /* Wording.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1B67CC4B1FE7FE8A39A6C3F /* Wording.swift */; };
 		01CFE3BFC500651FB64EAB88 /* MacLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = D9A979EA38032D88CF4AF0D0 /* MacLink.swift */; };
 		03E63F4CC243A263259CC3EB /* Chat.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0B2E73A916770B7D99414DD /* Chat.swift */; };
@@ -48,6 +49,7 @@
 		2587856DCB1F7C9464DB9590 /* InboxTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0F66B22E78797621A6FD0D16 /* InboxTests.swift */; };
 		25AEEAEFCA3DC028D1F87D18 /* Stats.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20BC27F9063C0220C87A72F /* Stats.swift */; };
 		26BC2FF8045746413F5892E8 /* Socket.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00E3DB150D9F7997F73522CD /* Socket.swift */; };
+		276EF77C6A51746A397A5E6B /* Timeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = 04E379D7BFE20559B6A375A0 /* Timeline.swift */; };
 		2933C15D3903F352015B3370 /* LineHelp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2F499A32C6303F4F011B444 /* LineHelp.swift */; };
 		296F9AA5E816C204C28917A6 /* threads-080-cli.json in Resources */ = {isa = PBXBuildFile; fileRef = AFCABDBFDF01BE99A3D869E5 /* threads-080-cli.json */; };
 		2BA09FE1EAEFC60BB10FFE7C /* LaterScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = E140719C42151831C2779199 /* LaterScreen.swift */; };
@@ -103,6 +105,7 @@
 		658390B0B0A0D9A1FAAD715D /* JobsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E25F6C42313DD529F38F6577 /* JobsView.swift */; };
 		65B809C5F2031494C7FE9A50 /* ChatTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 393E4672F67B1EC064FF3BD4 /* ChatTests.swift */; };
 		65F8DBBF7C3DB85C37C6153E /* Board.swift in Sources */ = {isa = PBXBuildFile; fileRef = BEBBE98CC8087AC4C2B07BF7 /* Board.swift */; };
+		67FE62314F636FAF7B6E15C3 /* TimelineTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9CD5CD8998B7C7CFB4BC3C63 /* TimelineTests.swift */; };
 		6C7E6CBD4D882BD56F91ED9C /* AgentTree.swift in Sources */ = {isa = PBXBuildFile; fileRef = 940CD18FCDB2BFF31D47DD7F /* AgentTree.swift */; };
 		6E51ED8D43DF954B8EC1349B /* Needs.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1163818D74C5E0192CBACAEE /* Needs.swift */; };
 		6EFABB77BC6F0294709E2D1A /* ProgressTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0101988BDC97F5B38E0D40D9 /* ProgressTests.swift */; };
@@ -301,6 +304,7 @@
 		0101988BDC97F5B38E0D40D9 /* ProgressTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProgressTests.swift; sourceTree = "<group>"; };
 		01A9A0B356123426FE93D020 /* JobsQueues.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JobsQueues.swift; sourceTree = "<group>"; };
 		03393F36D54AF68B63F3333A /* Describe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Describe.swift; sourceTree = "<group>"; };
+		04E379D7BFE20559B6A375A0 /* Timeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Timeline.swift; sourceTree = "<group>"; };
 		05C5DD5C6BAAB14E6C8190A0 /* Demo+Activity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Demo+Activity.swift"; sourceTree = "<group>"; };
 		0CE47B6F2407E3B43C2976E7 /* board-listening.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "board-listening.json"; sourceTree = "<group>"; };
 		0D552B1ADAFBCF0981492E3E /* Activity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Activity.swift; sourceTree = "<group>"; };
@@ -395,6 +399,7 @@
 		9B2060BC2D12046C5A73220F /* HistoryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryView.swift; sourceTree = "<group>"; };
 		9B31964159DE03B53EF1E07E /* UpdateTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UpdateTests.swift; sourceTree = "<group>"; };
 		9BBB29F11C93A988BF3554DC /* PairedMac.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairedMac.swift; sourceTree = "<group>"; };
+		9CD5CD8998B7C7CFB4BC3C63 /* TimelineTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TimelineTests.swift; sourceTree = "<group>"; };
 		9D3C971381681E292086FC39 /* FileLocks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileLocks.swift; sourceTree = "<group>"; };
 		A12ACBEA814F02CED6CF2BE2 /* MacMenu.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacMenu.swift; sourceTree = "<group>"; };
 		A20A935FDB76D07BE33DFD7C /* PushBox.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PushBox.swift; sourceTree = "<group>"; };
@@ -709,6 +714,7 @@
 				E89F318500FAE9150A9A6CE9 /* Jobs.swift */,
 				0E6D2066FFEA530348B7F3BB /* MacInfo.swift */,
 				6C6C761E0EC2E0129E702014 /* PageBoard.swift */,
+				04E379D7BFE20559B6A375A0 /* Timeline.swift */,
 			);
 			path = Rules;
 			sourceTree = "<group>";
@@ -723,6 +729,7 @@
 				FBBA335AA8CE5B269877DA99 /* ParityTests.swift */,
 				5BE1396FCB19B9FD3AE78419 /* PushBoxTests.swift */,
 				3F8D82F608FD57DC37EF19E5 /* RulesTests.swift */,
+				9CD5CD8998B7C7CFB4BC3C63 /* TimelineTests.swift */,
 				4FAD7402048B8A06B71D7222 /* VectorTests.swift */,
 				D0F411868D94A87122B88C59 /* Fixtures */,
 			);
@@ -1130,6 +1137,8 @@
 				AD932ABF1D09F8FAE9969F41 /* Stats.swift in Sources */,
 				C9D6A07114A49B5109549DFE /* TalkSigner.swift in Sources */,
 				1B4CAA1523CA1B53F99E7036 /* Threads.swift in Sources */,
+				276EF77C6A51746A397A5E6B /* Timeline.swift in Sources */,
+				67FE62314F636FAF7B6E15C3 /* TimelineTests.swift in Sources */,
 				055F3DC1B81A77FB90BDFACD /* Updates.swift in Sources */,
 				DFA44DE013A9E831E9BDFC50 /* VectorTests.swift in Sources */,
 				4CA6B4DD722135226C1D76A7 /* Wire.swift in Sources */,
@@ -1295,6 +1304,7 @@
 				E75FF4DD6FA143BFF9444692 /* Theme.swift in Sources */,
 				5844AEDBFE20EC0923F5FD94 /* ThreadView.swift in Sources */,
 				0D70E256C839504EC9752BF7 /* Threads.swift in Sources */,
+				00266BE23808BD2C8F2F1040 /* Timeline.swift in Sources */,
 				D05A8CE2C024CA0E27348D8A /* Updates.swift in Sources */,
 				2C22A85BEFAA72E76399A11F /* Wire.swift in Sources */,
 				1E909FC1EADA7BC631EFEEE9 /* Wording.swift in Sources */,
@@ -1345,7 +1355,7 @@
 				CODE_SIGN_ENTITLEMENTS = Notify/Notify.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 7;
+				CURRENT_PROJECT_VERSION = 8;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Notify/Info.plist;
@@ -1386,7 +1396,7 @@
 			buildSettings = {
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 7;
+				CURRENT_PROJECT_VERSION = 8;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Widgets/Info.plist;
@@ -1516,7 +1526,7 @@
 			buildSettings = {
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 7;
+				CURRENT_PROJECT_VERSION = 8;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Widgets/Info.plist;
@@ -1575,7 +1585,7 @@
 				CODE_SIGN_ENTITLEMENTS = Phone/Phone.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 7;
+				CURRENT_PROJECT_VERSION = 8;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Phone/Info.plist;
@@ -1660,7 +1670,7 @@
 				CODE_SIGN_ENTITLEMENTS = Phone/Phone.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 7;
+				CURRENT_PROJECT_VERSION = 8;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Phone/Info.plist;
@@ -1683,7 +1693,7 @@
 				CODE_SIGN_ENTITLEMENTS = Notify/Notify.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 7;
+				CURRENT_PROJECT_VERSION = 8;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Notify/Info.plist;
