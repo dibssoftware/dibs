@@ -21,7 +21,7 @@ struct MacHold: View {
                 } label: {
                     Label("Lift the hold", systemImage: "faceid").font(Typeface.callout.weight(.semibold)).frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.glassProminent)
+                .buttonStyle(.dibsPrimary)
                 .disabled(busy)
                 .accessibilityHint("Asks for Face ID. Waiting jobs start as their turn comes.")
             } else {
@@ -35,7 +35,7 @@ struct MacHold: View {
                     Button { starting = true } label: {
                         Label("Hold new jobs", systemImage: "pause.circle").font(Typeface.callout.weight(.semibold))
                     }
-                    .buttonStyle(.glass)
+                    .buttonStyle(.dibs)
                     .foregroundStyle(Palette.ink)
                 } else {
                     MacNote("Starting one takes a phone paired with --allow-talk.", color: Palette.ink3)
@@ -78,14 +78,14 @@ private struct MacHoldSheet: View {
                             .accessibilityAddTraits(span == s ? .isSelected : [])
                         }
                     }
-                    .background(Palette.surface, in: .rect(cornerRadius: 16, style: .continuous))
+                    .card()
 
                     VStack(alignment: .leading, spacing: 6) {
                         TextField(span == .lifted ? "Why (needed)" : "Why (optional)", text: $reason, axis: .vertical)
                             .font(Typeface.body)
                             .lineLimit(1 ... 4)
                             .padding(14)
-                            .background(Palette.surface, in: .rect(cornerRadius: 14, style: .continuous))
+                            .card()
                         MacNote("Every running agent gets this, in your words.").padding(.horizontal, 4)
                     }
 
@@ -98,13 +98,13 @@ private struct MacHoldSheet: View {
                     } label: {
                         Label("Hold new jobs", systemImage: "faceid").font(Typeface.body.weight(.semibold)).frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(.glassProminent)
+                    .buttonStyle(.dibsPrimary)
                     .disabled(busy || !MacInfo.canHold(span, reason: reason))
                     .accessibilityHint("Asks for Face ID")
                 }
                 .padding(16)
             }
-            .background(Palette.canvas)
+            .backdrop()
             .navigationTitle("Hold new jobs")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }

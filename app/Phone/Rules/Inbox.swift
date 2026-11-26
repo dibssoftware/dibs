@@ -203,6 +203,26 @@ enum Inbox {
         Chat.isDesk(t, desk) && t.isMain ? "dibs" : t.name
     }
 
+    // Agents busy right now: at work, or listening with a task still open or a job on the Mac.
+    // The one that moved last first.
+    static func atWork(_ groups: [AgentGroup], now: Date = .now) -> [AgentThread] {
+        let all = groups.flatMap { ($0.main.map { [$0] } ?? []) + $0.subs }
+        return all.filter { t in
+            guard t.alive, t.about?.finished != true else { return false }
+            if t.reach == .working || t.reach == .command { return true }
+            return t.reach == .listening && Describe.task(t, now: now).map { !$0.done } == true
+        }
+        .sorted { (Describe.now($0)?.at ?? $0.last) > (Describe.now($1)?.at ?? $1.last) }
+    }
+
+    // What a busy agent is doing, in a line: this minute's step, else its task, else its job.
+    static func doing(_ t: AgentThread, board: PageBoard?, now: Date = .now) -> String {
+        if let n = Describe.now(t) { return n.text }
+        if let k = Describe.task(t, now: now) { return k.text }
+        if let j = Describe.jobs(t, board: board, now: now).first { return j }
+        let s = state(of: t); return s.prefix(1).uppercased() + s.dropFirst()
+    }
+
     // Its state in one word or two: working, idle, listening, not running.
     static func state(of t: AgentThread) -> String {
         switch t.reach {

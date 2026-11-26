@@ -29,7 +29,7 @@ struct AgentStatsView: View {
             .padding(.horizontal, 16)
             .padding(.bottom, 24)
         }
-        .background(Palette.canvas)
+        .backdrop()
         .navigationTitle(store.known(route.who))
         .task { await load() }
         .refreshable { await load() }
@@ -109,7 +109,7 @@ struct AgentStatsView: View {
                 }
             }
             .padding(14)
-            .background(Palette.surface, in: .rect(cornerRadius: 16, style: .continuous))
+            .card()
         }
     }
 

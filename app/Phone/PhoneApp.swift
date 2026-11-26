@@ -64,6 +64,16 @@ struct RootView: View {
         }
     }
 
+    @AppStorage(LiveRunning.setting) private var liveOn = true
+
+    private struct LiveKey: Hashable {
+        var jobs: [PageBoard.Job]
+        var waiting: Int
+        var mac: String?
+        var on: Bool
+        var tick: Int
+    }
+
     private struct PollKey: Hashable {
         var active: Bool
         var mac: String?
@@ -92,6 +102,11 @@ struct RootView: View {
             .badge(store.board?.alertCount ?? 0)
         }
         .modifier(RunningBar())
+        .task(id: LiveKey(jobs: Jobs.running(store.board), waiting: Jobs.waiting(store.board).count, mac: store.current?.id,
+                          on: liveOn, tick: Int((store.updated?.timeIntervalSince1970 ?? 0) / 120))) {
+            let state = LiveRunning.state(store.board) { store.known($0) }
+            await LiveRunning.sync(state, mac: store.current?.title ?? "Mac")
+        }
         .environment(\.openTab) { section = $0 }
         .alert("That didn't go through", isPresented: Binding(get: { store.notice != nil }, set: { if !$0 { store.notice = nil } })) {
             Button("OK", role: .cancel) {}

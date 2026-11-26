@@ -33,7 +33,7 @@ struct JobsView: View {
                             Button { open = j } label: { LockRow(job: j) }.buttonStyle(.plain)
                         }
                     }
-                    .background(Palette.surface, in: .rect(cornerRadius: 16, style: .continuous))
+                    .card()
                 }
                 if !caps.isEmpty {
                     SectionHead(title: "Set to run behind others", count: caps.count)
@@ -55,13 +55,13 @@ struct JobsView: View {
                             RecentRow(r: r)
                         }
                     }
-                    .background(Palette.surface, in: .rect(cornerRadius: 16, style: .continuous))
+                    .card()
                 }
             }
             .padding(.horizontal, 16)
             .padding(.bottom, 24)
         }
-        .background(Palette.canvas)
+        .backdrop()
         .refreshable {
             await store.refreshNow()
             await loadExtra()
@@ -153,7 +153,7 @@ struct JobSheet: View {
                     Text("#\(id) ended or left the line.").font(Typeface.headline).foregroundStyle(Palette.ink2).padding(20)
                 }
             }
-            .background(Palette.canvas)
+            .backdrop()
             .navigationTitle(job.map { $0.waiting ? "Number \($0.place ?? 0) in line" : $0.isPaused ? "Paused" : "Running" } ?? "Job")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
@@ -178,7 +178,7 @@ struct JobSheet: View {
             }
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(j.waiting ? Palette.yellowWash : Palette.accentWash, in: .rect(cornerRadius: 14, style: .continuous))
+            .background(j.waiting ? Palette.yellowWash : Palette.accentWash, in: .rect(cornerRadius: Look.radius, style: .continuous))
             .accessibilityElement(children: .combine)
         }
     }
@@ -220,7 +220,7 @@ struct JobSheet: View {
                             }
                             .frame(maxWidth: .infinity, minHeight: 34)
                         }
-                        .buttonStyle(.glass)
+                        .buttonStyle(.dibs)
                         .foregroundStyle(Palette.ink)
                         .disabled(busy != nil)
                     }
@@ -229,7 +229,7 @@ struct JobSheet: View {
             Button(role: .destructive) { stopping = true } label: {
                 Text(j.waiting ? "Take it out of line" : "Stop it").font(Typeface.headline).frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
             }
-            .buttonStyle(.glass)
+            .buttonStyle(.dibs)
             .tint(Palette.accent)
             .disabled(busy != nil)
             .confirmationDialog(Jobs.stopTitle(j), isPresented: $stopping, titleVisibility: .visible) {

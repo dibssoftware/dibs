@@ -52,7 +52,7 @@ struct PairView: View {
                 .padding(20)
             }
             .scrollDismissesKeyboard(.interactively)
-            .background(Palette.canvas)
+            .backdrop()
             .navigationTitle(sheet ? "Pair another Mac" : "")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -111,11 +111,11 @@ struct PairView: View {
                 .onSubmit { pairCode() }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 10)
-                .background(Palette.surface, in: .rect(cornerRadius: 12, style: .continuous))
+                .card()
                 .accessibilityLabel("Pairing code")
             Button("Pair") { pairCode() }
                 .font(Typeface.headline)
-                .buttonStyle(.glassProminent)
+                .buttonStyle(.dibsPrimary)
                 .disabled(busy || TypedCode.normalize(code).count != 12)
         }
     }

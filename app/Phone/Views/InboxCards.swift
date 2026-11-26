@@ -56,7 +56,7 @@ struct UrgentAlertCard: View {
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Palette.surface, in: .rect(cornerRadius: 18, style: .continuous))
+        .card()
         .overlay(alignment: .leading) {
             Capsule().fill(Palette.accent).frame(width: 3).padding(.vertical, 16).accessibilityHidden(true)
         }
@@ -116,7 +116,7 @@ struct HandoffCard: View {
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Palette.surface, in: .rect(cornerRadius: 18, style: .continuous))
+        .card()
         .accessibilityElement(children: .combine)
     }
 }
@@ -179,7 +179,7 @@ struct HoldBanner: View {
             Spacer(minLength: 0)
         }
         .padding(14)
-        .background(Palette.yellowWash, in: .rect(cornerRadius: 14, style: .continuous))
+        .background(Palette.yellowWash, in: .rect(cornerRadius: Look.radius, style: .continuous))
         .accessibilityElement(children: .contain)
     }
 }

@@ -255,6 +255,19 @@ enum Reach: String, Sendable {
     // Can it hear the person soon: the thread's dot.
     var hears: Bool { self == .listening || self == .working }
 
+    // The same, as few words as fit under a bubble on the phone: "Delivered", "Sending".
+    static func shortWords(state: String?, reach: Reach) -> String {
+        if state == "expired" { return "Never reached it" }
+        guard state == "queued" else { return "Delivered" }
+        switch reach {
+        case .listening: return "Sending"
+        case .working: return "Waits for its next step"
+        case .idle: return "Not delivered: not listening"
+        case .ended: return "Not delivered: not running"
+        case .command: return "Waits for its next dibs command"
+        }
+    }
+
     // A message's delivery in plain words. receipt: dibs's old "got it ..." line about it.
     static func words(state: String?, deliveredAt: Double?, via: String?, reach: Reach, receipt: ThreadMessage? = nil, now: Date = .now) -> String {
         if state == "queued" { return reach.waiting }

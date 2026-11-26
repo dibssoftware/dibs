@@ -19,10 +19,7 @@ struct ActivityView: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 10) {
                 StatusBanners(hold: false)
-                Picker("Show", selection: $part) {
-                    ForEach(Part.allCases) { Text($0.rawValue).tag($0) }
-                }
-                .pickerStyle(.segmented)
+                PillPicker(selection: $part, options: Part.allCases.map { ($0, $0.rawValue) })
                 .padding(.bottom, 4)
                 switch part {
                 case .progress: ProgressPart(data: data)
@@ -33,7 +30,7 @@ struct ActivityView: View {
             .padding(.horizontal, 16)
             .padding(.bottom, 24)
         }
-        .background(Palette.canvas)
+        .backdrop()
         .task(id: Load(part: part, window: window, mac: store.current?.id)) { await data.load(part, window, store) }
         .refreshable { await data.load(part, window, store) }
         .navigationTitle("Activity")
@@ -135,10 +132,7 @@ struct WindowPicker: View {
     @Binding var window: Activity.Window
 
     var body: some View {
-        Picker("Covering", selection: $window) {
-            ForEach(Activity.Window.allCases) { Text($0.title).tag($0) }
-        }
-        .pickerStyle(.segmented)
+        PillPicker(selection: $window, options: Activity.Window.allCases.map { ($0, $0.title) })
         .controlSize(.small)
     }
 }
@@ -155,7 +149,7 @@ struct ActivityCard<Item: Identifiable, Row: View>: View {
                 row(item)
             }
         }
-        .background(Palette.surface, in: .rect(cornerRadius: 16, style: .continuous))
+        .card()
     }
 }
 

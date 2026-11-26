@@ -133,8 +133,8 @@ test('a live agent is asked with dibs tell and its reply joins the first round; 
   const p = bg(t, c.h, ['council', 'Ship?', '--voices', 'skeptic', '--live', 'helper', '--live-wait', '60s'], c.opts());
   let id;
   await until(() => (id = JSON.parse(c.council(['list', '--json']).out)[0]?.id));
-  const asked = sync(c.h, ['threads', 'read', 'helper'], c.opts());
-  assert.match(asked.out, new RegExp(`dibs council reply ${id}`), 'the question reached its thread');
+  // The council is listed before its question is written to the thread: wait for the question.
+  await until(() => new RegExp(`dibs council reply ${id}`).test(sync(c.h, ['threads', 'read', 'helper'], c.opts()).out));
   const sent = sync(c.h, ['council', 'reply', id, 'Not yet: the eviction bug is open. POSITION: wait a day'], c.opts({ agent: 'helper' }));
   assert.equal(sent.code, 0, sent.err);
   assert.equal(await p.done, 0, p.err);

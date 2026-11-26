@@ -39,7 +39,7 @@ struct QueueCard: View {
             }
         }
         .padding(.bottom, 4)
-        .background(Palette.surface, in: .rect(cornerRadius: 18, style: .continuous))
+        .card()
     }
 
     private var state: String {
@@ -181,7 +181,7 @@ struct LaterRow: View {
             }
         }
         .padding(14)
-        .background(Palette.surface, in: .rect(cornerRadius: 14, style: .continuous))
+        .card()
         .confirmationDialog("Cancel this run?", isPresented: $asking, titleVisibility: .visible) {
             Button("Cancel the run", role: .destructive) { Task { await cancel() } }
             Button("Keep it", role: .cancel) {}
@@ -238,7 +238,7 @@ struct CapRow: View {
             }
         }
         .padding(14)
-        .background(Palette.surface, in: .rect(cornerRadius: 14, style: .continuous))
+        .card()
     }
 }
 
@@ -253,7 +253,7 @@ struct HandoffRow: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Palette.surface, in: .rect(cornerRadius: 14, style: .continuous))
+        .card()
         .accessibilityElement(children: .combine)
     }
 

@@ -39,6 +39,8 @@ struct ChatItem: Identifiable, Sendable, Hashable {
     var queued = false
     // The person's message: whether and how it reached the agent, in plain words.
     var delivery: String?
+    // The same in a word or two, for under a bubble on the phone.
+    var shortDelivery: String?
 
     var date: Date { Date(ms: at) }
 }
@@ -79,6 +81,7 @@ enum Chat {
                                     queued: m.fromPerson && m.state == "queued",
                                     delivery: m.fromPerson && m.kind == "message"
                                         ? Reach.words(state: m.state, deliveredAt: m.deliveredAt, via: m.via, reach: t.reach, receipt: receipts[m.id]) : nil)
+                if m.fromPerson && m.kind == "message" { item.shortDelivery = Reach.shortWords(state: m.state, reach: t.reach) }
                 if m.kind == "question" {
                     let open = (q?.state ?? Question.State(rawValue: m.state ?? "") ?? .expired) == .open
                     item.question = ChatQuestion(id: m.questionId ?? m.id, options: q?.options ?? m.options ?? [],

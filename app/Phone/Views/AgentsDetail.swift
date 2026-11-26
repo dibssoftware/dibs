@@ -63,7 +63,7 @@ struct AgentPosts: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(posts.isEmpty ? 0 : 16)
-        .background(posts.isEmpty ? Color.clear : Palette.surface, in: .rect(cornerRadius: 18, style: .continuous))
+        .background(posts.isEmpty ? Color.clear : Palette.surface, in: .rect(cornerRadius: Look.radius, style: .continuous))
         // Again whenever its task moves on, so a new post shows without a pull.
         .task(id: thread.task?.at) { await load() }
     }

@@ -4,12 +4,13 @@ import Foundation
 // tests can feed them JSON.
 enum Jobs {
     // Running jobs, longest running first, then paused ones; the line is apart, next first.
+    // Runs only: a file lock is an agent editing, not a job (the Jobs tab lists those apart).
     static func running(_ b: PageBoard?) -> [PageBoard.Job] {
-        (b?.jobs ?? []).filter { !$0.waiting }.sorted { ($0.isPaused ? 1 : 0, $0.started ?? 0) < ($1.isPaused ? 1 : 0, $1.started ?? 0) }
+        (b?.jobs ?? []).filter { !$0.waiting && !isLock($0) }.sorted { ($0.isPaused ? 1 : 0, $0.started ?? 0) < ($1.isPaused ? 1 : 0, $1.started ?? 0) }
     }
 
     static func waiting(_ b: PageBoard?) -> [PageBoard.Job] {
-        (b?.jobs ?? []).filter(\.waiting).sorted { ($0.place ?? .max, $0.queued ?? 0) < ($1.place ?? .max, $1.queued ?? 0) }
+        (b?.jobs ?? []).filter { $0.waiting && !isLock($0) }.sorted { ($0.place ?? .max, $0.queued ?? 0) < ($1.place ?? .max, $1.queued ?? 0) }
     }
 
     // What dibs later will start, soonest first. A run scheduled again and again (a nightly

@@ -73,7 +73,7 @@ private struct TaskCard: View {
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Palette.surface, in: .rect(cornerRadius: 18, style: .continuous))
+        .card()
         .accessibilityElement(children: .contain)
     }
 

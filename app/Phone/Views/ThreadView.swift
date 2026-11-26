@@ -34,7 +34,15 @@ struct ThreadView: View {
                         AboutCard(thread: thread, sub: who.isSub)
                     }
                     if let thread { AgentPosts(thread: thread) }
-                    ForEach(items) { Bubble(item: $0, name: who.name) }
+                    // Texts in a row read as one run, as in Messages: close together, the status under the last
+                    // (or under any whose status differs from the next).
+                    ForEach(Array(items.enumerated()), id: \.element.id) { i, item in
+                        let next = i + 1 < items.count ? items[i + 1] : nil
+                        let prev = i > 0 ? items[i - 1] : nil
+                        let runOn = item.kind == .mine && next?.kind == .mine
+                        Bubble(item: item, name: who.name, status: runOn && next?.shortDelivery == item.shortDelivery ? nil : item.shortDelivery)
+                            .padding(.top, item.kind == .mine && prev?.kind == .mine ? -7 : 0)
+                    }
                     if items.isEmpty {
                         Text("Nothing between you and \(who.name) yet. What you write reaches it as your words.")
                             .font(Typeface.callout).foregroundStyle(Palette.ink2)
@@ -48,7 +56,7 @@ struct ThreadView: View {
             .defaultScrollAnchor(.bottom)
             .onChange(of: items.count) { reader.scrollTo("end", anchor: .bottom) }
         }
-        .background(Palette.canvas)
+        .backdrop()
         .safeAreaInset(edge: .bottom) { Composer(to: to, reach: thread?.reach ?? .working) }
         .navigationTitle(who.name)
         .navigationBarTitleDisplayMode(.inline)
@@ -130,7 +138,7 @@ private struct AboutCard: View {
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Palette.surface, in: .rect(cornerRadius: 18, style: .continuous))
+        .card()
         .padding(.bottom, 6)
     }
 
@@ -143,6 +151,7 @@ private struct Bubble: View {
     @Environment(PhoneStore.self) private var store
     let item: ChatItem
     let name: String
+    var status: String?
 
     // A question still waiting on the person: the same ticket as Needs you, answered right here.
     private var open: Question? {
@@ -170,8 +179,8 @@ private struct Bubble: View {
                 .padding(.horizontal, 13)
                 .padding(.vertical, 9)
                 .background(Palette.mine, in: .rect(cornerRadius: 18))
-            if let delivery = item.delivery {
-                Text(delivery).font(Typeface.footnote).foregroundStyle(item.queued ? Palette.accent : Palette.ink3)
+            if let status {
+                Text(status).font(Typeface.footnote).foregroundStyle(item.queued ? Palette.accent : Palette.ink3)
             }
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
@@ -191,7 +200,7 @@ private struct Bubble: View {
                     NavigationLink(value: Route.question(q.id)) {
                         Text("Answer").font(Typeface.callout.weight(.semibold))
                     }
-                    .buttonStyle(.glassProminent)
+                    .buttonStyle(.dibsPrimary)
                 } else if let answer = q.answer {
                     Text("You answered: \(answer)").font(Typeface.footnote).foregroundStyle(Palette.ink2)
                 } else {
@@ -255,7 +264,7 @@ private struct Composer: View {
                             .focused($focused)
                             .padding(.horizontal, 14)
                             .padding(.vertical, 10)
-                            .glassEffect(.regular, in: .rect(cornerRadius: 20))
+                            .card(radius: 20)
                         Button {
                             Task { await send() }
                         } label: {

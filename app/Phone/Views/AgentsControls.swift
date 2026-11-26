@@ -33,7 +33,7 @@ struct AgentsControls: View {
                 .minimumScaleFactor(0.85)
                 .frame(maxWidth: .infinity, minHeight: 30)
         }
-        .buttonStyle(.glass)
+        .buttonStyle(.dibs)
         .foregroundStyle(Palette.ink)
     }
 }
@@ -61,14 +61,14 @@ struct MessageEveryoneSheet: View {
                         .lineLimit(4 ... 10)
                         .focused($focused)
                         .padding(14)
-                        .background(Palette.surface, in: .rect(cornerRadius: 16, style: .continuous))
+                        .card()
                     Text(reached).font(Typeface.footnote).foregroundStyle(Palette.ink2)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, 4)
                 }
                 .padding(16)
             }
-            .background(Palette.canvas)
+            .backdrop()
             .navigationTitle("Message everyone")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -111,10 +111,7 @@ struct HoldSheet: View {
                     Text("Running jobs go on. Nothing new starts until the hold ends, and every agent is told.")
                         .font(Typeface.callout).foregroundStyle(Palette.ink2)
                         .fixedSize(horizontal: false, vertical: true)
-                    Picker("For", selection: $pick) {
-                        ForEach(Jobs.holdSpans.indices, id: \.self) { i in Text(Jobs.holdSpans[i].title).tag(i) }
-                    }
-                    .pickerStyle(.segmented)
+                    PillPicker(selection: $pick, options: Jobs.holdSpans.indices.map { ($0, Jobs.holdSpans[$0].title) })
                     VStack(alignment: .leading, spacing: 6) {
                         Text(span == nil ? "Why (agents see this)" : "Why, if you want to say (agents see this)")
                             .font(Typeface.footnote.weight(.semibold)).foregroundStyle(Palette.ink2)
@@ -122,12 +119,12 @@ struct HoldSheet: View {
                             .font(Typeface.body)
                             .lineLimit(2 ... 5)
                             .padding(14)
-                            .background(Palette.surface, in: .rect(cornerRadius: 16, style: .continuous))
+                            .card()
                     }
                 }
                 .padding(16)
             }
-            .background(Palette.canvas)
+            .backdrop()
             .navigationTitle("Hold new jobs")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

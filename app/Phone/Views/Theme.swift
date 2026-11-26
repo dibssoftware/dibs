@@ -53,6 +53,16 @@ enum Typeface {
     static func register() {
         guard let url = Bundle.main.url(forResource: "SchibstedGrotesk", withExtension: "woff2") else { return }
         CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
+        // Screen titles in the page's face and weight, tight as its h1 (letter-spacing -0.03em).
+        let bar = UINavigationBar.appearance()
+        if let big = face(34, .bold) { bar.largeTitleTextAttributes = [.font: UIFontMetrics(forTextStyle: .largeTitle).scaledFont(for: big), .kern: -1.0] }
+        if let small = face(17, .semibold) { bar.titleTextAttributes = [.font: UIFontMetrics(forTextStyle: .headline).scaledFont(for: small)] }
+    }
+
+    private static func face(_ size: CGFloat, _ weight: UIFont.Weight) -> UIFont? {
+        let d = UIFontDescriptor(fontAttributes: [.family: family, .traits: [UIFontDescriptor.TraitKey.weight: weight]])
+        let f = UIFont(descriptor: d, size: size)
+        return f.familyName == family ? f : nil
     }
 }
 
@@ -171,7 +181,7 @@ struct Banner: View {
             Spacer(minLength: 0)
         }
         .padding(14)
-        .background(kind == .hold ? Palette.yellowWash : Palette.sunken, in: .rect(cornerRadius: 14, style: .continuous))
+        .background(kind == .hold ? Palette.yellowWash : Palette.sunken, in: .rect(cornerRadius: Look.radius, style: .continuous))
         .accessibilityElement(children: .combine)
     }
 }
@@ -189,5 +199,112 @@ struct HeadLine<Lead: View, Trail: View>: View {
         } else {
             HStack(alignment: .firstTextBaseline) { lead; Spacer(minLength: 8); trail }
         }
+    }
+}
+
+// MARK: The page's look (web/app.css), so the phone reads as the same dibs
+
+// A card as the page draws one (.card): white on the canvas, one radius, a hairline edge and
+// a soft two-layer shadow.
+extension View {
+    func card(_ fill: Color = Palette.surface, radius: CGFloat = Look.radius) -> some View {
+        background(fill, in: .rect(cornerRadius: radius, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(Palette.hairline, lineWidth: 1))
+            .shadow(color: .black.opacity(0.05), radius: 1, y: 1)
+            .shadow(color: .black.opacity(0.04), radius: 5, y: 4)
+    }
+
+    // The screen behind the cards: the canvas with the page's faint dither.
+    func backdrop() -> some View {
+        background { Backdrop().ignoresSafeArea() }
+    }
+}
+
+enum Look {
+    // The page's --radius.
+    static let radius: CGFloat = 12
+}
+
+// The page's backdrop (web/dither.js) held still: three slow waves, ordered-dithered (8x8
+// Bayer) onto a 4-point grid, drawn faintly. Still, because a phone's battery is worth more
+// than motion behind a list.
+struct Backdrop: View {
+    @Environment(\.colorScheme) private var scheme
+    private static let cell: CGFloat = 4
+    private static let bayer: [Double] = [0, 32, 8, 40, 2, 34, 10, 42, 48, 16, 56, 24, 50, 18, 58, 26, 12, 44, 4, 36, 14, 46, 6, 38, 60, 28, 52, 20, 62, 30, 54, 22,
+                                          3, 35, 11, 43, 1, 33, 9, 41, 51, 19, 59, 27, 49, 17, 57, 25, 15, 47, 7, 39, 13, 45, 5, 37, 63, 31, 55, 23, 61, 29, 53, 21].map { ($0 + 0.5) / 64 }
+
+    var body: some View {
+        // The page's --dither-ink: 17 17 19 at 24/255 in light, 244 244 245 at 20/255 in dark.
+        let ink = scheme == .dark ? Color(white: 0.96).opacity(20.0 / 255) : Color(white: 0.07).opacity(24.0 / 255)
+        Canvas(rendersAsynchronously: true) { context, size in
+            let w = Int(size.width / Self.cell) + 1, h = Int(size.height / Self.cell) + 1
+            var dots = Path()
+            for y in 0 ..< h {
+                for x in 0 ..< w {
+                    let fx = Double(x), fy = Double(y)
+                    let v = 0.5 * sin(fx * 0.045) * cos(fy * 0.052) + 0.32 * sin((fx + fy) * 0.023)
+                        + 0.18 * sin(hypot(fx - Double(w) * 0.7, fy - Double(h) * 0.2) * 0.06)
+                    if v * 0.26 + 0.22 > Self.bayer[((y & 7) << 3) + (x & 7)] {
+                        dots.addRect(CGRect(x: CGFloat(x) * Self.cell, y: CGFloat(y) * Self.cell, width: Self.cell, height: Self.cell))
+                    }
+                }
+            }
+            context.fill(dots, with: .color(ink))
+        }
+        .background(Palette.canvas)
+        .accessibilityHidden(true)
+    }
+}
+
+// The page's .btn: ink on the sunken well, a pill. `primary` is the one red button that matters.
+struct DibsButton: ButtonStyle {
+    var primary = false
+    @Environment(\.isEnabled) private var enabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(Typeface.callout.weight(.semibold))
+            .foregroundStyle(primary ? Color.white : Palette.ink)
+            .padding(.horizontal, 15).padding(.vertical, 9)
+            .frame(minHeight: 40)
+            .background(primary ? Palette.accent : Palette.sunken, in: Capsule())
+            .overlay(Capsule().strokeBorder(primary ? .clear : Palette.hairline, lineWidth: 1))
+            .opacity(enabled ? 1 : 0.5)
+            .scaleEffect(configuration.isPressed ? 0.97 : 1)
+            .animation(.easeOut(duration: 0.09), value: configuration.isPressed)
+    }
+}
+
+extension ButtonStyle where Self == DibsButton {
+    static var dibs: DibsButton { DibsButton() }
+    static var dibsPrimary: DibsButton { DibsButton(primary: true) }
+}
+
+// The page's .seg: options on the sunken well, the pick in red.
+struct PillPicker<T: Hashable>: View {
+    @Binding var selection: T
+    let options: [(T, String)]
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(options, id: \.0) { value, title in
+                let on = value == selection
+                Button { withAnimation(.snappy(duration: 0.2)) { selection = value } } label: {
+                    Text(title)
+                        .font(Typeface.footnote.weight(.semibold))
+                        .foregroundStyle(on ? Color.white : Palette.ink2)
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity, minHeight: 32)
+                        .background { if on { RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Palette.accent).shadow(color: .black.opacity(0.08), radius: 1, y: 1) } }
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(on ? .isSelected : [])
+            }
+        }
+        .padding(3)
+        .background(Palette.sunken, in: .rect(cornerRadius: 11, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(Palette.hairline, lineWidth: 1))
     }
 }

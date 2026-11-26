@@ -17,6 +17,9 @@ struct PageBoard: Decodable, Sendable {
     var recent: [Recent]
     // dibs's alerts: what's wrong on the Mac and its fix (src/alerts.mjs), open ones first.
     var alerts: [DibsAlert]
+    // The Mac's memory, disk and load right now, for the Inbox's line under its headline, as the page has.
+    var machine: MacInfo.Reading?
+    var limits: String?
     // Open, not dismissed: what the Mac tab's badge counts.
     var alertCount: Int { alerts.filter { $0.open && $0.dismissed != true }.count }
 
@@ -132,7 +135,7 @@ struct PageBoard: Decodable, Sendable {
         }
     }
 
-    enum CodingKeys: String, CodingKey { case name, computer, jobs, halt, handoffs, hold, canAct, canTalk, later, recent, alerts }
+    enum CodingKeys: String, CodingKey { case name, computer, jobs, halt, handoffs, hold, canAct, canTalk, later, recent, alerts, machine, limits }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -147,5 +150,7 @@ struct PageBoard: Decodable, Sendable {
         later = (c.lenient(.later) as [Lenient<Later>]?)?.compactMap(\.value) ?? []
         recent = (c.lenient(.recent) as [Lenient<Recent>]?)?.compactMap(\.value) ?? []
         alerts = (c.lenient(.alerts) as [Lenient<DibsAlert>]?)?.compactMap(\.value) ?? []
+        machine = c.lenient(.machine)
+        limits = c.lenient(.limits)
     }
 }

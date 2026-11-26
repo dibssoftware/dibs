@@ -25,7 +25,7 @@ struct StatsPart: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(14)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Palette.surface, in: .rect(cornerRadius: 16, style: .continuous))
+                        .card()
                 }
             }
         } else if data.failed.contains(.stats) {
@@ -120,7 +120,7 @@ struct TodayHours: View {
             KeyedHeader(header: ActivityHeader(title: "Today, by hour", note: "Job minutes each hour"), key: UseWaitKey(use: "Running"))
             chart(hours)
                 .padding(14)
-                .background(Palette.surface, in: .rect(cornerRadius: 16, style: .continuous))
+                .card()
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(spoken(hours))
         }

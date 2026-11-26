@@ -72,4 +72,37 @@ struct DescribeTests {
         #expect(Jobs.upcoming(b).map { [$0.next.id, "\($0.more)"] } == [["l1", "1"], ["l3", "0"]])
         #expect(Jobs.ended(b.recent[0]) == "Failed after 12s (exit 3)")
     }
+
+    @Test func atWorkListsBusyAgentsAndWhatEachIsDoingNotTheIdleOrFinished() {
+        let ts = RulesTests.threads("""
+        {"threads": [
+          {"agent": "web", "to": "web", "agentId": "main", "reach": "working", "last": 5, "messages": [], "about": {"title": "Login fix", "now": {"text": "Run the login tests", "at": 9}}},
+          {"agent": "web", "label": "Explore", "to": "web/Explore#aa11", "agentId": "aa11", "reach": "working", "last": 8, "messages": [], "about": {"brief": "Find the handler", "finished": true}},
+          {"agent": "ios", "to": "ios", "agentId": "main", "reach": "listening", "last": 7, "messages": [], "task": {"name": "ship", "text": "build 4 uploading", "state": "open", "at": 9000000}},
+          {"agent": "docs", "to": "docs", "agentId": "main", "reach": "listening", "last": 9, "messages": []},
+          {"agent": "old", "to": "old", "agentId": "main", "alive": false, "reach": "ended", "last": 10, "messages": []}
+        ]}
+        """)
+        let busy = Inbox.atWork(AgentTree.groups(ts), now: now)
+        #expect(busy.map(\.to) == ["web", "ios"], "a finished subagent, a listener with nothing open and an ended agent aren't at work")
+        #expect(Inbox.doing(busy[0], board: nil, now: now) == "Run the login tests")
+        #expect(Inbox.doing(busy[1], board: nil, now: now) == "build 4 uploading")
+    }
+
+    @Test func aFileLockIsntARunningJob() {
+        let b = board("""
+        {"jobs": [{"id": 1, "state": "running", "who": "web", "res": ["files:src/a.swift"]},
+                  {"id": 2, "state": "waiting", "who": "ios", "res": ["files:src/a.swift"], "place": 1},
+                  {"id": 3, "state": "running", "who": "ios", "res": ["sim"]}]}
+        """)
+        #expect(Jobs.running(b).map(\.id) == [3], "an agent editing a file isn't a job on the bar")
+        #expect(Jobs.waiting(b).isEmpty)
+    }
+
+    @Test func underABubbleTheStatusIsAWordOrTwo() {
+        #expect(Reach.shortWords(state: "delivered", reach: .listening) == "Delivered")
+        #expect(Reach.shortWords(state: "queued", reach: .listening) == "Sending")
+        #expect(Reach.shortWords(state: "queued", reach: .working) == "Waits for its next step")
+        #expect(Reach.shortWords(state: "queued", reach: .ended) == "Not delivered: not running")
+    }
 }

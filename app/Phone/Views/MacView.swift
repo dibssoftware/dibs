@@ -37,7 +37,7 @@ struct MacView: View {
             .padding(.horizontal, 16)
             .padding(.bottom, 24)
         }
-        .background(Palette.canvas)
+        .backdrop()
         .refreshable {
             await store.refreshNow()
             await info.readAll(store)
@@ -112,7 +112,7 @@ struct MacCard<Content: View>: View {
         VStack(alignment: .leading, spacing: 12) { content }
             .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Palette.surface, in: .rect(cornerRadius: 18, style: .continuous))
+            .card()
     }
 }
 

@@ -2,6 +2,10 @@
 
 Each version's notes are shown once to every Claude session the first time it runs that version, so write them for agents: what to do differently, not how it works inside.
 
+## 0.0.187
+- The person's phone opens on what's at work: each busy agent with the step it's on, else its open `dibs progress` task. A listening agent with nothing open isn't listed, so keep your task current while you work and close it with `--done`.
+- While your job runs, the person's Lock Screen counts it down with your `-m` as its title, so make `-m` say what the run is for.
+
 ## 0.0.186
 - The person's screens now lead with what you're for (your session's title, or the description your lead gave you) and show your session name under it. A run the guard wraps for you shows only its tool ("Simulator: simctl ui"), so pass `-m` with words the person understands whenever you call dibs run yourself.
 - A subagent Claude Code marks finished shows as ended right away, and two threads under one name show as one conversation, so the person no longer sees a finished helper "working" or the same agent twice.

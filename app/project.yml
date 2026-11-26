@@ -33,7 +33,7 @@ targets:
         # their own settings and never touch the installed app's.
         DIBS_BUNDLE_SUFFIX: ""
         PRODUCT_BUNDLE_IDENTIFIER: cc.dibs.mac$(DIBS_BUNDLE_SUFFIX)
-        MARKETING_VERSION: "0.0.186"
+        MARKETING_VERSION: "0.0.187"
         CURRENT_PROJECT_VERSION: "1"
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: dibs
@@ -74,6 +74,7 @@ targets:
           - AgentNames.swift
       # Makes and keeps the keys the notification extension opens boxes with.
       - path: Notify/PushBox.swift
+      - path: Shared
       - path: Dibs/AppIcon.icon
       - path: ../web/SchibstedGrotesk.woff2
         buildPhase: resources
@@ -81,8 +82,8 @@ targets:
       base:
         PRODUCT_NAME: dibs
         PRODUCT_BUNDLE_IDENTIFIER: cc.dibs.phone
-        MARKETING_VERSION: "0.0.186"
-        CURRENT_PROJECT_VERSION: "4"
+        MARKETING_VERSION: "0.0.187"
+        CURRENT_PROJECT_VERSION: "5"
         INFOPLIST_FILE: Phone/Info.plist
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: dibs
@@ -97,6 +98,30 @@ targets:
         CODE_SIGN_ENTITLEMENTS: Phone/Phone.entitlements
     dependencies:
       - target: DibsPhoneNotify
+      - target: DibsPhoneWidgets
+  # The running-jobs Live Activity (Lock Screen and Dynamic Island). The app starts and updates it.
+  DibsPhoneWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Widgets
+        excludes:
+          - Info.plist
+      - path: Shared
+    settings:
+      base:
+        PRODUCT_NAME: DibsPhoneWidgets
+        PRODUCT_BUNDLE_IDENTIFIER: cc.dibs.phone.widgets
+        MARKETING_VERSION: "0.0.187"
+        CURRENT_PROJECT_VERSION: "5"
+        INFOPLIST_FILE: Widgets/Info.plist
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: dibs
+        TARGETED_DEVICE_FAMILY: "1"
+        DEVELOPMENT_TEAM: ""
+        CODE_SIGN_STYLE: Automatic
+        CODE_SIGN_IDENTITY: Apple Development
+        SKIP_INSTALL: YES
   # Opens each notification's sealed box with this phone's key for that Mac and shows the real
   # words (src/push.mjs). Shares the keys with the app through the App Group's keychain.
   DibsPhoneNotify:
@@ -111,8 +136,8 @@ targets:
       base:
         PRODUCT_NAME: DibsPhoneNotify
         PRODUCT_BUNDLE_IDENTIFIER: cc.dibs.phone.notify
-        MARKETING_VERSION: "0.0.186"
-        CURRENT_PROJECT_VERSION: "4"
+        MARKETING_VERSION: "0.0.187"
+        CURRENT_PROJECT_VERSION: "5"
         INFOPLIST_FILE: Notify/Info.plist
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: dibs

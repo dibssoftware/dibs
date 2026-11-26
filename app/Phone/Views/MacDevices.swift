@@ -53,7 +53,7 @@ struct MacDevices: View {
             if !mine, store.level.canTalk {
                 Button("Sign out") { leaving = d }
                     .font(Typeface.footnote.weight(.semibold))
-                    .buttonStyle(.glass)
+                    .buttonStyle(.dibs)
                     .foregroundStyle(Palette.ink)
                     .accessibilityLabel("Sign out \(d.name)")
                     .accessibilityHint("Asks for Face ID")
@@ -73,6 +73,7 @@ struct MacDevices: View {
 // choices, kept here too so the Mac tab is the one place for them).
 struct MacSwitch: View {
     @Environment(PhoneStore.self) private var store
+    @AppStorage(LiveRunning.setting) private var liveOn = true
     @State private var pairing = false
     @State private var forgetting: PairedMac?
 
@@ -94,6 +95,14 @@ struct MacSwitch: View {
                 MacRule()
             }
             if let limit = store.level.limit { MacNote(limit) }
+            Toggle(isOn: $liveOn) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Running jobs on the Lock Screen").font(Typeface.body).foregroundStyle(Palette.ink)
+                    MacNote("While a job runs, the Lock Screen and the Dynamic Island count it down.")
+                }
+            }
+            .tint(Palette.working)
+            MacRule()
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 10) { buttons }
                 VStack(alignment: .leading, spacing: 10) { buttons }
@@ -115,13 +124,13 @@ struct MacSwitch: View {
         Button { pairing = true } label: {
             Label("Pair another Mac", systemImage: "plus").font(Typeface.callout.weight(.semibold))
         }
-        .buttonStyle(.glass)
+        .buttonStyle(.dibs)
         .foregroundStyle(Palette.ink)
         if let mac = store.current {
             Button(role: .destructive) { forgetting = mac } label: {
                 Label("Remove", systemImage: "minus.circle").font(Typeface.callout.weight(.semibold))
             }
-            .buttonStyle(.glass)
+            .buttonStyle(.dibs)
             .accessibilityLabel("Remove \(mac.title) from this phone")
         }
     }

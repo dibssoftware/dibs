@@ -90,7 +90,7 @@ private struct MacCapsCard: View {
                 if store.level.canAct {
                     Button("Let it run normally") { Task { await lift(c) } }
                         .font(Typeface.callout.weight(.semibold))
-                        .buttonStyle(.glass)
+                        .buttonStyle(.dibs)
                         .foregroundStyle(Palette.ink)
                 }
             }
@@ -132,7 +132,7 @@ private struct MacHoursCard: View {
             if wanted != had, store.level.canAct {
                 Button(on ? "Save hours" : "Turn off") { Task { await save(wanted ?? "off") } }
                     .font(Typeface.callout.weight(.semibold))
-                    .buttonStyle(.glassProminent)
+                    .buttonStyle(.dibsPrimary)
                     .disabled(busy)
             }
         }
@@ -178,7 +178,7 @@ private struct MacNotifyCard: View {
                 if let url = URL(string: UIApplication.openNotificationSettingsURLString) { openURL(url) }
             }
             .font(Typeface.callout.weight(.semibold))
-            .buttonStyle(.glass)
+            .buttonStyle(.dibs)
             .foregroundStyle(Palette.ink)
         }
     }

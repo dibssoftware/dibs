@@ -14,6 +14,7 @@ struct NeedsYouView: View {
         let n = needs
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 14) {
+                if store.loaded { Hero(count: n.count) }
                 StatusBanners()
                 if store.loaded { Glance() }
                 if !n.questions.isEmpty {
@@ -55,16 +56,22 @@ struct NeedsYouView: View {
                     }
                 }
                 if n.count == 0 && store.loaded { Calm() }
+                if store.loaded { AtWork() }
                 if !n.decisions.isEmpty { decided(n.decisions) }
                 if !store.loaded && store.connectionLine == nil { ProgressView().frame(maxWidth: .infinity).padding(.top, 60) }
             }
             .padding(.horizontal, 16)
             .padding(.bottom, 24)
         }
-        .background(Palette.canvas)
+        .backdrop()
         .refreshable { await store.refreshNow() }
         .navigationTitle("Inbox")
-        .navigationSubtitle(store.loaded ? (n.count == 0 ? "Nothing needs you" : "\(n.count) need\(n.count == 1 ? "s" : "") you") : "")
+        // The headline below is the title, as on the page; the bar keeps the tab's name small.
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) { Mark() }
+                .sharedBackgroundVisibility(.hidden)
+        }
     }
 
     @Environment(\.openTab) private var openTab
@@ -85,10 +92,60 @@ struct NeedsYouView: View {
                     NavigationLink(value: Route.thread(d.thread)) { DecisionRow(d: d) }.buttonStyle(.plain)
                 }
             }
-            .background(Palette.surface, in: .rect(cornerRadius: 18, style: .continuous))
+            .card()
             Text("Each is one it could undo. To change one, message the agent.")
                 .font(Typeface.footnote).foregroundStyle(Palette.ink3).padding(.horizontal, 4)
         }
+    }
+}
+
+// The page's mark, top right (.mark in web/app.css): the ticket on its ink.
+private struct Mark: View {
+    var body: some View {
+        Image("LaunchIcon").resizable().scaledToFit()
+            .frame(width: 32, height: 32)
+            .background(Color(uiColor: Palette.rgb(0x1E1C1A)))
+            .clipShape(.rect(cornerRadius: 9, style: .continuous))
+            .shadow(color: .black.opacity(0.12), radius: 4, y: 2)
+            .accessibilityHidden(true)
+    }
+}
+
+// The page's headline (web/app.js now()): the day and the Mac over it, "4 things need you" in
+// red (or "Nothing needs you" in ink), and the Mac's memory, disk and load under it, red where short.
+private struct Hero: View {
+    @Environment(PhoneStore.self) private var store
+    let count: Int
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text([Date.now.formatted(.dateTime.weekday(.wide).hour().minute()), store.board?.name].compactMap { $0 }.joined(separator: " · "))
+                .font(Typeface.footnote).foregroundStyle(Palette.ink3)
+            Text(count == 0 ? "Nothing needs you" : "\(count) thing\(count == 1 ? "" : "s") need\(count == 1 ? "s" : "") you")
+                .font(Typeface.largeTitle).tracking(-1)
+                .foregroundStyle(count == 0 ? Palette.ink : Palette.accent)
+                .accessibilityAddTraits(.isHeader)
+            if let m = store.board?.machine { health(m).font(Typeface.footnote) }
+        }
+        .padding(.horizontal, 4).padding(.top, 4).padding(.bottom, 2)
+        .accessibilityElement(children: .combine)
+    }
+
+    // "Memory 46% free · Disk 4.9 GB free · Load 3.5 on 10 cores".
+    private func health(_ m: MacInfo.Reading) -> Text {
+        var parts: [Text] = []
+        if let f = m.memFree {
+            parts.append(Text("Memory ") + Text("\(Int(f.rounded()))% free").foregroundStyle(f < MacInfo.memFloor ? Palette.accent : Palette.ink2))
+        }
+        if let d = m.diskFree {
+            let short = d < MacInfo.diskFloor(store.board?.limits)
+            parts.append(Text("Disk ") + Text("\(Format.gb(d)) free").foregroundStyle(short ? Palette.accent : Palette.ink2).fontWeight(short ? .semibold : .regular))
+        }
+        if let l = m.load {
+            parts.append(Text("Load ") + Text(String(format: "%.1f", l) + (m.cores.map { " on \($0) cores" } ?? "")).foregroundStyle(Palette.ink2))
+        }
+        return parts.enumerated().reduce(Text("")) { all, p in all + (p.offset > 0 ? Text(" · ") : Text("")) + p.element }
+            .foregroundStyle(Palette.ink3)
     }
 }
 
@@ -126,7 +183,64 @@ private struct Glance: View {
                 .labelStyle(TightLabel())
                 .lineLimit(1)
         }
-        .buttonStyle(.glass)
+        .buttonStyle(.dibs)
+    }
+}
+
+// Who's busy this minute and on what, so the person can see the work move without opening
+// Agents: an agent at work or listening with a live task, newest first, four at most.
+private struct AtWork: View {
+    @Environment(PhoneStore.self) private var store
+    @Environment(\.openTab) private var openTab
+    static let shown = 4
+
+    var body: some View {
+        let busy = Inbox.atWork(store.groups)
+        if !busy.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(alignment: .firstTextBaseline) {
+                    SectionHead(title: "At work", count: busy.count, top: 12)
+                    Spacer()
+                    if busy.count > Self.shown {
+                        Button("All agents") { openTab(.agents) }.font(Typeface.footnote.weight(.semibold))
+                    }
+                }
+                VStack(spacing: 0) {
+                    ForEach(Array(busy.prefix(Self.shown).enumerated()), id: \.element.id) { i, t in
+                        if i > 0 { Rectangle().fill(Palette.hairline).frame(height: 1).padding(.leading, 36) }
+                        NavigationLink(value: Route.thread(t.to)) { WorkRow(thread: t) }.buttonStyle(.plain)
+                    }
+                }
+                .card()
+            }
+        }
+    }
+}
+
+private struct WorkRow: View {
+    @Environment(PhoneStore.self) private var store
+    let thread: AgentThread
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Circle().fill(Palette.working).frame(width: 8, height: 8).padding(.top, 6).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(alignment: .firstTextBaseline, spacing: 5) {
+                    Text(Describe.headline(thread) ?? store.who(thread.to).name)
+                        .font(Typeface.callout.weight(.semibold)).foregroundStyle(Palette.ink).lineLimit(1)
+                    if thread.isSub { SubMark() }
+                }
+                Text(Inbox.doing(thread, board: store.board))
+                    .font(Typeface.footnote).foregroundStyle(Palette.ink2).lineLimit(2)
+            }
+            Spacer(minLength: 0)
+            Image(systemName: "chevron.right").font(Typeface.footnote.weight(.semibold)).foregroundStyle(Palette.ink3)
+                .padding(.top, 3).accessibilityHidden(true)
+        }
+        .padding(.horizontal, 14).padding(.vertical, 11)
+        .contentShape(.rect)
+        .accessibilityElement(children: .combine)
+        .accessibilityHint("Opens the conversation")
     }
 }
 
@@ -152,7 +266,7 @@ private struct Calm: View {
     }
 
     // The glance above already says what's running.
-    private var summary: String { "Nothing needs you. When an agent asks you something, it shows up here." }
+    private var summary: String { "When an agent asks you something, it shows up here." }
 }
 
 // The hold on new jobs and the connection, when there's something to say.
@@ -186,7 +300,7 @@ private struct NoteRow: View {
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Palette.surface, in: .rect(cornerRadius: 18, style: .continuous))
+        .card()
         .contentShape(.rect)
         .accessibilityElement(children: .combine)
         .accessibilityHint("Opens the conversation")
@@ -209,10 +323,7 @@ struct AgentsView: View {
                 StatusBanners()
                 if store.loaded { AgentsControls() }
                 if !store.groups.isEmpty {
-                    Picker("Show", selection: $show) {
-                        ForEach(Inbox.Show.allCases) { Text($0.title).tag($0) }
-                    }
-                    .pickerStyle(.segmented)
+                    PillPicker(selection: $show, options: Inbox.Show.allCases.map { ($0, $0.title) })
                     .padding(.top, 4)
                 }
                 ForEach(now) { g in GroupCard(group: g) }
@@ -222,7 +333,7 @@ struct AgentsView: View {
             .padding(.horizontal, 16)
             .padding(.bottom, 24)
         }
-        .background(Palette.canvas)
+        .backdrop()
         .refreshable { await store.refreshNow() }
         .navigationTitle("Agents")
         .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Name, project or task")
@@ -268,6 +379,7 @@ private struct GroupCard: View {
             if let main = group.main {
                 NavigationLink(value: Route.thread(main.to)) { AgentRow(thread: main, sub: false) }
                     .buttonStyle(.plain)
+                    .contextMenu { AgentMenu(thread: main) }
             } else {
                 // Only its subagents have written: the session's name heads them, with nothing to open.
                 HStack {
@@ -281,10 +393,11 @@ private struct GroupCard: View {
             ForEach(group.subs) { t in
                 NavigationLink(value: Route.thread(t.to)) { AgentRow(thread: t, sub: true) }
                     .buttonStyle(.plain)
+                    .contextMenu { AgentMenu(thread: t) }
             }
         }
         .padding(.bottom, group.subs.isEmpty ? 0 : 6)
-        .background(Palette.surface, in: .rect(cornerRadius: 18, style: .continuous))
+        .card()
         .overlay(alignment: .topLeading) {
             // The line from the session down its subagents.
             if !group.subs.isEmpty {
@@ -296,13 +409,28 @@ private struct GroupCard: View {
     }
 }
 
+// Press and hold an agent: mark it read, or copy the name `dibs tell` takes.
+private struct AgentMenu: View {
+    @Environment(PhoneStore.self) private var store
+    let thread: AgentThread
+
+    var body: some View {
+        if thread.unread > 0 {
+            Button("Mark as read", systemImage: "checkmark") { store.opened(thread.to) }
+        }
+        Button("Copy name", systemImage: "doc.on.doc") { UIPasteboard.general.string = thread.to }
+    }
+}
+
 private struct AgentRow: View {
     @Environment(PhoneStore.self) private var store
     @Environment(\.dynamicTypeSize) private var size
     let thread: AgentThread
     let sub: Bool
 
-    private var last: ThreadMessage? { thread.messages.last { $0.kind != "delivered" && !$0.fromDibs } }
+    // The last line of the conversation as the thread shows it: never a delivery receipt, a
+    // dibs notice, or another agent's message relayed in the person's name.
+    private var last: ChatItem? { store.conversation(thread.to).last { $0.kind != .decided } }
     private var who: Inbox.Who { store.who(thread.to) }
     private var big: Bool { size.isAccessibilitySize }
 
@@ -315,17 +443,18 @@ private struct AgentRow: View {
                 .padding(.leading, sub ? 16 : 0)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
-                // What it's for leads; its session name ("alex-d5") is a detail under it.
-                Text(Describe.headline(thread) ?? who.name)
-                    .font(sub ? Typeface.callout.weight(.semibold) : Typeface.headline)
-                    .foregroundStyle(Palette.ink)
-                    .lineLimit(big ? 4 : 2)
-                    .multilineTextAlignment(.leading)
-                nameLine
-                if sub, let kind = AgentAbout.kindLine(thread.about?.kind) {
-                    Text(kind).font(Typeface.footnote).foregroundStyle(Palette.ink3).lineLimit(big ? 3 : 1)
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    // What it's for leads; its session name ("alex-d5") is a detail under it.
+                    Text(Describe.headline(thread) ?? who.name)
+                        .font(sub ? Typeface.callout.weight(.semibold) : Typeface.headline)
+                        .foregroundStyle(thread.reach == .ended ? Palette.ink2 : Palette.ink)
+                        .lineLimit(big ? 4 : 2)
+                        .multilineTextAlignment(.leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if thread.unread > 0 { unread }
                 }
-                stateLine
+                metaLine
+                if let now = Describe.now(thread) { nowLine(now) }
                 if let task = Describe.task(thread) { TaskBox(task: task) }
                 ForEach(Describe.jobs(thread, board: store.board), id: \.self) { j in
                     Label(j, systemImage: "gearshape.2")
@@ -333,21 +462,12 @@ private struct AgentRow: View {
                         .labelStyle(TightLabel())
                 }
                 if let last {
-                    Text(last.fromPerson ? "You: \(last.text)" : last.text)
+                    Text(last.kind == .mine ? "You: \(last.text)" : last.text)
                         .font(Typeface.callout).foregroundStyle(Palette.ink2)
-                        .lineLimit(big ? 3 : 2)
+                        .lineLimit(big ? 3 : sub ? 1 : 2)
                         .multilineTextAlignment(.leading)
                         .padding(.top, 2)
                 }
-            }
-            if thread.unread > 0 {
-                Text("\(thread.unread)")
-                    .font(Typeface.footnote.weight(.bold).monospacedDigit())
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 2)
-                    .background(Palette.accent, in: Capsule())
-                    .padding(.top, 2)
             }
         }
         .padding(.horizontal, 16)
@@ -359,51 +479,55 @@ private struct AgentRow: View {
         .accessibilityHint("Opens the conversation")
     }
 
-    // "SUB general-purpose a5d8", or "alex-d5 · poker · Opus 5.5 · up 2h": the name the agent
-    // goes by and, for a main agent, where it works. Left out when the name is all it has (it's the title then).
-    @ViewBuilder private var nameLine: some View {
-        let named = Describe.headline(thread) != nil
-        let facts = sub ? nil : Describe.facts(thread)
-        let words = [named ? who.name + (who.tag.map { " \($0)" } ?? "") : nil, facts].compactMap { $0 }.joined(separator: " · ")
-        if sub || !words.isEmpty {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                if sub { SubMark() }
-                if !words.isEmpty {
-                    Text(words).font(Typeface.footnote).foregroundStyle(Palette.ink3).lineLimit(big ? 3 : 1)
-                }
-            }
+    private var unread: some View {
+        Text("\(thread.unread)")
+            .font(Typeface.footnote.weight(.bold).monospacedDigit())
+            .foregroundStyle(.white)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 2)
+            .background(Palette.accent, in: Capsule())
+    }
+
+    // One line under the title: its state (green while it hears you), when it was last heard,
+    // and the name it goes by with where it works. "listening · 35m ago · alex-d5 · poker".
+    // The model and what kind of helper a subagent is are in its conversation's card.
+    private var metaLine: some View {
+        let ago = Span.ago(Date.now.timeIntervalSince(Date(ms: thread.last)))
+        let place = sub ? nil : thread.about?.place
+        // A subagent's name is worth a place only when it's its own ("nuts-sheet"), not its type.
+        let generic = sub && who.name == thread.about?.kind
+        let name = Describe.headline(thread) != nil && !generic ? who.name + (who.tag.map { " \($0)" } ?? "") : nil
+        let rest = [ago, name, place].compactMap { $0 }.joined(separator: " · ")
+        return HStack(alignment: .firstTextBaseline, spacing: 6) {
+            if sub { SubMark() }
+            (Text(Inbox.state(of: thread)).foregroundStyle(thread.reach.hears ? Palette.working : Palette.ink3)
+                + Text(" · \(rest)").foregroundStyle(Palette.ink3))
+                .font(Typeface.footnote)
+                .lineLimit(big ? 3 : 1)
         }
     }
 
-    // What it's doing this minute when it's at work; otherwise its state and when it was last heard.
-    @ViewBuilder private var stateLine: some View {
-        if let now = Describe.now(thread) {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Image(systemName: "waveform").font(Typeface.label).foregroundStyle(Palette.working)
-                    .symbolEffect(.variableColor.iterative, options: .repeating)
-                    .accessibilityHidden(true)
-                (Text(now.text).foregroundStyle(Palette.ink)
-                    + Text(now.at.map { " · \(Span.ago(Date.now.timeIntervalSince(Date(ms: $0))))" } ?? "").foregroundStyle(Palette.ink3))
-                    .font(Typeface.footnote)
-                    .lineLimit(big ? 3 : 1)
-            }
-        } else {
-            (Text(Inbox.state(of: thread)).foregroundStyle(thread.reach.hears ? Palette.working : Palette.ink3)
-                + Text(", \(Span.ago(Date.now.timeIntervalSince(Date(ms: thread.last))))").foregroundStyle(Palette.ink3))
-            .font(Typeface.footnote)
-            .lineLimit(big ? 3 : 1)
+    // What it's doing this minute, while it's at work.
+    private func nowLine(_ now: AgentAbout.Now) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Image(systemName: "waveform").font(Typeface.label).foregroundStyle(Palette.working)
+                .symbolEffect(.variableColor.iterative, options: .repeating)
+                .accessibilityHidden(true)
+            (Text(now.text).foregroundStyle(Palette.ink)
+                + Text(now.at.map { " · \(Span.ago(Date.now.timeIntervalSince(Date(ms: $0))))" } ?? "").foregroundStyle(Palette.ink3))
+                .font(Typeface.footnote)
+                .lineLimit(big ? 3 : 1)
         }
     }
 
     private var label: String {
         var parts = [who.spoken]
-        if sub, let k = AgentAbout.kindLine(thread.about?.kind) { parts.append(k) }
         if !sub, let f = Describe.facts(thread) { parts.append(f.replacingOccurrences(of: " · ", with: ", ")) }
         parts.append(Describe.now(thread).map { "Now: \($0.text)" } ?? Inbox.state(of: thread))
         if let t = Describe.task(thread) { parts.append("Task \(t.name ?? ""): \(t.text)\(t.due.map { ", \($0)" } ?? "")") }
         parts += Describe.jobs(thread, board: store.board)
         if thread.unread > 0 { parts.append("\(thread.unread) unread") }
-        if let last { parts.append(last.fromPerson ? "You said: \(last.text)" : last.text) }
+        if let last { parts.append(last.kind == .mine ? "You said: \(last.text)" : last.text) }
         return parts.joined(separator: ". ")
     }
 }

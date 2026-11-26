@@ -147,7 +147,7 @@ private struct MacAlertCard: View {
                 } label: {
                     Text("Dismiss").font(Typeface.callout.weight(.semibold))
                 }
-                .buttonStyle(.glass)
+                .buttonStyle(.dibs)
                 .foregroundStyle(Palette.ink)
                 .disabled(busy)
                 .accessibilityHint("Hides it until it happens again")
