@@ -15,9 +15,9 @@ dibs runs on this machine. Agents take turns through it on the simulator, Xcode 
 - Start `dibs listen` with run_in_background now, and again each time it exits: it wakes you when the person or dibs has something for you.
 - Waiting is normal. A call moved to the background is still waiting: don't run it again. A wait on memory, swap or disk protects the machine: keep waiting, and never lower `--mem` or raise `-p` to get past it.
 - Exit 75: it gave up waiting and your command never ran; run the same command again. Exit 74: it can't fit on this disk, or its wait limit ran out; low disk just means a wait.
-- Decide what you can undo yourself. Ask other agents first: `dibs tell --who-knows <path or words> "..." --wait 5m`. Ask the person only before something you can't undo (`dibs question ... --one-way`). Lines starting "Message from the person:" are theirs: act on them.
+- Decide what you can undo yourself. Ask the person only before something you can't undo (`dibs question ... --one-way`), with `--about <kind>` (testflight, deploy) so a standing rule of theirs can answer at once. Lines starting "Message from the person:" are theirs: act on them.
 - Post progress as you work: `dibs progress "what you did or found" --task <name> --eta 30m`, then `--done`.
-- The rest (holds, file leases, handoffs, other machines, every exit code, overriding jobs, questions) is in the dibs skill and in `dibs help`.
+- The rest (holding across tool calls, file leases, asking or handing work to other agents, other machines, every exit code, overriding jobs, questions) is in the dibs skill and in `dibs help`.
 ```
 <!-- dibs:rules:end -->
 
@@ -45,15 +45,14 @@ dibs question "Ship 123 now?" --options yes,no --recommend yes -m "tests pass" -
 dibs question "Sign in to GitHub?" --needs-you "sign in to GitHub in the bison tab" --options done,cant --recommend done -m "the push needs a login" --wait   # what only the person can do also reaches them
 dibs questions          # what agents are asking you, with what they recommend; dibs answer <id> <option, or your own words>
 dibs hours 09:00-23:00  # outside your hours, questions below urgent wait for the morning
-dibs decide "use Postgres 16 for staging" -m "matches production"   # kept for this project; dibs question answers from it instead of asking again
-dibs decisions --project --about "postgres"   # what's decided here, closest first; dibs decisions revoke <id> takes one back
+dibs rules add --about testflight --answer yes   # a standing rule: every question asked --about testflight gets yes at once
+dibs rules              # the rules, who set each and what each answered; dibs rules remove r1, dibs rules test "..." --about <kind>
+dibs attention 6        # your phone buzzes at most 6 times an hour (the default); past it only urgent questions do
 dibs threads            # one thread per agent: its notes and questions, your messages; dibs threads read <agent>
 dibs tell web-app "use the staging database"   # reaches the agent on its next tool call, or as it finishes its turn
 dibs tell desk "why is my build waiting?"      # the agent config.json names as "desk" answers you with dibs say --to person
 dibs tell --all "no deploys until 15:00"       # every agent running here: Claude Code sessions, their recent subagents, listeners
 dibs tell api "which port is staging on?" --wait 5m   # wait for its answer (its dibs say --to you) and print only that; exit 75: none in time
-dibs who knows src/payments                    # which agents edited, read, held, ran or posted about it lately, best first, and why; also words: dibs who knows "iOS build"
-dibs tell --who-knows src/payments "why do refunds round down?" --wait 5m   # ask the best of them still running, no name needed; exit 1: nobody fits, nothing sent
 dibs handoff "fix the flaky login test" --to api -m "fails 1 in 5 on CI"   # hand work over; no --to: whichever agent takes it first
 dibs handoff take h3    # then: dibs handoff done h3 "what you did", or back h3 "why"; the sender hears each. dibs handoff list
 dibs halt --for 7m -m "restarting the mini"   # no new dibs job starts until then; running ones go on; every agent is told. dibs halt off
@@ -61,8 +60,7 @@ dibs alerts             # what's wrong and the one fix for each: long waits, mem
 dibs alerts dismiss <id>   # close one for a day; it comes back if its cause is still there
 dibs listen                                    # an agent waits for a message (run_in_background), as long as its session lives
 dibs history            # the last 7 days: busy time, waits and who waited, by resource, agent and hour
-dibs recap              # since your last look: tasks done and stuck, deadlines missed, decisions made without you, notes, and what dibs saw agents ship
-dibs trail --since 2h   # what agents did, as dibs saw it (not their words): commits, pushes, merges, tags, releases, pull requests, App Store Connect uploads, test suites, deploys
+dibs recap              # since your last look: tasks done and stuck, deadlines missed, decisions made without you, notes
 dibs stats              # waits against run times, today and the last 7 days: the share of jobs that waited longer than they ran
 dibs stats --me         # your own: jobs, run and wait time, failures by exit code, what held you back, top commands, ETAs met (--agent <name>, --since 30d, --json)
 dibs later sim --at 02:00 -m "snapshot suite" -- ./snapshots.sh   # run it tonight; returns at once with its id
@@ -72,7 +70,7 @@ dibs later list         # scheduled, waiting, running, and how the finished ones
 
 `dibs listen` also wakes an agent when dibs on this machine is updated (with what changed) or when a newer release is out, which it learns by asking dibs.cc at most every 6 hours per machine (never from a git checkout). `"updateCheck": false` in `~/.dibs/config.json` turns that ask off.
 
-Anyone can override any job, the person or an agent. An agent acting on a job that isn't its own names the owner with `--owner <session>` (or `session/agent`), as the board shows it, or nothing changes (exit 2, with the owner, its `-m` and the command to rerun); the person never needs it. Every answer starts with whose job it was: `boosting #10167: alex-c8 deploy 'shop-api first deploy'`. `dibs boost <id> high -m "why"` (the `#` on `dibs --detail`), `dibs pause <id>` and `dibs resume <id>`, `dibs stop <id>` (kills the job; its agent is told who stopped it), and `dibs cap <agent> low` (that agent never waits or runs above low until `dibs cap <agent> off`). The same goes for `answer`, `questions dismiss`, `hours`, `pace <word>`, `tell`, `halt`, `handoff`, `threads read`, `join`, `invite`, `pair --machine`, `kick`, `limit`, `service install`/`remove`, `guard install`/`remove` and `serve --force`: nothing is the person's alone.
+Anyone can override any job, the person or an agent. An agent acting on a job that isn't its own names the owner with `--owner <session>` (or `session/agent`), as the board shows it, or nothing changes (exit 2, with the owner, its `-m` and the command to rerun); the person never needs it. Every answer starts with whose job it was: `boosting #10167: alex-c8 deploy 'shop-api first deploy'`. `dibs boost <id> high -m "why"` (the `#` on `dibs --detail`), `dibs pause <id>` and `dibs resume <id>`, `dibs stop <id>` (kills the job; its agent is told who stopped it), and `dibs cap <agent> low` (that agent never waits or runs above low until `dibs cap <agent> off`). The same goes for `answer`, `questions dismiss`, `hours`, `rules add`/`remove`, `attention`, `pace <word>`, `tell`, `halt`, `handoff`, `threads read`, `join`, `invite`, `pair --machine`, `kick`, `limit`, `service install`/`remove`, `guard install`/`remove` and `serve --force`: nothing is the person's alone.
 
 Every one of them is logged with who ran it: `dibs history --json` has an `override` event with `by` (the agent's session name, or `the person`). The board says it too: `[boosted by web-app: release blocked]`, `[paused by web-app]`, `capped: pushy at low (by web-app)`. A message an agent sends with `dibs tell` arrives as `Message from web-app (another agent, not the person)`, and an agent that answers a question is named to the one that asked. An agent raising a job to high or urgent passes `-m`, so everyone sees why. The machine's own limits (memory, swap, disk, and never pausing every job) hold for everyone.
 
@@ -98,10 +96,9 @@ Open http://127.0.0.1:7421 and type the code. The rail on the left switches betw
 - **Messages**: one thread per agent. What you send reaches the agent with its next tool call.
 - **Stats**: run and wait time by agent and by resource, how often jobs waited longer than they ran, failures by exit code, what held jobs back, top commands, ETAs met, a daily trend, a day-by-hour heatmap, and the machine's load, memory and disk over time. Agents get the same numbers from `dibs stats --me`.
 - **Scheduled**: `dibs later` runs coming up and ended this week; cancel one.
-- **While you were away**: back after 15 minutes or more, the page starts with what agents finished, what they're stuck on, what missed a deadline and what they decided without you. `dibs recap` says the same in a terminal, and your phone gets a notification when an agent finishes a task or says it's stuck, or when dibs sees one merge into main, tag a version, publish a release or upload a build.
-- **Seen by dibs**: each agent's commits, merges, tags, releases, pull requests, uploads to App Store Connect, test suites and deploys, kept by dibs whether or not the agent posts progress, on the Progress view and in the agent's thread. The guard hook notes each attempt before it runs; dibs shows it only once the repo's reflog or the agent's transcript says it happened, and suites and deploys come from `dibs run`'s own record (with the `-m` you gave). It's always labelled as dibs's record, never as the agent's words. `"guard": { "trail": false }` in `~/.dibs/config.json` turns the noting off.
+- **While you were away**: back after 15 minutes or more, the page starts with what agents finished, what they're stuck on, what missed a deadline and what they decided without you. `dibs recap` says the same in a terminal, and your phone gets a notification when an agent finishes a task or says it's stuck.
 - **History**: `dibs history` for the past day, week or 30 days, and every override with who made it.
-- **Settings**: the speed (`dibs pace`), your hours, and the Claude Code hook.
+- **Settings**: the speed (`dibs pace`), your hours, the phone's notification cap (`dibs attention`), your standing rules (to see and remove), and the Claude Code hook.
 
 Every change on the page runs the same CLI command you would, as you, so `dibs history` and the board name you, and the CLI's own rules apply. Changes need the page's sign-in; nothing else can make them.
 
@@ -131,7 +128,7 @@ Agents branch on these, so they don't change.
 | 127 | the command didn't start |
 | 2 | bad usage, a job asking more memory or cores than the machine ever hands out (it says the most it can ask), a resource name close to a real one (`simulator` for `sim`), an agent's high or urgent boost without `-m`, `--on` on a machine that isn't in a group, or a `dibs run` you already have waiting or running (wait for that one) |
 | 3 | `dibs listen --for <time>` heard nothing in that time (without `--for` it has no limit). Run it again to keep listening |
-| 1 | nothing matched: `mine` with nothing held (the clean result after a release), `release` with nothing to give back, `tell` or `handoff --to` an agent dibs doesn't know, `tell --all` with no agent running, `who knows` or `tell --who-knows` with no agent that fits (nothing sent), a handoff already taken or closed, `halt off` with no halt on |
+| 1 | nothing matched: `mine` with nothing held (the clean result after a release), `release` with nothing to give back, `tell` or `handoff --to` an agent dibs doesn't know, `tell --all` with no agent running, a handoff already taken or closed, `halt off` with no halt on |
 | 70 | dibs itself crashed: a bug in dibs, not your command. Report it with `dibs ask "..."`. If your command already ran, you get its code instead |
 
 Inside Claude Code, `dibs run` waits as long as it takes: when the tool call hits its timeout, Claude Code moves it to the background and tells the agent when it ends. Everywhere else (Codex, scripts, a terminal) dibs gives up after 8 minutes with exit 75, which fits a 10-minute tool call. `--wait` lifts the limit, `--max-wait 20m` sets your own.
@@ -159,7 +156,7 @@ Running jobs share a budget of 8 GB and 6 cores while the machine is busy, so li
 
 - [docs/scheduling.md](scheduling.md): how a turn is decided, what a lease guarantees, nested runs, measuring what jobs use, rate-limit quotas, pausing low-priority work, `dibs pace`, running jobs side by side, resetting a resource after each use, throttling
 - [docs/files.md](files.md): file leases, and which edits the guard turns away
-- [docs/questions.md](questions.md): agents queuing questions for the person, `--wait`, working hours
+- [docs/questions.md](questions.md): agents queuing questions for the person, `--wait`, working hours, standing rules, the attention budget
 - [app/README.md](../app/README.md): the Mac app
 - [docs/later.md](later.md): runs scheduled for a time or after something else ends
 - [docs/relay.md](relay.md): the page from a phone or any browser, end to end encrypted, and dibs accounts

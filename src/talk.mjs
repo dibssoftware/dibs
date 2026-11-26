@@ -866,7 +866,8 @@ function view(s, t = now()) {
     th.last = Math.max(th.last, q.answeredAt || q.asked);
     const about = { recommend: q.recommend ?? null, why: q.purpose || null, oneWay: !!q.oneWay, cantUndo: q.cantUndo ?? null, needsYou: q.needsYou ?? null };
     // A two-way door the agent walked through itself: shown as done, not asked.
-    if (q.state === 'decided') { lines.get(key).push({ id: `q${q.id}`, at: q.asked, from: 'agent', kind: 'decided', text: q.text, options: q.options, questionId: q.id, state: q.state, answer: q.answer, ...about }); continue; }
+    // One a standing rule answered names the rule.
+    if (q.state === 'decided') { lines.get(key).push({ id: `q${q.id}`, at: q.asked, from: 'agent', kind: 'decided', text: q.text, options: q.options, questionId: q.id, state: q.state, answer: q.answer, ...about, ...(q.rule && { rule: q.rule, ruleSays: q.ruleSays }) }); continue; }
     lines.get(key).push({ id: `q${q.id}`, at: q.asked, from: 'agent', kind: 'question', text: q.text, options: q.options, questionId: q.id, state: q.state, ...about });
     if (q.state === 'answered') lines.get(key).push({ id: `q${q.id}a`, at: q.answeredAt, from: 'person', kind: 'answer', text: q.answer, options: null, questionId: q.id, state: null,
       ...(q.freeText && { freeText: true }), ...(q.answeredBy && { by: q.answeredBy }) });
@@ -1003,6 +1004,7 @@ function read(args) {
       const who = m.from === 'person' ? (m.by ? `${m.by}, another agent,` : 'you') : m.from === 'dibs' ? 'dibs told them' : 'them';
       const what = m.kind === 'question' ? `asked (#${m.questionId}, ${m.state}): ${m.text}${m.options ? `  (${m.options.join(' / ')})` : ''}`
           + `${m.recommend ? `  they recommend ${m.recommend}${m.why ? `: ${m.why}` : ''}` : ''}${m.cantUndo ? `. Can't be undone: ${m.cantUndo}` : ''}`
+        : m.kind === 'decided' && m.rule ? `asked (#${m.questionId}): ${m.text} -> ${m.answer}, answered by standing rule ${m.rule} (${m.ruleSays}). To stop that: dibs rules remove ${m.rule}`
         : m.kind === 'decided' ? `decided it themselves, a two-way door (#${m.questionId}): ${m.text} -> ${m.answer}${m.why ? ` (${m.why})` : ''}. To change it, tell them`
         : m.kind === 'note' && m.fyi ? `FYI: ${m.text}`
         : m.kind === 'answer' ? `answered #${m.questionId}: ${m.text}`

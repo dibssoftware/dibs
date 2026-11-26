@@ -39,7 +39,8 @@ import { die, now, log, dur, clock, masked, inProcess } from './util.mjs';
 import { peek } from './state.mjs';
 import { underLock, commit } from './lock.mjs';
 import { boardJson, paceJson } from './commands.mjs';
-import { questionsJson, hours as hoursOf } from './questions.mjs';
+import { questionsJson, hours as hoursOf, attention as attentionOf } from './questions.mjs';
+import { rulesJson, ABOUT } from './rules.mjs';
 import { threadsJson } from './talk.mjs';
 import { recapNow, sinceOf } from './recap.mjs';
 import { trailNow } from './trail.mjs';
@@ -534,21 +535,23 @@ function historyOf(since, b, t = now()) {
 // go only from a phone paired with --allow-talk, each call signed after Face ID.
 // The paired devices list (/api/paired) is here so the dibs app can show who else can reach
 // this Mac; signing one out is a talk call.
-const REMOTE_READ = new Set(['/api/board', '/api/posts', '/api/questions', '/api/threads', '/api/later', '/api/recap', '/api/history', '/api/stats', '/api/settings', '/api/machines', '/api/paired']);
+const REMOTE_READ = new Set(['/api/board', '/api/posts', '/api/questions', '/api/threads', '/api/later', '/api/recap', '/api/history', '/api/stats', '/api/settings', '/api/machines', '/api/paired', '/api/rules']);
 // Only for a device paired with --allow-actions. Marking a thread read (/api/read) is here, not
 // with the talk calls: it tells no agent anything, so a phone can do it on opening a thread
 // without asking for Face ID.
-// Dismissing an alert and setting the hours change what the person is shown and when, and
-// tell no agent anything.
+// Dismissing an alert and setting the hours or the attention budget change what the person is
+// shown and when, and tell no agent anything. Removing a standing rule only sends that kind of
+// question back to the person.
 const REMOTE_ACT = [/^\/api\/jobs\/[^/]+\/(boost|pause|resume|stop)$/, /^\/api\/cap$/, /^\/api\/pace$/, /^\/api\/later\/[^/]+\/cancel$/, /^\/api\/read$/,
-  /^\/api\/alerts\/dismiss$/, /^\/api\/hours$/];
+  /^\/api\/alerts\/dismiss$/, /^\/api\/hours$/, /^\/api\/attention$/, /^\/api\/rules\/[^/]+\/remove$/];
 // Any paired device, about itself only: the dibs app signing up for notifications (src/relay.mjs
 // registerPush, which handles it before api(), on the session's own device record).
 const REMOTE_SELF = new Set(['/api/push']);
 // Only for a phone paired with --allow-talk, and only with a signature src/relay.mjs checked (checkTalk).
 // A message to every agent and a halt reach agents in the person's words, so they're talk calls
-// too; so is signing a device out, which a stolen phone mustn't do without Face ID.
-const REMOTE_TALK = [/^\/api\/questions\/[^/]+\/(answer|dismiss)$/, /^\/api\/tell$/, /^\/api\/tell\/all$/, /^\/api\/halt$/, /^\/api\/halt\/off$/, /^\/api\/pair\/revoke$/];
+// too; so is signing a device out, which a stolen phone mustn't do without Face ID. Adding a standing
+// rule answers questions in the person's place from then on, so it's a talk call like an answer.
+const REMOTE_TALK = [/^\/api\/rules$/, /^\/api\/questions\/[^/]+\/(answer|dismiss)$/, /^\/api\/tell$/, /^\/api\/tell\/all$/, /^\/api\/halt$/, /^\/api\/halt\/off$/, /^\/api\/pair\/revoke$/];
 export const talkRoute = (method, route) => method === 'POST' && REMOTE_TALK.some(r => r.test(route));
 // null when a remote device may make this call, else 'look' (it needs --allow-actions), 'talk'
 // (it needs --allow-talk and a signed call: signed) or 'local' (never remotely).
@@ -626,8 +629,9 @@ export async function api({ method = 'GET', path: where = '/', body = null, sess
       if (route === '/api/accounts') return ok(await (await import('./connect.mjs')).accountsJson());
       // The coordinator's open machine codes and machines; { none } when this machine runs no coordinator. Local only.
       if (route === '/api/machines/pairs') return ok((await (await import('./admin.mjs')).machinePairs()) || { none: true });
+      if (route === '/api/rules') return ok(scrub(rulesJson()));
       if (route === '/api/settings') {
-        return ok(fresh('settings', () => ({ pace: paceJson(), hours: hoursOf(loadConfig()), hook: scrub(guardJson()) })));
+        return ok(fresh('settings', () => ({ pace: paceJson(), hours: hoursOf(loadConfig()), attention: attentionOf(loadConfig()), rules: scrub(rulesJson().rules), hook: scrub(guardJson()) })));
       }
       return { status: 404, json: { error: 'not here' } };
     }
@@ -675,6 +679,18 @@ export async function api({ method = 'GET', path: where = '/', body = null, sess
     if (lc) return act(['later', 'cancel', laterOf(lc[1])]);
     if (route === '/api/pace') return act(['pace', a.pace === 'off' || Object.hasOwn(PACES, a.pace) ? a.pace : bad(`pace is one of ${Object.keys(PACES).join(', ')}, or off`)]);
     if (route === '/api/hours') return act(['hours', a.hours === 'off' || /^\d{1,2}:\d{2}-\d{1,2}:\d{2}$/.test(a.hours) ? a.hours : bad('hours look like 09:00-23:00, or off')]);
+    if (route === '/api/attention') return act(['attention', a.perHour === 'off' || a.perHour === null ? 'off' : Number.isInteger(a.perHour) && a.perHour >= 0 && a.perHour < 1000 ? String(a.perHour) : bad('perHour is how many notifications an hour (0 to 999), or off')]);
+    const rr = route.match(/^\/api\/rules\/([^/]+)\/remove$/);
+    if (rr) return act(['rules', 'remove', /^r\d{1,6}$/.test(rr[1]) ? rr[1] : bad('remove a rule by its id, like r3')]);
+    // A standing rule, as dibs rules add has it.
+    if (route === '/api/rules') {
+      const about = typeof a.about === 'string' && ABOUT.test(a.about) ? a.about : bad('about is the kind of question: lowercase letters, digits and dashes');
+      const list = (v, what) => (v == null ? [] : Array.isArray(v) && v.length <= 10 && v.every(w => typeof w === 'string' && w.trim() && w.length <= 60 && !w.includes(',')) ? v.map(w => w.trim()) : bad(`${what} is a list of up to 10 words`));
+      const span = a.between == null || a.between === '' ? null : /^\d{1,2}:\d{2}-\d{1,2}:\d{2}$/.test(a.between) ? a.between : bad('between looks like 18:00-08:00');
+      return act(['rules', 'add', '--about', about, '--answer', words(textOf(a.answer, 200, 'the answer')),
+        ...list(a.if, 'if').flatMap(w => ['--if', w]), ...list(a.unless, 'unless').flatMap(w => ['--unless', w]),
+        ...(span ? ['--between', span] : []), ...(a.why ? ['-m', words(textOf(a.why, MAX_MESSAGE, 'why'))] : [])]);
+    }
     if (route === '/api/hook') return act(['guard', 'install']);
     // A new one-time code, shown on the page as the Mac app shows it. Local only, as every pairing is.
     if (route === '/api/pair') {

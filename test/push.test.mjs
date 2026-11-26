@@ -227,3 +227,75 @@ test('an agent holding every new job tells the person\'s phone; the person\'s ow
   assert.equal(said.body, 'deploy freeze until the fix lands');
   sync(HOME, ['halt', 'off'], { env: { DIBS_OWNER: '1' } });
 });
+
+const setAttention = n => assert.equal(sync(HOME, ['attention', n], { env: { DIBS_OWNER: '1' } }).code, 0);
+const opened = (p, s) => openPush(p.key, relay.keys().mid, p.rec.did, JSON.parse(s).n.find(y => y.h === device(p.rec.did).rth).d);
+
+test('past the attention budget only urgent questions buzz; the rest go as one batch once the hour has room', async () => {
+  fresh();
+  setHours('off');
+  setAttention('1');
+  try {
+    const p = await signedUp();
+    const { sent, at, settle } = notifier();
+    at(0);
+    ask('busy-asker', 'Rename the billing table to invoices?');
+    settle();
+    assert.equal(sent.length, 1);
+    say('busy-asker', 'migration step 1 of 4 done');
+    ask('busy-asker', 'Drop the old sessions table?');
+    settle(); at(60e3); at(10 * 60e3);
+    assert.equal(sent.length, 1, 'the hour\'s one notification is spent: they wait');
+    ask('busy-asker', 'Production is down: roll back the release?', ['-p', 'urgent']);
+    settle();
+    assert.equal(sent.length, 2, 'an urgent question always goes');
+    const urgent = opened(p, sent[1]);
+    assert.match(urgent.body, /roll back the release/);
+    assert.doesNotMatch(urgent.body, /sessions table|migration step/, 'only the urgent one');
+    at(61 * 60e3);
+    assert.equal(sent.length, 3, 'an hour on, what waited goes as one');
+    const batch = opened(p, sent[2]);
+    assert.equal(batch.title, '1 question, 1 note');
+    assert.match(batch.body, /Drop the old sessions table\?/);
+    assert.match(batch.body, /migration step 1 of 4 done/);
+  } finally { setAttention('6'); }
+});
+
+test('what the person dealt with while over the budget never buzzes', async () => {
+  fresh();
+  setHours('off');
+  setAttention('0');
+  try {
+    const p = await signedUp();
+    const { sent, at, settle } = notifier();
+    at(0);
+    const id = ask('quiet-asker', 'Archive the 2024 logs bucket?');
+    settle(); at(60e3);
+    assert.equal(sent.length, 0, 'a cap of 0 lets only urgent questions through');
+    assert.equal(sync(HOME, ['answer', String(id), 'yes'], { env: { DIBS_OWNER: '1' } }).code, 0);
+    setAttention('off');
+    settle(); at(60e3);
+    assert.equal(sent.length, 0, 'answered on the Mac meanwhile: nothing to say');
+    assert.ok(p);
+  } finally { setAttention('6'); }
+});
+
+test('an agent setting a standing rule tells the person\'s phone; the person\'s own rule doesn\'t', async () => {
+  fresh();
+  setHours('off');
+  const p = await signedUp();
+  const { sent, at, settle } = notifier();
+  at(0);
+  assert.equal(sync(HOME, ['rules', 'add', '--about', 'pushes', '--answer', 'yes'], { env: { DIBS_OWNER: '1' } }).code, 0);
+  settle(); at(60e3);
+  assert.equal(sent.length, 0);
+  const r = sync(HOME, ['rules', 'add', '--about', 'deploys', '--if', 'production', '--answer', 'yes'], { agent: 'ruler', env: { CLAUDECODE: '1' } });
+  assert.equal(r.code, 0, r.err);
+  settle();
+  assert.equal(sent.length, 1);
+  const said = opened(p, sent[0]);
+  assert.equal(said.kind, 'rule');
+  assert.equal(said.title, 'ruler set a standing rule');
+  assert.equal(said.body, 'about deploys, if it says "production": yes');
+  for (const x of JSON.parse(sync(HOME, ['rules', '--json']).out).rules) sync(HOME, ['rules', 'remove', x.id], { env: { DIBS_OWNER: '1' } });
+});

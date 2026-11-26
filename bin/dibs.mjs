@@ -18,7 +18,7 @@ import { VERSION } from '../src/version.mjs';
 import { run, notifyOnExit, hold, release, when, why, mine, who, yieldTo, ask, requests, status, freePort, pace, checkNames, nearest } from '../src/commands.mjs';
 import { remoteRun, join, machines } from '../src/remote.mjs';
 import { sims } from '../src/simpool.mjs';
-import { question, questions, answer, hoursCmd } from '../src/questions.mjs';
+import { question, questions, answer, hoursCmd, attentionCmd } from '../src/questions.mjs';
 import { say, tell, threads, noticesFor, listen } from '../src/talk.mjs';
 import { bytes, ms, deadline, die, noSpace, fullDisk, setCaller, lastDie, lastDieCode, lastDieAt } from '../src/util.mjs';
 import { event } from '../src/events.mjs';
@@ -48,6 +48,7 @@ Tell the person
   dibs progress "what you did or found" --task <name> --eta 30m    as often as you commit; then --blocked or --done
   dibs question "Ship 123 now?" --options yes,no --recommend yes -m why --one-way "testers get it at once"
                                              only one-way doors reach the person; the same command plus --wait reads the answer
+                                             add --about <kind> (testflight, deploy) so the person's standing rules can answer it
   dibs say "done: tests pass"                an FYI in your thread, no question
 
 Other agents and their jobs
@@ -64,7 +65,6 @@ Look around
   dibs when sim                              when you'd get it, without joining the queue
   dibs who sim  |  dibs mine  |  dibs history   who has it, what you have (exit 1: nothing), what happened this week
   dibs recap --since 2h                      what the other agents finished, got stuck on and decided lately
-  dibs trail --since 2h                      what agents committed, merged, shipped and tested, as dibs saw it
   dibs yield web-app                         let another agent go first
 
 Set up
@@ -107,9 +107,6 @@ ask without joining the queue
   dibs history [--since 7d] [--json]       what happened: busy time, waits and who waited, by resource, agent and hour
   dibs recap [--since 2h|09:00] [--json]   what happened since your last look: tasks done and stuck, failed runs, decisions
                                            made without you, notes (an agent's look starts 12h back and moves nothing)
-  dibs trail [--since 2h|09:00] [--agent <name>] [--json]
-                                           what agents did, as dibs saw it (not their words): commits, pushes, merges,
-                                           tags, releases, pull requests, App Store Connect uploads, test suites, deploys
   dibs stats [--json]                      waits against run times, today and the last 7 days: median and 90% by resource
   dibs stats --me | --agent <name> [--since 30d] [--json]
                                            per agent and resource: run and wait time, failures by exit code, what held
@@ -146,6 +143,17 @@ ask the person (one-way doors only)
   dibs answer <id> <text>                  answer one with an option or any words (words reach the asker as a message too)
   dibs questions dismiss <id>              dismiss one; its waiting agent gets exit 75
   dibs hours [09:00-23:00|off] [--json]    the person's hours: outside them, questions below urgent wait for morning
+  dibs question "..." --about testflight ...   names the kind of question, so a standing rule about that kind can answer it
+  dibs rules [--json]                      the standing rules: each answers every question asked with its --about at once,
+                                           one-way doors too (never --needs-you), and says so to the asker and the person
+  dibs rules add --about <kind> --answer <a> [--if word,word] [--unless word] [--between 18:00-08:00|--after 18:00|--before 09:00] [-m why]
+                                           --if: every word in the question itself; --unless: none anywhere in it. Rules
+                                           that cover a question and disagree answer neither
+  dibs rules test "..." --about <kind> [--options a,b] [--one-way "..."] [--at 19:00]
+                                           would a rule answer it, and why each rule of that kind steps aside (exit 1: none would)
+  dibs rules remove <id>                   that kind of question goes the usual way again
+  dibs attention [<n>|off] [--json]        phone notifications an hour at most (default 6). Past it, only urgent questions
+                                           buzz; the rest wait for the next batch, or the recap
   dibs say "..." [--as label] [--to person] an FYI to the person in your thread: progress, done, blocked on X.
                                            --to person: a reply to what they said (the desk's answers); --to <agent>: a message to that agent,
                                            the same as dibs tell
@@ -214,7 +222,7 @@ several machines
   dibs limit <machine> --sends test|none   on the coordinator: the only jobs it may send to other machines
   .dibs.json {"stayOn": ["mini"]}          at a project's root: the machines its code may go to (besides its own)
   dibs service install|remove|status [serve] [worker] [throttle] [web] [relay]   start them at login and keep them up
-  join, leave, invite, kick, limit, service, guard install/remove, pace, hours and cap go in the history with who ran them
+  join, leave, invite, kick, limit, service, guard install/remove, pace, hours, rules, attention and cap go in the history with who ran them
 
 priorities and pauses (ids are the #numbers on dibs --detail; anyone, person or agent, on any job; the board names who.
   An agent acting on a job that isn't its own adds --owner <session>, or session/agent, as the board names it)
@@ -266,7 +274,7 @@ flags
   --no-wait         don't wait at all
   --notify <file>   when dibs exits, append one JSON line to file: {"code", "started", "res", "cmd", ...}
   --as label        a label shown next to your agent name (for subagents)
-  --json            machine-readable output (board, when, mine, requests, machines, history, questions, threads, hours, pace, guard status)
+  --json            machine-readable output (board, when, mine, requests, machines, history, questions, threads, hours, rules, attention, pace, guard status)
   --anywhere        send it to the least busy machine (see "several machines")
   --shards N        split a playwright test, vitest or node --test run into N pieces across machines, output and exit codes merged.
                     vitest and node --test suites that usually take over 5 minutes split in two on their own; --no-shard keeps one
@@ -387,7 +395,7 @@ const ALIASES = { done: 'release', renew: 'hold', news: 'changes', cool: 'thrott
 const VERBS = new Set(['run', 'hold', 'release', 'when', 'why', 'mine', 'who', 'yield', 'ask', 'requests', 'port', 'throttle', 'changes', 'status', 'help',
   'machines', 'serve', 'join', 'leave', 'worker', 'service', 'invite', 'kick', 'limit', 'guard', 'sims', 'pace', 'setup', 'history', 'stats',
   'question', 'questions', 'answer', 'hours', 'say', 'tell', 'threads', 'listen', 'boost', 'pause', 'resume', 'stop', 'cap', 'later',
-  'progress', 'web', 'pair', 'relay', 'connect', 'alerts', 'init', 'halt', 'handoff', 'council', 'recap', 'trail']);
+  'progress', 'web', 'pair', 'relay', 'connect', 'alerts', 'init', 'halt', 'handoff', 'council', 'recap', 'rules', 'attention']);
 
 // A job sent from another machine ends when the worker that started it does,
 // even if the worker was killed outright and couldn't say so.
@@ -515,6 +523,8 @@ async function main() {
     case 'questions': return questions(rest, cfg);
     case 'answer': return answer(rest);
     case 'hours': return hoursCmd(rest, cfg);
+    case 'attention': return attentionCmd(rest, cfg);
+    case 'rules': return (await lazy('rules')).rulesCmd(rest);
     case 'say': return say(rest);
     case 'progress': return (await lazy('progress')).post(rest);
     case 'web': return (await lazy('web')).web(rest);
@@ -527,7 +537,6 @@ async function main() {
     case 'handoff': return (await lazy('handoffs')).handoff(rest);
     case 'council': return (await lazy('council')).council(rest);
     case 'recap': return (await lazy('recap')).recap(rest);
-    case 'trail': return (await lazy('trail')).trail(rest);
     case 'threads': return threads(rest);
     case 'listen': return listen(rest);
     case 'boost': return boost(rest, cfg);
@@ -553,12 +562,13 @@ async function readOne(argv) {
   if (verb === 'progress' && (only('--json') || only('--json', '-n', COUNT))) return (await lazy('progress')).post(rest);
   if (verb === 'later' && only('list', '--json')) return later(rest, cfg, parse);
   if (verb === 'recap' && (only('--json') || only('--json', '--since', /^\d+[mhd]$/))) return (await lazy('recap')).recap(rest);
-  if (verb === 'trail' && (only('--json') || only('--json', '--since', /^\d+[mhd]$/))) return (await lazy('trail')).trail(rest);
   if (verb === 'history' && only('--json', '--since', /^\d+[mhd]$/)) return (await lazy('history')).history(parse(rest), cfg);
   if (verb === 'stats' && rest[0] === '--json' && (only('--json', '--since', /^\d+[mhd]$/) || only('--json', '--since', /^\d+[mhd]$/, '--agent', /^[^-]/)))
     return (await lazy('stats')).stats(rest, cfg);
   if (verb === 'guard' && only('status', '--json')) return (await lazy('guard')).guard(rest);
   if (verb === 'pace' && only('--json')) return pace(rest);
+  if (verb === 'rules' && only('--json')) return (await lazy('rules')).rulesCmd(rest);
+  if (verb === 'attention' && only('--json')) return attentionCmd(rest, cfg);
   if (verb === 'pair' && only('--list')) return (await lazy('web')).pair(rest);
   if (verb === 'connect' && only('--accounts', '--json')) return (await lazy('connect')).connect(rest);
   if (verb === 'service' && rest[0] === 'status' && rest.slice(1).every(k => /^[a-z]+$/.test(k))) return (await lazy('service')).service(rest);

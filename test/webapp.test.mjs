@@ -38,12 +38,12 @@ const boardJson = home => JSON.parse(sync(home, ['--json']).out);
 test('every page action needs the page\'s session: no token, a wrong one and an MCP token are all refused', async t => {
   const w = await server(t);
   const actions = ['/api/jobs/1/boost', '/api/jobs/1/pause', '/api/jobs/1/resume', '/api/jobs/1/stop', '/api/cap', '/api/questions/1/answer', '/api/questions/1/dismiss',
-    '/api/tell', '/api/read', '/api/later/l1/cancel', '/api/pace', '/api/hours', '/api/hook', '/api/pair', '/api/pair/revoke', '/api/pair/remote'];
+    '/api/tell', '/api/read', '/api/later/l1/cancel', '/api/pace', '/api/hours', '/api/attention', '/api/rules', '/api/rules/r1/remove', '/api/hook', '/api/pair', '/api/pair/revoke', '/api/pair/remote'];
   for (const a of actions) {
     assert.equal((await w.post(a, { prio: 'urgent' }, {})).status, 401, a);
     assert.equal((await w.post(a, { prio: 'urgent' }, { Authorization: 'Bearer nope' })).status, 401, a);
   }
-  for (const r of ['/api/stats', '/api/questions', '/api/threads', '/api/later', '/api/history', '/api/settings', '/api/paired', '/api/machines']) assert.equal((await w.get(r, {})).status, 401, r);
+  for (const r of ['/api/stats', '/api/questions', '/api/threads', '/api/later', '/api/history', '/api/settings', '/api/paired', '/api/machines', '/api/rules']) assert.equal((await w.get(r, {})).status, 401, r);
   // A token from the MCP sign-in reads tools; it never opens the page's actions.
   const redirect = 'http://localhost:5555/cb';
   const reg = await (await fetch(`${w.base}/oauth/register`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ redirect_uris: [redirect] }) })).json();

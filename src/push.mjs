@@ -1,8 +1,7 @@
 // Notifications on the person's phone (the dibs iPhone app) when something reaches them: a
 // question only they can answer (--one-way or --needs-you), a note or reply an agent leaves them,
 // a handoff no agent took, a hold on new jobs an agent put on, a task an agent finished or says it's
-// stuck on, and the few things dibs saw an agent ship (src/trail.mjs): a merge into main, a version
-// tag or release, a build uploaded to App Store Connect, a package published. The relay connector (src/relay.mjs) runs this once a second and sends what it finds to
+// stuck on. The relay connector (src/relay.mjs) runs this once a second and sends what it finds to
 // the relay, which hands it to Apple.
 //
 // Neither the relay nor Apple reads a word of it. Each phone that asked for notifications gave this
@@ -15,16 +14,20 @@
 // for MAX_HOLD at most, and a phone hears from this Mac at most once per GAP. Outside the person's
 // hours (dibs hours) only urgent questions go out; the rest wait for the morning, as questions do,
 // and go then if they still need the person.
+//
+// The attention budget (dibs attention, config.json "attention") caps how many notifications go out
+// an hour. Past it only urgent questions go; the rest stay gathered for the batch that goes once the
+// hour has room again, and what the person deals with on the Mac meanwhile never buzzes at all (the
+// recap has it).
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { HOME, paths, loadConfig } from './config.mjs';
-import { questionsJson, offHours } from './questions.mjs';
+import { questionsJson, offHours, attention } from './questions.mjs';
+import { readRules, describeRule } from './rules.mjs';
 import { threadsJson } from './talk.mjs';
 import { handoffsNow } from './handoffs.mjs';
 import { read as readPosts, tasks, FILE as PROGRESS } from './progress.mjs';
-import { trailNow } from './trail.mjs';
-import { TRAIL } from './trailnote.mjs';
 import { peek } from './state.mjs';
 import { halted, haltUntil } from './schedule.mjs';
 import { now } from './util.mjs';
@@ -37,6 +40,8 @@ const QUIET = 5e3;
 const MAX_HOLD = 30e3;
 // A phone hears from this Mac at most this often; what comes meanwhile goes in the next one.
 const GAP = 30e3;
+// The attention budget counts notifications over this window.
+const HOUR = 36e5;
 // An open handoff no agent has taken in this long is the person's to sort out.
 const HANDOFF_WAIT = 10 * 60e3;
 // A task closed or marked stuck longer ago than this is old news by the time the phone could hear
@@ -85,7 +90,8 @@ export function gather(cfg = loadConfig(), t = now()) {
   for (const q of questionsJson(cfg, t).questions) {
     if (q.state !== 'open' || !q.oneWay) continue;
     const who = threadOf.get(q.id) || q.agent || q.who;
-    out.push({ key: `q${q.id}`, kind: q.needsYou ? 'needs' : 'question', who, text: q.text, q: String(q.id), thread: who, options: q.options || null, held: q.held });
+    out.push({ key: `q${q.id}`, kind: q.needsYou ? 'needs' : 'question', who, text: q.text, q: String(q.id), thread: who, options: q.options || null, held: q.held,
+      ...(q.prio === 'urgent' && { urgent: true }) });
   }
   for (const x of th.threads) {
     if (!x.unread) continue;
@@ -102,30 +108,28 @@ export function gather(cfg = loadConfig(), t = now()) {
     const kind = k.state === 'done' ? 'done' : 'stuck';
     out.push({ key: `${kind}:${k.who}:${k.agentId || ''}:${k.task || k.project || ''}:${at}`, kind, who: k.who, text: k.task ? `${k.task}: ${k.text}` : k.text, thread: k.who, held: off });
   }
-  // What dibs saw an agent ship. Commits, pushes and test runs stay on the page and in the recap.
-  for (const x of trailNow({ since: t - TASK_NEWS, t, events: [] })) {
-    if (x.ships) out.push({ key: `trail:${x.id}`, kind: 'shipped', who: x.who, text: `${x.text}${x.repo ? ` in ${x.repo}` : ''}`, thread: x.who, auto: true, held: off });
-  }
+  // A standing rule an agent set answers questions in the person's place: they hear of it.
+  for (const r of readRules()) if (r.byAgent) out.push({ key: `rule:${r.id}`, kind: 'rule', who: r.by, text: describeRule(r), held: off });
   const h = halted(peek(), t);
   // Only an agent's hold: the person knows about their own.
   if (h?.by && !h.by.startsWith('the person')) out.push({ key: `halt${h.at}`, kind: 'halt', who: h.by, text: h.reason || `No new jobs start ${haltUntil(h)}.`, held: off });
   return out;
 }
 
-const TITLES = { question: w => `${w} asks`, needs: w => `${w} needs you`, note: w => w, handoff: w => `Nobody took ${w}'s handoff`, done: w => `${w} finished`, stuck: w => `${w} is stuck`, shipped: w => `${w} shipped`, halt: w => `${w} put new jobs on hold` };
+const TITLES = { question: w => `${w} asks`, needs: w => `${w} needs you`, note: w => w, handoff: w => `Nobody took ${w}'s handoff`, done: w => `${w} finished`, stuck: w => `${w} is stuck`, halt: w => `${w} put new jobs on hold`, rule: w => `${w} set a standing rule` };
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 // What one notification says about these things, and where tapping it goes.
 export function describe(items) {
   if (items.length === 1) {
     const [x] = items;
-    return { v: 1, kind: x.kind, title: cut(TITLES[x.kind](x.who), TITLE_MAX), body: cut(x.text, BODY_MAX), ...(x.auto && { auto: true }),
+    return { v: 1, kind: x.kind, title: cut(TITLES[x.kind](x.who), TITLE_MAX), body: cut(x.text, BODY_MAX),
       ...(x.q && { q: x.q }), ...(x.thread && { thread: x.thread }), ...(x.options && x.kind === 'question' && { options: x.options.slice(0, 4).map(o => cut(o, 40)) }) };
   }
   const count = k => items.filter(x => x.kind === k).length;
-  const qs = items.filter(x => x.q).length, notes = count('note'), done = count('done'), stuck = count('stuck'), shipped = count('shipped');
-  const rest = items.length - qs - notes - done - stuck - shipped;
-  const title = [stuck && `${stuck} stuck`, qs && plural(qs, 'question'), notes && plural(notes, 'note'), done && `${done} finished`, shipped && `${shipped} shipped`, rest && plural(rest, 'other thing')].filter(Boolean).join(', ');
+  const qs = items.filter(x => x.q).length, notes = count('note'), done = count('done'), stuck = count('stuck');
+  const rest = items.length - qs - notes - done - stuck;
+  const title = [stuck && `${stuck} stuck`, qs && plural(qs, 'question'), notes && plural(notes, 'note'), done && `${done} finished`, rest && plural(rest, 'other thing')].filter(Boolean).join(', ');
   const lines = items.slice(0, LINES).map(x => cut(`${x.who}: ${x.text}`, LINE_MAX));
   if (items.length > LINES) lines.push(`and ${items.length - LINES} more`);
   const threads = [...new Set(items.map(x => x.thread).filter(Boolean))];
@@ -133,19 +137,24 @@ export function describe(items) {
     ...(threads.length === 1 && items.every(x => x.thread) && { thread: threads[0] }) };
 }
 
-function readSeen() {
-  try { const j = JSON.parse(fs.readFileSync(FILE, 'utf8')); return Array.isArray(j.seen) ? new Set(j.seen) : null; } catch { return null; }
+// push.json: seen, and sent (when each of the last hour's notifications went, for the budget), so a
+// restarted connector neither repeats itself nor starts a fresh hour.
+function readPush() {
+  try {
+    const j = JSON.parse(fs.readFileSync(FILE, 'utf8'));
+    return { seen: Array.isArray(j.seen) ? new Set(j.seen) : null, sent: Array.isArray(j.sent) ? j.sent.filter(Number.isFinite) : [] };
+  } catch { return { seen: null, sent: [] }; }
 }
-function writeSeen(seen) {
+const readSeen = () => readPush().seen;
+function writeSeen(seen, sent = readPush().sent) {
   const tmp = `${FILE}.${process.pid}`;
-  fs.writeFileSync(tmp, JSON.stringify({ seen: [...seen] }), { mode: 0o600 });
+  fs.writeFileSync(tmp, JSON.stringify({ seen: [...seen], sent }), { mode: 0o600 });
   fs.renameSync(tmp, FILE);
 }
 
 // What a change to any of the sources looks like from outside: their files' times, and the minute
-// (the person's hours start on one, a handoff turns ten minutes old on one, and a merge noted on the
-// trail before it ran shows in the reflog by the next).
-const SOURCES = ['questions.json', 'messages.json', 'handoffs.json'].map(f => path.join(HOME, f)).concat(paths.state, paths.config, PROGRESS, TRAIL);
+// (the person's hours start on one, and a handoff turns ten minutes old on one).
+const SOURCES = ['questions.json', 'messages.json', 'handoffs.json'].map(f => path.join(HOME, f)).concat(paths.state, paths.config, PROGRESS);
 const mtime = f => { try { return fs.statSync(f).mtimeMs; } catch { return 0; } };
 
 // The connector's notifier. phones(): paired devices with a push registration, [{ did, rth, tok,
@@ -167,19 +176,23 @@ export function pusher({ mid, phones, send, forget, clock = now, cfg = loadConfi
     pending = next;
   }
   function flush(t) {
-    const items = [...pending.values()];
+    const sent = readPush().sent.filter(x => t - x < HOUR);
+    const cap = attention(cfg());
+    // Over budget: only urgent questions go now; the rest stay pending for when the hour has room.
+    const items = [...pending.values()].filter(x => cap == null || sent.length < cap || x.urgent);
+    if (!items.length) return false;
     const list = phones();
     if (list.length) {
       const what = describe(items);
       const n = list.map(p => ({ h: p.rth, tok: p.tok, d: sealPush(Buffer.from(p.key, 'base64url'), mid, p.did, what) })).filter(x => x.d);
       if (!send(JSON.stringify({ t: 'push', id: b64u(crypto.randomBytes(9)), n }))) return false;
       lastSent = t;
+      sent.push(t);
     }
     // Sent, or nobody to send it to: either way it's been dealt with, and won't go out later.
     const seen = readSeen() || new Set();
-    for (const x of items) seen.add(x.key);
-    writeSeen(seen);
-    pending = new Map();
+    for (const x of items) { seen.add(x.key); pending.delete(x.key); }
+    writeSeen(seen, sent);
     return true;
   }
   return {

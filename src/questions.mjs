@@ -12,6 +12,9 @@
 // person can do" (a login, a captcha, a code on their phone) reaches them too: no
 // agent can walk through that door, whether or not it can be undone.
 //
+// A question asked with --about <kind> may be answered by one of the person's standing rules
+// (src/rules.mjs) instead: at once, door or not, and on the record as that rule's answer.
+//
 // Questions keep their own file and lock, not state.json's: the Mac app polls
 // them often, and they never decide who runs next, so there's no reason to
 // queue behind every waiter's lock.
@@ -26,7 +29,7 @@ import { defaultMaxWait } from './acquire.mjs';
 import { event } from './events.mjs';
 import { takeAgent, talkKey } from './files.mjs';
 import { messageAsker } from './talk.mjs';
-import { precedent, rememberQuestion, projectHere, cite, verdict } from './decisions.mjs';
+import { ruleFor, noteHit, describeRule, ABOUT } from './rules.mjs';
 import { underLock, commit } from './lock.mjs';
 import { clock, die, dur, ms, now, say, sleep, fakeFull } from './util.mjs';
 import { bold, dim, amber, wrap } from './style.mjs';
@@ -131,6 +134,7 @@ const shown = (q, cfg, t) => ({
   id: q.id, who: q.who, agent: q.agent, session: q.session, text: q.text, options: q.options, prio: q.prio, purpose: q.purpose,
   asked: q.asked, due: q.due, state: q.state, answer: q.answer, answeredAt: q.answeredAt, answeredBy: q.answeredBy, waiting: !!q.pid, held: held(q, cfg, t),
   recommend: q.recommend ?? null, why: q.purpose || null, oneWay: !!q.oneWay, cantUndo: q.cantUndo ?? null, needsYou: q.needsYou ?? null, freeText: !!q.freeText,
+  about: q.about ?? null, rule: q.rule ?? null, ruleSays: q.ruleSays ?? null, ruleBy: q.ruleBy ?? null, ruleClash: q.ruleClash ?? null,
 });
 
 // What `dibs questions --json` prints. dibs web reads it without the lock, as forYou does.
@@ -151,7 +155,7 @@ export function asked(t = now()) {
   return s.questions;
 }
 
-function parseAsk(args) {
+export function parseAsk(args) {
   const o = { words: [] };
   for (let i = 0; i < args.length; i++) {
     const a = args[i], next = () => args[++i] ?? die(`${a} needs a value`);
@@ -163,8 +167,8 @@ function parseAsk(args) {
     else if (a === '--needs-you') o.needsYou = next().trim();
     else if (a === '--timeout') o.timeout = ms(next());
     else if (a === '--wait') o.wait = true;
-    else if (a === '--again') o.again = true;
     else if (a === '--as') o.as = next();
+    else if (a === '--about') { o.about = next().trim().toLowerCase(); if (!ABOUT.test(o.about)) die(`--about is the kind of question, in lowercase letters, digits and dashes (testflight, deploy, simulators), not "${o.about}". Nothing was asked.`); }
     else if (a.startsWith('-') && a.length > 1) die(`unknown flag ${a}. Every flag: dibs help all`);
     else o.words.push(a);
   }
@@ -202,7 +206,10 @@ export async function question(args, cfg) {
   if (bad) die(bad);
   if (o.options) o.recommend = o.options.find(x => x.toLowerCase() === o.recommend.toLowerCase());
   const id = identity(o);
-  if (!o.again && cited(o, id)) return;
+  // The person's standing rules, read before the lock: a rule that covers this question answers it.
+  const ruled = ruleFor({ ...o, cantUndo: o.oneWay });
+  const byRule = ruled.rule && { state: DECIDED, answer: ruled.answer, rule: ruled.rule.id, ruleSays: describeRule(ruled.rule), ruleBy: ruled.rule.by,
+    ...(ruled.rule.byAgent && { ruleByAgent: true }), decidedBy: `rule ${ruled.rule.id}`, collected: true };
   const limit = o.wait ? o.timeout ?? defaultMaxWait() : o.timeout ?? Infinity;
   const t = now();
   const due = limit === Infinity ? null : t + limit;
@@ -218,11 +225,16 @@ export async function question(args, cfg) {
             agentId: by?.agentId || null,
             spid: id.spid, sstart: id.sstart, text: o.text, options: o.options || null, prio: o.prio || 'normal', purpose: o.purpose || '',
             asked: t, due, state: OPEN, answer: null, answeredAt: null, waits: !!o.wait, recommend: o.recommend,
-            oneWay: o.oneWay != null || o.needsYou != null, cantUndo: o.oneWay ?? null, ...(o.needsYou != null && { needsYou: o.needsYou }) };
-      q.project = projectHere();
+            oneWay: o.oneWay != null || o.needsYou != null, cantUndo: o.oneWay ?? null, ...(o.needsYou != null && { needsYou: o.needsYou }),
+            ...(o.about && { about: o.about }), ...(ruled.clash && { ruleClash: ruled.clash.map(r => r.id) }) };
+      // A rule covers it: nobody is asked, and the rule's answer is the answer, now.
+      if (byRule) Object.assign(q, byRule, { answeredAt: t });
       // A two-way door: nobody is asked. The recommendation is the answer, now.
-      if (!q.oneWay) Object.assign(q, { state: DECIDED, answer: o.recommend, answeredAt: t, decidedBy: id.agent || id.who, collected: true });
+      else if (!q.oneWay) Object.assign(q, { state: DECIDED, answer: o.recommend, answeredAt: t, decidedBy: id.agent || id.who, collected: true });
       s.questions.push(q);
+    } else if (q.state === OPEN && byRule) {
+      // A rule the person set after it was asked answers it when its agent comes back for it.
+      Object.assign(q, byRule, { answeredAt: t, pid: null });
     } else if (q.state === OPEN) {
       if (o.prio) q.prio = o.prio;
       if (o.options) q.options = o.options;
@@ -235,8 +247,18 @@ export async function question(args, cfg) {
     if (o.wait && q.state === OPEN) Object.assign(q, { pid: process.pid, pstart: pstart(process.pid), keepUntil: null });
     return { ...q };
   });
+  if (q.state === DECIDED && q.rule) {
+    if (q.answeredAt === t) {
+      event({ kind: 'override', act: 'decided', question: q.id, who: tag(q), answer: q.answer, rule: q.rule, says: q.ruleSays, by: `rule ${q.rule} (set by ${q.ruleBy})`, byAgent: !!q.ruleByAgent });
+      noteHit(q.rule, q.id, t);
+    }
+    say(`answered by the person's standing rule ${q.rule} (${q.ruleSays}), set by ${q.ruleBy}${q.ruleByAgent ? ', an agent, not the person' : ''}: nobody was asked. Go ahead with ${q.answer}.`
+      + ` It's logged, and the person sees which rule answered.`);
+    console.log(q.answer);
+    return;
+  }
+  if (ruled.clash && q.asked === t) say(`rules ${ruled.clash.map(r => `${r.id} (${r.answer})`).join(' and ')} both cover this question and disagree, so neither answered it. It goes the usual way.`);
   if (q.state === DECIDED) {
-    if (q.asked === t) rememberQuestion(q);
     if (q.asked === t) event({ kind: 'override', act: 'decided', question: q.id, who: tag(q), answer: q.answer, why: q.purpose, by: q.decidedBy, byAgent: true });
     say(`decided by ${q.decidedBy}: two-way door, so nobody was asked. Go ahead with ${q.answer}. It's logged, and the person sees it as done; they'll message you if they want it otherwise.`
       + ' Bring a question to the person only when it can\'t be undone: --one-way "what can\'t be undone".');
@@ -253,10 +275,11 @@ export async function question(args, cfg) {
   say(`waiting for the person to answer question ${q.id}${heldNote(q, cfg)}. ${waitTerms(o, limit, t)}`);
   for (;;) {
     const cur = load().questions.find(x => x.id === q.id);
-    if (cur?.state === 'answered') {
+    if (cur?.state === 'answered' || cur?.rule) {
       locked(s => { const x = s.questions.find(x => x.id === q.id); if (x) x.collected = true; });
       // stdout stays the bare answer; who gave it goes beside it.
       if (cur.answeredBy) say(`answered by ${cur.answeredBy}, an agent, not the person.`);
+      if (cur.rule) say(`answered by the person's standing rule ${cur.rule} (${cur.ruleSays}), set by ${cur.ruleBy}${cur.ruleByAgent ? ', an agent, not the person' : ''}.`);
       console.log(cur.answer);
       return;
     }
@@ -271,20 +294,6 @@ export async function question(args, cfg) {
     }
     await sleep(POLL);
   }
-}
-
-// A past decision that clearly answers this in the same project stands in for
-// asking (src/decisions.mjs). Never for --needs-you: a login is needed every time.
-// Not this asker's own question in the same words that the lookup above would pick
-// up: running it again with --wait collects that one, as it always did.
-function cited(o, id) {
-  if (o.needsYou != null) return false;
-  const skip = load().questions.filter(x => x.text === o.text && isMine(x, id) && (x.state === OPEN || x.state === DECIDED || (!x.collected && x.state !== 'expired'))).map(x => x.id);
-  const d = precedent(o.text, projectHere(), { oneWay: o.oneWay != null, skip });
-  if (!d) return false;
-  say(`${cite(d)}. Nobody was asked; act on that. If things have changed since, ask anyway: the same command plus --again.`);
-  console.log(verdict(d));
-  return true;
 }
 
 const heldNote = (q, cfg) => (held(q, cfg, now()) ? ` (it's outside the person's hours, ${cfg.hours.start} to ${cfg.hours.end}, so it waits for ${cfg.hours.start} unless it's urgent)` : '');
@@ -316,6 +325,7 @@ export function questions(args, cfg) {
     if (q.recommend) out.push(wrap(`      They recommend ${q.recommend}${q.purpose ? `: ${q.purpose}` : ''}`, '      '));
     else if (q.purpose) out.push(dim(wrap(`      ${q.purpose}`, '      ')));
     if (q.cantUndo) out.push(amber(wrap(`      Can't be undone: ${q.cantUndo}`, '      ')));
+    if (q.ruleClash) out.push(dim(`      Rules ${q.ruleClash.join(' and ')} cover it and disagree, so neither answered it.`));
   }
   if (open.length) {
     const q = open[0];
@@ -324,7 +334,7 @@ export function questions(args, cfg) {
   const closed = list.filter(q => q.state !== OPEN).slice(0, RECENT);
   if (closed.length) out.push('', 'Recently closed');
   for (const q of closed)
-    out.push(dim(`  #${q.id}  ${q.state}${q.answer != null ? ` "${q.answer}"` : ''} ${dur(t - q.answeredAt)} ago, ${tag(q)}: ${q.text}`));
+    out.push(dim(`  #${q.id}  ${q.rule ? `answered by rule ${q.rule}` : q.state}${q.answer != null ? ` "${q.answer}"` : ''} ${dur(t - q.answeredAt)} ago, ${tag(q)}: ${q.text}`));
   console.log(out.join('\n'));
 }
 
@@ -363,7 +373,6 @@ export function answer(args) {
     const a = q.options?.find(x => x.toLowerCase() === text.toLowerCase());
     Object.assign(q, { state: 'answered', answer: a ?? text, ...(a == null && { freeText: true }) });
   });
-  rememberQuestion(q);
   if (q.freeText) messageAsker(q, q.answer);
   console.log(`answered question ${q.id} for ${tag(q)}: ${q.answer}${q.pid ? '' : q.freeText ? '. It reaches them as a message too, with their next tool call.' : ". They aren't waiting on it now; they'll get it when they ask again."}`);
 }
@@ -371,6 +380,34 @@ export function answer(args) {
 function dismiss(args) {
   const q = close(args[0], 'questions dismiss', q => { q.state = 'dismissed'; });
   console.log(`dismissed question ${q.id} from ${tag(q)}`);
+}
+
+function setConfig(key, value) {
+  const c = JSON.parse(fs.readFileSync(paths.config, 'utf8'));
+  c[key] = value;
+  const tmp = `${paths.config}.${process.pid}`;
+  fs.writeFileSync(tmp, JSON.stringify(c, null, 2) + '\n');
+  fs.renameSync(tmp, paths.config);
+}
+
+// The attention budget: phone notifications an hour at most, or null for no cap.
+export const attention = cfg => (cfg.attention == null ? null : cfg.attention);
+
+// dibs attention [<n> | off] [--json]: show or set how many times an hour the person's phone may buzz.
+export function attentionCmd(args, cfg) {
+  const json = args.includes('--json');
+  const word = args.find(a => a !== '--json');
+  if (args.filter(a => a !== '--json').length > 1 || (word && word !== 'off' && !/^\d{1,3}$/.test(word))) die('dibs attention takes how many notifications an hour (6, or 0 for urgent questions only), off, or --json');
+  if (word) {
+    const set = word === 'off' ? null : Number(word);
+    setConfig('attention', set);
+    logChange('attention', { attention: set, from: attention(cfg) });
+    cfg = loadConfig();
+  }
+  const n = attention(cfg);
+  if (json) return console.log(JSON.stringify({ perHour: n }));
+  console.log(n == null ? 'no cap: your phone hears of everything that reaches you, at most once every 30 seconds. Cap it: dibs attention 6'
+    : `your phone buzzes at most ${n} time${n === 1 ? '' : 's'} an hour. Past that, only urgent questions buzz; the rest wait for the next hour's batch, or the recap. Lift it: dibs attention off`);
 }
 
 // dibs hours [09:00-23:00 | off] [--json]: show or set the person's working hours.
@@ -386,11 +423,7 @@ export function hoursCmd(args, cfg) {
         die(`can't read hours "${word}". Use: dibs hours 09:00-23:00 (an end before the start runs past midnight), or dibs hours off`);
       set = { start: start.padStart(5, '0'), end: end.padStart(5, '0') };
     }
-    const c = JSON.parse(fs.readFileSync(paths.config, 'utf8'));
-    c.hours = set;
-    const tmp = `${paths.config}.${process.pid}`;
-    fs.writeFileSync(tmp, JSON.stringify(c, null, 2) + '\n');
-    fs.renameSync(tmp, paths.config);
+    setConfig('hours', set);
     logChange('hours', { hours: set, from: cfg.hours || null });
     cfg = loadConfig();
   }
@@ -398,4 +431,32 @@ export function hoursCmd(args, cfg) {
   if (json) return console.log(JSON.stringify(h));
   console.log(h ? `hours ${h.start} to ${h.end}: outside them, questions below urgent wait for ${h.start}. Clear: dibs hours off`
     : 'no hours set: questions reach you any time. Set: dibs hours 09:00-23:00');
+}
+
+// dibs rules test "question" --about <kind> [--options a,b] [--one-way "..."] [--needs-you "..."] [--at 19:00]:
+// would a rule answer this question, and if not, why each rule about its kind stepped aside.
+// Exit 0 when one would, 1 when none would.
+export function testRule(args) {
+  let at = now();
+  const i = args.indexOf('--at');
+  if (i >= 0) {
+    const v = args[i + 1];
+    const m = readTime(v ?? '');
+    if (m == null) die(`--at is a clock time like 19:00, not ${v ?? 'nothing'}`);
+    const d = new Date(); d.setHours(Math.floor(m / 60), m % 60, 0, 0);
+    at = d.getTime();
+    args = [...args.slice(0, i), ...args.slice(i + 2)];
+  }
+  const o = parseAsk(args);
+  if (!o.text) die('test what? dibs rules test "Upload build 12 to TestFlight?" --about testflight');
+  if (!o.about) die(`a rule answers only a question asked with --about: dibs rules test "${o.text}" --about <kind>`);
+  const r = ruleFor({ ...o, cantUndo: o.oneWay }, undefined, at);
+  const out = [];
+  if (r.rule) out.push(`${r.rule.id} would answer ${r.answer}: ${describeRule(r.rule)}.`);
+  else if (r.clash) out.push(`no rule would answer it: ${r.clash.map(x => `${x.id} (${x.answer})`).join(' and ')} both cover it and disagree.`);
+  else out.push(`no rule would answer it: ${r.none}.`);
+  for (const x of r.near) out.push(dim(`  ${x.rule.id} (${describeRule(x.rule)}) steps aside: ${x.why}.`));
+  if (!r.rule) out.push(o.needsYou != null || o.oneWay != null ? 'Asked like this, it goes to the person.' : "Asked like this, it's a two-way door: the asker's --recommend decides it.");
+  console.log(out.join('\n'));
+  if (!r.rule) process.exitCode = 1;
 }

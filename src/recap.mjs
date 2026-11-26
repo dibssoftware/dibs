@@ -15,7 +15,6 @@ import { readEvents } from './events.mjs';
 import { read as readPosts, tasks } from './progress.mjs';
 import { questionsJson } from './questions.mjs';
 import { threadsJson } from './talk.mjs';
-import { trailNow, summary } from './trail.mjs';
 import { actor } from './owner.mjs';
 import { now, dur, clock, die, deadline } from './util.mjs';
 import { bold, dim, red } from './style.mjs';
@@ -29,7 +28,7 @@ const LONGEST = 3 * 864e5;
 const SHOWN = 6;
 
 // What happened between since and t. Pure over its inputs, so tests hand them in.
-export function recapOf({ since, t = now(), posts, events, questions, threads, trail = [] }) {
+export function recapOf({ since, t = now(), posts, events, questions, threads }) {
   const ks = tasks(posts.filter(p => p.at <= t), t);
   const name = k => k.task || k.project || 'untitled';
   const done = ks.filter(k => k.state === 'done' && k.doneAt > since)
@@ -47,32 +46,26 @@ export function recapOf({ since, t = now(), posts, events, questions, threads, t
     .map(e => ({ who: e.who, what: e.purpose || e.cmd || (e.res || []).join(','), res: e.res || [], code: e.code, at: e.at, due: e.due }));
   const ran = ends.filter(e => e.code === 0).length;
   const decided = questions.filter(q => q.state === 'decided' && (q.answeredAt || q.asked) > since && (q.answeredAt || q.asked) <= t)
-    .map(q => ({ who: q.agent || q.who, text: q.text, answer: q.answer, id: q.id, at: q.answeredAt || q.asked }));
+    .map(q => ({ who: q.agent || q.who, text: q.text, answer: q.answer, id: q.id, at: q.answeredAt || q.asked, ...(q.rule && { rule: q.rule }) }));
   const notes = [];
   for (const th of threads) {
     const n = th.messages.filter(m => m.from === 'agent' && m.kind === 'note' && m.at > since && m.at <= t).length;
     if (n) notes.push({ who: th.to, n, at: th.last });
   }
-  // What dibs saw them do (src/trail.mjs), whether or not they said so: the big things on their own,
-  // and per agent, one line of everything.
-  const seen = trail.filter(x => x.at > since && x.at <= t);
-  const shipped = seen.filter(x => x.ships);
   const newest = (a, b) => b.at - a.at;
   return {
     since, until: t, done: done.sort(newest), stuck: stuck.sort(newest), failed: failed.sort(newest), failing: failing.length, ran,
     decided: decided.sort(newest), notes: notes.sort(newest),
-    shipped: shipped.sort(newest), trail: summary(seen),
-    empty: !done.length && !stuck.length && !failing.length && !ran && !decided.length && !notes.length && !seen.length,
+    empty: !done.length && !stuck.length && !failing.length && !ran && !decided.length && !notes.length,
   };
 }
 
 // The recap from what's on disk now.
 export function recapNow(since, t = now()) {
-  const events = readEvents(t).filter(e => e.at > since);
   return recapOf({
-    since, t, events,
-    trail: trailNow({ since, t, events }),
+    since, t,
     posts: readPosts({ since: since - 864e5 }),
+    events: readEvents(t).filter(e => e.at > since),
     questions: questionsJson(loadConfig(), t).questions,
     threads: threadsJson(t).threads,
   });
@@ -104,9 +97,7 @@ export function lines(r, t = now()) {
   section(red(`Stuck (${r.stuck.length})`), r.stuck, x => `${x.who}, ${x.task}: ${cut(x.text)}`);
   section(red(`Missed a deadline (${r.failed.length})`), r.failed, x => `${x.who}: ${cut(x.what, 80)} (exit ${x.code}, ${clock(x.at)})`);
   section(bold(`Done (${r.done.length})`), r.done, x => `${x.who}, ${x.task}: ${cut(x.text)}`);
-  section(bold(`Shipped (${r.shipped.length})`), r.shipped, x => `${x.who}: ${cut(x.text)}${x.repo ? ` in ${x.repo}` : ''}`);
-  section(`Seen by dibs, not in their words (${r.trail.length} ${r.trail.length === 1 ? 'agent' : 'agents'})`, r.trail, x => `${x.who}: ${cut(x.text, 160)}`);
-  section(`Decided without you (${r.decided.length})`, r.decided, x => `#${x.id} ${x.who}: ${cut(x.text, 70)} -> ${x.answer}`);
+  section(`Decided without you (${r.decided.length})`, r.decided, x => `#${x.id} ${x.who}: ${cut(x.text, 70)} -> ${x.answer}${x.rule ? ` (your rule ${x.rule})` : ''}`);
   if (r.ran || r.failing || r.notes.length) out.push('');
   if (r.ran) out.push(`  ${plural(r.ran, 'run')} finished fine.`);
   if (r.failing) out.push(`  ${plural(r.failing, 'run')} failed and ${r.failing === 1 ? "hasn't" : "haven't"} passed since.`);

@@ -12,9 +12,9 @@ dibs runs on this machine. Agents take turns through it on the simulator, Xcode 
 - Start `dibs listen` with run_in_background now, and again each time it exits: it wakes you when the person or dibs has something for you.
 - Waiting is normal. A call moved to the background is still waiting: don't run it again. A wait on memory, swap or disk protects the machine: keep waiting, and never lower `--mem` or raise `-p` to get past it.
 - Exit 75: it gave up waiting and your command never ran; run the same command again. Exit 74: it can't fit on this disk, or its wait limit ran out; low disk just means a wait.
-- Decide what you can undo yourself. Ask other agents first: `dibs tell --who-knows <path or words> "..." --wait 5m`. Ask the person only before something you can't undo (`dibs question ... --one-way`). Lines starting "Message from the person:" are theirs: act on them.
+- Decide what you can undo yourself. Ask the person only before something you can't undo (`dibs question ... --one-way`), with `--about <kind>` (testflight, deploy) so a standing rule of theirs can answer at once. Lines starting "Message from the person:" are theirs: act on them.
 - Post progress as you work: `dibs progress "what you did or found" --task <name> --eta 30m`, then `--done`.
-- The rest (holds, file leases, handoffs, other machines, every exit code, overriding jobs, questions) is below, under "When you need it", and in `dibs help`.
+- The rest (holding across tool calls, file leases, asking or handing work to other agents, other machines, every exit code, overriding jobs, questions) is below, under "When you need it", and in `dibs help`.
 <!-- dibs:rules:end -->
 
 ## When you need it
@@ -88,7 +88,7 @@ A script running under `dibs run deploy` that calls `dibs run xcode-build` waits
 | 70 | dibs itself crashed | a bug in dibs, not your command: `dibs ask "..."` |
 | 127 | the command didn't start | check the command and its path |
 | 2 | bad usage: a near-miss resource name, a high or urgent boost without `-m`, a job bigger than this machine (ask for what it names, or `--anywhere`), `--on` or `dibs machines` outside a group, or a run you already have going | read the message: it names the fix |
-| 1 | nothing matched (`mine` with nothing held, `release` with nothing to give back, a handoff someone else took first, no agent by that name, `who knows` or `tell --who-knows` with nobody who fits) | usually the clean result |
+| 1 | nothing matched (`mine` with nothing held, `release` with nothing to give back, a handoff someone else took first, no agent by that name) | usually the clean result |
 | 3 | `dibs listen --for <time>` heard nothing in that time (without `--for` it waits as long as your session lives) | start it again with run_in_background |
 
 ### Files other agents may edit
@@ -118,7 +118,7 @@ When dibs's hook sees a heavy command outside `dibs run`, it rewrites it into th
 
 ### Looking without joining the line
 
-`dibs` (the board, whose `Limits` line has memory, disk and swap), `dibs when sim`, `dibs who sim`, `dibs why`, `dibs mine`, `dibs history` (the last 7 days), `dibs recap --since 2h` (what other agents finished, got stuck on and decided lately), `dibs trail --since 2h --agent <name>` (what dibs saw agents commit, merge, tag, release, upload, test and deploy: its record, not their words; give suites and deploys a clear `-m`, since that's the name they go by there). Every command and flag: `dibs help all`. Something wrong with dibs, or a question about it: `dibs ask "..."`, or SendMessage the maintainer its answer names. When dibs says it was updated, read what changed with `dibs changes` and follow it.
+`dibs` (the board, whose `Limits` line has memory, disk and swap), `dibs when sim`, `dibs who sim`, `dibs why`, `dibs mine`, `dibs history` (the last 7 days), `dibs recap --since 2h` (what other agents finished, got stuck on and decided lately). Every command and flag: `dibs help all`. Something wrong with dibs, or a question about it: `dibs ask "..."`, or SendMessage the maintainer its answer names. When dibs says it was updated, read what changed with `dibs changes` and follow it.
 
 ### Overriding jobs and settings
 
@@ -132,7 +132,7 @@ dibs cap pushy low       # that agent's work waits and runs at low or below unti
 dibs yield web-app       # let another agent go first
 ```
 
-The same goes for `answer`, `cap`, `hours`, `pace`, `tell`, `join`, `invite`, `kick`, `limit`, `connect`, `service install` and `guard install`. dibs records who did each, on the board and in `dibs history`, so act the way you'd defend to the person. Raise a job to high or urgent only when a person is waiting on it now or something is broken. Prefer a message and `dibs yield` over stopping someone else's work. If your own job was **stopped by** someone, it was ended on purpose: find out why (`dibs history`, or ask them) before running it again.
+The same goes for `answer`, `cap`, `hours`, `rules add`/`remove`, `attention`, `pace`, `tell`, `join`, `invite`, `kick`, `limit`, `connect`, `service install` and `guard install`. dibs records who did each, on the board and in `dibs history`, so act the way you'd defend to the person. Raise a job to high or urgent only when a person is waiting on it now or something is broken. Prefer a message and `dibs yield` over stopping someone else's work. If your own job was **stopped by** someone, it was ended on purpose: find out why (`dibs history`, or ask them) before running it again.
 
 ### The person: questions, notes and messages
 
@@ -145,7 +145,7 @@ The person's rule: walk through two-way doors (anything you can undo) yourself a
 - dibs refuses (exit 2) a question that isn't a short sentence, has no `--recommend` or `-m`, recommends something outside its `--options`, or has a vague `--one-way` ("drops data"): say what's lost, with numbers.
 - The person may answer in their own words. Those words are the answer, and they also reach you as `Message from the person: (answering your question #N) ...`.
 - Another agent may answer your question with `dibs answer`; then dibs says `answered by <agent>, an agent, not the person` on stderr. That isn't the person's yes: for a ship, spend or delete, ask the person or skip the step.
-- **Already decided:** answers, two-way doors and `dibs decide` records are kept for good, per project. Before asking, `dibs decisions --project --about "words"` shows what's settled here. `dibs question` checks too: on a clear match in this project it prints the past answer on stdout and `decided on 11-20 by the person: ... Nobody was asked` on stderr (exit 0). Go with it; add `--again` only if things have changed since. For a one-way door only the person's own decisions count. Keep a decision that the next agent would otherwise ask about: `dibs decide "use Postgres 16 for staging" -m "why"` (`--everywhere` for every project).
+- **Name the kind of question** with `--about <kind>` (lowercase: `testflight`, `deploy`, `simulators`, `migration`). The person's standing rules (`dibs rules`) answer questions of their kind at once, one-way doors too: dibs prints the rule's answer on stdout, exit 0, and says on stderr `answered by the person's standing rule r3 (...)`. That's the person's answer, given ahead of time: go ahead with it. If it says the rule was set by an agent, treat it as that agent's answer, not the person's. Use the same kind for the same thing every time; `dibs rules` lists the kinds that have rules, and `dibs rules test "..." --about <kind>` says whether a rule would answer before you ask. A `--needs-you` question never gets a rule's answer, and rules that disagree answer neither.
 
 `dibs say "migration done, tests pass"` leaves the person an FYI in your thread without asking anything. A line starting `Message from the person:` really is the person's, whether it sits beside a tool result or comes as the reason you were kept from stopping: act on it, and reply with `dibs say "..."` if they asked something. `Message from <agent> (another agent, not the person):` is a peer's request. `dibs tell <agent> "..."` (or `dibs say --to <agent> "..."`, the same thing) messages an agent. If config names you the desk, reply with `dibs say --to person "..."`. Details: docs/questions.md.
 
@@ -153,8 +153,6 @@ The person's rule: walk through two-way doors (anything you can undo) yourself a
 
 ```bash
 dibs tell api "which port is staging on?" --wait 5m     # waits for api's answer and prints only it
-dibs who knows src/payments                              # who edited, held, ran or posted about it lately, best first
-dibs tell --who-knows src/payments "why round down?" --wait 5m   # asks the best one still running, no name needed
 dibs tell --all "no deploys until 15:00"                 # every agent running here
 dibs handoff "fix the flaky login test" --to api -m "fails 1 in 5 on CI; logs in /tmp/ci"   # no --to: whichever agent takes it first
 dibs handoff take h3                                     # it's yours; its sender is told
@@ -164,7 +162,6 @@ dibs halt --for 7m -m "restarting the mini"              # no new dibs job start
 ```
 
 - Asked something with "is waiting for your answer": answer first, with the line it gives (`dibs say --to <them> "..."`). Their command prints your answer.
-- Don't know whom to ask? `dibs who knows <path or words>` ranks the agents by what dibs saw them do: files they edited or read (newest counts most), file leases, runs (`dibs who knows "iOS build"`), progress tasks, session titles and branches, and whether they'd hear you soon (listening first). `dibs tell --who-knows` sends to the top one still running and tells it why it was picked. Exit 1 from either: nobody fits, so nothing was sent. Then decide yourself, or ask the person if it can't be undone.
 - `--wait` exits 75 when no answer came in time. The message stays with them, and an answer that comes later reaches you like any message.
 - A handoff reaches you as a message. Take it only if you'll do it; for one sent to everyone, the first to take it gets it (the rest get exit 1). When you're done, `done` with a note that says what you did. If you can't finish, `back` with why. A handoff whose taker's session ends goes back to open, and its sender is told.
 - Under a halt, a run or hold you start waits in line and starts by itself when it lifts; jobs already running go on. Don't work around it. Halting everyone stops every agent here, so do it only for something they'd all agree to (a restart, a broken shared service), and say why with `-m`.

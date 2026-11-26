@@ -121,7 +121,7 @@
     // Now with no agents yet says whether the hook is set up.
     if (v === 'now') return [[TODAY, REPORT_MS], ...(away ? [[recapPath(), REPORT_MS]] : []), ...(data && !data.agents.length && !remote() ? [['/api/settings', FRESH_MS]] : [])];
     if (v === 'schedule') return [[TODAY, REPORT_MS]];
-    if (v === 'questions') return [['/api/questions', FRESH_MS], ['/api/decisions', FRESH_MS]];
+    if (v === 'questions') return [['/api/questions', FRESH_MS]];
     if (v === 'progress') return data?.postsApart ? [['/api/posts', FRESH_MS]] : [];
     if (v === 'messages') return [['/api/threads', FRESH_MS], ['/api/questions', FRESH_MS]];
     if (v === 'later') return [['/api/later', FRESH_MS]];
@@ -144,7 +144,6 @@
   const prefetch = v => { if (VIEWS.includes(v) && signedIn()) needs(v).forEach(([path, age]) => pull(path, age).catch(() => {})); };
   const side = {
     get questions() { return kept('/api/questions'); },
-    get decisions() { return kept('/api/decisions'); },
     get posts() { return data?.postsApart ? kept('/api/posts') : data?.posts; },
     get threads() { return kept('/api/threads'); },
     get later() { return kept('/api/later'); },
@@ -212,8 +211,6 @@
     if (a.jobs.some(j => j.state === 'running' || j.state === 'paused')) return 'running';
     if (a.jobs.length) return 'waiting';
     if (a.lastPost && now - a.lastPost.at < FRESH) return 'busy';
-    // A commit or a passing suite dibs saw is as good a sign of work as a post.
-    if (a.trail?.length && now - a.trail.at(-1).at < FRESH) return 'busy';
     return 'idle';
   }
 
@@ -377,9 +374,8 @@
       b.append(el('span', `dot ${stateOf(a, now)}`), el('span', 'rail-name', a.who));
       const n = a.jobs.length;
       // Listening: a message to it wakes it now (dibs listen), so it reads first when there's no job.
-      const seen = a.trail?.at(-1);
-      b.append(el('span', 'rail-meta', n ? `${n} job${n > 1 ? 's' : ''}` : a.listening ? 'listening' : a.lastPost ? ago(now - a.lastPost.at) : seen ? ago(now - seen.at) : ''));
-      b.title = [a.lastPost && `Last post ${ago(now - a.lastPost.at)}: ${a.lastPost.text}`, seen && `Seen by dibs ${ago(now - seen.at)}: ${seen.text}`].filter(Boolean).join('\n') || a.who;
+      b.append(el('span', 'rail-meta', n ? `${n} job${n > 1 ? 's' : ''}` : a.listening ? 'listening' : a.lastPost ? ago(now - a.lastPost.at) : ''));
+      b.title = a.lastPost ? `Last post ${ago(now - a.lastPost.at)}: ${a.lastPost.text}` : a.who;
       return b;
     }));
     document.querySelector('.rail-row[data-agent=""]').setAttribute('aria-current', String(!chosen));
@@ -433,7 +429,7 @@
       return keep($(`v-${view}`), () => (view === 'progress' ? progressView() : view === 'queues' ? queuesView() : scheduleView()));
     }
     const own = { questions: side.questions, messages: side.threads, stats: side.stats, later: side.later, history: side.history, settings: side.settings, machines: side.machines }[view];
-    const sig = [view, chosen, thread, streamFor, openAsk, view === 'messages' ? side.questions?.questions.map(x => x.id + x.state).join() : '', view === 'questions' ? (side.decisions?.decisions || []).map(x => x.id + (x.revoked ? 'r' : '')).join() + confirmRevoke : '', statsSpan, histSpan, heatKind, lastW, [...busy].join(), confirmLater, view === 'machines' ? JSON.stringify([side.pairs, machineCode, kickArmed]) : ''].join('|');
+    const sig = [view, chosen, thread, streamFor, openAsk, view === 'messages' ? side.questions?.questions.map(x => x.id + x.state).join() : '', statsSpan, histSpan, heatKind, lastW, [...busy].join(), confirmLater, view === 'machines' ? JSON.stringify([side.pairs, machineCode, kickArmed]) : ''].join('|');
     if (drawn && drawn.own === own && drawn.sig === sig && own) return;
     drawn = { own, sig };
     $('title').textContent = view === 'stats' && chosen ? chosen : TITLES[view];
@@ -868,9 +864,7 @@
       ...r.stuck.filter(mine).map(x => ({ dot: 'blocked', head: `${x.who} is stuck`, text: `${x.task}: ${x.text}`, at: x.at, open: () => go('progress', x.who) })),
       ...r.failed.filter(mine).map(x => ({ dot: 'running', head: `${x.who} missed a deadline`, text: `${x.what} failed (exit ${x.code}).`, at: x.at, open: () => go('history', '') })),
       ...r.done.filter(mine).map(x => ({ dot: 'busy', head: `${x.who} finished ${x.task}`, text: x.text, at: x.at, open: () => go('progress', x.who) })),
-      // What dibs saw an agent ship (src/trail.mjs): its record, so it says so.
-      ...(r.shipped || []).filter(mine).map(x => ({ dot: 'busy', head: `${x.who} shipped`, text: `${x.text}${x.repo ? ` in ${x.repo}` : ''}. Seen by dibs.`, at: x.at, open: () => go('progress', x.who) })),
-      ...r.decided.filter(mine).map(x => ({ dot: 'idle', head: `${x.who} decided without you`, text: `${x.text} ${x.answer}.`, at: x.at, open: () => go('questions', '') })),
+      ...r.decided.filter(mine).map(x => ({ dot: 'idle', head: x.rule ? `Your rule ${x.rule} answered ${x.who}` : `${x.who} decided without you`, text: `${x.text} ${x.answer}.`, at: x.at, open: () => go(x.rule ? 'settings' : 'questions', '') })),
     ] : [];
     const notes = r ? r.notes.filter(mine).reduce((k, x) => k + x.n, 0) : 0;
     const tail = r && !chosen ? [r.ran && `${r.ran} run${r.ran === 1 ? '' : 's'} finished fine`, r.failing && `${r.failing} failed and ${r.failing === 1 ? "hasn't" : "haven't"} passed since`].filter(Boolean) : [];
@@ -1029,8 +1023,8 @@
   function progressView() {
     const box = $('v-progress');
     const now = data.now;
-    $('summary').textContent = "What agents say they're working on, in their own words, and what dibs saw them do.";
-    const agents = data.agents.filter(a => (a.tasks.length || a.trail?.length) && (!chosen || a.who === chosen));
+    $('summary').textContent = "What agents say they're working on, in their own words.";
+    const agents = data.agents.filter(a => a.tasks.length && (!chosen || a.who === chosen));
     const out = [];
     if (!agents.length) out.push(quiet(chosen ? `${chosen} hasn't posted progress in the last day.` : 'No progress posted yet.', 'Agents post here as they work: dibs progress "what just happened" --task name --eta 20m'));
     for (const a of agents) {
@@ -1039,7 +1033,7 @@
       const ks = [...a.tasks].sort((x, y) => y.last - x.last);
       const open = ks.filter(k => k.state !== 'done' && k.state !== 'expired').length, late = ks.filter(k => taskLate(k, now)).length;
       const names = el('div');
-      names.append(el('h2', null, a.who), el('p', 'agent-sum', [ks.length && (open ? `${open} open` : 'nothing open'), late && `${late} late`, a.lastPost && `last posted ${ago(now - a.lastPost.at)}`, !a.lastPost && 'never posted'].filter(Boolean).join(' · ')));
+      names.append(el('h2', null, a.who), el('p', 'agent-sum', [open ? `${open} open` : 'nothing open', late && `${late} late`, a.lastPost && `last posted ${ago(now - a.lastPost.at)}`].filter(Boolean).join(' · ')));
       head.append(tile(a.who), names);
       const card = el('div', 'card rows');
       for (const k of ks) {
@@ -1063,9 +1057,7 @@
         }
         card.append(row);
       }
-      block.append(head);
-      if (ks.length) block.append(card);
-      if (a.trail?.length) block.append(trailCard(a.trail));
+      block.append(head, card);
       out.push(block);
     }
     const posts = (side.posts || []).filter(p => !chosen || p.who === chosen).reverse();
@@ -1078,19 +1070,6 @@
       return;
     }
     box.replaceChildren(...out);
-  }
-  // What dibs saw the agent do, newest first (src/trail.mjs): commits, merges, releases, uploads,
-  // test suites and deploys, from git, its transcript and dibs run. Labelled as dibs's record, so
-  // it's never read as the agent's own words.
-  function trailCard(items) {
-    const card = el('div', 'card trail');
-    card.append(el('p', 'trail-head', 'Seen by dibs'));
-    for (const x of [...items].reverse()) {
-      const li = el('div', `earlier-post${x.ok ? '' : ' failed'}`);
-      li.append(el('time', null, clock(x.at)), el('span', null, `${x.text}${x.repo ? ` in ${x.repo}` : ''}`));
-      card.append(li);
-    }
-    return card;
   }
   // An empty screen: what's missing, and how it fills.
   // While a view's data is on its way: a small spinner, shown only once the wait
@@ -1480,44 +1459,8 @@
       sec.append(list);
       out.push(sec);
     }
-    const kept = decisionsSection();
-    if (kept) out.push(kept);
     if (!out.length) out.push(quiet('No questions yet.', "When an agent needs a decision only you can make, it asks here."));
     box.replaceChildren(...out);
-  }
-
-  // What's been decided and stays decided: agents asking the same thing in the same project
-  // get this answer instead of you (src/decisions.mjs). Revoking one makes the next agent ask.
-  const DECISIONS_SHOWN = 40;
-  let confirmRevoke = null;
-  function decisionsSection() {
-    const list = (side.decisions?.decisions || []).filter(x => !x.revoked).slice(0, DECISIONS_SHOWN);
-    if (!list.length) return null;
-    const sec = el('section');
-    sec.append(el('div', 'sec-head'));
-    sec.firstChild.append(el('h2', null, 'Decided'), el('span', 'sec-note', 'Agents asking these again get this answer instead of you'));
-    const rows = el('div', 'list');
-    for (const x of list) {
-      const r = el('div', 'lrow still');
-      const main = el('span', 'l-main');
-      main.append(el('b', null, x.answer != null ? `${x.text} ${x.answer}` : x.text));
-      main.append(el('span', 'l-note', `${x.by === 'the person' ? 'you' : x.by}, ${dayName(x.at)}${x.why ? `: ${x.why}` : ''}. ${x.project}`));
-      r.append(main);
-      if (canAct()) {
-        const key = `d-${x.id}`;
-        const sure = confirmRevoke === x.id;
-        const b = button(`btn small${sure ? ' danger' : ''}`, sure ? 'Yes, revoke' : 'Revoke', async () => {
-          if (!sure) { confirmRevoke = x.id; return questions(); }
-          confirmRevoke = null;
-          await post(`/api/decisions/${x.id}/revoke`, {}, key);
-        });
-        b.disabled = busy.has(key);
-        r.append(b);
-      }
-      rows.append(r);
-    }
-    sec.append(rows);
-    return sec;
   }
 
   function askCard(x) {
@@ -1983,7 +1926,7 @@
     const meta = el('span', 'msg-meta', `${mine ? 'You' : nameOfThread(th.to)}, ${ago(data.now - m.at)}`);
     let text = m.text;
     if (m.kind === 'question') text = `Asked: ${m.text}`;
-    if (m.kind === 'decided') text = `Decided it themselves: ${m.text} ${m.answer ? `Chose ${m.answer}.` : ''}`;
+    if (m.kind === 'decided') text = m.rule ? `Asked: ${m.text} Your rule ${m.rule} answered ${m.answer}.` : `Decided it themselves: ${m.text} ${m.answer ? `Chose ${m.answer}.` : ''}`;
     if (m.kind === 'answer') text = `Answered: ${m.text}`;
     // An open question is asked in its card above the conversations: here it's one line.
     if (m.kind === 'question' && m.state === 'open' && side.questions?.questions.some(x => x.id === m.questionId && x.state === 'open')) {
@@ -2360,7 +2303,9 @@
     for (const e of list) {
       const r = el('div', 'lrow still');
       const main = el('span', 'l-main');
-      const what = { boost: `set #${e.id} to ${e.prio}`, pause: `paused #${e.id}`, resume: `resumed #${e.id}`, stop: `stopped #${e.id}`, cap: `capped ${e.who || 'an agent'} at ${e.prio}`, tell: `messaged ${e.to}`, answer: 'answered a question', dismiss: 'dismissed a question' }[e.act] || e.act;
+      const what = { boost: `set #${e.id} to ${e.prio}`, pause: `paused #${e.id}`, resume: `resumed #${e.id}`, stop: `stopped #${e.id}`, cap: `capped ${e.who || 'an agent'} at ${e.prio}`, tell: `messaged ${e.to}`, answer: 'answered a question', dismiss: 'dismissed a question',
+        decided: e.rule ? `answered #${e.question} ${e.answer}` : `decided #${e.question}: ${e.answer}`, rule: `added rule ${e.rule}: ${e.says}`, 'rule removed': `removed rule ${e.rule}: ${e.says}`,
+        attention: e.attention == null ? 'lifted the notification cap' : `capped notifications at ${e.attention} an hour` }[e.act] || e.act;
       main.append(el('b', null, e.by || 'the person'), ` ${what}${e.who && e.act !== 'cap' ? ` (${e.who}'s)` : ''}${e.reason ? `: ${e.reason}` : ''}`);
       r.append(main, el('span', 'l-side', ago(data.now - e.at)));
       box.append(r);
@@ -2654,6 +2599,11 @@
     hours.append(set);
     if (s.hours) hours.append(button('btn', 'Clear', () => post('/api/hours', { hours: 'off' }, 'hours')));
     hours.addEventListener('submit', e => { e.preventDefault(); post('/api/hours', { hours: `${from.value}-${to.value}` }, 'hours'); });
+    out.push(section('Notifications', s.attention == null ? 'No cap: your phone hears of everything that reaches you' : `At most ${s.attention} an hour`,
+      el('p', 'prose', 'Past the cap, only urgent questions buzz. The rest wait for the next batch, or the recap.'), remote() && !canAct() ? el('p', 'prose sub', LOOK_ONLY) : attentionForm(s.attention)));
+    out.push(section('Standing rules', s.rules?.length ? `${s.rules.length} rule${s.rules.length === 1 ? '' : 's'}` : 'None yet',
+      el('p', 'prose', 'A rule answers every question an agent asks about its kind, at once, and the agent hears which rule answered. Add one in a terminal: dibs rules add --about testflight --answer yes'),
+      ...ruleRows(s.rules || [])));
     out.push(section('Working hours', s.hours ? `Now ${s.hours.start} to ${s.hours.end}` : "None set: agents' questions reach you at any hour", el('p', 'prose', 'Outside these hours, questions below urgent wait for the morning.'), remote() ? el('p', 'prose sub', 'Change them on your Mac.') : hours));
 
     const hook = el('div', 'hookrow');
@@ -2673,6 +2623,41 @@
     out.push(section('The dibs page', T.remote ? null : 'dibs pair', ...pairing()));
     out.push(section('Your dibs account', 'Sign in at app.dibs.cc/account and every browser you use opens this Mac, end to end encrypted. A new browser gets the account\'s key from here once you type the code it shows.', ...accounts()));
     box.replaceChildren(...out);
+  }
+
+  function attentionForm(n) {
+    const f = el('form', 'hours');
+    const i = el('input');
+    i.type = 'number'; i.min = '0'; i.max = '999'; i.required = true; i.value = n ?? ''; i.dataset.keep = 'attention';
+    const l = el('label', null, 'An hour');
+    l.append(i);
+    const set = el('button', 'btn primary', 'Set cap');
+    set.type = 'submit';
+    set.disabled = busy.has('attention');
+    f.append(l, set);
+    if (n != null) f.append(button('btn', 'No cap', () => post('/api/attention', { perHour: 'off' }, 'attention')));
+    f.addEventListener('submit', e => { e.preventDefault(); post('/api/attention', { perHour: Number(i.value) }, 'attention'); });
+    return f;
+  }
+  // Each rule, what it says, who set it and how often it answered, with a way to remove it.
+  function ruleRows(rules) {
+    if (!rules.length) return [];
+    const box = el('div', 'list');
+    for (const r of rules) {
+      const row = el('div', 'lrow still');
+      const main = el('span', 'l-main');
+      main.append(el('b', null, r.id), ` ${r.says}`);
+      const used = r.hits ? `answered ${r.hits}, last #${r.lastQuestion} ${ago(Date.now() - r.lastAt)}` : 'not used yet';
+      main.append(el('span', null, `. Set by ${r.by}${r.byAgent ? ', an agent' : ''}; ${used}.${r.why ? ` ${r.why}` : ''}`));
+      row.append(main);
+      if (canAct()) {
+        const b = button('btn', 'Remove', () => post(`/api/rules/${encodeURIComponent(r.id)}/remove`, {}, `rule-${r.id}`));
+        b.disabled = busy.has(`rule-${r.id}`);
+        row.append(b);
+      }
+      box.append(row);
+    }
+    return [box];
   }
 
   // dibs accounts, as the Mac app's Settings has them (app/Dibs/Views/AccountsCard.swift), same

@@ -46,6 +46,10 @@ export const DEFAULT_CONFIG = {
   overlap: null,         // off, fit or squeeze: whether a job may start on top of a full resource when the machine has room (src/overlap.mjs). null: the pace decides
   squeezeUnder: '60s',   // with overlap squeeze, jobs that usually take less than this may squeeze in whatever the load
   maintainer: null,      // agent name `dibs ask` points people to for a faster answer
+  // Phone notifications an hour at most (dibs attention). Past it, everything but urgent questions waits
+  // for the next batch once the hour frees up, or for the recap. One every ten minutes on average:
+  // with batching, each one can carry several things. null: no cap.
+  attention: 6,
   hours: null,           // the person's working hours, {"start": "09:00", "end": "23:00"}: outside them, questions below urgent wait. null: any time
   agents: false,         // no limit; { slots: 8 } caps subagents running at once across every Claude Code session here (dibs guard install)
   // thin: dibs run and dibs hold wait as a 1.5 MB shell, and one broker process decides for every
@@ -106,6 +110,7 @@ export function loadConfig() {
   if (merged.maxLoad != null && !(merged.maxLoad > 0)) die(`maxLoad in ${paths.config} is a load average above 0, or null for no ceiling`);
   if (c.overlap != null && !OVERLAP_MODES.includes(c.overlap)) die(`overlap in ${paths.config} is one of ${OVERLAP_MODES.join(', ')}, or null to let the pace decide`);
   ms(merged.squeezeUnder);
+  if (merged.attention != null && !(Number.isInteger(merged.attention) && merged.attention >= 0)) die(`attention in ${paths.config} is how many phone notifications an hour (6, or 0 for urgent questions only), or null for no cap`);
   // Read here so a bad value names its key, instead of every dibs run failing on "can't read size".
   if (!isSize(merged.budget)) die(`budget in ${paths.config} is a size like 8G (the memory dibs hands out at once), not ${JSON.stringify(merged.budget)}`);
   // null means no floor, as it does for maxSwap and swapRoom. The watcher still pauses jobs under its own 3G line.
