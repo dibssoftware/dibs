@@ -129,14 +129,14 @@ export function settle(n, t = now(), until = Infinity) {
   if (n.kind === 'commit') {
     const commits = head.filter(e => /^commit( \([\w ]+\))?: /.test(e.msg));
     return { final: over, items: commits.map(e => item('commit', `committed "${cut(e.msg.replace(/^commit[^:]*: /, ''), 80)}"${e.branch ? ` to ${e.branch}` : ''}`,
-      { at: e.at, sha: e.sha.slice(0, 7), ...(e.branch && { branch: e.branch }) })) };
+      { at: Math.max(e.at, n.at), sha: e.sha.slice(0, 7), ...(e.branch && { branch: e.branch }) })) };
   }
   if (n.kind === 'merge') {
     const m = head.find(e => /^(merge |commit \(merge\): )/.test(e.msg));
     if (!m) return { final: over, items: [] };
     const from = n.from || m.msg.match(/^merge ([^:]+):/)?.[1] || 'a branch';
     const into = m.branch || 'its branch';
-    return { final: over, items: [item('merge', `merged ${cut(from, 40)} into ${into}`, { at: m.at, sha: m.sha.slice(0, 7), ...(m.branch && { branch: m.branch }), ...(MAINS.has(into) && { ships: true }) })] };
+    return { final: over, items: [item('merge', `merged ${cut(from, 40)} into ${into}`, { at: Math.max(m.at, n.at), sha: m.sha.slice(0, 7), ...(m.branch && { branch: m.branch }), ...(MAINS.has(into) && { ships: true }) })] };
   }
   if (n.kind === 'push') {
     const refs = n.refs?.length ? n.refs.map(x => x.replace(/^\+/, '').split(':').pop().replace(/^refs\/(heads|tags)\//, '')) : n.branch ? [n.branch] : [];
@@ -230,11 +230,13 @@ export function trailNow({ since, t = now(), events = null } = {}) {
     }
     items.push(...r.items);
   }
-  for (const e of events || recentEnds(since)) {
-    const x = runItem(e);
-    if (x) items.push(x);
-  }
-  return story(items.filter(x => x.at > since && x.at <= t));
+  // Git keeps whole seconds, so a commit can fall in the window of the attempt just before it too
+  // (one that failed, or merged nothing): it's the latest attempt's.
+  const bySha = new Map();
+  for (const x of items) if (x.sha) bySha.set(`${x.kind}:${x.sha}`, x);
+  const runs = (events || recentEnds(since)).map(runItem).filter(Boolean);
+  const all = [...items.filter(x => !x.sha || bySha.get(`${x.kind}:${x.sha}`) === x), ...runs];
+  return story(all.filter(x => x.at > since && x.at <= t));
 }
 
 // Per agent, what the trail says, as one line: the big things first, then how many commits.
