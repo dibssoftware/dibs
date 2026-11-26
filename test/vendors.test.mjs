@@ -33,9 +33,11 @@ function leased(t) {
 const config = (home, guard) => fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ guard }));
 
 // A notice from dibs queued for an agent outside Claude Code, as dibs leaves one about its jobs.
+// Each is its own notice: dibs leaves a notice with the same key only once.
+let notices = 0;
 function notice(home, who, text) {
   const r = spawnSync(process.execPath, ['--input-type=module', '-e',
-    `import { notify } from ${JSON.stringify(pathToFileURL(TALK).href)}; console.log(notify({ who: ${JSON.stringify(who)} }, 'n1', ${JSON.stringify(text)}))`],
+    `import { notify } from ${JSON.stringify(pathToFileURL(TALK).href)}; console.log(notify({ who: ${JSON.stringify(who)} }, 'n${++notices}', ${JSON.stringify(text)}))`],
   { env: env(home), encoding: 'utf8' });
   assert.equal(r.stdout.trim(), 'true', r.stderr);
 }
@@ -49,7 +51,7 @@ function notice(home, who, text) {
 const FIXTURES = path.join(path.dirname(BIN), '..', 'test', 'fixtures', 'vendors');
 function fixture(name, { work = '/w', leased = `${work}/leased`, ...over } = {}) {
   const text = fs.readFileSync(path.join(FIXTURES, `${name}.json`), 'utf8')
-    .replace(/\/private\/tmp\/dibs-vendors-live\/[^/"]+\/work\/leased/g, leased)
+    .replace(/\/private\/tmp\/dibs-vendors-live\/[^/"]+\/(work\/)?leased/g, leased)
     .replace(/\/private\/tmp\/dibs-vendors-live\/[^/"]+\/work/g, work);
   return { ...JSON.parse(text), ...over };
 }
