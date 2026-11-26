@@ -25,6 +25,18 @@ On SessionStart, and the first SubagentStart of each subagent, the hook hands th
 
 Messages from the person (`dibs tell`) and dibs's own notices about an agent's jobs (stuck, over its memory, paused) reach the agent beside its next tool call. See [questions.md](questions.md).
 
+## Reviews before merging
+
+A repo can ask for another agent's approving review before anything merges into main. Commit a `.dibs.json` at its root:
+
+```json
+{ "reviewBeforeMerge": true }
+```
+
+`true` means merges into `main` or `master`; a list (`["main", "release"]`) names the branches. Then the hook reads each `git merge` (following `cd` and `git -C`) and `gh pr merge` an agent runs there. A `git merge` into one of those branches of a commit nobody approved with `dibs review approve` is denied, with the exact `dibs review request` line to ask for one, or the review already waiting and who has it, or the changes a reviewer asked for. An approval covers the commit it was given for: a commit after it needs another. `gh pr merge <n>` passes once a review asked with `--pr <n>` is approved, and `--match-head-commit <sha>` once that commit is; GitHub alone knows a pull request's base, so every `gh pr merge` in such a repo counts as one into main. A merge that names what it merges with `$VAR` or `$(...)` is denied too, since the hook can't tell what it is. `--abort` and `--continue` pass.
+
+It costs nothing on other commands: the hook loads the check only for a command that mentions `git ... merge` or `gh pr merge`, reads `.dibs.json` files from the repo up, and asks git one `rev-parse` only where one asks for reviews. Anything it can't make out lets the merge through. `"guard": { "reviews": false }` in `~/.dibs/config.json` switches it off on this machine. It's a hook on agents' tool calls, so the person merging in a terminal is never stopped.
+
 ## The subagent limit
 
 Fan-outs that start together hit the account's usage limit together and die mid-edit. So the hook also counts subagents running at once across every Claude Code session on the machine, through the Agent tool (Task in older Claude Code) and the SubagentStart and SubagentStop events. It's off unless you set a limit. Past `agents.slots`, a spawn is denied with who is running how many. A denied spawn started nothing and isn't a failure: wait for one of your own subagents to report back, then spawn again. A session with none running can always start one, so a big fan-out elsewhere can't starve it. The board shows `subagents: 5 of 8 running (web-app x3, api x2)`.

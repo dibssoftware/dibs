@@ -455,6 +455,19 @@ export function tellAll(text, verb, args) {
   return r;
 }
 
+// Every agent running now but the caller's own session, with how a message would reach it
+// (reacher's word: listening, working, idle, command): who could review a change (src/reviews.mjs).
+export function othersNow(verb, args) {
+  const who = actor();
+  return locked(s => {
+    const me = who.agent ? mine(s, verb, args, {}) : null;
+    const to = everyone(s, me?.key).filter(th => !me?.session || th.session !== me.session);
+    const named = names(s.threads);
+    const reach = reacher(to, listening());
+    return to.map(th => ({ name: named.get(th.key), session: th.session, agentId: th.agentId, reach: reach(th) }));
+  });
+}
+
 // The calling agent as a message reaches it later: { name, who, session, agentId, label, spid,
 // sstart }, or null for the person. For src/handoffs.mjs, which tells it how its handoff goes.
 export function whoAmI(verb, args) {

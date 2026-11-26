@@ -119,7 +119,7 @@
   // What each view reads besides the board, and how fresh it has to be.
   function needs(v) {
     // Now with no agents yet says whether the hook is set up.
-    if (v === 'now') return [[TODAY, REPORT_MS], ['/api/spend', FRESH_MS], ...(away ? [[recapPath(), REPORT_MS]] : []), ...(data && !data.agents.length && !remote() ? [['/api/settings', FRESH_MS]] : [])];
+    if (v === 'now') return [[TODAY, REPORT_MS], ...(away ? [[recapPath(), REPORT_MS]] : []), ...(data && !data.agents.length && !remote() ? [['/api/settings', FRESH_MS]] : [])];
     if (v === 'schedule') return [[TODAY, REPORT_MS]];
     if (v === 'questions') return [['/api/questions', FRESH_MS]];
     if (v === 'progress') return data?.postsApart ? [['/api/posts', FRESH_MS]] : [];
@@ -148,7 +148,6 @@
     get threads() { return kept('/api/threads'); },
     get later() { return kept('/api/later'); },
     get recap() { return away ? kept(recapPath()) : null; },
-    get spend() { return kept('/api/spend'); },
     get machines() { return kept('/api/machines'); },
     get pairs() { return kept('/api/machines/pairs'); },
     get stats() { return kept(statsPath()); },
@@ -495,8 +494,8 @@
     needsSection(needs, t);
     schedule(pick, t);
     handoffs(t);
+    reviews(t);
     fileLocks(pick, t);
-    spendSection(side.spend);
     todayChart($('today'));
   }
 
@@ -864,13 +863,11 @@
     const mine = x => !chosen || x.who === chosen;
     const rows = r ? [
       ...r.stuck.filter(mine).map(x => ({ dot: 'blocked', head: `${x.who} is stuck`, text: `${x.task}: ${x.text}`, at: x.at, open: () => go('progress', x.who) })),
-      ...(r.stopped || []).filter(mine).map(x => ({ dot: 'blocked', head: `${x.who} stopped mid-task`, text: `${x.task}: ${x.state === 'taken' ? `${x.taker} took it` : x.state === 'open' ? (x.to ? `given to ${x.to}` : x.offered ? `offered to ${x.offered}` : 'nobody has it yet') : x.state === 'done' ? 'finished' : 'dropped'}.`, at: x.at, open: () => go('now', '') })),
       ...r.failed.filter(mine).map(x => ({ dot: 'running', head: `${x.who} missed a deadline`, text: `${x.what} failed (exit ${x.code}).`, at: x.at, open: () => go('history', '') })),
       ...r.done.filter(mine).map(x => ({ dot: 'busy', head: `${x.who} finished ${x.task}`, text: x.text, at: x.at, open: () => go('progress', x.who) })),
       ...r.decided.filter(mine).map(x => ({ dot: 'idle', head: `${x.who} decided without you`, text: `${x.text} ${x.answer}.`, at: x.at, open: () => go('questions', '') })),
-      ...(r.spent && !chosen ? [{ dot: r.spent.near.length ? 'blocked' : 'idle', head: `Agents spent ${dollars(r.spent.total)}`, at: r.until,
-        text: [r.spent.byProject.slice(0, 3).map(x => `${x.name || 'no project'} ${dollars(x.amount)}`).join(', '),
-          ...r.spent.near.map(c => `${capOf(c)} is at ${Math.round(c.pct * 100)}% of its ${dollars(c.limit)} cap`)].join('. '), open: () => $('spend-sec').scrollIntoView({ block: 'start' }) }] : []),
+      ...(r.reviewed || []).filter(x => mine(x) || (chosen && x.author === chosen)).map(x => ({ dot: x.verdict === 'approved' ? 'busy' : 'blocked',
+        head: `${x.who} ${x.verdict === 'approved' ? 'approved' : 'asked for changes to'} ${x.author}'s ${x.what}`, text: x.note || `In ${x.project}.`, at: x.at, open: () => go('now', '') })),
     ] : [];
     const notes = r ? r.notes.filter(mine).reduce((k, x) => k + x.n, 0) : 0;
     const tail = r && !chosen ? [r.ran && `${r.ran} run${r.ran === 1 ? '' : 's'} finished fine`, r.failing && `${r.failing} failed and ${r.failing === 1 ? "hasn't" : "haven't"} passed since`].filter(Boolean) : [];
@@ -897,40 +894,6 @@
     foot.append(button('btn', 'Got it', () => { away = null; render(); }));
     $('recap').replaceChildren(...cards, foot);
   }
-  // Money agents spent and recorded (dibs spend): caps first, with how full they are, then this
-  // month by project and by agent. Hidden until something is recorded or a cap is set.
-  const dollars = c => `$${(c / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-  const capOf = c => (c.on && c.project ? `${c.on} for ${c.project}` : c.on || (c.project ? `Everything for ${c.project}` : 'All spend'));
-  function spendSection(sp) {
-    const m = sp?.month;
-    $('spend-sec').hidden = !sp || (!m.total && !m.held && !sp.caps.length);
-    if ($('spend-sec').hidden) return;
-    $('spend-note').textContent = `${dollars(m.total)} this month, ${dollars(sp.today.total)} today${m.held ? `, ${dollars(m.held)} held` : ''}`;
-    const rows = sp.caps.map(c => {
-      const r = el('div', 'lrow gauge');
-      const bad = c.pct >= 0.8;
-      const track = el('div', 'meter-track wide');
-      const fill = el('i', bad ? 'bad' : '');
-      fill.style.width = `${Math.max(2, Math.min(100, c.pct * 100))}%`;
-      track.append(fill);
-      const name = el('span', 'l-main');
-      name.append(el('b', null, capOf(c)), ` ${c.per === 'day' ? 'today' : 'this month'}`);
-      r.title = `Cap set by ${c.by}`;
-      r.append(name, track, el('span', `l-side${bad ? ' bad' : ''}`, `${dollars(c.used)} of ${dollars(c.limit)}`));
-      return r;
-    });
-    const by = (label, list, none) => {
-      if (!list.length) return;
-      const r = el('div', 'lrow');
-      const main = el('span', 'l-main');
-      main.append(el('b', null, label), ` ${list.slice(0, 6).map(x => `${x.name || none} ${dollars(x.amount)}`).join(', ')}${list.length > 6 ? `, and ${list.length - 6} more` : ''}`);
-      r.append(main);
-      rows.push(r);
-    };
-    by('By project', m.byProject, 'no project');
-    by('By agent', m.byAgent, 'unknown');
-    $('spend').replaceChildren(...rows);
-  }
   // Tasks agents handed to each other (dibs handoff): open ones and who has the taken ones.
   function handoffs(now) {
     const list = (data.handoffs || []).filter(x => !chosen || [x.from, x.to, x.taker].includes(chosen));
@@ -939,7 +902,6 @@
     const open = list.filter(x => x.state === 'open').length;
     $('handoffs-note').textContent = open ? `${open} not taken yet` : 'All taken';
     $('handoffs').replaceChildren(...list.map(x => {
-      if (x.carry) return carried(x, now);
       const row = el('div', 'row');
       const where = x.state === 'taken' ? `${x.taker} took it ${ago(now - x.takenAt)}` : x.to ? `for ${x.to}, not taken yet` : 'for any agent, not taken yet';
       row.append(el('b', null, x.title), el('span', 'sec-note', ` from ${x.from}, ${where}`));
@@ -947,40 +909,23 @@
       return row;
     }));
   }
-  // Work an agent left unfinished when its session ended: what dibs knows of it, and the person's
-  // two moves, give it to an agent or drop it. Giving sends that agent work, so it needs talk.
-  function carried(x, now) {
-    const c = x.carry, key = `handoff-${x.id}`;
-    const row = el('div', 'row carry');
-    const where = x.state === 'taken' ? `${x.taker} took it ${ago(now - x.takenAt)}` : x.to ? `given to ${x.to}, not taken yet`
-      : c.offered && !c.returned ? `offered to ${c.offered}, not taken yet` : 'nobody has it';
-    row.append(el('b', null, `${c.who} stopped mid-task: ${x.title}`), el('span', 'sec-note', ` ${ago(now - c.stoppedAt)}, ${where}`));
-    const facts = [c.branch && `branch ${c.branch}`, c.changed ? `${plural(c.changed, 'file')} not committed` : null,
-      c.unpushed ? `${plural(c.unpushed, 'commit')} not pushed` : null].filter(Boolean);
-    if (facts.length) row.append(el('p', 'sec-note', facts.join(', ')));
-    const more = el('details');
-    more.append(el('summary', null, 'What dibs knows'), el('pre', 'carry-text', c.text));
-    row.append(more);
-    if (x.state !== 'open') return row;
-    const acts = el('div', 'need-acts');
-    if (canTalk()) {
-      const names = [...new Set([...(data.listening || []), ...(data.agents || []).map(a => a.who)])].filter(n => n !== c.who);
-      if (names.length) {
-        const pick = el('select');
-        pick.setAttribute('aria-label', 'Agent to give it to');
-        for (const n of names) pick.append(el('option', null, n));
-        const give = button('btn primary', 'Give to agent', () => post(`/api/handoffs/${x.id}/give`, { to: pick.value }, key));
-        give.disabled = busy.has(key);
-        acts.append(pick, give);
-      }
-    }
-    if (canAct()) {
-      const drop = button('btn quiet', 'Drop it', () => post(`/api/handoffs/${x.id}/drop`, {}, key));
-      drop.disabled = busy.has(key);
-      acts.append(drop);
-    }
-    if (acts.childNodes.length) row.append(acts);
-    return row;
+  // Changes agents asked each other to review (dibs review): who has each open one, and the day's answers.
+  function reviews(now) {
+    const list = (data.reviews || []).filter(x => !chosen || [x.from, x.reviewer, x.by].includes(chosen));
+    $('reviews-sec').hidden = !list.length;
+    if (!list.length) return;
+    const open = list.filter(x => x.state === 'open').length;
+    $('reviews-note').textContent = open ? `${open} waiting for an answer` : 'All answered';
+    $('reviews').replaceChildren(...list.map(x => {
+      const row = el('div', 'row');
+      const what = x.branch || `${x.base.slice(0, 7)}..${x.head.slice(0, 7)}`;
+      const where = x.state === 'open' ? (x.reviewer ? `with ${x.reviewer}, asked ${ago(now - x.at)}` : 'nobody has it yet')
+        : x.state === 'approved' ? `approved by ${x.by} ${ago(now - x.answeredAt)}` : `${x.by} asked for changes ${ago(now - x.answeredAt)}`;
+      row.append(el('b', null, `${what} in ${x.project}`), el('span', 'sec-note', ` from ${x.from}, ${where}`));
+      const said = x.verdict || x.note;
+      if (said) row.title = said;
+      return row;
+    }));
   }
   // The clock today; with the weekday within a week, the date further off, so yesterday's 6:40 PM doesn't read as later today.
   function clockOf(ms) {

@@ -49,13 +49,13 @@ Tell the person
   dibs question "Ship 123 now?" --options yes,no --recommend yes -m why --one-way "testers get it at once"
                                              only one-way doors reach the person; the same command plus --wait reads the answer
   dibs say "done: tests pass"                an FYI in your thread, no question
-  dibs spend check 50 --on apple-ads -m why  before committing money: exit 0 within the caps, else the person decides
 
 Other agents and their jobs
   dibs tell <agent> "..."                    a message that reaches it with its next tool call (or dibs say --to <agent>)
   dibs tell <agent> "..." --wait 5m          ...and wait for its answer, which it prints (exit 75: none in time)
   dibs tell --all "..."                      every agent running here
   dibs handoff "title" --to <agent> -m "context"   hand a task over (no --to: whichever agent takes it first)
+  dibs review request <branch> -m "what to look at"   another agent reviews it; you hear approve or changes
   dibs halt --for 7m -m "why"                no new dibs job starts until then; running ones go on (dibs halt off lifts it)
   dibs boost <id> high -m "why"              move a job up (urgent|high|normal|low|idle); --owner <its session> if not yours
 
@@ -105,9 +105,8 @@ ask without joining the queue
   dibs alerts [--json] [--all]             what's wrong, each with its fix: long waits, memory holding work back, stuck or failed
                                            jobs, dibs's services and hook, a full disk. dibs alerts dismiss <id|all> closes one for a day
   dibs history [--since 7d] [--json]       what happened: busy time, waits and who waited, by resource, agent and hour
-  dibs recap [--since 2h|09:00] [--json]   what happened since your last look: tasks done and stuck, agents that stopped
-                                           mid-task, failed runs, decisions made without you, notes (an agent's look starts
-                                           12h back and moves nothing)
+  dibs recap [--since 2h|09:00] [--json]   what happened since your last look: tasks done and stuck, failed runs, decisions
+                                           made without you, notes (an agent's look starts 12h back and moves nothing)
   dibs stats [--json]                      waits against run times, today and the last 7 days: median and 90% by resource
   dibs stats --me | --agent <name> [--since 30d] [--json]
                                            per agent and resource: run and wait time, failures by exit code, what held
@@ -126,11 +125,15 @@ work with other agents
                                            message; you hear when it's taken and when it's done, with its note
   dibs handoff take|done|back|cancel <id>  take one (h3); finish it (done h3 "what you did"); give it back ("why"): open to
                                            any agent again; drop it. A taker whose session ends gives it back on its own
-  dibs handoff give <id> <agent>           an open one is that agent's to take, and it hears it now
-  dibs handoff list [--all] [--json]       open and taken handoffs (--all: closed ones too). A session that ends with work
-                                           open (its last post not --done, or a handoff it had taken) leaves a handoff
-                                           of it: what dibs knows (git state, its task and posts, questions, file leases),
-                                           offered to an agent listening in the same project, else shown to the person
+  dibs handoff list [--all] [--json]       open and taken handoffs (--all: closed ones too)
+  dibs review request [<branch>|<from>..<to>] [-m "what to look at"] [--to <agent>] [--repo <dir>] [--pr <n>]
+                                           another agent reviews the change (no branch: the one checked out, against main).
+                                           dibs picks one running here that knows the area, never your own session; it hears
+                                           the request as a message from you, and you hear its answer the same way
+  dibs review approve|changes <id> "notes" answer a review you were asked for (r3); changes needs notes. Its author is told
+  dibs review list [--all] [--json]  |  dibs review cancel <id>  |  dibs review check [<branch>] (exit 0: approved, 1: not)
+                                           A repo whose .dibs.json says "reviewBeforeMerge": true gets its merges into main
+                                           turned away by the hook until that commit has an approving review
   dibs halt [--for 7m|--until 14:30] -m "why"   no new dibs job starts on this machine until then (no time: until lifted);
                                            running ones go on. Every agent running here is told. dibs halt off lifts it;
                                            dibs halt says whether one is on
@@ -151,22 +154,6 @@ ask the person (one-way doors only)
   dibs say "..." [--as label] [--to person] an FYI to the person in your thread: progress, done, blocked on X.
                                            --to person: a reply to what they said (the desk's answers); --to <agent>: a message to that agent,
                                            the same as dibs tell
-
-money (the ledger is what agents and dibs record; dibs reads no bills)
-  dibs spend check <amount> --on <category> -m "why" [--project p] [--recommend yes|no] [--timeout 10m] [--no-wait]
-                                           before committing money: exit 0 within every cap that covers it. Over one, the
-                                           person decides (a one-way door only they can answer, waited for like question --wait): yes is exit 0,
-                                           anything else is printed and exits 78; no answer in time is 75
-  dibs spend <amount> --on <category> -m "what" [--project p] [--against s3]
-                                           record money as you commit it (the project is the repo's unless --project).
-                                           --against draws a payment from a hold. Prints its id (s4)
-  dibs spend hold <amount> --on <category> -m "what" [--for 30d]
-                                           a budget you're about to set: counts against caps until closed or --for runs out
-  dibs spend close <id>                    end a hold; what's left of it stops counting
-  dibs spend cap <amount|off> --per day|month [--on <category>] [--project p]
-                                           a cap on all spend, a category, a project or both; past 80% the person's phone hears
-  dibs spend [--since 30d] [--json]        this month: caps, spend by project, agent and category, open holds, the latest
-  On-demand VMs record their own time (machines.ondemand "perHour" in config.json)
 
 progress (post as often as you commit)
   dibs progress "..." [--task <name>] [--eta 30m|17:30] [--done|--blocked]
@@ -311,8 +298,7 @@ other jobs, or its wait limit ran out on disk (low disk otherwise just means you
 76 lost the coordinator or the other machine before the job started (safe to send again),
 77 lost it after the job started on another machine (it may have run: check before running it again),
 127 command didn't start, 2 bad usage (also: you already have this exact command waiting or running),
-1 nothing matched (mine, release, a handoff already taken), 3 dibs listen heard nothing in time,
-78 dibs spend check: over a cap and the person didn't say yes (don't spend it), 70 dibs itself crashed (a bug in dibs; report it: dibs ask "...").
+1 nothing matched (mine, release, a handoff already taken, dibs review check with no approval), 3 dibs listen heard nothing in time, 70 dibs itself crashed (a bug in dibs; report it: dibs ask "...").
 A job sent to another machine takes the git working copy (tracked files plus new ones git doesn't ignore;
 outside git, the folder minus build output). .env files, keys and certificates never leave this machine.
 Config: ${paths.config}`;
@@ -406,7 +392,7 @@ const ALIASES = { done: 'release', renew: 'hold', news: 'changes', cool: 'thrott
 const VERBS = new Set(['run', 'hold', 'release', 'when', 'why', 'mine', 'who', 'yield', 'ask', 'requests', 'port', 'throttle', 'changes', 'status', 'help',
   'machines', 'serve', 'join', 'leave', 'worker', 'service', 'invite', 'kick', 'limit', 'guard', 'sims', 'pace', 'setup', 'history', 'stats',
   'question', 'questions', 'answer', 'hours', 'say', 'tell', 'threads', 'listen', 'boost', 'pause', 'resume', 'stop', 'cap', 'later',
-  'progress', 'web', 'pair', 'relay', 'connect', 'alerts', 'init', 'halt', 'handoff', 'council', 'recap', 'spend']);
+  'progress', 'web', 'pair', 'relay', 'connect', 'alerts', 'init', 'halt', 'handoff', 'council', 'recap', 'review']);
 
 // A job sent from another machine ends when the worker that started it does,
 // even if the worker was killed outright and couldn't say so.
@@ -546,7 +532,7 @@ async function main() {
     case 'handoff': return (await lazy('handoffs')).handoff(rest);
     case 'council': return (await lazy('council')).council(rest);
     case 'recap': return (await lazy('recap')).recap(rest);
-    case 'spend': return (await lazy('spend')).spend(rest);
+    case 'review': return (await lazy('reviews')).review(rest);
     case 'threads': return threads(rest);
     case 'listen': return listen(rest);
     case 'boost': return boost(rest, cfg);
@@ -571,7 +557,6 @@ async function readOne(argv) {
   if (verb === 'threads' && only('--json')) return threads(rest);
   if (verb === 'progress' && (only('--json') || only('--json', '-n', COUNT))) return (await lazy('progress')).post(rest);
   if (verb === 'later' && only('list', '--json')) return later(rest, cfg, parse);
-  if (verb === 'spend' && only('--json')) return (await lazy('spend')).spend(rest);
   if (verb === 'recap' && (only('--json') || only('--json', '--since', /^\d+[mhd]$/))) return (await lazy('recap')).recap(rest);
   if (verb === 'history' && only('--json', '--since', /^\d+[mhd]$/)) return (await lazy('history')).history(parse(rest), cfg);
   if (verb === 'stats' && rest[0] === '--json' && (only('--json', '--since', /^\d+[mhd]$/) || only('--json', '--since', /^\d+[mhd]$/, '--agent', /^[^-]/)))

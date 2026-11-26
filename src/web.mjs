@@ -41,9 +41,8 @@ import { underLock, commit } from './lock.mjs';
 import { boardJson, paceJson } from './commands.mjs';
 import { questionsJson, hours as hoursOf } from './questions.mjs';
 import { threadsJson } from './talk.mjs';
-import { sweepSoon } from './carry.mjs';
 import { recapNow, sinceOf } from './recap.mjs';
-import { spendJson } from './spend.mjs';
+import { reviewsNow } from './reviews.mjs';
 import { laterJson } from './later.mjs';
 import { guardJson } from './guard.mjs';
 import { servicesJson } from './service.mjs';
@@ -315,9 +314,7 @@ export function snapshot(j, t = now()) {
     // dibs halt: no new job starts until it lifts (null when none is on).
     halt: j.halt ? { at: j.halt.at, until: j.halt.until ?? null, reason: j.halt.reason || null, by: j.halt.by || null } : null,
     // Tasks agents handed to each other (src/handoffs.mjs), open or taken: names only, never sessions.
-    // carry: work an agent left unfinished when its session ended (src/carry.mjs), for the person to give to an agent or drop.
-    handoffs: (j.handoffs || []).map(x => ({ id: x.id, title: x.title, context: x.context, from: x.from, to: x.to, state: x.state, at: x.at, taker: x.taker, takenAt: x.takenAt,
-      ...(x.carry && { carry: x.carry }) })),
+    handoffs: (j.handoffs || []).map(x => ({ id: x.id, title: x.title, context: x.context, from: x.from, to: x.to, state: x.state, at: x.at, taker: x.taker, takenAt: x.takenAt })),
   };
 }
 
@@ -532,23 +529,21 @@ function historyOf(since, b, t = now()) {
 // go only from a phone paired with --allow-talk, each call signed after Face ID.
 // The paired devices list (/api/paired) is here so the dibs app can show who else can reach
 // this Mac; signing one out is a talk call.
-const REMOTE_READ = new Set(['/api/board', '/api/posts', '/api/questions', '/api/threads', '/api/later', '/api/recap', '/api/spend', '/api/history', '/api/stats', '/api/settings', '/api/machines', '/api/paired']);
+const REMOTE_READ = new Set(['/api/board', '/api/posts', '/api/questions', '/api/threads', '/api/later', '/api/recap', '/api/reviews', '/api/history', '/api/stats', '/api/settings', '/api/machines', '/api/paired']);
 // Only for a device paired with --allow-actions. Marking a thread read (/api/read) is here, not
 // with the talk calls: it tells no agent anything, so a phone can do it on opening a thread
 // without asking for Face ID.
 // Dismissing an alert and setting the hours change what the person is shown and when, and
 // tell no agent anything.
-// Dropping a handoff tells no agent anything new: the one that took it hears it was cancelled, as with stopping its job.
 const REMOTE_ACT = [/^\/api\/jobs\/[^/]+\/(boost|pause|resume|stop)$/, /^\/api\/cap$/, /^\/api\/pace$/, /^\/api\/later\/[^/]+\/cancel$/, /^\/api\/read$/,
-  /^\/api\/alerts\/dismiss$/, /^\/api\/hours$/, /^\/api\/handoffs\/[^/]+\/drop$/];
+  /^\/api\/alerts\/dismiss$/, /^\/api\/hours$/];
 // Any paired device, about itself only: the dibs app signing up for notifications (src/relay.mjs
 // registerPush, which handles it before api(), on the session's own device record).
 const REMOTE_SELF = new Set(['/api/push']);
 // Only for a phone paired with --allow-talk, and only with a signature src/relay.mjs checked (checkTalk).
 // A message to every agent and a halt reach agents in the person's words, so they're talk calls
 // too; so is signing a device out, which a stolen phone mustn't do without Face ID.
-// Giving a handoff to an agent sends it work to do, so it's a talk call too.
-const REMOTE_TALK = [/^\/api\/questions\/[^/]+\/(answer|dismiss)$/, /^\/api\/handoffs\/[^/]+\/give$/, /^\/api\/tell$/, /^\/api\/tell\/all$/, /^\/api\/halt$/, /^\/api\/halt\/off$/, /^\/api\/pair\/revoke$/];
+const REMOTE_TALK = [/^\/api\/questions\/[^/]+\/(answer|dismiss)$/, /^\/api\/tell$/, /^\/api\/tell\/all$/, /^\/api\/halt$/, /^\/api\/halt\/off$/, /^\/api\/pair\/revoke$/];
 export const talkRoute = (method, route) => method === 'POST' && REMOTE_TALK.some(r => r.test(route));
 // null when a remote device may make this call, else 'look' (it needs --allow-actions), 'talk'
 // (it needs --allow-talk and a signed call: signed) or 'local' (never remotely).
@@ -589,8 +584,6 @@ export async function api({ method = 'GET', path: where = '/', body = null, sess
   try {
     if (method === 'GET') {
       if (route === '/api/board') {
-        // The page is one of the looks that finds sessions ended mid-task; what it finds shows on the next.
-        sweepSoon();
         const b = await board();
         const t = now();
         const posts = readPosts({ since: t - DAY, limit: POSTS_SHOWN }).map(shown);
@@ -612,8 +605,8 @@ export async function api({ method = 'GET', path: where = '/', body = null, sess
       if (route === '/api/later') return ok(scrub(fresh('later', () => laterJson()).jobs));
       // ?since=<ms>: the browser's own last look (the page keeps it), so each device catches up from its own.
       if (route === '/api/recap') return ok(scrub(recapNow(sinceOf(Number(q.get('since'))))));
-      // The spend ledger (src/spend.mjs): this month and today by project, agent and category, the caps, open holds.
-      if (route === '/api/spend') return ok(scrub(fresh('spend', () => spendJson())));
+      // Reviews agents asked of each other (src/reviews.mjs): open ones and the last day's answers, for the phone.
+      if (route === '/api/reviews') return ok(scrub({ reviews: reviewsNow() }));
       if (route === '/api/history') {
         const since = spanOf(q.get('since'));
         return ok(fresh(`history ${since}`, () => historyOf(since, board()), EVENTS_FRESH));
@@ -664,12 +657,6 @@ export async function api({ method = 'GET', path: where = '/', body = null, sess
     if (qa) return qa[2] === 'answer' ? act(['answer', qidOf(qa[1]), words(textOf(a.text, MAX_MESSAGE, 'the answer'))]) : act(['questions', 'dismiss', qidOf(qa[1])]);
     // The relay connector signs a phone up for notifications itself; nothing else may.
     if (route === '/api/push') return { status: 403, json: { error: 'Only the dibs app on a paired phone signs up for notifications, and it does that itself.' } };
-    // A handoff (work an agent left unfinished, most often) given to an agent, or dropped.
-    const ho = route.match(/^\/api\/handoffs\/([^/]+)\/(give|drop)$/);
-    if (ho) {
-      const id = /^h?\d{1,9}$/.test(ho[1]) ? ho[1] : bad('a handoff id is its h number');
-      return ho[2] === 'give' ? act(['handoff', 'give', id, nameOf(a.to)]) : act(['handoff', 'cancel', id]);
-    }
     if (route === '/api/tell') return act(['tell', nameOf(a.to), words(textOf(a.text, MAX_MESSAGE, 'the message'))]);
     // Every agent running here, as dibs tell --all.
     if (route === '/api/tell/all') return act(['tell', '--all', words(textOf(a.text, MAX_MESSAGE, 'the message'))]);

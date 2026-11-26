@@ -374,7 +374,7 @@ export function elsewhere(l, cwd = cwdNow()) {
   } catch { return ''; }
 }
 
-const expand = p => (p === '~' || p.startsWith('~/') ? os.homedir() + p.slice(1) : p);
+export const expand = p => (p === '~' || p.startsWith('~/') ? os.homedir() + p.slice(1) : p);
 
 // files:<path or glob> as stored: absolute, relative paths taken from the git
 // root (or the folder, outside git), and in the main worktree (canon). Null
@@ -840,7 +840,7 @@ function redirWrites(src, w) {
 // a ( ) subshell ends with it. After a cd we can't follow, the folder is null
 // and only absolute paths are known. A command run by xargs also gets the
 // words of the command piped into it, which is where its files come from.
-function* commands(segs, cwd) {
+export function* commands(segs, cwd) {
   let dir = cwd, last = null, depth = 0, prev = null;   // last: where cd - goes
   const outer = [], pushed = [], vars = {};
   for (const seg of segs) {

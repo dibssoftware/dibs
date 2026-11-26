@@ -162,16 +162,10 @@ export function about(session, agentId, { started = null } = {}) {
   });
 }
 
-// Where a session last worked and what it was called, for src/carry.mjs when the session is gone:
-// its folder in full, its branch, its title, what it was asked, and when its transcript last
-// changed. null when Claude Code keeps no transcript of it here.
-export function lastSeen(session) {
+// The folder a session works in, from its transcript: which project it's in (src/reviews.mjs).
+export function cwdOf(session) {
   const file = transcriptOf(session);
-  if (!file) return null;
-  let touched = 0;
-  try { touched = fs.statSync(file).mtimeMs; } catch { return null; }
-  const v = read(file, { head: true }) || {};
-  return { cwd: v.cwd || null, branch: v.branch ?? null, title: v.title || null, asked: v.asked || null, touched };
+  return (file && read(file)?.cwd) || null;
 }
 
 function clean(o) {

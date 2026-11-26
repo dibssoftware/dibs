@@ -20,9 +20,9 @@ import { bold, dim, amber, columns, wrap, quoted } from './style.mjs';
 import { quotasNow, isQuota } from './quota.mjs';
 import { agentsNow } from './agents.mjs';
 import { forYou } from './questions.mjs';
-import { notesForYou, listeners, listenerPids, projectsNow } from './talk.mjs';
-import { handoffsNow } from './handoffs.mjs';
-import { workNow, workLine } from './work.mjs';
+import { notesForYou, listeners, listenerPids } from './talk.mjs';
+import { handoffsNow, handoffLine } from './handoffs.mjs';
+import { reviewsNow, reviewLine } from './reviews.mjs';
 import { remoteConf, shortHost } from './remote.mjs';
 import { sample, sized, grewLine, grewPlain, tellOverAsk } from './measure.mjs';
 import { clash, isFiles, short, takeAgent, callKey, sameAgent, fileKey, shellRes, projectKey } from './files.mjs';
@@ -35,7 +35,7 @@ import { scan as scanAlerts, alertLines, onBoard } from './alerts.mjs';
 
 const REQUESTS = path.join(HOME, 'requests.jsonl');
 // Exit codes dibs gives its own meaning (AGENTS.md).
-const DIBS_CODES = new Set([1, 2, 3, 70, 74, 75, 76, 77, 78, 127]);
+const DIBS_CODES = new Set([1, 2, 3, 70, 74, 75, 76, 77, 127]);
 const json = x => console.log(JSON.stringify(x, null, 1));
 
 export function freePort() {
@@ -705,15 +705,13 @@ export function boardJson(s, cfg, { hist = history(), m = machine(), t = now(), 
     notes: notesForYou(),
     // Agents waiting on dibs listen for a message: dibs tell reaches them within seconds.
     listening: listeners(),
-    // Which product each agent said it works on (dibs project): work for anyone goes by it.
-    projects: projectsNow(),
     caps: s.caps || {},
     // dibs halt: no new job starts until it lifts (src/halt.mjs). null when none is on.
     halt: halted(s, t),
     // Tasks agents handed over (src/handoffs.mjs), open or taken.
     handoffs: handoffsNow(t),
-    // Work items (src/work.mjs): in flight, and closed lately with their proof.
-    work: workNow(t),
+    // Reviews agents asked of each other (src/reviews.mjs): open ones, and answers of the last day.
+    reviews: reviewsNow(t),
     later: laterBoard(t),
     // What's wrong, each with its fix (src/alerts.mjs): open ones, then those resolved lately.
     alerts: scanAlerts({ s, cfg, hist, m, t }),
@@ -759,8 +757,10 @@ export async function status(o, cfg) {
   if (asks || notes) out.unshift(`${[asks && plural(asks, 'question'), notes && plural(notes, 'note')].filter(Boolean).join(' and ')} for you: dibs ${notes ? 'threads' : 'questions'}`);
   const h = halted(s, t);
   if (h) out.unshift(`halted: no new job starts ${haltUntil(h)} (set by ${haltBy(h)}); running ones go on. Lift it: dibs halt off`);
-  const flight = workNow(t).filter(i => i.state !== 'done' && i.state !== 'dropped');
-  if (flight.length) out.push(`work: ${flight.map(i => workLine(i, t)).join('; ')}`);
+  const handed = handoffsNow(t);
+  if (handed.length) out.push(`handoffs: ${handed.map(x => handoffLine(x, t)).join('; ')}`);
+  const asked = reviewsNow(t).filter(x => x.state === 'open');
+  if (asked.length) out.push(`reviews: ${asked.map(x => reviewLine(x, t)).join('; ')}`);
   out.push(`limits: ${limitsLine(s, cfg, m)}`);
   const hot = overLoad(s, cfg, m);
   if (hot) out.push(`over the load ceiling: ${loadWhy(hot, cfg)}`);
@@ -805,9 +805,6 @@ function plainStatus(s, cfg, hist, m, t, rc, away, broken, me) {
   if (h) out.push(amber(`No new dibs job starts ${haltUntil(h)} (set by ${haltBy(h)}). Running jobs go on. Lift it: dibs halt off`));
   const ears = listeners();
   if (ears.length) out.push(dim(`Listening for messages (dibs tell reaches them within seconds): ${ears.join(', ')}`));
-  const byProject = new Map();
-  for (const x of projectsNow()) byProject.set(x.project, [...(byProject.get(x.project) || []), x.agent]);
-  if (byProject.size) out.push(dim(`Projects: ${[...byProject].map(([p, a]) => `${p} (${a.join(', ')})`).join('; ')}`));
   const { busy, free } = lineParts(p);
   out.push('', ...columns([...busy.map(b => [b.label, b.now, b.next]), ...(free.length ? [['Free', dim(freeText(p, free))]] : [])]));
 
@@ -840,9 +837,11 @@ function plainStatus(s, cfg, hist, m, t, rc, away, broken, me) {
       q.error || `${q.left} of ${q.limit} left, refills to ${q.limit} every ${minutes(q.per).replace(/^1 hr$/, 'hour').replace(/^1 min$/, 'minute')}`]),
     ...(mine.size ? [['Subagents', `${subs.running.length} of ${subs.slots} running (${[...mine].map(([who, k]) => `${k} for ${who}`).join(', ')})`]] : []),
   ];
-  // Work items and handoffs (src/work.mjs): in flight, then what closed lately and its proof.
-  const items = workNow(t);
-  if (items.length) out.push('', ...columns([['Work', ...items.map(i => workLine(i, t))]]));
+  // Work agents handed to each other (src/handoffs.mjs), open or taken.
+  const handed = handoffsNow(t);
+  if (handed.length) out.push('', ...columns([['Handoffs', ...handed.map(x => handoffLine(x, t))]]));
+  const reviews = reviewsNow(t);
+  if (reviews.length) out.push('', ...columns([['Reviews', ...reviews.map(x => reviewLine(x, t))]]));
   // Runs scheduled with dibs later, soonest first: what, then when.
   const later = laterBoard(t).map(v => laterPlain(v, cfg));
   if (later.length) out.push('', ...columns([['Later', ...later.flatMap(x => [x.what, dim(`  ${x.when}`)])]]));
