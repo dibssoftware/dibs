@@ -46,6 +46,23 @@ dibs run test -- sh -c 'npm run build && npm test'                  # a shell li
 - A resource name close to a real one (`simulator`, `tests`) is refused with exit 2 and the right name. A new name of your own starts its own queue.
 - A suite that takes minutes: `dibs run test --shards 2 -- npx vitest run` splits it across the group's machines and merges the output and exit codes. vitest and `node --test` suites that usually take over 5 minutes split on their own; `--no-shard` keeps one piece.
 
+### Environments and accounts
+
+Staging, production, a test database, a logged-in browser profile, the App Store Connect key: each exists once per project. Lease it like any resource, and dibs remembers what each turn left there.
+
+```bash
+dibs run env:staging -m "ship checkout" -- ./deploy.sh staging   # one holder per project; first you hear what's on it
+dibs env staging left "deployed web@1a2b3c"                      # what you left there: during your turn, or just after
+dibs env staging                                                 # who has it now, and what each turn left, newest first
+dibs env --all                                                   # every project's
+```
+
+- Before your command starts, dibs says what the last holder left (`env:staging has "migrated to schema 42" by api-agent, 2h ago`). Read it: that's the state you're deploying onto.
+- Say what you left with `dibs env <name> left "..."`: the commit you deployed, the schema you migrated to, the data you seeded. Without a note, your turn reads as its command and exit code.
+- `account:asc`, `env:test-db`, `env:chrome-profile`: any `env:<name>` or `account:<name>` works. A project names its own in `.dibs.json` (`{"envs": {"staging": {}, "prod": {"oneWay": "deploys reach paying users"}}}`).
+- One marked `oneWay` (production) asks the person before each lease. Give `-m "why"`: it's what they decide on. The wait is a question's wait. Their no exits 1 and nothing ran: don't retry unless they say so. Another agent's answer doesn't count.
+- It can't go with `--anywhere` or `--on`: its lease and history live on this machine.
+
 ### Listening for messages
 
 `dibs listen`, started with run_in_background, waits until something comes for you, prints all of it and exits 0, and that exit wakes you even while you sit idle. Start it at the start of your session and again each time it exits. What wakes it:
@@ -89,7 +106,7 @@ A script running under `dibs run deploy` that calls `dibs run xcode-build` waits
 | 70 | dibs itself crashed | a bug in dibs, not your command: `dibs ask "..."` |
 | 127 | the command didn't start | check the command and its path |
 | 2 | bad usage: a near-miss resource name, a high or urgent boost without `-m`, a job bigger than this machine (ask for what it names, or `--anywhere`), `--on` or `dibs machines` outside a group, or a run you already have going | read the message: it names the fix |
-| 1 | nothing matched (`mine` with nothing held, `release` with nothing to give back, a handoff someone else took first, no agent by that name) | usually the clean result |
+| 1 | nothing matched (`mine` with nothing held, `release` with nothing to give back, a handoff someone else took first, no agent by that name), or the person said no to a one-way environment (`env:prod`) | usually the clean result. After a no, nothing ran: don't run it again unless they say so |
 | 3 | `dibs listen --for <time>` heard nothing in that time (without `--for` it waits as long as your session lives) | start it again with run_in_background |
 
 ### Files other agents may edit

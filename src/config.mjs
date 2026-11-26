@@ -265,7 +265,15 @@ function writeDefault() {
 // memory or cores. Its slots only need to never run out; finite, so the
 // forecast can list them.
 const QUOTA_RES = { slots: 1000, mem: 0, cpu: 0, disk: 0, pausable: false };
-export const resCfg = (cfg, r) => (r.startsWith('quota:') ? QUOTA_RES : isFiles(r) ? { ...FILES_COST } : { ...cfg.unknown, ...(cfg.resources[r] || {}) });
+// An environment or account (env:staging, account:asc: src/envs.mjs) exists once per project:
+// one holder at a time in each project, any number of projects at once, never paused (a deploy
+// frozen half way) and never run on top of. Holding it costs nothing; the command run under it
+// is measured and booked like any other. across only needs to never run out.
+export const ENV_RE = /^(env|account):[\w.-]+$/;
+export const isEnv = r => ENV_RE.test(r);
+export const ENV_RES = { slots: 1, mem: 0, cpu: 0, disk: 0, pausable: false, exclusive: true, exclusiveBy: 'repo', across: 1000 };
+export const resCfg = (cfg, r) => (r.startsWith('quota:') ? QUOTA_RES : isFiles(r) ? { ...FILES_COST } : isEnv(r) ? { ...ENV_RES, ...(cfg.resources[r] || {}) }
+  : { ...cfg.unknown, ...(cfg.resources[r] || {}) });
 
 // How much swap grew and free disk fell lately. macOS leaves swap allocated
 // long after the memory crunch that filled it, so what counts is swap growing

@@ -21,6 +21,7 @@ import { stopTree, starts, liveGroups, wokeAt, OS } from './platform.mjs';
 import { settle, flush } from './preempt.mjs';
 import { reapPool } from './simpool.mjs';
 import { queueResets, startResets, reapResets } from './reset.mjs';
+import { noteEnds, recordEnds } from './envs.mjs';
 import { logChanges, event } from './events.mjs';
 import { die, now, say, dur, noSpace, fakeFull, unpolled, GHOST_AFTER, POLLED_EVERY, UNPOLLED } from './util.mjs';
 
@@ -81,7 +82,9 @@ function change(fn, lock) {
     reap(s);
     const out = fn(s);
     settle(s, now(), history);   // resume work paused for a lease that has ended, and never leave every job paused
-    queueResets(s, before.filter(l => !s.leases.some(x => x.id === l.id)));   // onRelease for every lease this change ended
+    const gone = before.filter(l => !s.leases.some(x => x.id === l.id));
+    queueResets(s, gone);   // onRelease for every lease this change ended
+    noteEnds(gone);   // and what each environment it ended a lease on now has (src/envs.mjs)
     // Nothing changed, nothing written: most waiters' polls change nothing, and
     // an unchanged file tells a waiter it can poll less often (src/acquire.mjs nextPoll).
     const text = JSON.stringify(s, null, 1);
@@ -101,6 +104,7 @@ function change(fn, lock) {
     lock.release();
     if (moved && kicks) try { kick(); } catch {}   // after the lock, which the broker takes next
     startResets(written);
+    recordEnds(written);
   }
 }
 

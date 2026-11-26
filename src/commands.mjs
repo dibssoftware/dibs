@@ -32,6 +32,7 @@ import { noticeScan, NOTICE_EVERY, twinOf } from './notices.mjs';
 import { answer, ISSUES } from './answers.mjs';
 import { event } from './events.mjs';
 import { scan as scanAlerts, alertLines, onBoard } from './alerts.mjs';
+import { door, briefing, gitHead, isEnv } from './envs.mjs';
 
 const REQUESTS = path.join(HOME, 'requests.jsonl');
 // Exit codes dibs gives its own meaning (AGENTS.md).
@@ -107,8 +108,13 @@ export async function run(o, cfg) {
   // over an API inside one run would make every call for free.
   const outer = o.lease ? null : outerLease();
   if (outer && o.res.every(r => !isQuota(r) && outer.res.includes(r))) return o.thin && !o.thin.inline ? o.thin.fat() : runNested(o);
+  // A one-way environment (env:prod) needs the person's yes before the line, not after the wait.
+  if (!o.lease) await door(o, cfg);
   if (o.after) await after(o);
   const lease = await acquire({ ...o, outer }, 'run', cfg);
+  // What the last holder left on each environment, before this command touches it.
+  for (const line of briefing(lease)) say(line);
+  const head = lease.res.some(isEnv) ? gitHead(process.cwd()) : null;
   const env = { ...process.env, DIBS_LEASE: String(lease.id) };
   const sim = await simFor(lease, cfg);
   if (sim) { Object.assign(env, { SIM: sim.udid, SIM_NAME: sim.name }); say(`SIM=${sim.udid} SIM_NAME=${sim.name}`); }
@@ -200,7 +206,7 @@ export async function run(o, cfg) {
   const note = facts => s => { const l = s.leases.find(x => x.id === lease.id); if (l) Object.assign(l, facts); };
   const pgstart = child.pid ? starts([child.pid])?.get(child.pid) ?? null : null;
   // requeuable: this dibs run can put its job back in line if the watcher stops it (src/preempt.mjs diskRequeue).
-  try { withState(note({ pgid: child.pid, pgstart, notify, background: BACKGROUND.has(lease.prio) || !!lease.loadPast, requeuable: true })); } catch (e) {
+  try { withState(note({ pgid: child.pid, pgstart, notify, background: BACKGROUND.has(lease.prio) || !!lease.loadPast, requeuable: true, ...(head && { head }) })); } catch (e) {
     if (!noSpace(e)) throw e;
     // Unrecorded, the job couldn't be reaped if dibs died: it doesn't start. The lease goes with this process.
     stopTree(child.pid, 'SIGKILL');
@@ -308,7 +314,7 @@ const ALIAS = { simulator: 'sim', simulators: 'sim', simctl: 'sim', xcode: 'xcod
 export function checkNames(res, cfg) {
   const known = Object.keys(cfg.resources);
   for (const r of res) {
-    if (isFiles(r) || isQuota(r) || cfg.resources[r]) continue;
+    if (isFiles(r) || isQuota(r) || isEnv(r) || cfg.resources[r]) continue;
     const near = closeTo(r, known);
     if (near) die(`no resource named ${r}. Did you mean ${near}? (A new name of your own: add it under "resources" in ${paths.config}.)`);
   }
@@ -402,7 +408,10 @@ export async function hold(o, cfg) {
   }
   const missing = o.res.filter(r => !extended.some(l => l.res.includes(r)));
   if (!missing.length) return;
+  if (!o.lease) await door({ ...o, res: missing }, cfg);
   const lease = await acquire({ ...o, res: missing }, 'hold', cfg);
+  const head = lease.res.some(isEnv) ? gitHead(process.cwd()) : null;
+  if (head) withStateIfRoom(s => { const l = s.leases.find(x => x.id === lease.id); if (l) l.head = head; });
   const sim = await simFor(lease, cfg);
   const names = shellRes(lease.res.map(r => short(r)));
   console.log(wrap(bold(`Reserved for you until ${clock(lease.expires)}: ${andList(lease.res.map(r => named(cfg, r).the))}.`) + capped
@@ -410,6 +419,7 @@ export async function hold(o, cfg) {
     + (lease.label ? ` (held as ${tag(lease)})` : ''), '  '));
   if (sim) console.log(`  Your simulator: ${sim.name}, udid ${sim.udid}. Runs under this hold get SIM and SIM_NAME.`);
   if (lease.res.some(isFiles)) console.log("  Other agents' edits there are turned away (with dibs guard installed). Yours go through.");
+  for (const line of briefing(lease)) console.log(wrap(`  ${line}`, '    '));
   console.log(`  Run things on it, no waiting: dibs run ${names} -- <command>`);
   console.log(`  More time: dibs hold ${names} --for 20m    Done: dibs release ${names}`);
 }

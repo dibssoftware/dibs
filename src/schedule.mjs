@@ -1,7 +1,7 @@
 // Who goes next. Pure functions of the state, config, history and clock, so
 // they can be tested without processes.
-import { resCfg, machine, hardware, RECENT, SWAP_WINDOW } from './config.mjs';
-import { bytes, ms, dur, gb, size, clock, now, runsOf, indexed, unpolled } from './util.mjs';
+import { resCfg, machine, hardware, isEnv, RECENT, SWAP_WINDOW } from './config.mjs';
+import { bytes, ms, dur, gb, clock, now, runsOf, indexed, unpolled } from './util.mjs';
 import { tag, isMine } from './proc.mjs';
 import { isFiles, overlap, short, clash, coversAgent, elsewhere } from './files.mjs';
 import { poolBlock } from './simpool.mjs';
@@ -306,9 +306,7 @@ const drainRate = m => (m.diskDrain || 0) / Math.max(m.drainMs || 0, 30e3);
 // need anyway; and while free disk falls fast enough to be under that within
 // DRAIN_AHEAD, it waits for it to hold steady. Two builds writing 4 GB on a
 // disk with 200 GB free hold nobody up. Null when neither applies.
-// drain false: only the room kept for swap, for a job that writes next to nothing (tinyDisk),
-// which can't make a falling disk fall faster.
-export function diskSqueeze(cfg, need, m = machine(), { drain = true } = {}) {
+export function diskSqueeze(cfg, need, m = machine()) {
   if (m.diskFree == null) return null;
   // Swap over maxSwap that holds still with pressure normal is left over from
   // an earlier crunch: macOS keeps it allocated for hours. On 2026-10-15 a flat
@@ -319,7 +317,7 @@ export function diskSqueeze(cfg, need, m = machine(), { drain = true } = {}) {
     return { rule: 'swaproom', free: m.diskFree, need: need + room, room, used: m.swapUsed,
              why: `disk: ${gb(m.diskFree)} free, and while the machine swaps (${gb(m.swapUsed)} of swap) dibs keeps ${gb(need + room)} free before starting anything new, so swap has room to grow (swapRoom ${gb(room)})` };
   const ahead = m.diskFree - drainRate(m) * DRAIN_AHEAD;
-  if (drain && diskDraining(m) && ahead < need + room)
+  if (diskDraining(m) && ahead < need + room)
     return { rule: 'drain', free: m.diskFree, fell: m.diskDrain, projected: Math.max(0, ahead),
              why: `free disk fell ${gb(m.diskDrain)} in 5 min to ${gb(m.diskFree)}, and at that rate it's under ${gb(need + room)} within ${DRAIN_AHEAD / MIN} min, so dibs starts nothing new until it holds steady` };
   return null;
@@ -872,19 +870,6 @@ export const ALONE_ROOM = 1024 ** 3;
 // and isn't held for the room kept for swap. On 2026-11-02 and 03 a Shop ship
 // (#18328) waited about a day while idle sessions' swap kept free disk under 9 GB.
 const HARD_FLOOR = 3 * 1024 ** 3;
-// A command that only gives the machine something back: shutting a simulator down, deleting or erasing
-// one, deleting a simulator runtime. It never waits on the disk floor or the machine's memory: on
-// 2026-11-26, with 3.1 GB free and swap at 8.3 GB, an agent's xcrun simctl shutdown, wrapped in
-// dibs run sim by the guard, waited for 5.1 GB of free disk it was about to help free. It still
-// takes its turn on the resource: shutting down a simulator another agent is testing on breaks
-// that agent's run. argv, or one sh -c string with nothing chained to it.
-const FREES = /^(?:\S*\/)?(?:xcrun\s+)?simctl\s+(?:--set\s+\S+\s+)?(?:shutdown|delete|erase|runtime\s+delete)(?:\s+[^\s;&|<>`$()]+)*\s*$/;
-export function freesOnly(cmd) {
-  if (!Array.isArray(cmd) || !cmd.length) return false;
-  const shell = /^(?:\S*\/)?(?:ba|z)?sh$/.test(cmd[0]) && cmd[1] === '-c' && cmd.length === 3;
-  return FREES.test(shell ? cmd[2].trim() : cmd.join(' '));
-}
-
 // A --by deadline counts only with its reason (-m): a bare one costs nothing to type.
 export const waitedOn = q => q.prio === 'high' || q.prio === 'urgent' || (q.by != null && !!q.purpose);
 const floorFor = (q, cfg) => (waitedOn(q) ? Math.min(bytes(cfg.minDisk), HARD_FLOOR) : bytes(cfg.minDisk));
@@ -898,49 +883,30 @@ export const TINY_DISK = 100 * 1024 ** 2;
 // middle of the last ten (the most of them until there are DISK_RUNS) under TINY_DISK, and
 // the last run, failed or not, under it too: one that ate more takes the exemption away
 // until it's back down. A failed run alone, stopped early, says nothing about what a whole
-// one eats. A small --disk (claimable) goes before all that: the job's own word beats
-// readings other agents' writes muddy, unless its runs ate CLAIM_BROKEN.
+// one eats. With too few runs, only a small --disk does (diskNeed takes it at its word).
 export function tinyDisk(me, hist, cfg) {
   // A --disk of minDisk or more says it isn't small, whatever its resource.
   if (me.diskDeclared && (me.disk || 0) >= bytes(cfg.minDisk)) return false;
   // A run the watcher cleared caches under reads low: the clean's room hid what it wrote (src/diskwarn.mjs clean).
   const runs = runsOf(hist || [], me.key).filter(h => h.ate != null && !h.cleaned).slice(-10);
-  // A small --disk within its cap is taken at its word, over runs that seemed to eat a little more.
-  if (me.diskDeclared && claimable(me, cfg)) return !claimBroken(runs);
   if (runs.length && runs.at(-1).ate >= TINY_DISK) return false;
   const good = runs.filter(h => !h.failed).map(h => h.ate);
   if (good.length >= TINY_RUNS) return (good.length < DISK_RUNS ? Math.max(...good) : mid(good)) < TINY_DISK;
-  // Too few runs to go by and no --disk: a first npm ci or a bundling deploy writes gigabytes,
-  // so a resource's kind alone never makes a job small.
-  return false;
-}
-// Whether a --disk is small enough to start a job under minDisk: under TINY_DISK anywhere, or up to
-// CLAIM_MAX on a resource that declares no disk (tests, deploys, locks).
-const claimable = (me, cfg) => (me.disk || 0) < TINY_DISK || ((me.disk || 0) <= CLAIM_MAX && me.res.every(r => isFiles(r) || !resCfg(cfg, r).disk));
-// A job's runs show its --disk is wrong: the last one, or the middle of them, ate CLAIM_BROKEN or more.
-// What a run "ate" is its share of the disk's fall while it ran (src/measure.mjs shareDisk), so it
-// also holds what other agents wrote meanwhile: on 2026-11-26 test runs that write nothing read
-// 136 MB each while one agent's scratch folder grew 2.6 GB, their --disk 50M was overruled, and
-// eight agents' jobs sat under the floor for hours. Noise that size never reaches a gigabyte.
-const CLAIM_BROKEN = 1024 ** 3;
-const claimBroken = runs => runs.length > 0 && (runs.at(-1).ate >= CLAIM_BROKEN || mid(runs.map(h => h.ate)) >= CLAIM_BROKEN);
-// The last runs' writes, for the message that says why a --disk wasn't believed.
-export function brokenClaim(me, hist, cfg) {
-  if (!me.diskDeclared || !claimable(me, cfg)) return null;
-  const runs = runsOf(hist || [], me.key).filter(h => h.ate != null && !h.cleaned).slice(-10);
-  return claimBroken(runs) ? runs.at(-1).ate : null;
+  // Too few runs to go by: only its own word makes it small. A first npm ci or a bundling deploy
+  // writes gigabytes, so a resource's kind alone never does. Up to CLAIM_MAX on a resource that
+  // declares no disk (tests, deploys, locks), or under TINY_DISK anywhere.
+  if (!me.diskDeclared) return false;
+  const claim = me.disk || 0;
+  return claim < TINY_DISK || (claim <= CLAIM_MAX && me.res.every(r => isFiles(r) || !resCfg(cfg, r).disk));
 }
 // Why a job held at the floor is held there, and, when its --disk is smaller, why that didn't
 // lower it: agents read --disk 1G as the floor's size, and a deploy hit exit 74 twice at 2.6 GB
 // free on 2026-11-10 with --disk 1G.
 const GBs = b => gb(b).replace(/G$/, ' GB');
-export function floorWhy(me, cfg, hist) {
+export function floorWhy(me, cfg) {
   const floor = floorFor(me, cfg);
   const base = `the ${GBs(floor)} dibs keeps free${waitedOn(me) && floor < bytes(cfg.minDisk) ? ' for a job a person waits on' : ''}`;
   if (!me.diskDeclared || (me.disk || 0) >= floor) return base;
-  const broke = brokenClaim(me, hist, cfg);
-  if (broke != null) return `${base}; its --disk ${size(me.disk || 0)} isn't believed, because its last run of this command ate ${GBs(broke)} of free disk.`
-    + ` A run that eats under ${GBs(CLAIM_BROKEN)} makes it count again`;
   const little = me.res.every(r => isFiles(r) || !resCfg(cfg, r).disk);
   return `${base}; --disk ${GBs(me.disk || 0)} doesn't lower that: only a --disk ${little ? 'of 1 GB or less' : 'under 100 MB'}`
     + ` starts a job below it, or two runs of the same command that each wrote under 100 MB`;
@@ -994,7 +960,7 @@ function decide(s, me, cfg, hist, t) {
   // writes next to nothing: the load ceiling, the room kept for swap and a falling disk
   // don't hold it (over minDisk, it goes). On 2026-10-21 0.5 GB deploys waited 79 and 92 s
   // on the room kept for swap, and one waited 9 minutes on load.
-  const lightTurn = (me.mem || 0) <= LIGHT_MEM && me.res.every(r => cfg.resources[r]?.exclusive);
+  const lightTurn = (me.mem || 0) <= LIGHT_MEM && me.res.every(r => cfg.resources[r]?.exclusive || isEnv(r));
   const pastCeiling = pastsCeiling(me) || quick || lightTurn;
   // Over the ceiling, a waiter that passes it doesn't wait behind ones the ceiling holds back.
   // Nor behind a place nobody is deciding for (its dibs stopped looking), or one the owner stopped:
@@ -1012,11 +978,7 @@ function decide(s, me, cfg, hist, t) {
   // it's ahead of everyone again. A job that would eat into that room waits.
   const floor = bytes(cfg.minDisk);
   const diskStuck = q => m.diskFree != null && m.diskFree < (tinyDisk(q, hist, cfg) ? (q.diskDeclared ? q.disk || 0 : 0) + ALONE_ROOM : Math.max(q.disk || 0, floor));
-  // Under the floor, a job that writes next to nothing (tinyDisk) and has its own room passes them
-  // too: on 2026-11-26 a --disk 50M test run sat 8th in line for over an hour behind suites the
-  // floor held, though the disk had room for it.
-  const leavesRoom = m.diskFree != null && (m.diskFree - floor >= (me.disk || 0) || me.frees
-    || (tinyDisk(me, hist, cfg) && m.diskFree >= diskNeed(s, me, cfg, hist).need));
+  const leavesRoom = m.diskFree != null && m.diskFree - floor >= (me.disk || 0);
   const blocks = q => {
     if (leavesRoom && diskStuck(q)) return false;
     // A waiter held for memory blocks a job of known length only when its own start is known, and comes first.
@@ -1064,8 +1026,6 @@ function decide(s, me, cfg, hist, t) {
   // checking the disk again refused (exit 74) a run right after "you already have the
   // simulator, so you go ahead" (2026-11-03). The watcher's low-disk pauses still hold it.
   if (me.res.every(r => mine.has(r))) return { ok: true, covered: [...me.res] };
-  // A command that only frees (freesOnly) has its turn now: the machine's limits are what it helps.
-  if (me.frees) return { ok: true, covered: me.res.filter(r => mine.has(r)) };
   // Below minDisk nothing else starts, urgent work included, but a job that writes next to
   // nothing (tinyDisk): a full disk breaks every job on the machine, and on macOS swap needs it too.
   const others = othersOf(s, me);
@@ -1073,7 +1033,7 @@ function decide(s, me, cfg, hist, t) {
   const { need: needDisk, ate, others: crowded, tiny } = diskNeed(s, me, cfg, hist);
   // An unreadable disk (null) doesn't stop work; the board and dibs run say it's unknown.
   if (m.diskFree != null && m.diskFree < needDisk) {
-    const floored = !tiny && needDisk === floorFor(me, cfg) && floorWhy(me, cfg, hist);
+    const floored = !tiny && needDisk === floorFor(me, cfg) && floorWhy(me, cfg);
     if (floored) return { ok: false, rule: 'disk', why: `disk: ${gb(m.diskFree)} free, you need ${gb(needDisk)} (${floored})`, disk: true, free: m.diskFree, need: needDisk, floorWhy: floored };
     return { ok: false, rule: 'disk', why: `disk: ${gb(m.diskFree)} free, you need ${gb(needDisk)}${tiny ? (me.diskDeclared ? ` (the ${gb(me.disk || 0)} its --disk says, and ${gb(ALONE_ROOM)} kept free)` : ` (a job that writes next to nothing still leaves ${gb(ALONE_ROOM)} free)`) : ate != null && ate + (crowded ? floorFor(me, cfg) : ALONE_ROOM) >= needDisk ? ` (${crowded ? `the ${gb(floorFor(me, cfg))} dibs keeps free` : `${gb(ALONE_ROOM)} to spare`}, plus the ${gb(ate)} this usually takes; --disk <size> says this run needs less)` : ''}`, disk: true, free: m.diskFree, need: needDisk, ...(ate != null && { usual: ate }) };
   }
@@ -1095,7 +1055,7 @@ function decide(s, me, cfg, hist, t) {
   // no disk: tests, deploys) only the floor holds it. On 2026-10-26 every start waited on the room
   // kept for swap with 6.8 GB free, one-second test runs included.
   const writesLittle = me.res.every(r => cfg.resources[r]?.exclusive || !resCfg(cfg, r).disk);
-  const squeeze = !waitedOn(me) && busy && !sw && !quick && !(light && writesLittle) && diskSqueeze(cfg, tiny ? Math.max(needDisk, bytes(cfg.minDisk)) : needDisk, m, { drain: !tiny });
+  const squeeze = !waitedOn(me) && busy && !sw && !quick && !(light && writesLittle) && diskSqueeze(cfg, tiny ? Math.max(needDisk, bytes(cfg.minDisk)) : needDisk, m);
   let breaker = (sw || squeeze) && breaksStall(s, me, cfg, hist, t, m);
   if (sw && !breaker) return { ok: false, why: swapWhy(sw), ...sw, machine: true };
   if (squeeze && !breaker) return { ok: false, ...squeeze, machine: true };

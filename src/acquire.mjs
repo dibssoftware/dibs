@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { resCfg, machine, paths, HOME, loadConfig } from './config.mjs';
+import { resCfg, machine, paths, HOME, loadConfig, isEnv } from './config.mjs';
 import { identity, pstart, tag } from './proc.mjs';
 import { processes, parent, OS } from './platform.mjs';
 import { withState, peek, history, setLockDeadline, KEEP_PLACE } from './state.mjs';
@@ -661,7 +661,7 @@ export async function acquire(o, kind, cfg) {
 
   const quotaWrong = quotaProblem(cfg, res, o.cost);
   if (quotaWrong) die(quotaWrong);
-  const unknown = res.filter(r => !isQuota(r) && !isFiles(r) && !cfg.resources[r] && !hist.some(h => h.key.split('|')[0].split(',').includes(r)));
+  const unknown = res.filter(r => !isQuota(r) && !isFiles(r) && !isEnv(r) && !cfg.resources[r] && !hist.some(h => h.key.split('|')[0].split(',').includes(r)));
   if (unknown.length)
     said(`note: ${unknown.join(', ')} isn't a resource dibs knows, so this starts a new queue for it: one job at a time, planned at ${resCfg(cfg, unknown[0]).mem} of memory.`
       + ` Known: ${Object.keys(cfg.resources).join(', ')}. Use the same name as the other agents, or you'll each have your own queue for one thing.`);

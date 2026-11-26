@@ -9,8 +9,8 @@
   const FRESH = 15 * 6e4;                        // a post this recent means the agent is at it
   const FEED_STEP = 80;
   // The Mac app's sidebar, in its order (scratchpad ia.md): the same names on both.
-  const VIEWS = ['now', 'questions', 'messages', 'progress', 'queues', 'schedule', 'machines', 'later', 'stats', 'history', 'settings'];
-  const TITLES = { now: 'Now', questions: 'Questions', messages: 'Messages', progress: 'Progress', queues: 'Queues', schedule: 'Schedule', machines: 'Machines', later: 'Later', stats: 'Stats', history: 'History', settings: 'Settings' };
+  const VIEWS = ['now', 'questions', 'messages', 'progress', 'queues', 'schedule', 'machines', 'later', 'envs', 'stats', 'history', 'settings'];
+  const TITLES = { now: 'Now', questions: 'Questions', messages: 'Messages', progress: 'Progress', queues: 'Queues', schedule: 'Schedule', machines: 'Machines', later: 'Later', envs: 'Environments', stats: 'Stats', history: 'History', settings: 'Settings' };
   // Views drawn from the board on every poll, as Now is.
   const LIVE = ['now', 'progress', 'queues', 'schedule'];
   // A phone, or a screen with nothing to hover with, is tapped, not clicked. Read each time: a window can narrow.
@@ -125,6 +125,7 @@
     if (v === 'progress') return data?.postsApart ? [['/api/posts', FRESH_MS]] : [];
     if (v === 'messages') return [['/api/threads', FRESH_MS], ['/api/questions', FRESH_MS]];
     if (v === 'later') return [['/api/later', FRESH_MS]];
+    if (v === 'envs') return [['/api/envs', FRESH_MS]];
     if (v === 'machines') return [['/api/machines', FRESH_MS], ...(T.remote ? [] : [['/api/machines/pairs', FRESH_MS]])];
     if (v === 'stats') return [[statsPath(), REPORT_MS]];
     if (v === 'history') return [[histPath(), REPORT_MS]];
@@ -147,6 +148,7 @@
     get posts() { return data?.postsApart ? kept('/api/posts') : data?.posts; },
     get threads() { return kept('/api/threads'); },
     get later() { return kept('/api/later'); },
+    get envs() { return kept('/api/envs'); },
     get recap() { return away ? kept(recapPath()) : null; },
     get machines() { return kept('/api/machines'); },
     get pairs() { return kept('/api/machines/pairs'); },
@@ -428,7 +430,7 @@
       $('summary').replaceChildren();
       return keep($(`v-${view}`), () => (view === 'progress' ? progressView() : view === 'queues' ? queuesView() : scheduleView()));
     }
-    const own = { questions: side.questions, messages: side.threads, stats: side.stats, later: side.later, history: side.history, settings: side.settings, machines: side.machines }[view];
+    const own = { questions: side.questions, messages: side.threads, stats: side.stats, later: side.later, envs: side.envs, history: side.history, settings: side.settings, machines: side.machines }[view];
     const sig = [view, chosen, thread, streamFor, openAsk, view === 'messages' ? side.questions?.questions.map(x => x.id + x.state).join() : '', statsSpan, histSpan, heatKind, lastW, [...busy].join(), confirmLater, view === 'machines' ? JSON.stringify([side.pairs, machineCode, kickArmed]) : ''].join('|');
     if (drawn && drawn.own === own && drawn.sig === sig && own) return;
     drawn = { own, sig };
@@ -439,6 +441,7 @@
       if (view === 'messages') return messages();
       if (view === 'stats') return stats();
       if (view === 'later') return later();
+      if (view === 'envs') return envsView();
       if (view === 'history') return pastView();
       if (view === 'settings') return settings();
       if (view === 'machines') return machinesView();
@@ -2013,6 +2016,41 @@
     box.replaceChildren(...out);
   }
   let confirmLater = null;
+
+  // ---- Environments (env:staging, account:asc: dibs env) --------------------
+
+  // Each project's environments: who has one now, and what each turn left on it, newest first.
+  function envsView() {
+    const box = $('v-envs');
+    const list = side.envs?.envs;
+    if (!list) return box.replaceChildren(loading('Loading environments'));
+    const inUse = list.filter(e => e.using.length).length;
+    $('summary').textContent = list.length
+      ? `${plural(list.length, 'environment')}${inUse ? `, ${inUse} in use now` : ''}. Agents lease one with dibs run env:staging and say what they left there.`
+      : 'No environments yet. A project names them in .dibs.json, and agents lease one with dibs run env:staging -- <command>.';
+    const turn = x => {
+      const r = el('div', 'lrow still lat');
+      const main = el('span', 'l-main');
+      const failed = x.kind === 'run' && (x.how === 'lost' || x.how === 'requeued' || (x.code != null && x.code !== 0));
+      main.append(el('span', `pill ${failed ? 'blocked' : 'done'}`, x.kind === 'note' ? 'note' : x.kind === 'hold' ? 'held' : x.code != null ? `exit ${x.code}` : x.how), ' ', el('b', null, x.who), ` ${x.left || '(no note)'}`);
+      main.title = [x.cmd, x.head && `from ${x.head}`, x.purpose].filter(Boolean).join('\n');
+      r.append(main, el('span', 'l-side', `${x.head ? `${x.head}, ` : ''}${ago(data.now - x.at)}`));
+      return r;
+    };
+    const out = [];
+    for (const e of list) {
+      const s = el('section');
+      const h = el('div', 'sec-head');
+      const now = e.using.map(l => `${l.kind === 'hold' ? 'held' : 'in use'} by ${l.who}${l.purpose ? `: ${l.purpose}` : ''}`).join('; ');
+      h.append(el('h2', null, `${e.name} in ${e.project}`), el('span', 'sec-note', [now || 'free', e.oneWay ? 'needs your yes' : '', e.about || ''].filter(Boolean).join(' · ')));
+      const l = el('div', 'list');
+      l.append(...(e.log.length ? e.log.map(turn) : [quiet('Nothing written down yet.', `The next agent to lease it says what it left: dibs env ${e.name} left "..."`)]));
+      s.append(h, l);
+      out.push(s);
+    }
+    if (!out.length) out.push(quiet('No environments yet.', 'Name them in a project\'s .dibs.json: {"envs": {"staging": {}, "prod": {"oneWay": "deploys reach users"}}}'));
+    box.replaceChildren(...out);
+  }
 
   // ---- Charts: hand-drawn SVG, sized to the box they fill -------------------
 

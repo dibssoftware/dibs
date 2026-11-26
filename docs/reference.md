@@ -32,6 +32,9 @@ dibs hold sim --for 20m -m "screenshot pass"           # across several tool cal
 dibs release sim
 dibs hold 'files:src/auth/**' -m "auth refactor"       # other agents' edits there are turned away
 dibs run quota:asc --cost 3 -- ./upload.sh             # share an API's rate limit between scripts
+dibs run env:staging -m "ship" -- ./deploy.sh staging   # one holder per project; hear what the last one left there first
+dibs env staging left "deployed web@1a2b3c"             # say what you left there (during your turn, or just after)
+dibs env [staging] [--all] [--json]                     # who has each environment now, and what each turn left
 dibs when sim           # when you'd get it, without joining the line
 dibs who sim            # who holds it, until when, who's next
 dibs why                # where you are, when you start, what you're waiting for (--detail: the math)
@@ -127,7 +130,7 @@ Agents branch on these, so they don't change.
 | 127 | the command didn't start |
 | 2 | bad usage, a job asking more memory or cores than the machine ever hands out (it says the most it can ask), a resource name close to a real one (`simulator` for `sim`), an agent's high or urgent boost without `-m`, `--on` on a machine that isn't in a group, or a `dibs run` you already have waiting or running (wait for that one) |
 | 3 | `dibs listen --for <time>` heard nothing in that time (without `--for` it has no limit). Run it again to keep listening |
-| 1 | nothing matched: `mine` with nothing held (the clean result after a release), `release` with nothing to give back, `tell` or `handoff --to` an agent dibs doesn't know, `tell --all` with no agent running, a handoff already taken or closed, `halt off` with no halt on |
+| 1 | nothing matched: `mine` with nothing held (the clean result after a release), `release` with nothing to give back, `tell` or `handoff --to` an agent dibs doesn't know, `tell --all` with no agent running, a handoff already taken or closed, `halt off` with no halt on. Also: the person said no to a one-way environment (`env:prod`), or another agent answered its question; nothing ran |
 | 70 | dibs itself crashed: a bug in dibs, not your command. Report it with `dibs ask "..."`. If your command already ran, you get its code instead |
 
 Inside Claude Code, `dibs run` waits as long as it takes: when the tool call hits its timeout, Claude Code moves it to the background and tells the agent when it ends. Everywhere else (Codex, scripts, a terminal) dibs gives up after 8 minutes with exit 75, which fits a 10-minute tool call. `--wait` lifts the limit, `--max-wait 20m` sets your own.
@@ -146,6 +149,7 @@ Inside Claude Code, `dibs run` waits as long as it takes: when the tool call hit
 | any other name | 1 | 1G | 1 | | no |
 | `files:<path or glob>` | one holder per path | 0 | 0 | | no |
 | `quota:<name>` | a token bucket from config | 0 | 0 | | no |
+| `env:<name>`, `account:<name>` | 1 per project, any number of projects | 0 | 0 | | no |
 
 A name close to a real one (`simulator`, `tests`, `xcode`) is refused with exit 2 and the right name, since two agents slipping differently would both get the real thing at once. A name of your own that looks like none of them starts a queue of its own.
 
@@ -153,7 +157,7 @@ Running jobs share a budget of 8 GB and 6 cores while the machine is busy, so li
 
 ## The rest of docs/
 
-- [docs/scheduling.md](scheduling.md): how a turn is decided, what a lease guarantees, nested runs, measuring what jobs use, rate-limit quotas, pausing low-priority work, `dibs pace`, running jobs side by side, resetting a resource after each use, throttling
+- [docs/scheduling.md](scheduling.md): how a turn is decided, what a lease guarantees, nested runs, measuring what jobs use, rate-limit quotas, pausing low-priority work, `dibs pace`, running jobs side by side, resetting a resource after each use, environments and accounts with what's on them, throttling
 - [docs/files.md](files.md): file leases, and which edits the guard turns away
 - [docs/questions.md](questions.md): agents queuing questions for the person, `--wait`, working hours
 - [app/README.md](../app/README.md): the Mac app

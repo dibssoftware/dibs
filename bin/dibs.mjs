@@ -10,7 +10,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { loadConfig, paths, profiled } from '../src/config.mjs';
+import { loadConfig, paths, profiled, isEnv } from '../src/config.mjs';
 import { identity } from '../src/proc.mjs';
 import { changelog, seenBy, markSeen, newer } from '../src/news.mjs';
 import { PRIORITY_SHIFT, PRIORITIES, priority } from '../src/schedule.mjs';
@@ -64,8 +64,6 @@ Look around
   dibs when sim                              when you'd get it, without joining the queue
   dibs who sim  |  dibs mine  |  dibs history   who has it, what you have (exit 1: nothing), what happened this week
   dibs recap --since 2h                      what the other agents finished, got stuck on and decided lately
-  dibs disk                                  who fills the disk: each session's scratch and marked folders, against its share
-  dibs disk add <dir>                        a folder you made that dibs may delete 30 minutes after your session ends
   dibs yield web-app                         let another agent go first
 
 Set up
@@ -97,6 +95,15 @@ get a turn
   dibs release [<res>]                     give back your holds
   dibs hold 'files:src/auth/**' -m "why"    keep other agents' edits off these paths (from the git root; * ** ?; quote it)
 
+environments and accounts (env:staging, env:prod, account:asc: one holder per project, and each remembers what's on it)
+  dibs run env:staging -m "why" -- ./deploy.sh   lease it like any resource; first you hear what the last holder left there
+  dibs env <name> left "deployed web@1a2b3c"     say what you left there: during your turn, or just after it
+  dibs env [<name>] [--all] [--json]       this project's environments (--all: every project's): who has each now, what's
+                                           on it, and its last turns. Without a note, a turn reads as its command and exit code
+  .dibs.json {"envs": {"staging": {"about": "https://staging.example.com"}, "prod": {"oneWay": "deploys reach users"}}}
+                                           names a project's environments (config.json "envs": every project's). oneWay: each
+                                           lease first asks the person (needs -m "why"); their no exits 1, and nothing ran
+
 ask without joining the queue
   dibs [--detail]                          the board: what each resource is doing and who's next (--detail: ids and numbers)
   dibs who <res>                           who holds it, until when, who's next
@@ -106,13 +113,6 @@ ask without joining the queue
   dibs alerts [--json] [--all]             what's wrong, each with its fix: long waits, memory holding work back, stuck or failed
                                            jobs, dibs's services and hook, a full disk. dibs alerts dismiss <id|all> closes one for a day
   dibs history [--since 7d] [--json]       what happened: busy time, waits and who waited, by resource, agent and hour
-  dibs disk [--json]                       who fills the disk: each session's scratch folder and the folders it marked, what
-                                           grew lately, and each running session's share (an even split of what's free above
-                                           minDisk, or diskShare in config.json). Over it, or growing 1 GB between readings, its agent is told
-  dibs disk add <dir> [<dir>...]           a folder your session made (a worktree, build output) that dibs deletes 30 minutes
-                                           after your session ends. Never in Claude Code's temp folder, ~/Library (but a
-                                           DerivedData folder), your home folder's own, or a repository's checkout (worktrees are fine)
-  dibs disk keep <dir>  |  dibs disk list  don't delete it after all  |  what's marked, and what dibs deleted
   dibs recap [--since 2h|09:00] [--json]   what happened since your last look: tasks done and stuck, failed runs, decisions
                                            made without you, notes (an agent's look starts 12h back and moves nothing)
   dibs stats [--json]                      waits against run times, today and the last 7 days: median and 90% by resource
@@ -283,7 +283,8 @@ Your place in the queue is your arrival time, moved by priority, a near deadline
 lease (like high). dibs why says which moved you; dibs why --detail shows the math.
 
 Agents are listed by session name, the same name SendMessage uses.
-Resources: sim, sim-own, xcode-build, playwright, test, deploy, heavy, or any name you make up (use the same one as others).
+Resources: sim, sim-own, xcode-build, playwright, test, deploy, heavy, env:<name> and account:<name> (one per project),
+or any name you make up (use the same one as others).
 quota:<name> is a rate limit shared by every script here (config.json "quotas": {"asc": {"per": "1h", "limit": 300}}):
 a job waits until its bucket has --cost tokens, so scripts calling one API wait instead of getting 429s.
 Subagents: with dibs guard installed, at most agents.slots (default 8) run at once across every Claude Code
@@ -392,7 +393,7 @@ const ALIASES = { done: 'release', renew: 'hold', news: 'changes', cool: 'thrott
 const VERBS = new Set(['run', 'hold', 'release', 'when', 'why', 'mine', 'who', 'yield', 'ask', 'requests', 'port', 'throttle', 'changes', 'status', 'help',
   'machines', 'serve', 'join', 'leave', 'worker', 'service', 'invite', 'kick', 'limit', 'guard', 'sims', 'pace', 'setup', 'history', 'stats',
   'question', 'questions', 'answer', 'hours', 'say', 'tell', 'threads', 'listen', 'boost', 'pause', 'resume', 'stop', 'cap', 'later',
-  'progress', 'web', 'pair', 'relay', 'connect', 'alerts', 'init', 'halt', 'handoff', 'council', 'recap', 'disk']);
+  'progress', 'web', 'pair', 'relay', 'connect', 'alerts', 'init', 'halt', 'handoff', 'council', 'recap', 'env']);
 
 // A job sent from another machine ends when the worker that started it does,
 // even if the worker was killed outright and couldn't say so.
@@ -463,7 +464,7 @@ async function main() {
   // `dibs sim -- cmd` (no verb) means run; a bare `dibs` or `dibs --json` is the board.
   // `dibs -m why sim -- cmd` is a run too: anything with a command after -- is.
   if (!verb || (verb.startsWith('-') && verb !== '--' && !argv.includes('--'))) return status(parse(argv), cfg);
-  if (!VERBS.has(verb) && !argv.includes('--') && !cfg.resources[verb] && !isFiles(verb) && !isQuota(verb)) {
+  if (!VERBS.has(verb) && !argv.includes('--') && !cfg.resources[verb] && !isFiles(verb) && !isQuota(verb) && !isEnv(verb)) {
     // `dibs list`, `dibs stauts`: a command that doesn't exist, not a run missing its --.
     const near = nearest(verb, [...VERBS, ...Object.keys(ALIASES)]);
     die(`unknown command ${verb}.${near ? ` Did you mean dibs ${near}?` : ''} Commands: dibs help. To run something: dibs run <resource> -- <command>`);
@@ -475,6 +476,7 @@ async function main() {
       const o = profiled(parse(rest), cfg);
       if (o.bring.length && !o.anywhere && !o.on) die('--bring only means something with --anywhere or --on');
       if ((o.anywhere || o.on) && o.res.some(isFiles)) die("file leases cover this machine's files. Take them here (dibs hold files:...), then send the job without them");
+      if ((o.anywhere || o.on) && o.res.some(isEnv)) die(`${o.res.filter(isEnv).join(', ')} is leased on this machine, where its history is, so it can't go with a job to another. Run it here: dibs run ${o.res.join(',')} -- <command>`);
       if (o.after && (o.anywhere || o.on)) die('--after works for a run on this machine; for another, use dibs later --after');
       checkNames(o.res, cfg);
       const shards = await shardsFor(o, cfg);
@@ -532,7 +534,7 @@ async function main() {
     case 'handoff': return (await lazy('handoffs')).handoff(rest);
     case 'council': return (await lazy('council')).council(rest);
     case 'recap': return (await lazy('recap')).recap(rest);
-    case 'disk': return (await lazy('diskuse')).disk(rest);
+    case 'env': return (await lazy('envs')).env(rest);
     case 'threads': return threads(rest);
     case 'listen': return listen(rest);
     case 'boost': return boost(rest, cfg);
@@ -563,6 +565,7 @@ async function readOne(argv) {
     return (await lazy('stats')).stats(rest, cfg);
   if (verb === 'guard' && only('status', '--json')) return (await lazy('guard')).guard(rest);
   if (verb === 'pace' && only('--json')) return pace(rest);
+  if (verb === 'env' && only('--all', '--json')) return (await lazy('envs')).env(rest);
   if (verb === 'pair' && only('--list')) return (await lazy('web')).pair(rest);
   if (verb === 'connect' && only('--accounts', '--json')) return (await lazy('connect')).connect(rest);
   if (verb === 'service' && rest[0] === 'status' && rest.slice(1).every(k => /^[a-z]+$/.test(k))) return (await lazy('service')).service(rest);

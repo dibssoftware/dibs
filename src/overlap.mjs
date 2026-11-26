@@ -25,7 +25,7 @@
 //
 // config.overlap: off, fit or squeeze. loadConfig sets it from the pace when
 // the file doesn't (quiet off, normal fit, max squeeze; no pace, off).
-import { resCfg, machine, hardware } from './config.mjs';
+import { resCfg, machine, hardware, isEnv } from './config.mjs';
 import { tag } from './proc.mjs';
 import { isFiles } from './files.mjs';
 import { isQuota } from './quota.mjs';
@@ -75,7 +75,7 @@ export const overlapMode = cfg => cfg.overlap || 'off';
 // One at a time, whatever the machine has free. A name dibs doesn't know is
 // one unless the config's unknown says exclusive: false.
 export function exclusive(cfg, r) {
-  if (isFiles(r) || isQuota(r)) return true;
+  if (isFiles(r) || isQuota(r) || isEnv(r)) return true;
   const c = resCfg(cfg, r);
   if (c.pool || c.onRelease) return true;
   // resCfg fills a configured resource's gaps from unknown, so read its own config here.

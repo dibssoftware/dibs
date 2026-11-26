@@ -160,6 +160,23 @@ A resource can name a command that runs after each lease on it ends, so the next
 - Use `;` between steps rather than `&&`, so one failing step (no simulator booted) doesn't skip the rest.
 - `booted` means the one booted simulator. While `sim-own` devices are booted too, put the shared simulator's udid in its place (`xcrun simctl list devices booted`).
 
+## Environments and accounts
+
+Staging, production, a test database, a logged-in browser profile, the App Store Connect key: things that exist once per project. `env:<name>` and `account:<name>` are leases on them with a memory. Without one, two agents both deploy to staging and neither knows what the other put there.
+
+- **One holder per project.** `dibs run env:staging -- ./deploy.sh` waits while another agent of the same project has it, by the project's origin URL (as deploys go), and given back when the command ends. Another project's `env:staging` is a different one. Holding one costs no memory or cores; the command run under it is measured like any other. It's never paused or run on top of, and never goes to another machine (`--anywhere`, `--on` and on-demand VMs), since its lease and history live here.
+- **What's on it.** Every lease end is written down in `~/.dibs/envs.json`, however it ended: who, when, the command and its exit code, the commit it started from (`main@1a2b3c4`), and the holder's own words if it left any (`dibs env staging left "migrated to schema 42"`, during the turn or within 30 minutes after it). A run whose dibs was killed reads as lost: it may have stopped half way. A hold whose runs were each written down adds nothing more, unless its holder left a note.
+- **The next holder hears it first.** Before its command starts: `env:staging has "deployed web@1a2b3c" by web-agent, 2h ago (ran ./deploy.sh staging, exit 0, from main@1a2b3c4)`. `dibs env staging` shows who has it now and its last 10 turns; `dibs env` lists the project's; `--all` every project's. The page's Environments view and `/api/envs` (which a look-only paired phone may read) show the same, without an origin URL's credentials.
+- **Naming them.** Any `env:<name>` or `account:<name>` works. A project names its own in `.dibs.json` at its root; config.json's `envs` names ones every project has, and the project's file wins:
+
+```json
+{ "envs": { "staging": { "about": "https://staging.example.com" },
+            "prod": { "oneWay": "deploys reach paying users" },
+            "account:asc": { "about": "the App Store Connect key" } } }
+```
+
+- **One-way environments.** `oneWay` (a sentence on what can't be undone, or `true`) makes every lease ask the person first, through `dibs question --one-way`, before it joins the line. The lease needs `-m "why"`, which is what they decide on. Yes: it joins the line. No: exit 1, and nothing ran. An answer from another agent doesn't count. A run under your own hold on it doesn't ask again. Standing rules (`dibs rules`) will answer these where one covers the kind `env-prod`.
+
 ## Throttling
 
 `dibs throttle --watch` runs a watcher. When the 1-minute load is over `coolLoad` (8, or what `dibs pace` sets), build and test processes that keep a core hot outside any lease are moved to background priority (the efficiency cores on Apple silicon, nice 10 on Linux). Nothing is killed. The same watcher pauses idle and low runs under heavy memory pressure, and runs below high when swap fills the disk (see above). Moves are logged to `~/.dibs/cool.log`. `dibs throttle` does one pass.

@@ -8,7 +8,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import dgram from 'node:dgram';
 import { execFileSync } from 'node:child_process';
-import { HOME, resCfg } from './config.mjs';
+import { HOME, resCfg, isEnv } from './config.mjs';
 import { identity } from './proc.mjs';
 import { OS } from './platform.mjs';
 import { run } from './commands.mjs';
@@ -167,7 +167,8 @@ export function macOnly(cmd, cwd) {
 // machine that isn't the coordinator doesn't list them, so only the
 // coordinator's own waiters ship on their own.
 export function mayShip(me, cfg, cwd) {
-  if (me.kind !== 'run' || !me.cmd || me.res.some(r => r.startsWith('files:'))) return false;
+  // An environment's lease and memory live on this machine: run anywhere else, two agents could hold it at once.
+  if (me.kind !== 'run' || !me.cmd || me.res.some(r => r.startsWith('files:') || isEnv(r))) return false;
   try { if (!ondemandOf(cfg).length) return false; } catch { return false; }
   try { if (needsOs(cfg, me.res) === 'macos') return false; } catch { return false; }
   if (macOnly(me.cmd, cwd) || !remoteConf(() => null) || namesPaths(me.cmd)) return false;
