@@ -15,7 +15,8 @@ struct PhoneApp: App {
             RootView()
                 .environment(store)
                 .font(Typeface.body)
-                .tint(Palette.accent)
+                // Ink for links, picks and the tab bar; red only for what needs the person.
+                .tint(Palette.ink)
                 #if DEBUG
                 // Screenshots in dark mode: this simulator's outer screen ignores the system setting.
                 .preferredColorScheme(Demo.dark ? .dark : nil)
@@ -61,6 +62,9 @@ struct RootView: View {
         .fullScreenCover(isPresented: $demoLive) { LivePreview() }
         .dynamicTypeSize(Demo.big ? DynamicTypeSize.accessibility2 ... DynamicTypeSize.accessibility2 : DynamicTypeSize.xSmall ... DynamicTypeSize.accessibility5)
         #endif
+        .onChange(of: phase) { _, p in
+            if p == .active { store.arrived() } else if p == .background { store.leaving() }
+        }
         .onChange(of: store.opening) { _, t in
             guard let t else { return }
             store.opening = nil
@@ -109,6 +113,8 @@ struct RootView: View {
         .modifier(RunningBar(hidden: section == .needs && !needsPath.isEmpty || section == .agents && !agentsPath.isEmpty))
         .task(id: LiveKey(jobs: Jobs.running(store.board), waiting: Jobs.waiting(store.board).count, mac: store.current?.id,
                           on: liveOn, tick: Int((store.updated?.timeIntervalSince1970 ?? 0) / 120))) {
+            // A demo (screenshots) starts none: the first one makes iOS ask about notifications.
+            guard !store.demo else { return }
             let state = LiveRunning.state(store.board) { store.known($0) }
             await LiveRunning.sync(state, mac: store.current?.title ?? "Mac")
         }

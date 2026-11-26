@@ -33,7 +33,7 @@ targets:
         # their own settings and never touch the installed app's.
         DIBS_BUNDLE_SUFFIX: ""
         PRODUCT_BUNDLE_IDENTIFIER: cc.dibs.mac$(DIBS_BUNDLE_SUFFIX)
-        MARKETING_VERSION: "0.0.188"
+        MARKETING_VERSION: "0.0.189"
         CURRENT_PROJECT_VERSION: "1"
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: dibs
@@ -82,8 +82,8 @@ targets:
       base:
         PRODUCT_NAME: dibs
         PRODUCT_BUNDLE_IDENTIFIER: cc.dibs.phone
-        MARKETING_VERSION: "0.0.188"
-        CURRENT_PROJECT_VERSION: "6"
+        MARKETING_VERSION: "0.0.189"
+        CURRENT_PROJECT_VERSION: "7"
         INFOPLIST_FILE: Phone/Info.plist
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: dibs
@@ -114,8 +114,8 @@ targets:
       base:
         PRODUCT_NAME: DibsPhoneWidgets
         PRODUCT_BUNDLE_IDENTIFIER: cc.dibs.phone.widgets
-        MARKETING_VERSION: "0.0.188"
-        CURRENT_PROJECT_VERSION: "6"
+        MARKETING_VERSION: "0.0.189"
+        CURRENT_PROJECT_VERSION: "7"
         INFOPLIST_FILE: Widgets/Info.plist
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: dibs
@@ -138,8 +138,8 @@ targets:
       base:
         PRODUCT_NAME: DibsPhoneNotify
         PRODUCT_BUNDLE_IDENTIFIER: cc.dibs.phone.notify
-        MARKETING_VERSION: "0.0.188"
-        CURRENT_PROJECT_VERSION: "6"
+        MARKETING_VERSION: "0.0.189"
+        CURRENT_PROJECT_VERSION: "7"
         INFOPLIST_FILE: Notify/Info.plist
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: dibs

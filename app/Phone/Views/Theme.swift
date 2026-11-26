@@ -216,47 +216,16 @@ extension View {
             .shadow(color: .black.opacity(0.04), radius: 5, y: 4)
     }
 
-    // The screen behind the cards: the canvas with the page's faint dither.
+    // The screen behind the cards: the plain canvas. The page's dither stays on the page: under
+    // the phone's glass bars it reads as noise.
     func backdrop() -> some View {
-        background { Backdrop().ignoresSafeArea() }
+        background(Palette.canvas)
     }
 }
 
 enum Look {
     // The page's --radius.
     static let radius: CGFloat = 12
-}
-
-// The page's backdrop (web/dither.js) held still: three slow waves, ordered-dithered (8x8
-// Bayer) onto a 4-point grid, drawn faintly. Still, because a phone's battery is worth more
-// than motion behind a list.
-struct Backdrop: View {
-    @Environment(\.colorScheme) private var scheme
-    private static let cell: CGFloat = 4
-    private static let bayer: [Double] = [0, 32, 8, 40, 2, 34, 10, 42, 48, 16, 56, 24, 50, 18, 58, 26, 12, 44, 4, 36, 14, 46, 6, 38, 60, 28, 52, 20, 62, 30, 54, 22,
-                                          3, 35, 11, 43, 1, 33, 9, 41, 51, 19, 59, 27, 49, 17, 57, 25, 15, 47, 7, 39, 13, 45, 5, 37, 63, 31, 55, 23, 61, 29, 53, 21].map { ($0 + 0.5) / 64 }
-
-    var body: some View {
-        // The page's --dither-ink: 17 17 19 at 24/255 in light, 244 244 245 at 20/255 in dark.
-        let ink = scheme == .dark ? Color(white: 0.96).opacity(20.0 / 255) : Color(white: 0.07).opacity(24.0 / 255)
-        Canvas(rendersAsynchronously: true) { context, size in
-            let w = Int(size.width / Self.cell) + 1, h = Int(size.height / Self.cell) + 1
-            var dots = Path()
-            for y in 0 ..< h {
-                for x in 0 ..< w {
-                    let fx = Double(x), fy = Double(y)
-                    let v = 0.5 * sin(fx * 0.045) * cos(fy * 0.052) + 0.32 * sin((fx + fy) * 0.023)
-                        + 0.18 * sin(hypot(fx - Double(w) * 0.7, fy - Double(h) * 0.2) * 0.06)
-                    if v * 0.26 + 0.22 > Self.bayer[((y & 7) << 3) + (x & 7)] {
-                        dots.addRect(CGRect(x: CGFloat(x) * Self.cell, y: CGFloat(y) * Self.cell, width: Self.cell, height: Self.cell))
-                    }
-                }
-            }
-            context.fill(dots, with: .color(ink))
-        }
-        .background(Palette.canvas)
-        .accessibilityHidden(true)
-    }
 }
 
 // The page's .btn: ink on the sunken well, a pill. `primary` is the one red button that matters.
@@ -283,7 +252,8 @@ extension ButtonStyle where Self == DibsButton {
     static var dibsPrimary: DibsButton { DibsButton(primary: true) }
 }
 
-// The page's .seg: options on the sunken well, the pick in red.
+// The page's .seg as its queue tabs draw it: options on the sunken well, the pick in ink.
+// Red is kept for what needs the person.
 struct PillPicker<T: Hashable>: View {
     @Binding var selection: T
     let options: [(T, String)]
@@ -303,12 +273,12 @@ struct PillPicker<T: Hashable>: View {
                 Button { withAnimation(.snappy(duration: 0.2)) { selection = value } } label: {
                     Text(title)
                         .font(Typeface.footnote.weight(.semibold))
-                        .foregroundStyle(on ? Color.white : Palette.ink2)
+                        .foregroundStyle(on ? Palette.canvas : Palette.ink2)
                         .lineLimit(1)
                         .fixedSize()
                         .padding(.horizontal, 12)
                         .frame(maxWidth: equal ? .infinity : nil, minHeight: 32)
-                        .background { if on { RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Palette.accent).shadow(color: .black.opacity(0.08), radius: 1, y: 1) } }
+                        .background { if on { RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Palette.ink).shadow(color: .black.opacity(0.08), radius: 1, y: 1) } }
                         .contentShape(.rect)
                 }
                 .buttonStyle(.plain)

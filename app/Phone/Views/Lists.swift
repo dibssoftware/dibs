@@ -17,6 +17,7 @@ struct NeedsYouView: View {
                 if store.loaded { Hero(count: n.count) }
                 StatusBanners()
                 if store.loaded { Glance() }
+                if let c = store.catchUp { CatchUpCard(summary: c) }
                 if !n.questions.isEmpty {
                     SectionHead(title: "Questions", count: n.questions.count, top: 0)
                     if let limit = store.talkLine {
@@ -95,6 +96,72 @@ struct NeedsYouView: View {
             .card()
             Text("Each is one it could undo. To change one, message the agent.")
                 .font(Typeface.footnote).foregroundStyle(Palette.ink3).padding(.horizontal, 4)
+        }
+    }
+}
+
+// While you were away: what got done, what broke, what was decided, who wrote. Each line
+// opens where its detail is; "Got it" puts it away until the next time away.
+private struct CatchUpCard: View {
+    @Environment(PhoneStore.self) private var store
+    @Environment(\.openTab) private var openTab
+    let summary: CatchUp.Summary
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("While you were away").font(Typeface.headline).foregroundStyle(Palette.ink)
+                Spacer()
+                Text(Span.ago(Date.now.timeIntervalSince(summary.since)).replacingOccurrences(of: " ago", with: ""))
+                    .font(Typeface.footnote).foregroundStyle(Palette.ink3)
+            }
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(summary.lines, id: \.self) { line in
+                    Button { go(line.kind) } label: {
+                        HStack(alignment: .firstTextBaseline, spacing: 10) {
+                            Image(systemName: icon(line.kind)).font(Typeface.footnote.weight(.semibold))
+                                .foregroundStyle(tint(line.kind)).frame(width: 16).accessibilityHidden(true)
+                            Text(line.text).font(Typeface.callout).foregroundStyle(Palette.ink)
+                                .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 0)
+                        }
+                        .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            Button("Got it") { withAnimation(.snappy) { store.caughtUp() } }
+                .buttonStyle(.dibs)
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .card()
+        .accessibilityElement(children: .contain)
+    }
+
+    private func icon(_ k: CatchUp.Line.Kind) -> String {
+        switch k {
+        case .done: "checkmark.circle.fill"
+        case .failed: "xmark.circle.fill"
+        case .ran: "gearshape.2.fill"
+        case .decided: "arrow.triangle.branch"
+        case .notes: "text.bubble.fill"
+        }
+    }
+
+    private func tint(_ k: CatchUp.Line.Kind) -> Color {
+        switch k {
+        case .done, .ran: Palette.working
+        case .failed: Palette.accent
+        case .decided, .notes: Palette.ink2
+        }
+    }
+
+    private func go(_ k: CatchUp.Line.Kind) {
+        switch k {
+        case .done: openTab(.activity)
+        case .failed, .ran: openTab(.jobs)
+        case .decided, .notes: openTab(.agents)
         }
     }
 }

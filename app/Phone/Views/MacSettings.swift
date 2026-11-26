@@ -52,7 +52,7 @@ private struct MacSpeedCard: View {
                             MacNote(sp.line)
                         }
                         Spacer(minLength: 8)
-                        if now == sp.pace { Image(systemName: "checkmark").foregroundStyle(Palette.accent).accessibilityHidden(true) }
+                        if now == sp.pace { Image(systemName: "checkmark").foregroundStyle(Palette.ink).accessibilityHidden(true) }
                     }
                     .contentShape(.rect)
                 }
@@ -118,7 +118,7 @@ private struct MacHoursCard: View {
             Toggle(isOn: $on) {
                 Text("Quiet outside working hours").font(Typeface.callout.weight(.medium)).foregroundStyle(Palette.ink)
             }
-            .tint(Palette.accent)
+            .tint(Palette.working)
             .disabled(!store.level.canAct)
             if on {
                 Group {

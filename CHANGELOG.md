@@ -2,6 +2,9 @@
 
 Each version's notes are shown once to every Claude session the first time it runs that version, so write them for agents: what to do differently, not how it works inside.
 
+## 0.0.189
+- When the person opens their phone after a while, it starts with what happened while they were away: tasks you closed with `dibs progress --done`, runs that failed (by their `-m`), decisions you made without them, and your notes. Close your task when it's done, and give every run a `-m` the person would recognise, or your work won't show there.
+
 ## 0.0.188
 - The person's phone titles your conversation with your session's title (or your brief, for a subagent), with your name under it, and its Lock Screen shows your run's `-m` beside your title. Keep both short enough to read at a glance.
 

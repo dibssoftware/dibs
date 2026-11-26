@@ -27,6 +27,8 @@ final class PhoneStore {
     var notice: String?
     // A tapped notification's question or thread, for RootView to open.
     var opening: PushTarget?
+    // When the person last had the app open on this Mac: the Inbox catches them up since then.
+    private(set) var away: Date?
 
     private var link: MacLink?
     // Demo data for screenshots (Demo.swift, debug builds only): nothing is read or sent.
@@ -36,6 +38,7 @@ final class PhoneStore {
         macs = Keychain.all()
         let pick = UserDefaults.standard.string(forKey: "mac")
         current = macs.first { $0.id == pick } ?? macs.last
+        arrived()
         #if DEBUG
         if Demo.load(into: self) { return }
         #endif
@@ -55,6 +58,28 @@ final class PhoneStore {
         var w = Inbox.who(to, desk: threads?.desk)
         w.title = thread(to).flatMap(Describe.headline)
         return w
+    }
+
+    // The app came to the front: catch up from when it last left. It left: remember when.
+    func arrived() {
+        let t = current.map { UserDefaults.standard.double(forKey: "look.\($0.id)") } ?? 0
+        away = t > 0 ? Date(timeIntervalSince1970: t) : nil
+        #if DEBUG
+        if let m = Demo.away { away = Date.now.addingTimeInterval(-m * 60) }
+        #endif
+    }
+
+    func leaving() {
+        guard let mac = current else { return }
+        UserDefaults.standard.set(Date.now.timeIntervalSince1970, forKey: "look.\(mac.id)")
+    }
+
+    // "Got it": the catch-up goes until the next time away.
+    func caughtUp() { away = nil }
+
+    var catchUp: CatchUp.Summary? {
+        let n = Inbox.needs(questions, threads: threads?.threads ?? [], seen: seen, board: board)
+        return CatchUp.summary(since: away, threads: threads?.threads ?? [], decisions: n.decisions, board: board).flatMap { $0.isEmpty ? nil : $0 }
     }
 
     func thread(_ to: String) -> AgentThread? { threads?.threads.first { $0.to == to } }
@@ -110,8 +135,9 @@ final class PhoneStore {
     // Polls until the task is cancelled (the app goes to the background or the Mac changes).
     func poll() async {
         await link?.retrySoon()
-        // A demo (screenshots) never asks for notifications: the prompt would cover the screen.
-        if !demo {
+        // A demo (screenshots) or a test run never asks for notifications: the prompt would
+        // cover the screen, and an unanswered one stays queued for the next launch.
+        if !demo && ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil {
             await Push.start()
             await signUpForPush()
         }
@@ -344,6 +370,7 @@ final class PhoneStore {
         guard let m = macs.first(where: { $0.id == mid }) else { return }
         current = m
         UserDefaults.standard.set(mid, forKey: "mac")
+        arrived()
         connect(session: session)
     }
 

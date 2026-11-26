@@ -105,4 +105,25 @@ struct DescribeTests {
         #expect(Reach.shortWords(state: "queued", reach: .working) == "Waits for its next step")
         #expect(Reach.shortWords(state: "queued", reach: .ended) == "Not delivered: not running")
     }
+
+    @Test func awayAWhileTheInboxSaysWhatGotDoneWhatBrokeAndWhoWrote() {
+        let since = Date(ms: 5_000_000)
+        let ts = RulesTests.threads("""
+        {"threads": [
+          {"agent": "ios", "to": "ios", "agentId": "main", "last": 9000000, "messages": [
+             {"id": "m1", "at": 6000000, "from": "agent", "kind": "note", "text": "Uploaded"},
+             {"id": "m2", "at": 4000000, "from": "agent", "kind": "note", "text": "Before you left"}],
+           "task": {"name": "release-2.4", "text": "on TestFlight", "state": "done", "at": 7000000}},
+          {"agent": "web", "to": "web", "agentId": "main", "last": 1, "messages": [],
+           "task": {"name": "old", "text": "done long ago", "state": "done", "at": 1000}}
+        ]}
+        """)
+        let b = board("""
+        {"jobs": [], "recent": [{"id": 1, "who": "ios", "res": ["xcode-build"], "purpose": "Archive build 214", "code": 1, "ms": 1000, "at": 6500000},
+                                {"id": 2, "who": "web", "res": ["test"], "purpose": "npm test", "code": 0, "ms": 1000, "at": 6600000}]}
+        """)
+        let c = CatchUp.summary(since: since, threads: ts, decisions: [], board: b, now: now)
+        #expect(c?.lines.map(\.text) == ["1 task done: release-2.4", "1 run failed: Archive build 214", "1 run finished fine", "1 note from one agent"])
+        #expect(CatchUp.summary(since: now.addingTimeInterval(-60), threads: ts, decisions: [], board: b, now: now) == nil, "back after a minute: nothing to catch up on")
+    }
 }

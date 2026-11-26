@@ -40,7 +40,7 @@ struct MacDevices: View {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(d.name).font(Typeface.headline).foregroundStyle(Palette.ink).lineLimit(2)
                     if mine {
-                        Text("THIS PHONE").font(Typeface.label).tracking(0.6).foregroundStyle(Palette.accent).fixedSize()
+                        Text("THIS PHONE").font(Typeface.label).tracking(0.6).foregroundStyle(Palette.working).fixedSize()
                     }
                 }
                 Text(d.level).font(Typeface.callout).foregroundStyle(Palette.ink2)
@@ -85,7 +85,7 @@ struct MacSwitch: View {
                         Image(systemName: "desktopcomputer").foregroundStyle(Palette.ink2).accessibilityHidden(true)
                         Text(m.title).font(Typeface.body).foregroundStyle(Palette.ink)
                         Spacer()
-                        if m.id == store.current?.id { Image(systemName: "checkmark").foregroundStyle(Palette.accent).accessibilityHidden(true) }
+                        if m.id == store.current?.id { Image(systemName: "checkmark").foregroundStyle(Palette.ink).accessibilityHidden(true) }
                     }
                     .contentShape(.rect)
                 }
