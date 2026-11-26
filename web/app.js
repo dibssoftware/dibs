@@ -121,7 +121,7 @@
     // Now with no agents yet says whether the hook is set up.
     if (v === 'now') return [[TODAY, REPORT_MS], ...(away ? [[recapPath(), REPORT_MS]] : []), ...(data && !data.agents.length && !remote() ? [['/api/settings', FRESH_MS]] : [])];
     if (v === 'schedule') return [[TODAY, REPORT_MS]];
-    if (v === 'questions') return [['/api/questions', FRESH_MS]];
+    if (v === 'questions') return [['/api/questions', FRESH_MS], ['/api/decisions', FRESH_MS]];
     if (v === 'progress') return data?.postsApart ? [['/api/posts', FRESH_MS]] : [];
     if (v === 'messages') return [['/api/threads', FRESH_MS], ['/api/questions', FRESH_MS]];
     if (v === 'later') return [['/api/later', FRESH_MS]];
@@ -144,6 +144,7 @@
   const prefetch = v => { if (VIEWS.includes(v) && signedIn()) needs(v).forEach(([path, age]) => pull(path, age).catch(() => {})); };
   const side = {
     get questions() { return kept('/api/questions'); },
+    get decisions() { return kept('/api/decisions'); },
     get posts() { return data?.postsApart ? kept('/api/posts') : data?.posts; },
     get threads() { return kept('/api/threads'); },
     get later() { return kept('/api/later'); },
@@ -429,7 +430,7 @@
       return keep($(`v-${view}`), () => (view === 'progress' ? progressView() : view === 'queues' ? queuesView() : scheduleView()));
     }
     const own = { questions: side.questions, messages: side.threads, stats: side.stats, later: side.later, history: side.history, settings: side.settings, machines: side.machines }[view];
-    const sig = [view, chosen, thread, streamFor, openAsk, view === 'messages' ? side.questions?.questions.map(x => x.id + x.state).join() : '', statsSpan, histSpan, heatKind, lastW, [...busy].join(), confirmLater, view === 'machines' ? JSON.stringify([side.pairs, machineCode, kickArmed]) : ''].join('|');
+    const sig = [view, chosen, thread, streamFor, openAsk, view === 'messages' ? side.questions?.questions.map(x => x.id + x.state).join() : '', view === 'questions' ? (side.decisions?.decisions || []).map(x => x.id + (x.revoked ? 'r' : '')).join() + confirmRevoke : '', statsSpan, histSpan, heatKind, lastW, [...busy].join(), confirmLater, view === 'machines' ? JSON.stringify([side.pairs, machineCode, kickArmed]) : ''].join('|');
     if (drawn && drawn.own === own && drawn.sig === sig && own) return;
     drawn = { own, sig };
     $('title').textContent = view === 'stats' && chosen ? chosen : TITLES[view];
@@ -1459,8 +1460,44 @@
       sec.append(list);
       out.push(sec);
     }
+    const kept = decisionsSection();
+    if (kept) out.push(kept);
     if (!out.length) out.push(quiet('No questions yet.', "When an agent needs a decision only you can make, it asks here."));
     box.replaceChildren(...out);
+  }
+
+  // What's been decided and stays decided: agents asking the same thing in the same project
+  // get this answer instead of you (src/decisions.mjs). Revoking one makes the next agent ask.
+  const DECISIONS_SHOWN = 40;
+  let confirmRevoke = null;
+  function decisionsSection() {
+    const list = (side.decisions?.decisions || []).filter(x => !x.revoked).slice(0, DECISIONS_SHOWN);
+    if (!list.length) return null;
+    const sec = el('section');
+    sec.append(el('div', 'sec-head'));
+    sec.firstChild.append(el('h2', null, 'Decided'), el('span', 'sec-note', 'Agents asking these again get this answer instead of you'));
+    const rows = el('div', 'list');
+    for (const x of list) {
+      const r = el('div', 'lrow still');
+      const main = el('span', 'l-main');
+      main.append(el('b', null, x.answer != null ? `${x.text} ${x.answer}` : x.text));
+      main.append(el('span', 'l-note', `${x.by === 'the person' ? 'you' : x.by}, ${dayName(x.at)}${x.why ? `: ${x.why}` : ''}. ${x.project}`));
+      r.append(main);
+      if (canAct()) {
+        const key = `d-${x.id}`;
+        const sure = confirmRevoke === x.id;
+        const b = button(`btn small${sure ? ' danger' : ''}`, sure ? 'Yes, revoke' : 'Revoke', async () => {
+          if (!sure) { confirmRevoke = x.id; return questions(); }
+          confirmRevoke = null;
+          await post(`/api/decisions/${x.id}/revoke`, {}, key);
+        });
+        b.disabled = busy.has(key);
+        r.append(b);
+      }
+      rows.append(r);
+    }
+    sec.append(rows);
+    return sec;
   }
 
   function askCard(x) {

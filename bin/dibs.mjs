@@ -50,6 +50,7 @@ Tell the person
   dibs progress "what you did or found" --task <name> --eta 30m    as often as you commit; then --blocked or --done
   dibs question "Ship 123 now?" --options yes,no --recommend yes -m why --one-way "testers get it at once"
                                              only one-way doors reach the person; the same command plus --wait reads the answer
+  dibs decisions --project --about "words"   what's already decided for this project; dibs question answers from it first
   dibs say "done: tests pass"                an FYI in your thread, no question
 
 Other agents and their jobs
@@ -152,6 +153,14 @@ ask the person (one-way doors only)
   dibs questions [--json]                  open questions first, by priority then age
   dibs answer <id> <text>                  answer one with an option or any words (words reach the asker as a message too)
   dibs questions dismiss <id>              dismiss one; its waiting agent gets exit 75
+                                           A past decision that clearly matches, in this project, answers instead of the person
+                                           (stdout as an answer; one-way doors only from the person's own): --again asks anyway
+  dibs decide "use Postgres 16 for staging" -m why [--tags a,b] [--everywhere]
+                                           keep a decision for this project (or every project) for agents to look up
+  dibs decisions [--about words] [--project] [--all] [--json]
+                                           every answered question, two-way door and kept decision, closest first with --about;
+                                           --project: this folder's project only; --all: revoked ones too
+  dibs decisions revoke <id> [-m why]      take one back: it's never cited again
   dibs hours [09:00-23:00|off] [--json]    the person's hours: outside them, questions below urgent wait for morning
   dibs say "..." [--as label] [--to person] an FYI to the person in your thread: progress, done, blocked on X.
                                            --to person: a reply to what they said (the desk's answers); --to <agent>: a message to that agent,
@@ -394,7 +403,7 @@ const ALIASES = { done: 'release', renew: 'hold', news: 'changes', cool: 'thrott
 const VERBS = new Set(['run', 'hold', 'release', 'when', 'why', 'mine', 'who', 'yield', 'ask', 'requests', 'port', 'throttle', 'changes', 'status', 'help',
   'machines', 'serve', 'join', 'leave', 'worker', 'service', 'invite', 'kick', 'limit', 'guard', 'sims', 'pace', 'setup', 'history', 'stats',
   'question', 'questions', 'answer', 'hours', 'say', 'tell', 'threads', 'listen', 'boost', 'pause', 'resume', 'stop', 'cap', 'later',
-  'progress', 'web', 'pair', 'relay', 'connect', 'alerts', 'init', 'halt', 'handoff', 'council', 'recap']);
+  'progress', 'web', 'pair', 'relay', 'connect', 'alerts', 'init', 'halt', 'handoff', 'council', 'recap', 'decide', 'decisions']);
 
 // A job sent from another machine ends when the worker that started it does,
 // even if the worker was killed outright and couldn't say so.
@@ -522,6 +531,8 @@ async function main() {
     case 'questions': return questions(rest, cfg);
     case 'answer': return answer(rest);
     case 'hours': return hoursCmd(rest, cfg);
+    case 'decide': return (await lazy('decisions')).decide(rest);
+    case 'decisions': return (await lazy('decisions')).decisions(rest);
     case 'say': return say(rest);
     case 'progress': return (await lazy('progress')).post(rest);
     case 'web': return (await lazy('web')).web(rest);

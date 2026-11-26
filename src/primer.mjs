@@ -2,11 +2,13 @@
 // the guard hook's SessionStart (and a subagent's SubagentStart). Most agents
 // never read the docs, and many have nobody relaying messages, so the few
 // rules that keep them out of trouble arrive with the session. Loaded only
-// for those events; it reads config.json for the resource names and nothing else.
+// for those events; it reads config.json for the resource names, and decisions.json
+// for what's already decided in the session's project, and nothing else.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { projectKey } from './files.mjs';
 
 const DIBS_HOME = process.env.DIBS_HOME || path.join(os.homedir(), '.dibs');
 const BUILT_IN = ['sim', 'sim-own', 'xcode-build', 'test', 'playwright', 'deploy', 'heavy'];
@@ -39,8 +41,26 @@ export function rules(res = resources(), more = 'is in dibs.md beside dibs (the 
   ];
 }
 
+// The latest decision quoted is cut here: the line is one of a few every session reads.
+const QUOTE = 60;
+// One line on what's already decided for the project at cwd (src/decisions.mjs), or
+// nothing when there's none: a session that would ask the same thing finds it first.
+// Read straight from the file, as the primer loads no more of dibs than it must.
+function decided(cwd) {
+  let list;
+  try { list = JSON.parse(fs.readFileSync(path.join(DIBS_HOME, 'decisions.json'), 'utf8')).decisions; } catch { return []; }
+  const key = projectKey(cwd || process.cwd());
+  const here = (Array.isArray(list) ? list : []).filter(d => d && !d.revoked && typeof d.text === 'string' && (d.project == null || d.project === key));
+  if (!here.length) return [];
+  // The person's own say more than an agent's two-way doors.
+  const d = here.filter(x => !x.byAgent).at(-1) || here.at(-1);
+  const said = `${d.text}${d.answer != null ? ` -> ${d.answer}` : ''}`.replace(/\s+/g, ' ');
+  const quote = said.length > QUOTE ? `${said.slice(0, QUOTE).replace(/\s+\S*$/, '')} ...` : said;
+  return [`- ${here.length} decision${here.length > 1 ? 's' : ''} already made for this project, latest "${quote}": see \`dibs decisions --project\` before asking.`];
+}
+
 // A subagent ends with its task, so it isn't told to keep a listener running.
-export const primerText = ({ subagent = false } = {}) => rules().filter(l => !(subagent && l.includes('dibs listen'))).join('\n');
+export const primerText = ({ subagent = false, cwd } = {}) => [...rules().filter(l => !(subagent && l.includes('dibs listen'))), ...decided(cwd)].join('\n');
 
 // The rules as the skill and docs/reference.md carry them, between their markers, with the
 // built-in resources (a machine's config adds its own; the primer names those).
@@ -85,5 +105,5 @@ function firstTime(agentId) {
 export function primer(input, out) {
   const event = input.hook_event_name;
   if (event === 'SubagentStart' && (typeof input.agent_id !== 'string' || !firstTime(input.agent_id))) return out;
-  return { ...out, hookSpecificOutput: { hookEventName: event, additionalContext: primerText({ subagent: event === 'SubagentStart' }) } };
+  return { ...out, hookSpecificOutput: { hookEventName: event, additionalContext: primerText({ subagent: event === 'SubagentStart', cwd: input.cwd }) } };
 }

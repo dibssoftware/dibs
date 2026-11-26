@@ -16,7 +16,7 @@ const MAX_CHARS = 600;
 const STOP = new Set(('the a an and or but to of in on for with is are was be it this that how do does i my me you your can why what when '
   + 'should would could not no if at as by from so get got use using run dibs it\'s don\'t doesn\'t there their they them about into just').split(' '));
 
-const words = text => text.toLowerCase().match(/[a-z0-9][a-z0-9:_-]*/g)?.filter(w => (w.length > 2 || /^\d+$/.test(w)) && !STOP.has(w)) || [];
+export const words = text => text.toLowerCase().match(/[a-z0-9][a-z0-9:_-]*/g)?.filter(w => (w.length > 2 || /^\d+$/.test(w)) && !STOP.has(w)) || [];
 
 // A list or a table is one paragraph but many answers: shown whole and cut to its
 // start, the item that matched was often past the cut. Each item and each table

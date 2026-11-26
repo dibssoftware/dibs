@@ -26,6 +26,7 @@ import { defaultMaxWait } from './acquire.mjs';
 import { event } from './events.mjs';
 import { takeAgent, talkKey } from './files.mjs';
 import { messageAsker } from './talk.mjs';
+import { precedent, rememberQuestion, projectHere, cite, verdict } from './decisions.mjs';
 import { underLock, commit } from './lock.mjs';
 import { clock, die, dur, ms, now, say, sleep, fakeFull } from './util.mjs';
 import { bold, dim, amber, wrap } from './style.mjs';
@@ -162,6 +163,7 @@ function parseAsk(args) {
     else if (a === '--needs-you') o.needsYou = next().trim();
     else if (a === '--timeout') o.timeout = ms(next());
     else if (a === '--wait') o.wait = true;
+    else if (a === '--again') o.again = true;
     else if (a === '--as') o.as = next();
     else if (a.startsWith('-') && a.length > 1) die(`unknown flag ${a}. Every flag: dibs help all`);
     else o.words.push(a);
@@ -200,6 +202,7 @@ export async function question(args, cfg) {
   if (bad) die(bad);
   if (o.options) o.recommend = o.options.find(x => x.toLowerCase() === o.recommend.toLowerCase());
   const id = identity(o);
+  if (!o.again && cited(o, id)) return;
   const limit = o.wait ? o.timeout ?? defaultMaxWait() : o.timeout ?? Infinity;
   const t = now();
   const due = limit === Infinity ? null : t + limit;
@@ -216,6 +219,7 @@ export async function question(args, cfg) {
             spid: id.spid, sstart: id.sstart, text: o.text, options: o.options || null, prio: o.prio || 'normal', purpose: o.purpose || '',
             asked: t, due, state: OPEN, answer: null, answeredAt: null, waits: !!o.wait, recommend: o.recommend,
             oneWay: o.oneWay != null || o.needsYou != null, cantUndo: o.oneWay ?? null, ...(o.needsYou != null && { needsYou: o.needsYou }) };
+      q.project = projectHere();
       // A two-way door: nobody is asked. The recommendation is the answer, now.
       if (!q.oneWay) Object.assign(q, { state: DECIDED, answer: o.recommend, answeredAt: t, decidedBy: id.agent || id.who, collected: true });
       s.questions.push(q);
@@ -232,6 +236,7 @@ export async function question(args, cfg) {
     return { ...q };
   });
   if (q.state === DECIDED) {
+    if (q.asked === t) rememberQuestion(q);
     if (q.asked === t) event({ kind: 'override', act: 'decided', question: q.id, who: tag(q), answer: q.answer, why: q.purpose, by: q.decidedBy, byAgent: true });
     say(`decided by ${q.decidedBy}: two-way door, so nobody was asked. Go ahead with ${q.answer}. It's logged, and the person sees it as done; they'll message you if they want it otherwise.`
       + ' Bring a question to the person only when it can\'t be undone: --one-way "what can\'t be undone".');
@@ -266,6 +271,20 @@ export async function question(args, cfg) {
     }
     await sleep(POLL);
   }
+}
+
+// A past decision that clearly answers this in the same project stands in for
+// asking (src/decisions.mjs). Never for --needs-you: a login is needed every time.
+// Not this asker's own question in the same words that the lookup above would pick
+// up: running it again with --wait collects that one, as it always did.
+function cited(o, id) {
+  if (o.needsYou != null) return false;
+  const skip = load().questions.filter(x => x.text === o.text && isMine(x, id) && (x.state === OPEN || x.state === DECIDED || (!x.collected && x.state !== 'expired'))).map(x => x.id);
+  const d = precedent(o.text, projectHere(), { oneWay: o.oneWay != null, skip });
+  if (!d) return false;
+  say(`${cite(d)}. Nobody was asked; act on that. If things have changed since, ask anyway: the same command plus --again.`);
+  console.log(verdict(d));
+  return true;
 }
 
 const heldNote = (q, cfg) => (held(q, cfg, now()) ? ` (it's outside the person's hours, ${cfg.hours.start} to ${cfg.hours.end}, so it waits for ${cfg.hours.start} unless it's urgent)` : '');
@@ -344,6 +363,7 @@ export function answer(args) {
     const a = q.options?.find(x => x.toLowerCase() === text.toLowerCase());
     Object.assign(q, { state: 'answered', answer: a ?? text, ...(a == null && { freeText: true }) });
   });
+  rememberQuestion(q);
   if (q.freeText) messageAsker(q, q.answer);
   console.log(`answered question ${q.id} for ${tag(q)}: ${q.answer}${q.pid ? '' : q.freeText ? '. It reaches them as a message too, with their next tool call.' : ". They aren't waiting on it now; they'll get it when they ask again."}`);
 }

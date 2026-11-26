@@ -56,6 +56,23 @@ dibs hours 09:00-23:00     # dibs hours off clears them; dibs hours [--json] sho
 
 Closed questions stay in `dibs questions --json` for 7 days (at most 200), in `~/.dibs/questions.json`.
 
+## Decisions: asked once, kept
+
+What a question settled outlives the question. Every answer to a question (the person's, or an agent's for them), every two-way door an agent walked through, and every decision kept with `dibs decide` goes into `~/.dibs/decisions.json` for good, with what was decided, why, who decided, when and the project it belongs to: the repo's origin, the same in every clone and worktree, or the folder outside git.
+
+```bash
+dibs decide "use Postgres 16 for staging" -m "matches production" --tags db   # this project (--everywhere: every project)
+dibs decisions --project --about "postgres staging"   # this project's, the closest first (plain word overlap, no model)
+dibs decisions --all --json                           # every project's, revoked ones too
+dibs decisions revoke 4 -m "moved to 17"              # never cited again
+```
+
+Before `dibs question` asks anyone, it looks for a past decision in the same project that clearly says the same thing, and if there is one it answers with that instead: the answer on stdout as usual, and on stderr `decided on 11-20 by the person: no, because ... Nobody was asked`. Add `--again` to ask anyway when things have changed since. A newer answer then wins over the older one; revoke the older one if it's wrong.
+
+"Clearly" is strict on purpose, since citing the wrong decision is worse than asking twice. The two texts must share most of their words (stop words aside), the same numbers (build 123 is not build 124), and both or neither say "not". For a one-way door only the person's own decisions count, never an agent's two-way call or its `dibs decide`. A `--needs-you` question is never answered from the past: a login is needed every time. Nor is an answer the person gave in their own words rather than an option ("not yet, ask me Monday"): it's listed, never cited.
+
+A new session in a project with decisions hears one line about them, with the latest one. The page lists them under Questions, with Revoke; a paired phone reads them at `GET /api/decisions` (`?about=words` for the closest first) and, paired with `--allow-actions`, revokes one with `POST /api/decisions/<id>/revoke`. Revoking is on the record in `dibs history` like any other change. The log keeps the newest 2000; past that the oldest agents' and revoked ones go first.
+
 ## Threads: notes and messages both ways
 
 Questions are one half of a conversation. Each agent also has a thread, keyed by its session (and, for a subagent, its agent id), that holds its questions and your answers, the notes it leaves you, and the messages you send it.
