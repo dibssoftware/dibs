@@ -54,29 +54,32 @@ struct ThreadView: View {
                 .padding(.vertical, 12)
             }
             .defaultScrollAnchor(.bottom)
+            .scrollEdgeEffectStyle(.hard, for: .top)
             .onChange(of: items.count) { reader.scrollTo("end", anchor: .bottom) }
         }
         .backdrop()
         .safeAreaInset(edge: .bottom) { Composer(to: to, reach: thread?.reach ?? .working) }
         .navigationTitle(who.name)
         .navigationBarTitleDisplayMode(.inline)
+        // A solid bar, the canvas's color: the conversation never shows through the title.
+        .toolbarBackground(Palette.canvas, for: .navigationBar)
+        .toolbarBackgroundVisibility(.visible, for: .navigationBar)
         .toolbar {
             ToolbarItem(placement: .principal) {
+                // What it's for leads, as everywhere else; its name and state under it.
                 VStack(spacing: 1) {
                     HStack(spacing: 5) {
-                        Text(who.name).font(Typeface.headline).lineLimit(1)
+                        Text(thread.flatMap(Describe.headline) ?? who.name).font(Typeface.headline).foregroundStyle(Palette.ink).lineLimit(1)
                         if who.isSub { SubMark() }
                     }
                     if let thread {
-                        // What it's for, under its name, so the person sees it even scrolled down to the latest message.
-                        if let h = Describe.headline(thread) {
-                            Text(h).font(Typeface.footnote).foregroundStyle(Palette.ink2).lineLimit(1)
-                        }
-                        Text(who.parent.map { "in \($0), \(Inbox.state(of: thread))" } ?? Inbox.state(of: thread))
-                            .font(Typeface.footnote).foregroundStyle(thread.reach.hears ? Palette.working : Palette.ink2)
+                        (Text(Describe.headline(thread) != nil ? "\(who.name) · " : "").foregroundStyle(Palette.ink3)
+                            + Text(Inbox.state(of: thread)).foregroundStyle(thread.reach.hears ? Palette.working : Palette.ink3))
+                            .font(Typeface.footnote)
                             .lineLimit(1)
                     }
                 }
+                .frame(maxWidth: 260)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("\(who.spoken), \(thread.map(Inbox.state(of:)) ?? "")")
                 .accessibilityAddTraits(.isHeader)
@@ -98,12 +101,14 @@ private struct AboutCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if let h = Describe.headline(thread) {
+            // The title bar says what it's for in one line; a longer one is here whole.
+            if let h = Describe.headline(thread), h.count > 34 {
                 Text(h).font(Typeface.headline).foregroundStyle(Palette.ink)
                     .fixedSize(horizontal: false, vertical: true)
             }
             VStack(alignment: .leading, spacing: 3) {
-                if sub, let k = AgentAbout.kindLine(thread.about?.kind) { fact(k) }
+                // "Explorer: changes nothing" says something; a general helper's line doesn't.
+                if sub, !["general-purpose", "claude"].contains(thread.about?.kind ?? ""), let k = AgentAbout.kindLine(thread.about?.kind) { fact(k) }
                 if let f = Describe.facts(thread) { fact(f) }
                 if sub, let lead = thread.about?.lead { fact("Working for: \(lead)") }
             }
@@ -265,16 +270,21 @@ private struct Composer: View {
                             .padding(.horizontal, 14)
                             .padding(.vertical, 10)
                             .card(radius: 20)
+                        let empty = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                         Button {
                             Task { await send() }
                         } label: {
                             Image(systemName: sending ? "ellipsis" : "arrow.up")
                                 .font(.body.weight(.bold))
-                                .frame(width: 26, height: 26)
+                                .foregroundStyle(empty ? Palette.ink3 : .white)
+                                .frame(width: 42, height: 42)
+                                .background(empty ? Palette.sunken : Palette.accent, in: Circle())
+                                .overlay(Circle().strokeBorder(empty ? Palette.hairline : .clear, lineWidth: 1))
+                                .contentShape(Circle())
                         }
-                        .buttonStyle(.glassProminent)
-                        .buttonBorderShape(.circle)
-                        .disabled(sending || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .buttonStyle(.plain)
+                        .animation(.snappy(duration: 0.18), value: empty)
+                        .disabled(sending || empty)
                         .accessibilityLabel(sending ? "Sending" : "Send")
                     }
                 }

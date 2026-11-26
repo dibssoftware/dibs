@@ -40,6 +40,9 @@ struct RootView: View {
     @State private var section: Section = .needs
     @State private var needsPath: [Route] = []
     @State private var agentsPath: [Route] = []
+    #if DEBUG
+    @State private var demoLive = false
+    #endif
 
     var body: some View {
         Group {
@@ -55,6 +58,8 @@ struct RootView: View {
         }
         #if DEBUG
         .task { openDemo() }
+        .fullScreenCover(isPresented: $demoLive) { LivePreview() }
+        .dynamicTypeSize(Demo.big ? DynamicTypeSize.accessibility2 ... DynamicTypeSize.accessibility2 : DynamicTypeSize.xSmall ... DynamicTypeSize.accessibility5)
         #endif
         .onChange(of: store.opening) { _, t in
             guard let t else { return }
@@ -101,7 +106,7 @@ struct RootView: View {
             }
             .badge(store.board?.alertCount ?? 0)
         }
-        .modifier(RunningBar())
+        .modifier(RunningBar(hidden: section == .needs && !needsPath.isEmpty || section == .agents && !agentsPath.isEmpty))
         .task(id: LiveKey(jobs: Jobs.running(store.board), waiting: Jobs.waiting(store.board).count, mac: store.current?.id,
                           on: liveOn, tick: Int((store.updated?.timeIntervalSince1970 ?? 0) / 120))) {
             let state = LiveRunning.state(store.board) { store.known($0) }
@@ -127,6 +132,7 @@ struct RootView: View {
         case "mac": section = .mac
         case "thread": section = .agents; agentsPath = [.thread(parts[1])]
         case "question": needsPath = [.question(parts[1])]
+        case "live": demoLive = true
         default: break
         }
     }
@@ -142,12 +148,13 @@ extension EnvironmentValues {
 // accessory, where Music keeps what's playing); a tap opens Jobs.
 private struct RunningBar: ViewModifier {
     @Environment(PhoneStore.self) private var store
-    @Environment(\.openTab) private var openTab
+    // On a conversation or a question: the composer and the answer buttons need the room.
+    var hidden: Bool
 
     func body(content: Content) -> some View {
         if #available(iOS 26.1, *) {
             let running = Jobs.running(store.board)
-            content.tabViewBottomAccessory(isEnabled: !running.isEmpty) {
+            content.tabViewBottomAccessory(isEnabled: !running.isEmpty && !hidden) {
                 RunningLine(jobs: running)
             }
         } else {
@@ -157,34 +164,50 @@ private struct RunningBar: ViewModifier {
 }
 
 private struct RunningLine: View {
+    @Environment(PhoneStore.self) private var store
     @Environment(\.openTab) private var openTab
     let jobs: [PageBoard.Job]
 
+    private var first: PageBoard.Job? { jobs.first }
+
     var body: some View {
         Button { openTab(.jobs) } label: {
-            HStack(spacing: 10) {
-                Image(systemName: "gearshape.2.fill").foregroundStyle(Palette.working)
-                    .symbolEffect(.rotate, options: .repeating)
+            HStack(spacing: 12) {
+                Circle().fill(Palette.working).frame(width: 9, height: 9)
+                    .phaseAnimator([1.0, 0.35]) { dot, o in dot.opacity(o) } animation: { _ in .easeInOut(duration: 1.1) }
                     .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(jobs.first?.title ?? "").font(Typeface.callout.weight(.semibold)).lineLimit(1)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(first?.title ?? "").font(Typeface.callout.weight(.semibold)).foregroundStyle(Palette.ink).lineLimit(1)
                     Text(detail).font(Typeface.footnote).foregroundStyle(Palette.ink2).lineLimit(1)
                 }
-                Spacer(minLength: 0)
+                Spacer(minLength: 8)
+                clock.font(.callout.weight(.semibold).monospacedDigit()).foregroundStyle(Palette.ink)
             }
             .padding(.horizontal, 16)
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
+        // The bar has the tab bar's fixed height: past this size its two lines don't fit.
+        .dynamicTypeSize(...DynamicTypeSize.xLarge)
+        .accessibilityElement(children: .combine)
         .accessibilityHint("Opens Jobs")
     }
 
-    // "about 4 min left", and how many others run beside it.
+    // Time left when dibs knows when it ends, else how long it's been running.
+    @ViewBuilder private var clock: some View {
+        if let e = first?.endsAt.map({ Date(ms: $0) }), e > .now {
+            Text(timerInterval: Date.now ... e, countsDown: true)
+        } else if let s = first?.started.map({ Date(ms: $0) }) {
+            Text(s, style: .timer)
+        }
+    }
+
+    // Whose it is, and how many others run beside it: "Ship build 214 · 2 more running".
     private var detail: String {
         var parts: [String] = []
-        if let ends = jobs.first?.ends { parts.append("\(ends) left") }
+        if let who = first?.who { parts.append(store.known(who)) }
         if jobs.count > 1 { parts.append("\(jobs.count - 1) more running") }
-        return parts.isEmpty ? "Running" : parts.joined(separator: " · ")
+        return parts.joined(separator: " · ")
     }
 }
 

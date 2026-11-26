@@ -12,6 +12,8 @@ import Foundation
 // The JSON goes through the same decoders as a real Mac's.
 enum Demo {
     static var state: String? { ProcessInfo.processInfo.environment["DIBS_DEMO"] }
+    // DIBS_DEMO_BIG: the largest text sizes, for checking layouts (this simulator's screen ignores the system setting).
+    static var big: Bool { ProcessInfo.processInfo.environment["DIBS_DEMO_BIG"] != nil }
     static var dark: Bool { ProcessInfo.processInfo.environment["DIBS_DEMO_DARK"] != nil }
     // Opens a screen at launch: "agents", "jobs", "thread:<to>", "question:<id>", "job:<id>".
     static var open: String? { ProcessInfo.processInfo.environment["DIBS_DEMO_OPEN"] }

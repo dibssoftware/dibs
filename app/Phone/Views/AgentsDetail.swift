@@ -71,7 +71,7 @@ struct AgentPosts: View {
     private func row(_ p: ProgressPost) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             Text(p.at > 0 ? Date(ms: p.at).formatted(date: .omitted, time: .shortened) : "")
-                .font(Typeface.footnote.monospacedDigit()).foregroundStyle(Palette.ink3)
+                .font(Typeface.footnote).foregroundStyle(Palette.ink3)
                 .frame(minWidth: 58, alignment: .leading)
             VStack(alignment: .leading, spacing: 2) {
                 if let task = p.task {

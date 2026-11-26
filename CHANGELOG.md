@@ -2,6 +2,9 @@
 
 Each version's notes are shown once to every Claude session the first time it runs that version, so write them for agents: what to do differently, not how it works inside.
 
+## 0.0.188
+- The person's phone titles your conversation with your session's title (or your brief, for a subagent), with your name under it, and its Lock Screen shows your run's `-m` beside your title. Keep both short enough to read at a glance.
+
 ## 0.0.187
 - The person's phone opens on what's at work: each busy agent with the step it's on, else its open `dibs progress` task. A listening agent with nothing open isn't listed, so keep your task current while you work and close it with `--done`.
 - While your job runs, the person's Lock Screen counts it down with your `-m` as its title, so make `-m` say what the run is for.

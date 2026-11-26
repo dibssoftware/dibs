@@ -31,7 +31,10 @@ struct MacView: View {
                 if shows("machines") { MacGroup(machines: info.machines) }
                 if shows("settings") { MacSettings(settings: info.settings, caps: info.board?.caps ?? []) { await info.readSettings(store) } }
                 if shows("devices") { MacDevices(devices: info.devices) { await info.readDevices(store) } }
-                if shows("macs") { MacSwitch() }
+                if shows("macs") {
+                    MacSwitch()
+                    PhoneSettings()
+                }
                 MacOnly()
             }
             .padding(.horizontal, 16)

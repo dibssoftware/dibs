@@ -73,7 +73,6 @@ struct MacDevices: View {
 // choices, kept here too so the Mac tab is the one place for them).
 struct MacSwitch: View {
     @Environment(PhoneStore.self) private var store
-    @AppStorage(LiveRunning.setting) private var liveOn = true
     @State private var pairing = false
     @State private var forgetting: PairedMac?
 
@@ -95,14 +94,7 @@ struct MacSwitch: View {
                 MacRule()
             }
             if let limit = store.level.limit { MacNote(limit) }
-            Toggle(isOn: $liveOn) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Running jobs on the Lock Screen").font(Typeface.body).foregroundStyle(Palette.ink)
-                    MacNote("While a job runs, the Lock Screen and the Dynamic Island count it down.")
-                }
-            }
-            .tint(Palette.working)
-            MacRule()
+
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 10) { buttons }
                 VStack(alignment: .leading, spacing: 10) { buttons }
@@ -149,6 +141,24 @@ struct MacOnly: View {
                 }
                 .accessibilityElement(children: .combine)
             }
+        }
+    }
+}
+
+// What this phone does on its own, apart from any Mac.
+struct PhoneSettings: View {
+    @AppStorage(LiveRunning.setting) private var liveOn = true
+
+    var body: some View {
+        MacHeader(title: "This iPhone")
+        MacCard {
+            Toggle(isOn: $liveOn) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Jobs on the Lock Screen").font(Typeface.body).foregroundStyle(Palette.ink)
+                    MacNote("A running job counts down there and in the Dynamic Island.")
+                }
+            }
+            .tint(Palette.working)
         }
     }
 }

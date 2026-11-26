@@ -36,7 +36,13 @@ struct QuestionCard: View {
                 .padding(.top, 14)
                 .padding(.bottom, 14)
         }
-        .background(Palette.surface, in: TicketShape(notchY: tear + 1.5))
+        // The page's ticket (.ticket-wrap): the notched card with a hairline edge and a soft drop shadow.
+        .background {
+            TicketShape(notchY: tear + 1.5).fill(Palette.surface)
+                .overlay(TicketShape(notchY: tear + 1.5).stroke(Palette.hairline, lineWidth: 1))
+                .shadow(color: .black.opacity(0.06), radius: 1, y: 1)
+                .shadow(color: .black.opacity(0.06), radius: 10, y: 8)
+        }
         .sensoryFeedback(.success, trigger: answered)
         .sensoryFeedback(.error, trigger: failed)
     }
@@ -76,6 +82,23 @@ struct QuestionCard: View {
         }
     }
 
+    @ViewBuilder private var ownWords: some View {
+        if compact {
+            NavigationLink(value: Route.question(q.id)) {
+                Text(options.isEmpty ? "Answer" : "Answer in your own words")
+                    .font(Typeface.callout.weight(.semibold))
+                    .multilineTextAlignment(.leading)
+            }
+        }
+    }
+
+    private var notNow: some View {
+        Button("Not now") { Task { await go(nil) } }
+            .font(Typeface.callout)
+            .foregroundStyle(Palette.ink2)
+            .disabled(sending != nil)
+    }
+
     // What only the person can do (dibs question --needs-you): the loudest thing on the card.
     private func onlyYou(_ needs: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -109,18 +132,10 @@ struct QuestionCard: View {
                         ForEach(options, id: \.self) { o in option(o) }
                     }
                 }
-                HStack {
-                    if compact {
-                        NavigationLink(value: Route.question(q.id)) {
-                            Text(options.isEmpty ? "Answer" : "Answer in your own words")
-                                .font(Typeface.callout.weight(.semibold))
-                        }
-                    }
-                    Spacer()
-                    Button("Not now") { Task { await go(nil) } }
-                        .font(Typeface.callout)
-                        .foregroundStyle(Palette.ink2)
-                        .disabled(sending != nil)
+                // Side by side, or one over the other once the text is too big for both on a line.
+                ViewThatFits(in: .horizontal) {
+                    HStack { ownWords.fixedSize(); Spacer(); notNow.fixedSize() }
+                    VStack(alignment: .leading, spacing: 12) { ownWords; notNow }.frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .padding(.horizontal, 6)
                 .padding(.top, 4)

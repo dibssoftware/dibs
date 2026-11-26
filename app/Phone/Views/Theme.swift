@@ -137,7 +137,9 @@ struct AgentName: View {
                 Text(title).font(font).foregroundStyle(color).lineLimit(1)
                 if who.isSub { SubMark() }
             }
-            Text(who.parent.map { "\(who.name) in \($0)" } ?? who.name).font(Typeface.footnote).foregroundStyle(Palette.ink3).lineLimit(1)
+            // A general helper's type says nothing: "subagent of alex-d5" instead.
+            Text(who.parent.map { ["general-purpose", "claude"].contains(who.name) ? "subagent of \($0)" : "\(who.name) in \($0)" } ?? who.name)
+                .font(Typeface.footnote).foregroundStyle(Palette.ink3).lineLimit(1)
         } else if let parent = who.parent {
             HStack(alignment: .firstTextBaseline, spacing: 5) {
                 Text(who.name).font(font).foregroundStyle(color).lineLimit(1)
@@ -287,6 +289,14 @@ struct PillPicker<T: Hashable>: View {
     let options: [(T, String)]
 
     var body: some View {
+        // Equal widths when every title fits; at the largest text sizes, a row that scrolls.
+        ViewThatFits(in: .horizontal) {
+            row(equal: true)
+            ScrollView(.horizontal, showsIndicators: false) { row(equal: false) }
+        }
+    }
+
+    private func row(equal: Bool) -> some View {
         HStack(spacing: 2) {
             ForEach(options, id: \.0) { value, title in
                 let on = value == selection
@@ -295,7 +305,9 @@ struct PillPicker<T: Hashable>: View {
                         .font(Typeface.footnote.weight(.semibold))
                         .foregroundStyle(on ? Color.white : Palette.ink2)
                         .lineLimit(1)
-                        .frame(maxWidth: .infinity, minHeight: 32)
+                        .fixedSize()
+                        .padding(.horizontal, 12)
+                        .frame(maxWidth: equal ? .infinity : nil, minHeight: 32)
                         .background { if on { RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Palette.accent).shadow(color: .black.opacity(0.08), radius: 1, y: 1) } }
                         .contentShape(.rect)
                 }
