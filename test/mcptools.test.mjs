@@ -39,7 +39,7 @@ async function connect(w, { act = false, cmd = false, name = 'test client' } = {
   return { ...t, client: reg.client_id, rpc, call };
 }
 
-const READS = ['agent', 'agents', 'board', 'history', 'machines', 'messages', 'progress', 'questions', 'resource', 'stats'];
+const READS = ['agent', 'agents', 'board', 'history', 'machines', 'messages', 'progress', 'questions', 'resource', 'stats', 'work'];
 const WRITES = ['answer_question', 'boost_job', 'hold', 'pause_job', 'post_progress', 'release', 'resume_job', 'say_to_person', 'stop_job', 'tell_agent'];
 const names = async c => (await c.rpc('tools/list')).result.tools.map(x => x.name).sort();
 

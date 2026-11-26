@@ -495,6 +495,8 @@ button.lrow:hover { background: var(--hover); }
 .l-main b { font-weight: 650; }
 .l-note { display: block; margin-top: 2px; color: var(--ink-3); font-size: 13px; }
 .l-side { flex: none; max-width: 45%; color: var(--ink-2); font-size: 13px; font-weight: 550; text-align: right; overflow-wrap: anywhere; }
+/* Work: blocked, and done with no proof dibs could check. */
+.l-main .hot, .l-side.hot { color: var(--red-ink); }
 .lat .pill { margin-right: 2px; }
 .mono { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, monospace; font-size: 12.5px; }
 .prose { color: var(--ink-2); margin: 0 0 14px; max-width: 75ch; }

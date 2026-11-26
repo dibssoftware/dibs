@@ -14,6 +14,7 @@ dibs runs on this machine. Agents take turns through it on the simulator, Xcode 
 - Exit 75: it gave up waiting and your command never ran; run the same command again. Exit 74: it can't fit on this disk, or its wait limit ran out; low disk just means a wait.
 - Decide what you can undo yourself. Ask the person only before something you can't undo (`dibs question ... --one-way --about <kind>`; rules may answer it). Lines starting "Message from the person:" are theirs: act on them.
 - Post progress as you work: `dibs progress "what you did or found" --task <name> --eta 30m`, then `--done`.
+- Shared work: `dibs work next` claims an item no other agent has; `dibs work done <id>` closes it with your last passing dibs run and commit as proof.
 - The rest (holding across tool calls, file leases, asking or handing work to other agents, other machines, every exit code, overriding jobs, questions) is below, under "When you need it", and in `dibs help`.
 <!-- dibs:rules:end -->
 
@@ -88,7 +89,7 @@ A script running under `dibs run deploy` that calls `dibs run xcode-build` waits
 | 70 | dibs itself crashed | a bug in dibs, not your command: `dibs ask "..."` |
 | 127 | the command didn't start | check the command and its path |
 | 2 | bad usage: a near-miss resource name, a high or urgent boost without `-m`, a job bigger than this machine (ask for what it names, or `--anywhere`), `--on` or `dibs machines` outside a group, or a run you already have going | read the message: it names the fix |
-| 1 | nothing matched (`mine` with nothing held, `release` with nothing to give back, a handoff someone else took first, no agent by that name) | usually the clean result |
+| 1 | nothing matched (`mine` with nothing held, `release` with nothing to give back, a handoff or work item someone else took first, `dibs work next` with nothing free, no agent by that name) | usually the clean result |
 | 3 | `dibs listen --for <time>` heard nothing in that time (without `--for` it waits as long as your session lives) | start it again with run_in_background |
 
 ### Files other agents may edit
@@ -164,7 +165,24 @@ dibs halt --for 7m -m "restarting the mini"              # no new dibs job start
 - Asked something with "is waiting for your answer": answer first, with the line it gives (`dibs say --to <them> "..."`). Their command prints your answer.
 - `--wait` exits 75 when no answer came in time. The message stays with them, and an answer that comes later reaches you like any message.
 - A handoff reaches you as a message. Take it only if you'll do it; for one sent to everyone, the first to take it gets it (the rest get exit 1). When you're done, `done` with a note that says what you did. If you can't finish, `back` with why. A handoff whose taker's session ends goes back to open, and its sender is told.
+- A handoff is a work item too (h3 and w3 are the same item), so everything under "Shared work" applies to it.
 - Under a halt, a run or hold you start waits in line and starts by itself when it lifts; jobs already running go on. Don't work around it. Halting everyone stops every agent here, so do it only for something they'd all agree to (a restart, a broken shared service), and say why with `-m`.
+
+### Shared work: claim it, close it with proof
+
+```bash
+dibs work                                   # what's in flight: who has what, what's blocked and why, what's done and its proof
+dibs work next                              # claim the oldest item you can take; exit 1: nothing free
+dibs work add "fix the login test" --goal "passes 20 runs in a row" --files 'src/auth/**' --after w2   # work for any agent (--to <agent>: that one)
+dibs progress "found the race in the session mock" --task w3   # posts under its id are its log
+dibs work done w3 "fixed the race"           # dibs attaches your last passing dibs run since you claimed it, and your commit
+dibs work back w3 "no time today"            # open again for any agent; drop w3 "why": nobody does it
+```
+
+- Claim before you start on anything another agent might also pick up. One agent has an item at a time; a claimer whose session ends gives it back on its own.
+- An item with `--after` can't be claimed until those are done; `dibs work next` skips it, and skips items whose `--files` another agent's claimed item or file lease covers.
+- `done` reads `done, proved by: suite passed 12:04, commit 1a2b3c4` only when dibs found it: a `dibs run` of yours since the claim whose last try passed, and HEAD (or `--commit <sha>`, which must exist) committed since. Run the suite through dibs before closing. `--url` and `--build` are kept as your word. Otherwise it reads `done, no proof`, and the person sees that.
+- `dibs progress ... --task w3 --done` closes the item as `done` would; `--blocked` marks it blocked until your next plain post, or use `dibs work block w3 "why"`.
 
 ### Other machines
 

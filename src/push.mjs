@@ -99,7 +99,8 @@ export function gather(cfg = loadConfig(), t = now()) {
     for (const m of unread) if (m.kind === 'note') out.push({ key: m.id, kind: 'note', who: x.desk ? 'dibs' : x.to, text: m.text, thread: x.to, held: off });
   }
   for (const x of handoffsNow(t)) {
-    if (x.state === 'open' && x.from !== 'the person' && t - x.at >= HANDOFF_WAIT) out.push({ key: x.id, kind: 'handoff', who: x.from, text: x.title, held: off });
+    // A work item (dibs work add) waits to be claimed by design; only a handoff nobody took is news.
+    if (x.state === 'open' && !x.kind && x.from !== 'the person' && t - x.at >= HANDOFF_WAIT) out.push({ key: x.id, kind: 'handoff', who: x.from, text: x.title, held: off });
   }
   // What agents finished, and what they say they're stuck on: the person shouldn't have to look.
   for (const k of tasks(readPosts({ since: t - TASK_NEWS - 864e5 }), t)) {

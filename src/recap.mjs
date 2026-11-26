@@ -16,6 +16,8 @@ import { read as readPosts, tasks } from './progress.mjs';
 import { questionsJson } from './questions.mjs';
 import { threadsJson } from './talk.mjs';
 import { actor } from './owner.mjs';
+import { load as loadItems } from './handoffs.mjs';
+import { runProof, proofView } from './proof.mjs';
 import { now, dur, clock, die, deadline } from './util.mjs';
 import { bold, dim, red } from './style.mjs';
 
@@ -27,14 +29,23 @@ const LONGEST = 3 * 864e5;
 // How many of each list the terminal prints; --json has them all.
 const SHOWN = 6;
 
-// What happened between since and t. Pure over its inputs, so tests hand them in.
-export function recapOf({ since, t = now(), posts, events, questions, threads }) {
-  const ks = tasks(posts.filter(p => p.at <= t), t);
+// What happened between since and t. Pure over its inputs, so tests hand them in. items: the
+// work items as stored (src/work.mjs); posts under an item's id (w3) count as that item's.
+export function recapOf({ since, t = now(), posts, events, questions, threads, items = [] }) {
+  const ks = tasks(posts.filter(p => p.at <= t), t).filter(k => !/^[wh]\d+$/i.test(k.task || ''));
   const name = k => k.task || k.project || 'untitled';
-  const done = ks.filter(k => k.state === 'done' && k.doneAt > since)
-    .map(k => ({ who: k.who, task: name(k), text: k.text, at: k.doneAt }));
-  const stuck = ks.filter(k => k.state === 'blocked' && k.last > since)
-    .map(k => ({ who: k.who, task: name(k), text: k.text, at: k.last }));
+  // Each done thing carries its proof (src/proof.mjs): what dibs checked, or "no proof".
+  const done = [
+    ...ks.filter(k => k.state === 'done' && k.doneAt > since)
+      .map(k => ({ who: k.who, task: name(k), text: k.text, at: k.doneAt, proof: proofView(runProof({ who: k.who, since: k.started, t: k.doneAt, events })) })),
+    ...items.filter(x => x.state === 'done' && x.closedAt > since && x.closedAt <= t)
+      .map(x => ({ who: x.doneBy || x.taker?.name || 'the person', task: x.title, id: `w${x.id}`, text: x.note || '', at: x.closedAt, proof: proofView(x.proof) })),
+  ];
+  const stuck = [
+    ...ks.filter(k => k.state === 'blocked' && k.last > since).map(k => ({ who: k.who, task: name(k), text: k.text, at: k.last })),
+    ...items.filter(x => (x.state === 'open' || x.state === 'taken') && x.blocked && x.blocked.at > since && x.blocked.at <= t)
+      .map(x => ({ who: x.taker?.name || x.blocked.by, task: x.title, id: `w${x.id}`, text: x.blocked.why, at: x.blocked.at })),
+  ];
   // A run that failed and then passed is fixed: only the ones still failing are news. One stopped
   // by a signal (128 and up: someone's kill, a timeout) was stopped, not failed.
   const ends = events.filter(e => e.kind === 'end' && e.type === 'run' && e.at > since && e.at <= t);
@@ -46,7 +57,7 @@ export function recapOf({ since, t = now(), posts, events, questions, threads })
     .map(e => ({ who: e.who, what: e.purpose || e.cmd || (e.res || []).join(','), res: e.res || [], code: e.code, at: e.at, due: e.due }));
   const ran = ends.filter(e => e.code === 0).length;
   const decided = questions.filter(q => q.state === 'decided' && (q.answeredAt || q.asked) > since && (q.answeredAt || q.asked) <= t)
-    .map(q => ({ who: q.agent || q.who, text: q.text, answer: q.answer, id: q.id, at: q.answeredAt || q.asked, ...(q.rule && { rule: q.rule }) }));
+    .map(q => ({ who: q.agent || q.who, text: q.text, answer: q.answer, id: q.id, at: q.answeredAt || q.asked }));
   const notes = [];
   for (const th of threads) {
     const n = th.messages.filter(m => m.from === 'agent' && m.kind === 'note' && m.at > since && m.at <= t).length;
@@ -65,7 +76,9 @@ export function recapNow(since, t = now()) {
   return recapOf({
     since, t,
     posts: readPosts({ since: since - 864e5 }),
-    events: readEvents(t).filter(e => e.at > since),
+    // From a day earlier: a task done since may have passed its suite before.
+    events: readEvents(t).filter(e => e.at > since - 864e5),
+    items: loadItems().handoffs,
     questions: questionsJson(loadConfig(), t).questions,
     threads: threadsJson(t).threads,
   });
@@ -96,8 +109,8 @@ export function lines(r, t = now()) {
   };
   section(red(`Stuck (${r.stuck.length})`), r.stuck, x => `${x.who}, ${x.task}: ${cut(x.text)}`);
   section(red(`Missed a deadline (${r.failed.length})`), r.failed, x => `${x.who}: ${cut(x.what, 80)} (exit ${x.code}, ${clock(x.at)})`);
-  section(bold(`Done (${r.done.length})`), r.done, x => `${x.who}, ${x.task}: ${cut(x.text)}`);
-  section(`Decided without you (${r.decided.length})`, r.decided, x => `#${x.id} ${x.who}: ${cut(x.text, 70)} -> ${x.answer}${x.rule ? ` (your rule ${x.rule})` : ''}`);
+  section(bold(`Done (${r.done.length})`), r.done, x => `${x.who}, ${x.id ? `${x.id} ` : ''}${x.task}${x.text ? `: ${cut(x.text)}` : ''} (${x.proof.proved ? x.proof.line : red(x.proof.line)})`);
+  section(`Decided without you (${r.decided.length})`, r.decided, x => `#${x.id} ${x.who}: ${cut(x.text, 70)} -> ${x.answer}`);
   if (r.ran || r.failing || r.notes.length) out.push('');
   if (r.ran) out.push(`  ${plural(r.ran, 'run')} finished fine.`);
   if (r.failing) out.push(`  ${plural(r.failing, 'run')} failed and ${r.failing === 1 ? "hasn't" : "haven't"} passed since.`);

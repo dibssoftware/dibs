@@ -482,8 +482,9 @@ const running = pid => { try { process.kill(pid, 0); return true; } catch (e) { 
 
 // Live file leases, read without the lock: state.json is replaced by rename,
 // so a read sees a whole file. A dead holder or a hold past its time no longer
-// counts, though only the next dibs call takes it off the books.
-function leases(t = Date.now()) {
+// counts, though only the next dibs call takes it off the books. Work items read them too
+// (src/work.mjs), to skip work whose files another agent is editing.
+export function leases(t = Date.now()) {
   let s;
   try { s = JSON.parse(fs.readFileSync(statePath(), 'utf8')); } catch (e) { if (e.code === 'ENOENT') return []; throw e; }
   return (s.leases || []).filter(l => Array.isArray(l.res) && l.res.some(isFiles)

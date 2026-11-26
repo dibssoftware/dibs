@@ -21,7 +21,8 @@ import { quotasNow, isQuota } from './quota.mjs';
 import { agentsNow } from './agents.mjs';
 import { forYou } from './questions.mjs';
 import { notesForYou, listeners, listenerPids } from './talk.mjs';
-import { handoffsNow, handoffLine } from './handoffs.mjs';
+import { handoffsNow } from './handoffs.mjs';
+import { workNow, workLine } from './work.mjs';
 import { remoteConf, shortHost } from './remote.mjs';
 import { sample, sized, grewLine, grewPlain, tellOverAsk } from './measure.mjs';
 import { clash, isFiles, short, takeAgent, callKey, sameAgent, fileKey, shellRes, projectKey } from './files.mjs';
@@ -709,6 +710,8 @@ export function boardJson(s, cfg, { hist = history(), m = machine(), t = now(), 
     halt: halted(s, t),
     // Tasks agents handed over (src/handoffs.mjs), open or taken.
     handoffs: handoffsNow(t),
+    // Work items (src/work.mjs): in flight, and closed lately with their proof.
+    work: workNow(t),
     later: laterBoard(t),
     // What's wrong, each with its fix (src/alerts.mjs): open ones, then those resolved lately.
     alerts: scanAlerts({ s, cfg, hist, m, t }),
@@ -754,8 +757,8 @@ export async function status(o, cfg) {
   if (asks || notes) out.unshift(`${[asks && plural(asks, 'question'), notes && plural(notes, 'note')].filter(Boolean).join(' and ')} for you: dibs ${notes ? 'threads' : 'questions'}`);
   const h = halted(s, t);
   if (h) out.unshift(`halted: no new job starts ${haltUntil(h)} (set by ${haltBy(h)}); running ones go on. Lift it: dibs halt off`);
-  const handed = handoffsNow(t);
-  if (handed.length) out.push(`handoffs: ${handed.map(x => handoffLine(x, t)).join('; ')}`);
+  const flight = workNow(t).filter(i => i.state !== 'done' && i.state !== 'dropped');
+  if (flight.length) out.push(`work: ${flight.map(i => workLine(i, t)).join('; ')}`);
   out.push(`limits: ${limitsLine(s, cfg, m)}`);
   const hot = overLoad(s, cfg, m);
   if (hot) out.push(`over the load ceiling: ${loadWhy(hot, cfg)}`);
@@ -832,9 +835,9 @@ function plainStatus(s, cfg, hist, m, t, rc, away, broken, me) {
       q.error || `${q.left} of ${q.limit} left, refills to ${q.limit} every ${minutes(q.per).replace(/^1 hr$/, 'hour').replace(/^1 min$/, 'minute')}`]),
     ...(mine.size ? [['Subagents', `${subs.running.length} of ${subs.slots} running (${[...mine].map(([who, k]) => `${k} for ${who}`).join(', ')})`]] : []),
   ];
-  // Work agents handed to each other (src/handoffs.mjs), open or taken.
-  const handed = handoffsNow(t);
-  if (handed.length) out.push('', ...columns([['Handoffs', ...handed.map(x => handoffLine(x, t))]]));
+  // Work items and handoffs (src/work.mjs): in flight, then what closed lately and its proof.
+  const items = workNow(t);
+  if (items.length) out.push('', ...columns([['Work', ...items.map(i => workLine(i, t))]]));
   // Runs scheduled with dibs later, soonest first: what, then when.
   const later = laterBoard(t).map(v => laterPlain(v, cfg));
   if (later.length) out.push('', ...columns([['Later', ...later.flatMap(x => [x.what, dim(`  ${x.when}`)])]]));

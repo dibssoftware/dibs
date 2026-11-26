@@ -493,7 +493,7 @@
     alertsSection(alerts, t);
     needsSection(needs, t);
     schedule(pick, t);
-    handoffs(t);
+    work(t);
     fileLocks(pick, t);
     todayChart($('today'));
   }
@@ -863,8 +863,8 @@
     const rows = r ? [
       ...r.stuck.filter(mine).map(x => ({ dot: 'blocked', head: `${x.who} is stuck`, text: `${x.task}: ${x.text}`, at: x.at, open: () => go('progress', x.who) })),
       ...r.failed.filter(mine).map(x => ({ dot: 'running', head: `${x.who} missed a deadline`, text: `${x.what} failed (exit ${x.code}).`, at: x.at, open: () => go('history', '') })),
-      ...r.done.filter(mine).map(x => ({ dot: 'busy', head: `${x.who} finished ${x.task}`, text: x.text, at: x.at, open: () => go('progress', x.who) })),
-      ...r.decided.filter(mine).map(x => ({ dot: 'idle', head: x.rule ? `Your rule ${x.rule} answered ${x.who}` : `${x.who} decided without you`, text: `${x.text} ${x.answer}.`, at: x.at, open: () => go(x.rule ? 'settings' : 'questions', '') })),
+      ...r.done.filter(mine).map(x => ({ dot: 'busy', head: `${x.who} finished ${x.task}`, text: [x.text, x.proof && `Done, ${x.proof.line}.`].filter(Boolean).join(' '), at: x.at, open: () => go('progress', x.who) })),
+      ...r.decided.filter(mine).map(x => ({ dot: 'idle', head: `${x.who} decided without you`, text: `${x.text} ${x.answer}.`, at: x.at, open: () => go('questions', '') })),
     ] : [];
     const notes = r ? r.notes.filter(mine).reduce((k, x) => k + x.n, 0) : 0;
     const tail = r && !chosen ? [r.ran && `${r.ran} run${r.ran === 1 ? '' : 's'} finished fine`, r.failing && `${r.failing} failed and ${r.failing === 1 ? "hasn't" : "haven't"} passed since`].filter(Boolean) : [];
@@ -891,19 +891,31 @@
     foot.append(button('btn', 'Got it', () => { away = null; render(); }));
     $('recap').replaceChildren(...cards, foot);
   }
-  // Tasks agents handed to each other (dibs handoff): open ones and who has the taken ones.
-  function handoffs(now) {
-    const list = (data.handoffs || []).filter(x => !chosen || [x.from, x.to, x.taker].includes(chosen));
-    $('handoffs-sec').hidden = !list.length;
+  // Work items (dibs work, and handoffs, which are items too): what's blocked and why first, then
+  // who has what, what nobody has claimed, and what closed lately with its proof, so a done
+  // dibs checked reads apart from one it only has the agent's word for.
+  const WORK_ORDER = { blocked: 0, claimed: 1, open: 2, done: 3, dropped: 4 };
+  function work(now) {
+    const list = (data.work || []).filter(x => !chosen || [x.from, x.to, x.owner].includes(chosen))
+      .sort((a, b) => WORK_ORDER[a.state] - WORK_ORDER[b.state] || (b.closedAt || 0) - (a.closedAt || 0) || a.createdAt - b.createdAt);
+    $('work-sec').hidden = !list.length;
     if (!list.length) return;
-    const open = list.filter(x => x.state === 'open').length;
-    $('handoffs-note').textContent = open ? `${open} not taken yet` : 'All taken';
-    $('handoffs').replaceChildren(...list.map(x => {
-      const row = el('div', 'row');
-      const where = x.state === 'taken' ? `${x.taker} took it ${ago(now - x.takenAt)}` : x.to ? `for ${x.to}, not taken yet` : 'for any agent, not taken yet';
-      row.append(el('b', null, x.title), el('span', 'sec-note', ` from ${x.from}, ${where}`));
-      if (x.context) row.title = x.context;
-      return row;
+    const n = st => list.filter(x => x.state === st).length;
+    $('work-note').textContent = [n('blocked') && `${n('blocked')} blocked`, n('claimed') && `${n('claimed')} in hand`, n('open') && `${n('open')} not claimed`]
+      .filter(Boolean).join(', ') || 'Nothing in flight';
+    $('work').replaceChildren(...list.map(x => {
+      const r = el('div', 'lrow');
+      const main = el('span', 'l-main');
+      main.append(el('span', 'mono', x.id), ' ', el('b', null, x.title));
+      if (x.state === 'blocked') main.append(el('span', 'sec-note hot', ` blocked: ${x.blocked}`));
+      const side = x.state === 'claimed' ? `${x.owner}, ${ago(now - x.claimedAt)}`
+        : x.state === 'blocked' ? (x.owner || 'nobody has it')
+          : x.state === 'open' ? (x.to ? `for ${x.to}, not claimed` : 'not claimed')
+            : x.state === 'done' ? `done, ${x.proof && x.proof.proved ? x.proof.line : 'no proof'}` : 'dropped';
+      const s = el('span', `l-side${x.state === 'done' && !(x.proof && x.proof.proved) ? ' hot' : ''}`, side);
+      r.title = [x.goal && `Done when: ${x.goal}`, x.context, `From ${x.from}`, x.proof && x.proof.line].filter(Boolean).join('\n');
+      r.append(main, s);
+      return r;
     }));
   }
   // The clock today; with the weekday within a week, the date further off, so yesterday's 6:40 PM doesn't read as later today.
@@ -1926,7 +1938,7 @@
     const meta = el('span', 'msg-meta', `${mine ? 'You' : nameOfThread(th.to)}, ${ago(data.now - m.at)}`);
     let text = m.text;
     if (m.kind === 'question') text = `Asked: ${m.text}`;
-    if (m.kind === 'decided') text = m.rule ? `Asked: ${m.text} Your rule ${m.rule} answered ${m.answer}.` : `Decided it themselves: ${m.text} ${m.answer ? `Chose ${m.answer}.` : ''}`;
+    if (m.kind === 'decided') text = `Decided it themselves: ${m.text} ${m.answer ? `Chose ${m.answer}.` : ''}`;
     if (m.kind === 'answer') text = `Answered: ${m.text}`;
     // An open question is asked in its card above the conversations: here it's one line.
     if (m.kind === 'question' && m.state === 'open' && side.questions?.questions.some(x => x.id === m.questionId && x.state === 'open')) {
@@ -2303,9 +2315,7 @@
     for (const e of list) {
       const r = el('div', 'lrow still');
       const main = el('span', 'l-main');
-      const what = { boost: `set #${e.id} to ${e.prio}`, pause: `paused #${e.id}`, resume: `resumed #${e.id}`, stop: `stopped #${e.id}`, cap: `capped ${e.who || 'an agent'} at ${e.prio}`, tell: `messaged ${e.to}`, answer: 'answered a question', dismiss: 'dismissed a question',
-        decided: e.rule ? `answered #${e.question} ${e.answer}` : `decided #${e.question}: ${e.answer}`, rule: `added rule ${e.rule}: ${e.says}`, 'rule removed': `removed rule ${e.rule}: ${e.says}`,
-        attention: e.attention == null ? 'lifted the notification cap' : `capped notifications at ${e.attention} an hour` }[e.act] || e.act;
+      const what = { boost: `set #${e.id} to ${e.prio}`, pause: `paused #${e.id}`, resume: `resumed #${e.id}`, stop: `stopped #${e.id}`, cap: `capped ${e.who || 'an agent'} at ${e.prio}`, tell: `messaged ${e.to}`, answer: 'answered a question', dismiss: 'dismissed a question' }[e.act] || e.act;
       main.append(el('b', null, e.by || 'the person'), ` ${what}${e.who && e.act !== 'cap' ? ` (${e.who}'s)` : ''}${e.reason ? `: ${e.reason}` : ''}`);
       r.append(main, el('span', 'l-side', ago(data.now - e.at)));
       box.append(r);
@@ -2599,11 +2609,6 @@
     hours.append(set);
     if (s.hours) hours.append(button('btn', 'Clear', () => post('/api/hours', { hours: 'off' }, 'hours')));
     hours.addEventListener('submit', e => { e.preventDefault(); post('/api/hours', { hours: `${from.value}-${to.value}` }, 'hours'); });
-    out.push(section('Notifications', s.attention == null ? 'No cap: your phone hears of everything that reaches you' : `At most ${s.attention} an hour`,
-      el('p', 'prose', 'Past the cap, only urgent questions buzz. The rest wait for the next batch, or the recap.'), remote() && !canAct() ? el('p', 'prose sub', LOOK_ONLY) : attentionForm(s.attention)));
-    out.push(section('Standing rules', s.rules?.length ? `${s.rules.length} rule${s.rules.length === 1 ? '' : 's'}` : 'None yet',
-      el('p', 'prose', 'A rule answers every question an agent asks about its kind, at once, and the agent hears which rule answered. Add one in a terminal: dibs rules add --about testflight --answer yes'),
-      ...ruleRows(s.rules || [])));
     out.push(section('Working hours', s.hours ? `Now ${s.hours.start} to ${s.hours.end}` : "None set: agents' questions reach you at any hour", el('p', 'prose', 'Outside these hours, questions below urgent wait for the morning.'), remote() ? el('p', 'prose sub', 'Change them on your Mac.') : hours));
 
     const hook = el('div', 'hookrow');
@@ -2623,41 +2628,6 @@
     out.push(section('The dibs page', T.remote ? null : 'dibs pair', ...pairing()));
     out.push(section('Your dibs account', 'Sign in at app.dibs.cc/account and every browser you use opens this Mac, end to end encrypted. A new browser gets the account\'s key from here once you type the code it shows.', ...accounts()));
     box.replaceChildren(...out);
-  }
-
-  function attentionForm(n) {
-    const f = el('form', 'hours');
-    const i = el('input');
-    i.type = 'number'; i.min = '0'; i.max = '999'; i.required = true; i.value = n ?? ''; i.dataset.keep = 'attention';
-    const l = el('label', null, 'An hour');
-    l.append(i);
-    const set = el('button', 'btn primary', 'Set cap');
-    set.type = 'submit';
-    set.disabled = busy.has('attention');
-    f.append(l, set);
-    if (n != null) f.append(button('btn', 'No cap', () => post('/api/attention', { perHour: 'off' }, 'attention')));
-    f.addEventListener('submit', e => { e.preventDefault(); post('/api/attention', { perHour: Number(i.value) }, 'attention'); });
-    return f;
-  }
-  // Each rule, what it says, who set it and how often it answered, with a way to remove it.
-  function ruleRows(rules) {
-    if (!rules.length) return [];
-    const box = el('div', 'list');
-    for (const r of rules) {
-      const row = el('div', 'lrow still');
-      const main = el('span', 'l-main');
-      main.append(el('b', null, r.id), ` ${r.says}`);
-      const used = r.hits ? `answered ${r.hits}, last #${r.lastQuestion} ${ago(Date.now() - r.lastAt)}` : 'not used yet';
-      main.append(el('span', null, `. Set by ${r.by}${r.byAgent ? ', an agent' : ''}; ${used}.${r.why ? ` ${r.why}` : ''}`));
-      row.append(main);
-      if (canAct()) {
-        const b = button('btn', 'Remove', () => post(`/api/rules/${encodeURIComponent(r.id)}/remove`, {}, `rule-${r.id}`));
-        b.disabled = busy.has(`rule-${r.id}`);
-        row.append(b);
-      }
-      box.append(row);
-    }
-    return [box];
   }
 
   // dibs accounts, as the Mac app's Settings has them (app/Dibs/Views/AccountsCard.swift), same

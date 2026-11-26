@@ -104,8 +104,10 @@ export async function post(args) {
   fs.appendFileSync(FILE, `${JSON.stringify(p)}\n`);
   rotate();
   // "done by" read as done to agents; and a closing post needs no nudge to keep posting.
-  if (p.state !== 'doing') return console.log(`Posted${o.task ? ` to ${o.task}` : ''}, marked ${p.state}.`);
-  console.log(`Posted${o.task ? ` to ${o.task}` : ''}${eta ? `, expected by ${clock(eta)}` : ''}. Keep posting as you go: dibs progress "..."`);
+  if (p.state !== 'doing') console.log(`Posted${o.task ? ` to ${o.task}` : ''}, marked ${p.state}.`);
+  else console.log(`Posted${o.task ? ` to ${o.task}` : ''}${eta ? `, expected by ${clock(eta)}` : ''}. Keep posting as you go: dibs progress "..."`);
+  // A post under a work item's id (w3) is that item's log, and closes or blocks it (src/work.mjs).
+  if (/^[wh]\d+$/i.test(p.task || '')) (await import('./work.mjs')).fromProgress(p);
 }
 
 function rotate() {
