@@ -1,0 +1,1 @@
+{"hook_event_name":"opencode.before","api":"v1","tool":"bash","args":{"command":"xcodebuild build"},"sessionID":"ses_de62166f2ffevoXPUTRsb64jkb","cwd":"/private/tmp/dibs-vendors-live/opencode-default/work"}

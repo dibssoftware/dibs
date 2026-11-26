@@ -94,6 +94,8 @@ Always run the suite through dibs: it spawns real processes and coordinators, an
 
 Every bug fix comes with a test that failed before the fix.
 
+`test/live/vendors/run.mjs codex|gemini|opencode [default|bypass|deny|always]` drives the real Codex, Gemini CLI or OpenCode against a scripted model (`test/live/vendors/fake-model.mjs`, no paid call) with the guard installed by `dibs guard install --for` into a throwaway home, and saves the hook's raw input and answers. Run it after changing `src/vendors.mjs` or the guard's answers, and copy any new input shape into `test/fixtures/vendors`. Cursor's CLI only talks to Cursor's servers, so its fixtures are built from its shipped code (`*.from-code.json`).
+
 `test/live/two-machines.sh` runs multi-machine and on-demand VM behavior for real, between this machine and the boat VM its registry names (docs/machines.md). It bills a VM for a few minutes, so it's not in the suite: run it after changing `remote`, `serve`, `worker` or `ondemand`.
 
 ## Releasing

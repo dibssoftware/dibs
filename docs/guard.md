@@ -84,7 +84,7 @@ Pick one: both runs the hook twice. Codex sends the same hook input as Claude Co
 
 ## Other agent tools
 
-The same rules run in Gemini CLI, Cursor and OpenCode, through each tool's own hooks. One difference: Claude Code and Codex tell the hook whether the session approves everything without asking, and these three don't. So there the guard never rewrites a command by default. It turns it away with the exact `dibs run` line, and the agent's retry goes through that tool's own approval. `"rewrite": "always"` in `~/.dibs/config.json` makes them rewrite too.
+The same rules run in Gemini CLI, Cursor and OpenCode, through each tool's own hooks. One difference: Claude Code and Codex tell the hook whether the session asks before running commands, and these three don't. So there the guard never rewrites a command by default. It turns it away with the exact `dibs run` line, and the agent's retry goes through that tool's own approval. `"rewrite": "always"` in `~/.dibs/config.json` makes them rewrite too.
 
 ```bash
 dibs guard install --for gemini      # ~/.gemini/settings.json
@@ -95,18 +95,21 @@ dibs guard status                    # every tool, on or off
 dibs guard remove --for cursor
 ```
 
-Each install keeps everything else in the file and the old file beside it as `.dibs-backup`, and running it again after an upgrade replaces the old entries instead of adding a second set.
+Each install keeps everything else in the file and the old file beside it as `.dibs-backup`, and running it again after an upgrade replaces the old entries instead of adding a second set. Every tool runs the same hook command.
 
-| | heavy commands | leased files | new sessions | messages from the person |
-|---|---|---|---|---|
-| Codex | `PreToolUse` on `Bash` | `apply_patch` | `SessionStart` | beside its next tool call |
-| Gemini CLI | `BeforeTool` on `run_shell_command` | `write_file`, `replace` | `SessionStart` | after its next shell command or edit (`AfterTool`) |
-| Cursor | `preToolUse` on `Shell` | `Write`, `Delete` | `sessionStart` | after its next shell command or edit (`postToolUse`) |
-| OpenCode | `bash` | `edit`, `write`, `multiedit`, `patch`, `apply_patch` | the system prompt | appended to its next such call's output |
+How sure this is, per tool. Codex, Gemini CLI and OpenCode were run for real (no paid model: `test/live/vendors/run.mjs` points each at a scripted model in Node), with the hook installed by `dibs guard install --for` into a throwaway home. Their real hook input is in `test/fixtures/vendors`, and the tests feed it to the hook. Cursor's CLI talks only to Cursor's servers, so it couldn't be driven that way: everything about it below was read from its shipped code, not run, and `dibs guard status` says so.
 
-- **Gemini CLI** turns a command away with `{"decision": "deny"}` and the `dibs run` line as the reason, which the agent reads as the tool's error. A rewrite changes `tool_input`, and Gemini CLI still asks you as it would.
-- **Cursor** turns a command away with `"permission": "deny"`, the `dibs run` line in `agent_message`. When the hook has nothing to say it answers `"allow"`, which Cursor requires of a permission hook. That grants nothing: Cursor's own approval and allowlist still decide what runs. Cursor's docs don't name the fields of a `Write` call's input, so the hook reads `file_path`, `path` or `target_file`, whichever is there.
-- **OpenCode** has no hook file, so dibs writes a plugin: a short JavaScript file that hands each `bash`, `edit`, `write` and patch call to the same hook and throws the `dibs run` line to block it, which is how OpenCode turns a tool call away. It speaks both plugin APIs (OpenCode 1's `server()` and OpenCode 2's `setup()`). It runs the hook with the Node that installed it, so run `dibs guard install --for opencode` again if that Node moves. dibs never overwrites or removes a `dibs.js` it didn't write.
+| | version checked | heavy commands | leased files | new sessions | messages from the person |
+|---|---|---|---|---|---|
+| Codex | 0.167.1, run | `PreToolUse` on `Bash` | `apply_patch` | `SessionStart` | beside its next tool call |
+| Gemini CLI | 0.70.0, run | `BeforeTool` on `run_shell_command` | `write_file`, `replace` | `SessionStart` | after its next shell command or edit (`AfterTool`) |
+| OpenCode | 1.19.6 and 2.3.0, run | `bash` (1), `shell` (2) | `edit`, `write`, `multiedit`; `apply_patch` too, though no run offered it | the system prompt | added to its next such call's result |
+| Cursor | cursor-agent 2026.11.22, code read, not run | `preToolUse` on `Shell` | `Write`, `Delete` | `sessionStart` | after its next shell command or edit (`postToolUse`) |
+
+- **Codex** counts a session with approval "never" (all of `codex exec`) as `bypassPermissions`, so the guard rewrites there, and blocks in sessions that ask. Messages ride along as context alone: Codex treats an "allow" with no rewritten command as a broken answer.
+- **Gemini CLI** turns a command away with `{"decision": "deny"}`, and the agent reads the `dibs run` line as the tool's error. Gemini CLI asks you before its `BeforeTool` hook runs, so with `"rewrite": "always"` the command you approved is the one dibs wraps, and the wrapped line itself is never shown to you. Hooks get Gemini CLI's own environment, so `DIBS_HOME` and `DIBS_AGENT` reach them (only names like `TOKEN` and `KEY` are held back, and only when you turn on its redaction).
+- **OpenCode** has no hook file, so dibs writes a plugin: a short JavaScript file that hands each shell, edit, write and patch call to the same hook and throws the `dibs run` line to block it, which is how OpenCode turns a tool call away. One file serves both plugin APIs (OpenCode 1's `server()`, OpenCode 2's `setup()`). A message is added to a finished call's result; a call that failed leaves it waiting for the next one. The plugin runs the hook with the Node found on PATH when you installed it, so run `dibs guard install --for opencode` again if that Node moves. dibs never overwrites or removes a `dibs.js` it didn't write.
+- **Cursor** turns a command away with `"permission": "deny"`; cursor-agent shows the model `user_message`, so the `dibs run` line goes there. When the hook has nothing to say it answers `{}`, never `"allow"`: cursor-agent passes a hook's permission on to Cursor's servers, and what they do with it can't be read. cursor-agent also runs the hooks in `~/.claude/settings.json`, so `dibs guard install` alone already covers it; `--for cursor` adds the messages after each call, and cursor-agent drops the Claude Code copy because the command is the same, so the hook runs once.
 - **Subagent limit.** Only Claude Code's subagents are counted. Codex's and Cursor's have hooks too, but no adapter yet.
 - **Messages from the person.** An agent outside Claude Code gets messages under the name its dibs commands go by (`dibs threads` shows it). The hook finds them by that name and by the agent's process, so a message reaches it on its next tool call rather than its next dibs command.
 

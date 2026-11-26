@@ -55,6 +55,8 @@ export const TOOLS = {
     top: { version: 1 },
     entries: [['preToolUse', 'Shell|Write|Delete'], ['postToolUse', 'Shell|Write|Delete'], ['sessionStart', null]],
     handler: command => ({ command, timeout: 5 }),
+    // cursor-agent talks only to Cursor's servers, so no scripted model could drive it here.
+    note: "checked against cursor-agent 2026.11.22's code, not run",
   },
   opencode: {
     name: 'OpenCode',
@@ -69,7 +71,7 @@ export const NAMES = Object.keys(TOOLS);
 // What the guard says about one call in Claude Code's shape: { deny }, { command } or null.
 function judge(call) {
   const h = respond(call, guardConfig(), dibsCommand())?.hookSpecificOutput;
-  if (h?.permissionDecision === 'deny') return { deny: h.permissionDecisionReason };
+  if (h?.permissionDecision === 'deny') return { deny: outside(h.permissionDecisionReason) };
   if (typeof h?.updatedInput?.command === 'string') return { command: h.updatedInput.command };
   return null;
 }
@@ -100,25 +102,29 @@ const ADAPTERS = {
     kind: i => ({ preToolUse: 'tool', postToolUse: 'after', sessionStart: 'start' })[i.hook_event_name],
     call: i => {
       const ti = i.tool_input || {};
-      const cwd = ti.working_directory || i.cwd || i.workspace_roots?.[0];
+      // A Shell call's input is { command, cwd, timeout } (cursor-agent 2026.11.22, 9622.index.js createToolInput).
+      const cwd = ti.cwd || i.cwd || i.workspace_roots?.[0];
       const call = { ...i, session_id: i.conversation_id };
       if (i.tool_name === 'Shell') return bash(call, ti.command, cwd);
       if (i.tool_name === 'Write' || i.tool_name === 'Delete') return write(call, firstPath(ti), cwd);
       return null;
     },
-    tool: (r, i) => (r.deny ? { permission: 'deny', user_message: r.deny.split('\n').slice(0, 2).map(l => l.trim()).join(' '), agent_message: r.deny }
-      : { permission: 'allow', updated_input: { ...i.tool_input, command: r.command } }),
+    // On a deny cursor-agent hands the model user_message, not agent_message. updated_input is
+    // applied whatever permission says, so a rewrite needs no "allow".
+    tool: r => (r.deny ? { permission: 'deny', user_message: r.deny, agent_message: r.deny } : { updated_input: { command: r.command } }),
     context: text => ({ additional_context: text }),
-    // A permission hook must answer, or Cursor counts it as failed. Its "allow" grants
-    // nothing: Cursor's own approval still decides whether the command runs.
-    quiet: kind => (kind === 'tool' ? { permission: 'allow' } : {}),
+    // An empty object is a valid answer that changes nothing. Never "allow": cursor-agent sends
+    // a hook's permission on to Cursor's servers, where what it does can't be read. No output
+    // at all would be logged as a failed hook.
+    quiet: () => ({}),
   },
   opencode: {
     kind: i => ({ 'opencode.before': 'tool', 'opencode.after': 'after', 'opencode.start': 'start' })[i.hook_event_name],
     call: i => {
       const a = i.args || {};
       const call = { hook_event_name: 'PreToolUse', session_id: i.sessionID, cwd: i.cwd };
-      if (i.tool === 'bash') return bash(call, a.command, under(i.cwd, a.workdir));
+      // OpenCode 1 calls its shell bash, OpenCode 2 shell; both take command and workdir.
+      if (i.tool === 'bash' || i.tool === 'shell') return bash(call, a.command, under(i.cwd, a.workdir));
       if (i.tool === 'apply_patch' || i.tool === 'patch') return { ...call, tool_name: 'apply_patch', tool_input: { command: a.patchText } };
       if (['edit', 'write', 'multiedit'].includes(i.tool)) return write(call, firstPath(a), i.cwd);
       return null;
@@ -168,15 +174,26 @@ export async function pending() {
   return waiting.map(noticesFor).filter(Boolean).join('\n\n');
 }
 
-// Codex: its PreToolUse answer, with any messages waiting under its name. Not beside a
-// deny: the agent reads the deny, and the message comes with its next call.
-export async function codexMessages(input, out) {
-  if (input.hook_event_name !== 'PreToolUse' || out?.hookSpecificOutput?.permissionDecision === 'deny') return out;
+// Codex: Claude Code's answer, put in Codex's terms, with any messages waiting under its name.
+export async function codexAnswer(input, out) {
+  const h = out?.hookSpecificOutput;
+  if (h && input.hook_event_name === 'SessionStart') {
+    return { ...out, hookSpecificOutput: { ...h, additionalContext: (await import('./primer.mjs')).primerText({ subagent: true }) } };
+  }
+  if (input.hook_event_name !== 'PreToolUse') return out;
+  if (h?.permissionDecision === 'deny') return { ...out, hookSpecificOutput: { ...h, permissionDecisionReason: outside(h.permissionDecisionReason) } };
   const text = await pending();
-  if (!text) return out;
-  const h = out?.hookSpecificOutput || { hookEventName: 'PreToolUse' };
-  return { ...out, hookSpecificOutput: { ...h, additionalContext: [h.additionalContext, text].filter(Boolean).join('\n\n') } };
+  const context = [h?.additionalContext && outside(h.additionalContext), text].filter(Boolean).join('\n\n');
+  if (!context) return out;
+  return { ...out, hookSpecificOutput: { hookEventName: 'PreToolUse', ...h, additionalContext: context } };
 }
+
+// The guard's words for Claude Code, said for an agent anywhere else: no SendMessage tool, and
+// no moving a waiting call to the background (outside Claude Code dibs run gives up after a while).
+const outside = text => String(text)
+  .replace(/Or SendMessage (.+?) and ask\./, 'Or ask them: dibs tell $1 "..."')
+  .replace(/If this call reaches its timeout while waiting in the queue, Claude Code moves it to the background and tells you when it ends: don't run it again\./,
+    'If dibs run gives up waiting (exit 75 or 74), your command never ran: run it again.');
 
 // ----- the OpenCode plugin -----
 
@@ -200,7 +217,8 @@ import path from 'node:path';
 const NODE = ${JSON.stringify(node)};
 const HOOK = ${JSON.stringify(hook)};
 const INBOX = path.join(process.env.DIBS_HOME || path.join(os.homedir(), '.dibs'), 'inbox.json');
-const TOOLS = new Set(['bash', 'edit', 'write', 'multiedit', 'patch', 'apply_patch']);
+// OpenCode 1's tools (bash, edit, write, patch) and OpenCode 2's (shell, edit, write).
+const TOOLS = new Set(['bash', 'shell', 'edit', 'write', 'multiedit', 'patch', 'apply_patch']);
 
 function ask(payload) {
   try {
@@ -209,41 +227,46 @@ function ask(payload) {
   } catch { return null; }
 }
 
-function before(tool, args, sessionID, cwd) {
-  if (!TOOLS.has(tool) || !args) return;
-  const a = ask({ hook_event_name: 'opencode.before', tool, args, sessionID, cwd });
+function before(api, tool, args, sessionID, cwd) {
+  if (!TOOLS.has(tool) || !args || typeof args !== 'object') return;
+  const a = ask({ hook_event_name: 'opencode.before', api, tool, args, sessionID, cwd });
   if (a?.block) throw new Error(a.block);
   if (a?.args) Object.assign(args, a.args);
 }
 
-// Messages waiting for this agent, only looked for when anything waits for anyone.
-const after = tool => (TOOLS.has(tool) && fs.existsSync(INBOX) ? ask({ hook_event_name: 'opencode.after', tool })?.context || '' : '');
+// Messages waiting for this agent. Asked for only when anything waits for anyone and the
+// call's result has text to add them to: handing them over marks them read.
+const after = (api, tool) => (TOOLS.has(tool) && fs.existsSync(INBOX) ? ask({ hook_event_name: 'opencode.after', api, tool })?.context || '' : '');
 
 let primer = null;
 const rules = () => (primer ??= ask({ hook_event_name: 'opencode.start' })?.context || '');
 
 export default {
   id: 'dibs',
+  // OpenCode 1: tool.execute.before(input, output) with output.args; after with output.output.
   async server(ctx) {
     return {
-      'tool.execute.before': async (input, output) => before(input.tool, output.args, input.sessionID, ctx.directory),
+      'tool.execute.before': async (input, output) => before('v1', input.tool, output.args, input.sessionID, ctx.directory),
       'tool.execute.after': async (input, output) => {
-        const t = after(input.tool);
-        if (t && typeof output.output === 'string') output.output += \`\\n\\n\${t}\`;
+        if (typeof output?.output !== 'string') return;
+        const t = after('v1', input.tool);
+        if (t) output.output += \`\\n\\n\${t}\`;
       },
       'experimental.chat.system.transform': async (input, output) => {
         if (rules() && Array.isArray(output.system)) output.system.push(rules());
       },
     };
   },
+  // OpenCode 2: one event per hook (packages/plugin/src/effect/tool.ts); a finished call's
+  // result.content is a string or a list of parts.
   async setup(ctx) {
     const dir = ctx.location?.directory;
-    await ctx.tool.hook('execute.before', async e => before(e.tool, e.input, e.sessionID, dir));
+    await ctx.tool.hook('execute.before', async e => before('v2', e.tool, e.input, e.sessionID, dir));
     await ctx.tool.hook('execute.after', async e => {
-      const t = after(e.tool);
-      if (!t) return;
-      if (typeof e.result === 'string') e.result += \`\\n\\n\${t}\`;
-      else if (typeof e.result?.output === 'string') e.result.output += \`\\n\\n\${t}\`;
+      const c = e.status === 'completed' ? e.result?.content : undefined;
+      if (typeof c !== 'string' && !Array.isArray(c)) return;
+      const t = after('v2', e.tool);
+      if (t) e.result = { ...e.result, content: typeof c === 'string' ? \`\${c}\\n\\n\${t}\` : [...c, { type: 'text', text: t }] };
     });
     await ctx.session.hook('context', async e => {
       if (rules() && Array.isArray(e.system)) e.system.push({ type: 'text', text: rules() });
@@ -265,13 +288,11 @@ function nodeDir() {
   return path.dirname(process.execPath);
 }
 
-// Every tool runs the same hook: it tells them apart by their input. Cursor and other apps
-// started from the Dock run hooks with a bare PATH that has no node, so node's folder goes
-// in front (the hook is a sh script that runs node, or asks the resident guard first).
-const sq = s => `'${s.replace(/'/g, `'\\''`)}'`;
-export const toolCommand = () => (process.platform === 'win32' ? HOOK_COMMAND : `PATH=${sq(nodeDir())}:"$PATH" ${sq(HOOK_BIN)}`);
-
-export function installFor(tool, file = TOOLS[tool].file(), command = toolCommand()) {
+// Every tool runs the same hook command as Claude Code's settings.json: the hook tells the
+// tools apart by their input, and cursor-agent, which also runs the hooks in
+// ~/.claude/settings.json, drops a Claude Code hook whose command matches one in its own file,
+// so the hook runs once.
+export function installFor(tool, file = TOOLS[tool].file(), command = HOOK_COMMAND) {
   const t = TOOLS[tool];
   if (!t.plugin) return install(file, command, t);
   const text = opencodePlugin();
@@ -292,11 +313,14 @@ export function removeFor(tool, file = TOOLS[tool].file()) {
   return `removed ${file}`;
 }
 
-// { tool, name, installed, complete, file, note } for each tool, for dibs guard status.
+// { tool, name, installed, complete, file, note, viaClaude } for each tool, for dibs guard status.
+// viaClaude: cursor-agent also runs the hooks in ~/.claude/settings.json, so dibs's Claude Code
+// hook covers it with no file of its own (9622.index.js, the hooks loader's claude-user source).
 export function statusFor(tool, file = TOOLS[tool].file()) {
   const t = TOOLS[tool];
-  let on = false, whole = false;
+  let on = false, whole = false, viaClaude = false;
   if (t.plugin) { const text = ownPlugin(file); on = text != null; whole = text === opencodePlugin(); }
   else { try { on = !!installed(file, t); whole = on && isComplete(file, t); } catch {} }
-  return { tool, name: t.name, installed: on, complete: whole, file, ...(t.note && { note: t.note }) };
+  if (tool === 'cursor' && !on) { try { viaClaude = !!installed(); } catch {} }
+  return { tool, name: t.name, installed: on, complete: whole, file, ...(t.note && { note: t.note }), ...(viaClaude && { viaClaude }) };
 }

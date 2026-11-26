@@ -1,6 +1,6 @@
 // dibs guard in agent tools other than Claude Code: Codex, Gemini CLI, Cursor and OpenCode.
-// Each test feeds the real hook the input that tool sends (shaped as its docs show it) and
-// reads the answer in that tool's format. The tools themselves never run, and their config
+// Each test feeds the real hook the input that tool sent (see FIXTURES below) and reads the
+// answer in that tool's format. The tools themselves never run, and their config
 // files live in temp folders (test/helpers.mjs points DIBS_CODEX_HOOKS and the rest there).
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -9,7 +9,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 // helpers first: it points DIBS_HOME at a temp folder before any src module loads.
-import { tmp, env, sync, BIN, HOOK, PERSON } from './helpers.mjs';
+import { tmp, env, sync, BIN, HOOK, PERSON, posixOnly } from './helpers.mjs';
 
 const TALK = path.join(path.dirname(BIN), '..', 'src', 'talk.mjs');
 
@@ -40,78 +40,100 @@ function notice(home, who, text) {
   assert.equal(r.stdout.trim(), 'true', r.stderr);
 }
 
-// ----- Codex: https://developers.openai.com/codex/hooks -----
+// The hook's input as each tool really sent it, captured by test/live/vendors/run.mjs from
+// Codex 0.167.1, Gemini CLI 0.70.0, OpenCode 1.19.6 and 2.3.0 driven against a scripted model
+// (test/fixtures/vendors). Cursor's (*.from-code.json) are built from cursor-agent 2026.11.22's
+// own code, which talks only to Cursor's servers and couldn't be run. The live run's folders are
+// swapped for this test's: work for the captured working folder, leased for the folder another
+// agent leased inside it.
+const FIXTURES = path.join(path.dirname(BIN), '..', 'test', 'fixtures', 'vendors');
+function fixture(name, { work = '/w', leased = `${work}/leased`, ...over } = {}) {
+  const text = fs.readFileSync(path.join(FIXTURES, `${name}.json`), 'utf8')
+    .replace(/\/private\/tmp\/dibs-vendors-live\/[^/"]+\/work\/leased/g, leased)
+    .replace(/\/private\/tmp\/dibs-vendors-live\/[^/"]+\/work/g, work);
+  return { ...JSON.parse(text), ...over };
+}
+const withCommand = (input, command) => ({ ...input, tool_input: { ...input.tool_input, command } });
 
-const codex = (command, mode = 'default', extra = {}) => ({ session_id: 'c-1', transcript_path: '/tmp/t.jsonl', cwd: '/tmp', hook_event_name: 'PreToolUse',
-  model: 'gpt-5.5-codex', permission_mode: mode, turn_id: 'turn-1', tool_name: 'Bash', tool_use_id: 'call-1', tool_input: { command }, ...extra });
-const patch = file => `*** Begin Patch\n*** Update File: ${file}\n@@\n-a\n+b\n*** End Patch\n`;
+// ----- Codex 0.167.1 -----
 
-test('Codex: a heavy command is turned away with the exact dibs run line, and run through dibs in bypassPermissions', t => {
+test('Codex: a heavy command is run through dibs where Codex asks for nothing, and turned away with the exact line where it asks', t => {
   const home = tmp(t);
-  const deny = hook(home, codex('npm test')).hookSpecificOutput;
-  assert.equal(deny.permissionDecision, 'deny');
-  assert.match(deny.permissionDecisionReason, /dibs run test -m 'guard: npm test' -- npm test/);
-  const allow = hook(home, codex('npm test', 'bypassPermissions')).hookSpecificOutput;
+  // codex exec runs with approval "never", which Codex's hooks call bypassPermissions (codex-rs/core/src/hook_runtime.rs).
+  const real = fixture('codex-pre-bash');
+  assert.equal(real.permission_mode, 'bypassPermissions');
+  const allow = hook(home, real).hookSpecificOutput;
   assert.equal(allow.permissionDecision, 'allow');
-  assert.equal(allow.updatedInput.command, "dibs run test -m 'guard: npm test' -- npm test");
-  assert.equal(hook(home, codex('git status')), null);
+  assert.equal(allow.updatedInput.command, "dibs run xcode-build -m 'guard: xcodebuild build' -- xcodebuild build");
+  assert.doesNotMatch(allow.additionalContext, /Claude Code moves it/, "Codex doesn't move a waiting call to the background");
+  // Any other approval policy is "default" there.
+  const deny = hook(home, { ...real, permission_mode: 'default' }).hookSpecificOutput;
+  assert.equal(deny.permissionDecision, 'deny');
+  assert.match(deny.permissionDecisionReason, /dibs run xcode-build -m 'guard: xcodebuild build' -- xcodebuild build/);
+  assert.equal(hook(home, withCommand(real, 'git status')), null);
 });
 
-test("Codex: apply_patch is turned away from a file another agent leased, and left alone elsewhere", t => {
+test('Codex: apply_patch is turned away from a file another agent leased, and left alone elsewhere', t => {
   const { home, dir } = leased(t);
-  const call = file => ({ ...codex(''), tool_name: 'apply_patch', tool_input: { command: patch(file) } });
-  const r = hook(home, call(path.join(dir, 'a.js'))).hookSpecificOutput;
+  const real = fixture('codex-pre-apply-patch', { leased: dir });
+  assert.equal(real.tool_name, 'apply_patch');
+  const r = hook(home, real).hookSpecificOutput;
   assert.equal(r.permissionDecision, 'deny');
   assert.match(r.permissionDecisionReason, /is leased to other/);
-  assert.equal(hook(home, call(path.join(tmp(t), 'b.js'))), null);
-  // A patch that adds one file and moves another into the leased folder.
-  const move = `*** Begin Patch\n*** Add File: ${path.join(tmp(t), 'c.js')}\n+x\n*** Update File: /tmp/old.js\n*** Move to: ${path.join(dir, 'd.js')}\n*** End Patch`;
-  assert.equal(hook(home, { ...call(''), tool_input: { command: move } }).hookSpecificOutput.permissionDecision, 'deny');
+  assert.match(r.permissionDecisionReason, /Or ask them: dibs tell other "\.\.\."/, 'Codex has no SendMessage');
+  const elsewhere = tmp(t);
+  assert.equal(hook(home, fixture('codex-pre-apply-patch', { leased: elsewhere })), null);
+  // A patch that moves a file into the leased folder.
+  const move = `*** Begin Patch\n*** Update File: ${path.join(elsewhere, 'old.js')}\n*** Move to: ${path.join(dir, 'd.js')}\n*** End Patch`;
+  assert.equal(hook(home, withCommand(real, move)).hookSpecificOutput.permissionDecision, 'deny');
 });
 
-test('Codex: a notice waiting under the agent\'s name comes with its next tool call, once', t => {
+test("Codex: a notice waiting under the agent's name comes with its next call that runs, once", t => {
   const home = tmp(t);
+  const real = { ...fixture('codex-pre-bash'), permission_mode: 'default' };
   notice(home, 'codex-a', 'your job #3 used 5.0 GB.');
-  assert.equal(hook(home, codex('git status'), 'codex-b'), null, "another agent doesn't get it");
-  const got = hook(home, codex('git status')).hookSpecificOutput;
+  assert.equal(hook(home, withCommand(real, 'ls'), 'codex-b'), null, "another agent doesn't get it");
+  assert.doesNotMatch(JSON.stringify(hook(home, real)), /5\.0 GB/, 'not beside a deny');
+  const got = hook(home, withCommand(real, 'ls')).hookSpecificOutput;
   assert.equal(got.hookEventName, 'PreToolUse');
+  assert.equal(got.permissionDecision, undefined, 'context alone: an "allow" without updatedInput is an error to Codex');
   assert.match(got.additionalContext, /your job #3 used 5\.0 GB\./);
-  assert.equal(hook(home, codex('git status')), null, 'once');
+  assert.equal(hook(home, withCommand(real, 'ls')), null, 'once');
 });
 
-test('Codex: not beside a deny; the notice waits for the next call that runs', t => {
-  const home = tmp(t);
-  notice(home, 'codex-a', 'hello from dibs');
-  assert.doesNotMatch(JSON.stringify(hook(home, codex('npm test'))), /hello from dibs/);
-  assert.match(hook(home, codex('ls')).hookSpecificOutput.additionalContext, /hello from dibs/);
+test("Codex: a new session hears the rules, without Claude Code's dibs listen", t => {
+  const start = hook(tmp(t), fixture('codex-session-start')).hookSpecificOutput;
+  assert.equal(start.hookEventName, 'SessionStart');
+  assert.match(start.additionalContext, /^dibs runs on this machine/);
+  assert.doesNotMatch(start.additionalContext, /dibs listen/);
 });
 
-// ----- Gemini CLI: https://geminicli.com/docs/hooks/reference/ -----
-
-const gemini = (tool_name, tool_input, extra = {}) => ({ session_id: 'g-1', transcript_path: '/tmp/g.json', cwd: '/tmp', hook_event_name: 'BeforeTool',
-  timestamp: '2026-11-26T10:00:00.000Z', tool_name, tool_input, ...extra });
+// ----- Gemini CLI 0.70.0 -----
 
 test('Gemini CLI: run_shell_command is turned away with the exact dibs run line; quick commands get an empty answer', t => {
   const home = tmp(t);
-  const r = hook(home, gemini('run_shell_command', { command: 'cd ios && xcodebuild build', description: 'Build the app' }));
+  const real = fixture('gemini-before-shell');
+  assert.equal(real.tool_name, 'run_shell_command');
+  const r = hook(home, withCommand(real, 'cd ios && xcodebuild build'));
   assert.equal(r.decision, 'deny');
   assert.match(r.reason, /cd ios && dibs run xcode-build -m 'guard: xcodebuild build' -- xcodebuild build/);
-  assert.deepEqual(hook(home, gemini('run_shell_command', { command: 'ls -la' })), {});
-  assert.deepEqual(hook(home, gemini('read_file', { file_path: '/tmp/a' })), {});
+  assert.deepEqual(hook(home, withCommand(real, 'ls -la')), {});
+  assert.deepEqual(hook(home, { ...real, tool_name: 'read_file', tool_input: { file_path: '/w/a' } }), {});
 });
 
-test('Gemini CLI: with guard.rewrite "always" the command is changed through tool_input, never approved', t => {
+test('Gemini CLI: with guard.rewrite "always" the command is changed through tool_input', t => {
   const home = tmp(t);
   config(home, { rewrite: 'always' });
-  const r = hook(home, gemini('run_shell_command', { command: 'npx playwright test' }));
-  assert.equal(r.decision, undefined, 'Gemini CLI still asks the person as it would');
+  const r = hook(home, withCommand(fixture('gemini-before-shell'), 'npx playwright test'));
+  assert.equal(r.decision, undefined);
   assert.equal(r.hookSpecificOutput.tool_input.command, "dibs run playwright -m 'guard: playwright test' -- npx playwright test");
 });
 
 test('Gemini CLI: write_file and replace into a leased file are turned away', t => {
   const { home, dir } = leased(t);
+  const real = fixture('gemini-before-write-file', { leased: dir });
   for (const tool of ['write_file', 'replace']) {
-    const r = hook(home, gemini(tool, { file_path: path.join(dir, 'x.ts'), content: 'a', old_string: 'a', new_string: 'b', instruction: 'x' }));
+    const r = hook(home, { ...real, tool_name: tool });
     assert.equal(r.decision, 'deny', tool);
     assert.match(r.reason, /is leased to other/);
   }
@@ -119,66 +141,88 @@ test('Gemini CLI: write_file and replace into a leased file are turned away', t 
 
 test('Gemini CLI: a new session hears the rules, and a notice comes after its next tool call', t => {
   const home = tmp(t);
-  const start = hook(home, { session_id: 'g-1', transcript_path: '/tmp/g.json', cwd: '/tmp', hook_event_name: 'SessionStart', timestamp: '2026-11-26T10:00:00.000Z', source: 'startup' });
+  const start = hook(home, fixture('gemini-session-start'));
   assert.equal(start.hookSpecificOutput.hookEventName, 'SessionStart');
   assert.match(start.hookSpecificOutput.additionalContext, /^dibs runs on this machine/);
   assert.doesNotMatch(start.hookSpecificOutput.additionalContext, /dibs listen/, 'nothing keeps a listener running between turns there');
+  const after = fixture('gemini-after-shell');
+  assert.deepEqual(hook(home, after, 'gem'), {});
   notice(home, 'gem', 'your run of npm test finished: exit 0');
-  const after = { ...gemini('run_shell_command', { command: 'ls' }), hook_event_name: 'AfterTool', tool_response: { llmContent: 'a b' } };
   const r = hook(home, after, 'gem');
   assert.equal(r.hookSpecificOutput.hookEventName, 'AfterTool');
   assert.match(r.hookSpecificOutput.additionalContext, /finished: exit 0/);
   assert.deepEqual(hook(home, after, 'gem'), {}, 'once');
 });
 
-// ----- Cursor: https://cursor.com/docs/agent/hooks -----
+// ----- Cursor (cursor-agent 2026.11.22, from its code) -----
 
-const cursor = (event, extra = {}) => ({ conversation_id: 'cur-1', generation_id: 'gen-1', model: 'composer-2', hook_event_name: event, cursor_version: '3.2.0',
-  workspace_roots: ['/tmp'], user_email: null, transcript_path: null, ...extra });
-const shell = command => cursor('preToolUse', { tool_name: 'Shell', tool_input: { command, working_directory: '/tmp' }, tool_use_id: 'abc', cwd: '/tmp', agent_message: '' });
+// cursor-agent runs a command hook as `<command> <<'CURSOR_HOOK_EOF'` with the JSON between (9622.index.js).
+function cursorHook(home, input, agent = 'cur') {
+  const r = spawnSync('/bin/sh', ['-c', `${JSON.stringify(process.execPath)} ${JSON.stringify(HOOK)} <<'CURSOR_HOOK_EOF'\n${JSON.stringify(input)}\nCURSOR_HOOK_EOF`],
+    { encoding: 'utf8', timeout: 15000, env: env(home, { agent }) });
+  assert.equal(r.status, 0, r.stderr);
+  return r.stdout.trim() ? JSON.parse(r.stdout) : null;
+}
 
-test('Cursor: a heavy Shell call is denied with the exact command for the agent; anything else answers allow, which approves nothing', t => {
+test('Cursor: a heavy Shell call is denied with the exact command in user_message, which is what cursor-agent shows the model; anything else is an empty answer', { skip: posixOnly('the heredoc cursor-agent uses is sh') }, t => {
   const home = tmp(t);
-  const r = hook(home, shell('xcrun simctl boot "iPhone 17"'));
+  const real = fixture('cursor-pre-shell.from-code');
+  const r = cursorHook(home, withCommand(real, 'xcrun simctl boot "iPhone 17"'));
   assert.equal(r.permission, 'deny');
-  assert.match(r.agent_message, /dibs run sim -m 'guard: simctl boot iPhone 17' -- xcrun simctl boot "iPhone 17"/);
-  assert.match(r.user_message, /^dibs guard: simctl has to take its turn/);
-  assert.deepEqual(hook(home, shell('git diff')), { permission: 'allow' });
-  assert.deepEqual(hook(home, cursor('preToolUse', { tool_name: 'Read', tool_input: { path: '/tmp/a' } })), { permission: 'allow' });
+  assert.match(r.user_message, /dibs run sim -m 'guard: simctl boot iPhone 17' -- xcrun simctl boot "iPhone 17"/);
+  assert.deepEqual(cursorHook(home, withCommand(real, 'git diff')), {}, 'never "allow"');
+  assert.deepEqual(cursorHook(home, { ...real, tool_name: 'Read', tool_input: { file_path: '/w/a' } }), {});
 });
 
-test('Cursor: guard.rewrite "always" sends the command back as updated_input; a leased file\'s Write is denied', t => {
+test('Cursor: guard.rewrite "always" sends the command back as updated_input alone; a leased file\'s Write is denied', { skip: posixOnly('the heredoc cursor-agent uses is sh') }, t => {
   const { home, dir } = leased(t);
   config(home, { rewrite: 'always' });
-  const r = hook(home, shell('npm test'));
-  assert.deepEqual(r, { permission: 'allow', updated_input: { command: "dibs run test -m 'guard: npm test' -- npm test", working_directory: '/tmp' } });
-  const w = hook(home, cursor('preToolUse', { tool_name: 'Write', tool_input: { file_path: path.join(dir, 'a.js'), content: 'x' } }));
+  assert.deepEqual(cursorHook(home, withCommand(fixture('cursor-pre-shell.from-code'), 'npm test')), { updated_input: { command: "dibs run test -m 'guard: npm test' -- npm test" } });
+  const w = cursorHook(home, fixture('cursor-pre-write.from-code', { leased: dir }));
   assert.equal(w.permission, 'deny');
-  assert.match(w.agent_message, /is leased to other/);
+  assert.match(w.user_message, /is leased to other/);
 });
 
-test('Cursor: sessionStart hands over the rules, and postToolUse a waiting notice', t => {
+test('Cursor: sessionStart hands over the rules, and postToolUse a waiting notice', { skip: posixOnly('the heredoc cursor-agent uses is sh') }, t => {
   const home = tmp(t);
-  assert.match(hook(home, cursor('sessionStart', { session_id: 'cur-1', is_background_agent: false, composer_mode: 'agent' })).additional_context, /^dibs runs on this machine/);
-  const post = cursor('postToolUse', { tool_name: 'Shell', tool_input: { command: 'ls' }, tool_output: '{"stdout":""}', tool_use_id: 'abc', cwd: '/tmp', duration: 12 });
-  assert.deepEqual(hook(home, post, 'cur'), {});
+  assert.match(cursorHook(home, fixture('cursor-session-start.from-code')).additional_context, /^dibs runs on this machine/);
+  const post = fixture('cursor-post-shell.from-code');
+  assert.deepEqual(cursorHook(home, post), {});
   notice(home, 'cur', 'job #9 is paused for urgent work');
-  assert.match(hook(home, post, 'cur').additional_context, /job #9 is paused/);
+  assert.match(cursorHook(home, post).additional_context, /job #9 is paused/);
 });
 
-test('every tool\'s hook lets the call through when its input is broken', t => {
+test("every tool's hook lets the call through when its input is broken", t => {
   const home = tmp(t);
-  assert.deepEqual(hook(home, cursor('preToolUse', { tool_name: 'Shell', tool_input: null })), { permission: 'allow' });
-  assert.deepEqual(hook(home, cursor('preToolUse', { tool_name: 'Shell', tool_input: { command: 42 } })), { permission: 'allow' });
-  assert.deepEqual(hook(home, gemini('run_shell_command', null)), {});
-  assert.equal(hook(home, { hook_event_name: 'opencode.before', tool: 'bash', args: null }), null);
-  assert.equal(hook(home, { ...codex(''), tool_name: 'apply_patch', tool_input: { command: 7 } }), null);
+  const cur = fixture('cursor-pre-shell.from-code');
+  assert.deepEqual(hook(home, { ...cur, tool_input: null }), {});
+  assert.deepEqual(hook(home, withCommand(cur, 42)), {});
+  assert.deepEqual(hook(home, { ...fixture('gemini-before-shell'), tool_input: null }), {});
+  assert.equal(hook(home, { ...fixture('opencode2-before-shell'), args: null }), null);
+  assert.equal(hook(home, withCommand(fixture('codex-pre-apply-patch'), 7)), null);
 });
 
-// ----- OpenCode: https://opencode.ai/docs/plugins/ -----
+// ----- OpenCode 1.19.6 and 2.3.0: what the plugin sends the hook -----
+
+test('OpenCode: the calls the plugin captured from both versions are turned away, and a notice comes after the next one', t => {
+  const { home, dir } = leased(t);
+  for (const v of ['opencode1', 'opencode2']) {
+    const shell = fixture(`${v}-before-${v === 'opencode1' ? 'bash' : 'shell'}`);
+    assert.match(hook(home, shell).block, /dibs run xcode-build -m 'guard: xcodebuild build' -- xcodebuild build/, v);
+    assert.equal(hook(home, { ...shell, args: { ...shell.args, command: 'echo quick' } }), null, v);
+    assert.match(hook(home, fixture(`${v}-before-write`, { leased: dir })).block, /is leased to other/, v);
+    const after = fixture(`${v}-after-${v === 'opencode1' ? 'bash' : 'shell'}`);
+    notice(home, 'oc', `notice for ${v}`);
+    assert.match(hook(home, after, 'oc').context, new RegExp(`notice for ${v}`));
+  }
+});
+
+// ----- the OpenCode plugin -----
 
 // The plugin as OpenCode loads it, against a fake OpenCode: the hooks it registers, run
-// as OpenCode would run them, with the real hook behind them.
+// as OpenCode would run them, with the real hook behind them. Event shapes: OpenCode 1.19.6's
+// tool.execute.before(input, output), and 2.3.0's one event per hook
+// (packages/plugin/src/effect/tool.ts), both as test/live/vendors/run.mjs saw them.
 async function plugin(t, home) {
   const dir = path.join(home, 'opencode-plugins');
   const r = sync(home, ['guard', 'install', '--for', 'opencode'], { env: PERSON.env });
@@ -200,16 +244,45 @@ test('OpenCode: the plugin turns a heavy bash call away by throwing, the way Ope
   await v1['tool.execute.before']({ tool: 'bash', sessionID: 's', callID: 'c' }, quick);
   assert.deepEqual(quick.args, { command: 'git status' });
   await v1['tool.execute.before']({ tool: 'read', sessionID: 's', callID: 'c' }, { args: { filePath: '/tmp/a' } });
-  // OpenCode 2's API: setup() registers the same hooks.
-  const hooks = {};
-  await p.setup({ location: { directory: '/tmp' }, tool: { hook: async (n, f) => { hooks[n] = f; } }, session: { hook: async (n, f) => { hooks[`session.${n}`] = f; } } });
-  await assert.rejects(hooks['execute.before']({ tool: 'bash', input: { command: 'xcodebuild build' } }), /dibs run xcode-build/);
-  const ctx = { system: [] };
+  // OpenCode 2: setup() registers the same hooks; its shell tool is "shell".
+  const hooks = await v2(p);
+  const call = { tool: 'shell', sessionID: 'ses_1', agent: 'build', messageID: 'msg_1', id: 'call_1' };
+  await assert.rejects(hooks['execute.before']({ ...call, input: { command: 'xcodebuild build' } }), /dibs run xcode-build/);
+  const ctx = { sessionID: 'ses_1', system: [], messages: [] };
   await hooks['session.context'](ctx);
   assert.match(ctx.system[0].text, /^dibs runs on this machine/);
 });
 
-test('OpenCode: rewrite "always" changes the args in place, a leased file is refused, and a notice comes after the next call', async t => {
+// OpenCode 2's hooks as setup() registers them.
+async function v2(p) {
+  const hooks = {};
+  await p.setup({ location: { directory: '/tmp' }, tool: { hook: async (n, f) => { hooks[n] = f; } }, session: { hook: async (n, f) => { hooks[`session.${n}`] = f; } } });
+  return hooks;
+}
+
+test('OpenCode 2: a write into a leased file is refused, a rewrite lands in the input, and a notice is added to a finished call\'s content only', async t => {
+  const { home, dir } = leased(t);
+  config(home, { rewrite: 'always' });
+  const hooks = await v2(await plugin(t, home));
+  const call = { sessionID: 'ses_1', agent: 'build', messageID: 'msg_1', id: 'call_1' };
+  await assert.rejects(hooks['execute.before']({ ...call, tool: 'write', input: { path: path.join(dir, 'x.txt'), content: 'hi' } }), /is leased to other/);
+  const shell = { ...call, tool: 'shell', input: { command: 'npm test', workdir: '/tmp' } };
+  await hooks['execute.before'](shell);
+  assert.deepEqual(shell.input, { command: "dibs run test -m 'guard: npm test' -- npm test", workdir: '/tmp' });
+  notice(home, 'oc', 'v2 notice');
+  const failed = { ...call, tool: 'shell', input: {}, status: 'error', error: { message: 'boom' } };
+  await hooks['execute.after'](failed);
+  const done = { ...call, tool: 'shell', input: {}, status: 'completed', result: { content: 'quick\n' } };
+  await hooks['execute.after'](done);
+  assert.match(done.result.content, /^quick\n\n[\s\S]*v2 notice/, 'a failed call left the notice waiting for this one');
+  const parts = { ...call, tool: 'shell', input: {}, status: 'completed', result: { content: [{ type: 'text', text: 'x' }] } };
+  notice(home, 'oc', 'second notice');
+  await hooks['execute.after'](parts);
+  assert.equal(parts.result.content.at(-1).type, 'text');
+  assert.match(parts.result.content.at(-1).text, /second notice/);
+});
+
+test('OpenCode 1: rewrite "always" changes the args in place, a leased file is refused, and a notice comes after the next call', async t => {
   const { home, dir } = leased(t);
   config(home, { rewrite: 'always' });
   const p = await plugin(t, home);

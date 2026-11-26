@@ -1,0 +1,1 @@
+{"session_id":"e1e6de4d-46b2-4e02-9bd1-1ca16d125fa8","transcript_path":"/private/tmp/dibs-vendors-live/gemini-bypass/home/.gemini/tmp/work/chats/session-2026-11-26T21-52-e1e6de4d.jsonl","cwd":"/private/tmp/dibs-vendors-live/gemini-bypass/work","hook_event_name":"BeforeTool","timestamp":"2026-11-26T21:52:03.279Z","tool_name":"run_shell_command","tool_input":{"command":"npm test"}}

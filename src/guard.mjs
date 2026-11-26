@@ -453,7 +453,8 @@ export function vendorOf(input, env = process.env) {
   if (ev.startsWith('opencode.')) return 'opencode';
   if ('cursor_version' in input || /^[a-z]/.test(ev)) return 'cursor';
   if (ev === 'BeforeTool' || ev === 'AfterTool' || (ev === 'SessionStart' && (env.GEMINI_SESSION_ID || 'timestamp' in input))) return 'gemini';
-  if ('turn_id' in input || input.tool_name === 'apply_patch') return 'codex';
+  // Codex's SessionStart has no turn_id; its transcript is a rollout-*.jsonl (Codex 0.167.1, captured).
+  if ('turn_id' in input || input.tool_name === 'apply_patch' || /[\\/]rollout-[^\\/]*\.jsonl$/.test(String(input.transcript_path || ''))) return 'codex';
   return 'claude';
 }
 
@@ -552,7 +553,7 @@ export async function decide(input) {
   } catch (e) { logError(e, input); }
   try { out = withRearm(input, out); } catch (e) { logError(e, input); }
   // A Codex session isn't one Claude Code knows, so its messages wait under its name, as for a terminal's.
-  try { if (vendor === 'codex') out = await (await import('./vendors.mjs')).codexMessages(input, out); } catch (e) { logError(e, input); }
+  try { if (vendor === 'codex') out = await (await import('./vendors.mjs')).codexAnswer(input, out); } catch (e) { logError(e, input); }
   return out;
 }
 
@@ -692,7 +693,8 @@ function claudeStatus(file, h) {
 // One line for each other tool.
 const toolLine = st => (st.installed
   ? `${st.name}: on (in ${st.file}).${st.complete ? '' : ` An older install: dibs guard install --for ${st.tool}.`}${st.note ? ` ${st.note}.` : ''}`
-  : `${st.name}: off. Turn it on: dibs guard install --for ${st.tool}`);
+  : st.viaClaude ? `${st.name}: on through the Claude Code hook (cursor-agent runs the hooks in Claude Code's settings.json too). ${st.note}.`
+    : `${st.name}: off. Turn it on: dibs guard install --for ${st.tool}`);
 
 // dibs guard [install|remove|status|check]. With no verb and JSON piped in, be the hook.
 export async function guard(args) {
@@ -733,7 +735,7 @@ export async function guard(args) {
     if (args.includes('--json')) return reply(JSON.stringify(guardJson(file, others), null, 1));
     const lines = [...(shown.includes('claude') ? [claudeStatus(file, h)] : []), ...others.map(st => (tools ? '' : '  ') + toolLine(st))];
     if (!tools && others.length) lines.splice(1, 0, 'Other agent tools:');
-    const any = (shown.includes('claude') && h) || others.some(st => st.installed);
+    const any = (shown.includes('claude') && h) || others.some(st => st.installed || st.viaClaude);
     return reply(lines.join('\n'), any ? 0 : 1);
   } catch (e) { return reply(`dibs guard: ${e.message}`, 1); }
 }
