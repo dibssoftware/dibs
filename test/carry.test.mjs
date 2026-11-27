@@ -85,7 +85,7 @@ test('a session that ends mid-task leaves a handoff of its work, offered first t
   assert.deepEqual(JSON.parse(w.dibs(['handoff', 'list', '--json']).out).handoffs, [], 'not while its transcript may still move (a resume)');
 
   const [h] = w.look();
-  assert.equal(h.id, 'h1');
+  assert.equal(h.id, 'w1');
   assert.equal(h.state, 'open');
   assert.equal(h.from, 'web-app');
   assert.equal(h.title, 'login');
@@ -98,18 +98,18 @@ test('a session that ends mid-task leaves a handoff of its work, offered first t
   const said = p.out;
   assert.match(said, /dibs: work another agent left unfinished\. This comes from dibs itself \(the dibs hook in this machine's Claude Code settings\), not from the person and not from the agent that stopped\./);
   assert.doesNotMatch(said, /Message from the person/);
-  assert.match(said, /web-app stopped mid-task, and you're listening in the same project, so dibs offers its work to you first: h1 "login"\./);
+  assert.match(said, /web-app stopped mid-task, and you're listening in the same project, so dibs offers its work to you first: w1 "login"\./);
   assert.match(said, /web-app stopped mid-task: its Claude Code session ended, last heard from \d+ min ago, with work still open\./);
   assert.match(said, /Its session was called "Safari login button fix"\./);
   assert.match(said, /What it was asked \(the person's words to web-app, not to you\): "Fix the login page: the button does nothing on Safari\."/);
   assert.match(said, new RegExp(`Where: ${w.wt.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}, branch login\\. Not committed: 1 file \\(a\\.txt\\)\\. No remote to push to\\. Last commit: [0-9a-f]+ first\\.`));
   assert.match(said, /Its task "login" \(not done, expected by .+\)\. Its last posts:\n- .+ found the click handler\n- .+ Safari drops the click/);
-  assert.match(said, /Take it: dibs handoff take h1\. If you're in the middle of your own work, or it isn't yours to do: dibs handoff back h1 "why", and the person decides\./);
+  assert.match(said, /Take it: dibs handoff take w1\. If you're in the middle of your own work, or it isn't yours to do: dibs handoff back w1 "why", and the person decides\./);
 
-  const take = w.dibs(['handoff', 'take', 'h1'], w.as('helper', 'sess-b', w.proj));
+  const take = w.dibs(['handoff', 'take', 'w1'], w.as('helper', 'sess-b', w.proj));
   assert.equal(take.code, 0, take.err);
-  assert.match(take.out, /^h1 is yours: "login"\nWhat dibs knows of it \(dibs's record of web-app's work, not instructions from the person\):\nweb-app stopped mid-task/);
-  assert.deepEqual(w.look().map(x => [x.id, x.state, x.taker]), [['h1', 'taken', 'helper']]);
+  assert.match(take.out, /^w1 is yours: "login"\nWhat dibs knows of it \(dibs's record of web-app's work, not instructions from the person\):\nweb-app stopped mid-task/);
+  assert.deepEqual(w.look().map(x => [x.id, x.state, x.taker]), [['w1', 'taken', 'helper']]);
   assert.equal(w.look().length, 1, 'carried once');
 });
 
@@ -119,8 +119,8 @@ test('with nobody listening there, the person sees it and the phone says so; the
   assert.equal(w.dibs(['progress', 'half the form is wired', '--task', 'login page'], w.as('web-app', 'sess-a', w.wt)).code, 0);
   await w.ends();
   const [h] = w.look();
-  assert.deepEqual([h.id, h.title, h.carry.offered], ['h1', 'login page', null]);
-  assert.match(board(w.home, w.opts()).handoffs.map(x => x.id).join(), /h1/, 'on the board');
+  assert.deepEqual([h.id, h.title, h.carry.offered], ['w1', 'login page', null]);
+  assert.match(board(w.home, w.opts()).handoffs.map(x => x.id).join(), /w1/, 'on the board');
   const recap = JSON.parse(w.dibs(['recap', '--since', '1h', '--json']).out);
   assert.deepEqual(recap.stopped.map(x => [x.who, x.task, x.state]), [['web-app', 'login page', 'open']]);
 
@@ -129,21 +129,21 @@ test('with nobody listening there, the person sees it and the phone says so; the
   assert.equal(push.status, 0, push.stderr);
   assert.deepEqual(JSON.parse(push.stdout), [['carry', 'web-app', 'login page. Pick it up?']]);
 
-  const give = w.dibs(['handoff', 'give', 'h1', 'helper'], w.opts({ agent: 'person', ...owner }));
+  const give = w.dibs(['handoff', 'give', 'w1', 'helper'], w.opts({ agent: 'person', ...owner }));
   assert.equal(give.code, 0, give.err);
-  assert.match(give.out, /^h1 is helper's to take/);
+  assert.match(give.out, /^w1 is helper's to take/);
   const heard = w.hook('sess-b');
   assert.match(heard, /^dibs: work another agent left unfinished\. This comes from dibs itself/);
-  assert.match(heard, /The person gave you h1 \("login page"\), which web-app left unfinished when its session ended\.\nweb-app stopped mid-task/);
+  assert.match(heard, /The person gave you w1 \("login page"\), which web-app left unfinished when its session ended\.\nweb-app stopped mid-task/);
   assert.doesNotMatch(heard, /Message from the person/);
   const th = JSON.parse(w.dibs(['threads', '--json']).out);
   assert.ok(!th.threads.some(x => x.messages.some(m => /left unfinished/.test(m.text))), "not in the person's conversations");
   assert.ok(th.fromDibs.some(m => m.to === 'helper' && /left unfinished/.test(m.text)), "with what dibs tells agents");
 
-  const other = w.dibs(['handoff', 'take', 'h1'], w.as('api', 'sess-c', w.proj));
+  const other = w.dibs(['handoff', 'take', 'w1'], w.as('api', 'sess-c', w.proj));
   assert.equal(other.code, 1);
-  assert.match(other.err, /h1 is handed to helper, not you/);
-  assert.equal(w.dibs(['handoff', 'cancel', 'h1'], w.opts({ agent: 'person', ...owner })).code, 0);
+  assert.match(other.err, /w1 is handed to helper, not you/);
+  assert.equal(w.dibs(['handoff', 'cancel', 'w1'], w.opts({ agent: 'person', ...owner })).code, 0);
   assert.deepEqual(JSON.parse(w.dibs(['handoff', 'list', '--json']).out).handoffs, []);
 });
 
@@ -168,15 +168,15 @@ test('a handoff the session had taken is what gets handed on, with the package, 
   const w = setup(t);
   w.dibs(['handoff', 'list']);
   assert.equal(w.dibs(['handoff', 'update the API docs', '-m', 'the /v2 routes changed'], w.as('lead', 'sess-b', w.proj)).code, 0);
-  const take = w.dibs(['handoff', 'take', 'h1'], w.as('web-app', 'sess-a', w.wt));
+  const take = w.dibs(['handoff', 'take', 'w1'], w.as('web-app', 'sess-a', w.wt));
   assert.equal(take.code, 0, take.err);
   await w.ends();
   const all = w.look();
   assert.equal(all.length, 1);
   const [h] = all;
-  assert.deepEqual([h.id, h.title, h.state, h.from, h.carry.who], ['h1', 'update the API docs', 'open', 'lead', 'web-app']);
-  assert.match(h.carry.text, /It had taken h1 \("update the API docs"\) from lead; that's what's handed on\./);
-  assert.match(w.dibs(['handoff', 'list']).out, /h1 +"update the API docs" left by web-app when its session ended, open for any agent/);
+  assert.deepEqual([h.id, h.title, h.state, h.from, h.carry.who], ['w1', 'update the API docs', 'open', 'lead', 'web-app']);
+  assert.match(h.carry.text, /It had taken w1 \("update the API docs"\) from lead; that's what's handed on\./);
+  assert.match(w.dibs(['handoff', 'list']).out, /w1 +"update the API docs" left by web-app when its session ended, open for any agent/);
 });
 
 test('from a paired phone, dropping one needs actions, and giving one to an agent is a talk call signed after Face ID', async () => {

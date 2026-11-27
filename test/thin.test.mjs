@@ -338,7 +338,7 @@ test('where ps can\'t run, a broker that won\'t start is waited out as a slow on
   block(home);
   fs.mkdirSync(path.join(home, 'ctl'));
   fs.writeFileSync(path.join(home, 'ctl', 'x'), '');
-  const p = thin(t, home, ['run', 'deploy', '--', 'echo', 'ran'], { env: { PATH: withoutPs(t), DIBS_BROKER_START_WAIT: '2000' } });
+  const p = thin(t, home, ['run', 'deploy', '-m', 'deploy without ps on the PATH', '--', 'echo', 'ran'], { env: { PATH: withoutPs(t), DIBS_BROKER_START_WAIT: '2000' } });
   await until(() => events(home).some(e => e.kind === 'thin' && /start/.test(e.why)) || p.exitCode != null, 60e3);
   assert.equal(p.exitCode, null, p.err);
   unblock(home);

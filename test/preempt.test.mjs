@@ -142,14 +142,14 @@ test('a low job the first stop missed is raised out of background, stopped again
 // job whose stop may not have landed yet, which then starves with the stop pending.
 test('a lifted low job that gets paused stays off background until it resumes, whoever stops waiting on it', { skip: process.platform !== 'darwin' && 'raising a priority back up needs root on Linux, and Windows never pauses' }, async t => {
   const h = home(tmp(t));
-  const low = spawnDibs(t, h, ['t', '-p', 'low', '--', 'sh', '-c', 'while :; do sleep 0.05; done'], { agent: 'lo' });
+  const low = spawnDibs(t, h, ['t', '-p', 'low', '-m', 'spin in a loop for this test', '--', 'sh', '-c', 'while :; do sleep 0.05; done'], { agent: 'lo' });
   low.lease = () => board(h).held.find(l => l.who === 'lo');
   low.agent = 'lo';
   await until(() => low.lease()?.pgid);
   const pgid = low.lease().pgid;
   await until(() => allLow(pgid));
   // A normal waiter behind it lifts it off background priority.
-  const norm = spawnDibs(t, h, ['t', '--', 'true'], { agent: 'norm' });
+  const norm = spawnDibs(t, h, ['t', '-m', 'wait behind the low job', '--', 'true'], { agent: 'norm' });
   await until(() => low.lease()?.lifted && noneLow(pgid));
   const gate = path.join(h, 'urgent-may-finish');
   const urgent = spawnDibs(t, h, ['t', '-p', 'urgent', '-m', 'prod is down', '--', 'sh', '-c', `while [ ! -f '${gate}' ]; do sleep 0.1; done`], { agent: 'boss' });

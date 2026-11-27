@@ -186,8 +186,8 @@ test('a job the CPU budget holds goes to an on-demand machine on its own', async
 test("a job the disk floor holds goes to an on-demand machine on its own, unless its project's .dibs.json keeps it off that machine", async t => {
   const { h, boatDir, hot, proj } = await setup(t, { config: { maxLoad: null }, machine: { load: 0, diskFree: 2 * 1024 ** 3 } });
   const kept = gitProject(t, { '.dibs.json': JSON.stringify({ stayOn: ['mini'] }), 'a.txt': 'hi\n' });
-  const stays = bg(t, h, ['run', 'test', '-m', 'kept', '--', 'sh', '-c', 'echo "ran on $HOME"'], { ...hot, cwd: kept, agent: 'kept' });
-  const job = bg(t, h, ['run', 'test', '-m', 'count', '--', 'sh', '-c', 'echo "ran on $HOME"'], { ...hot, cwd: proj, agent: 'counter' });
+  const stays = bg(t, h, ['run', 'test', '-m', 'kept in this test', '--', 'sh', '-c', 'echo "ran on $HOME"'], { ...hot, cwd: kept, agent: 'kept' });
+  const job = bg(t, h, ['run', 'test', '-m', 'count in this test', '--', 'sh', '-c', 'echo "ran on $HOME"'], { ...hot, cwd: proj, agent: 'counter' });
   assert.equal(await job.done, 0, job.err);
   assert.match(job.out, new RegExp(`ran on ${boatDir}/vm-${ID}`), 'it ran on the VM');
   assert.match(flat(job.err), /too little free disk here has held this job for .*, so it goes to boat-1, an on-demand machine with room/);

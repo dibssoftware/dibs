@@ -21,7 +21,7 @@ const envOf = (h, cwd, name) => JSON.parse(sync(h, ['env', name, '--json'], { cw
 
 test('staging: the next agent to lease it hears what the last one left there, and dibs env keeps the history', async t => {
   const h = tmp(t), p = project(t);
-  const first = sync(h, ['run', 'env:staging', '-m', 'ship web', '--', 'sh', '-c', 'exit 0'], { agent: 'web', cwd: p });
+  const first = sync(h, ['run', 'env:staging', '-m', 'ship web in this test', '--', 'sh', '-c', 'exit 0'], { agent: 'web', cwd: p });
   assert.equal(first.code, 0, first.err);
   assert.match(flat(first.err), /env:staging: nothing written down about it yet\. When you're done, say what you left there: dibs env staging left/);
   // Said just after the run, the note fills in that run's entry.
@@ -42,7 +42,7 @@ test('staging: the next agent to lease it hears what the last one left there, an
 test("one holder per project at a time: the same project's staging waits for the command to end, another project's starts", { skip: WIN }, async t => {
   const h = tmp(t), p = project(t), other = project(t);
   const gate = path.join(h, 'gate');
-  const first = bg(t, h, ['run', 'env:staging', '-m', 'migrate', '--', 'sh', '-c', `while [ ! -f '${gate}' ]; do sleep 0.1; done`], { agent: 'one', cwd: p });
+  const first = bg(t, h, ['run', 'env:staging', '-m', 'migrate in this test', '--', 'sh', '-c', `while [ ! -f '${gate}' ]; do sleep 0.1; done`], { agent: 'one', cwd: p });
   await until(() => board(h).held.length === 1);
   const same = bg(t, h, ['run', 'env:staging', '-m', 'deploy the web app to staging', '--', 'true'], { agent: 'two', cwd: p });
   await until(() => board(h).waiting.length === 1);
@@ -78,9 +78,9 @@ test('a note left during the lease is what it records; a run whose dibs dies bef
 test("prod: leasing it needs the person's yes; no means nothing ran, yes runs it", { skip: WIN }, async t => {
   const h = tmp(t), p = project(t);
   const done = path.join(h, 'shipped');
-  const bare = sync(h, ['run', 'env:prod', '-m', 'deploy the web app to prod', '--', 'touch', done], { cwd: p });
-  assert.equal(bare.code, 2);
-  assert.match(flat(bare.err), /env:prod needs the person's yes before anyone uses it, and they decide on your reason: add -m "why"/);
+  const bare = sync(h, ['run', 'env:prod', '--', 'touch', done], { cwd: p });
+  assert.equal(bare.code, 2, 'no words to decide on: nothing asked, nothing ran');
+  assert.match(flat(bare.err), /needs -m with plain words/);
   const open = () => JSON.parse(sync(h, ['questions', '--json']).out).questions.filter(q => q.state === 'open');
 
   const no = bg(t, h, ['run', 'env:prod', '-m', 'ship checkout fix', '--', 'touch', done], { agent: 'shipper', cwd: p });
@@ -126,7 +126,7 @@ test('an environment never goes with a job to another machine', async t => {
 test("the page and a look-only phone read every project's environments, without an origin's token", async t => {
   const p = project(t, { envs: { ...ENVS.envs, 'account:asc': {} } });
   execFileSync('git', ['remote', 'add', 'origin', 'https://bot:s3cret@github.com/me/shop.git'], { cwd: p });
-  assert.equal(sync(HOME, ['run', 'account:asc', '-m', 'upload build', '--', 'true'], { agent: 'ios', cwd: p }).code, 0);
+  assert.equal(sync(HOME, ['run', 'account:asc', '-m', 'upload build in this test', '--', 'true'], { agent: 'ios', cwd: p }).code, 0);
   assert.equal(web.remoteAccess('GET', '/api/envs', false), null, 'a look-only phone may read it');
   const r = await web.api({ method: 'GET', path: '/api/envs' });
   assert.equal(r.status, 200);

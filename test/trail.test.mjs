@@ -120,8 +120,8 @@ test('the trail shows on the agent\'s thread for the phone, test runs by name in
   const w = setup(t);
   const as = { agent: 'web-app', env: { ...w.env, CLAUDE_CODE_SESSION_ID: 's1' } };
   assert.equal(sync(w.home, ['say', 'on the login page'], as).code, 0);
-  assert.equal(sync(w.home, ['run', 'test', '-m', 'login suite', '--', 'node', '-e', 'process.exit(1)'], as).code, 1);
-  assert.equal(sync(w.home, ['run', 'test', '-m', 'login suite', '--', 'node', '-e', '0'], as).code, 0);
+  assert.equal(sync(w.home, ['run', 'test', '-m', 'login suite in this test', '--', 'node', '-e', 'process.exit(1)'], as).code, 1);
+  assert.equal(sync(w.home, ['run', 'test', '-m', 'login suite in this test', '--', 'node', '-e', '0'], as).code, 0);
   const { tool } = w.hook('git commit -am "Fix the login button"');
   git(w.repo, 'commit', '-q', '--allow-empty', '-m', 'Fix the login button');
   w.result(tool, true);

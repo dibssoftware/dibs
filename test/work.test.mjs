@@ -66,9 +66,9 @@ test('done carries proof dibs checked: the agent\'s last passing run and a commi
   commit(repo, 'before the claim');
   ok(sync(home, ['work', 'add', 'make login pass'], person));
   ok(sync(home, ['work', 'claim', 'w1'], as('api', { cwd: repo })));
-  ok(sync(home, ['run', 'test', '-m', 'login suite', '--', 'true'], as('api', { cwd: repo })));
+  ok(sync(home, ['run', 'test', '-m', 'login suite in this test', '--', 'true'], as('api', { cwd: repo })));
   // Another agent's passing run proves nothing about api's work.
-  ok(sync(home, ['run', 'heavy', '-m', 'not mine', '--', 'true'], as('web', { cwd: repo })));
+  ok(sync(home, ['run', 'heavy', '-m', 'not mine in this test', '--', 'true'], as('web', { cwd: repo })));
   const sha = commit(repo, 'fix login');
   const bad = sync(home, ['work', 'done', 'w1', '--commit', 'deadbeef'], as('api', { cwd: repo }));
   assert.equal(bad.code, 1, 'a commit git does not have is refused');
@@ -91,9 +91,9 @@ test('done with nothing dibs can check reads "no proof", and a run that failed a
   const dir = tmp(t, 'plain');
   ok(sync(home, ['work', 'add', 'tidy the readme'], person));
   ok(sync(home, ['work', 'claim', 'w1'], as('api', { cwd: dir })));
-  ok(sync(home, ['run', 'test', '-m', 'suite', '--', 'true'], as('api', { cwd: dir })));
+  ok(sync(home, ['run', 'test', '-m', 'suite in this test', '--', 'true'], as('api', { cwd: dir })));
   // Run another way (a narrower filter, say), it failed: the suite isn't passing now.
-  assert.equal(sync(home, ['run', 'test', '-m', 'suite', '--', 'false'], as('api', { cwd: dir })).code, 1);
+  assert.equal(sync(home, ['run', 'test', '-m', 'suite in this test', '--', 'false'], as('api', { cwd: dir })).code, 1);
   const r = ok(sync(home, ['work', 'done', 'w1', '--url', 'https://example.com/pr/3'], as('api', { cwd: dir })));
   assert.match(r.out, /^w1 is done, no proof dibs could check \(https:\/\/example\.com\/pr\/3, on the agent's word\)\./);
   assert.equal(item(home, 'w1').proof.proved, false);

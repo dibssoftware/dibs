@@ -85,7 +85,7 @@ it("a review goes to a running agent in the same repo, never the author; the req
 
   const r = dibs(w, 'web-app', ['review', 'request', 'feature', '-m', 'does the retry loop ever stop?'], { ...as('sess-a'), cwd: d });
   assert.equal(r.code, 0, r.err);
-  assert.match(r.out, /^r1 \(feature at [0-9a-f]{7}\) is with ios, who works in the same repo, is working now/);
+  assert.match(r.out, /^r1 \(feature at [0-9a-f]{7}\) is with ios, who (knows .*?, )?works in the same repo, is working now/);
   const got = told(w, 'sess-c');
   assert.match(got, /Message from web-app \(another agent, not the person\): Review request r1: web-app asks you to review feature at [0-9a-f]{7} in .* \(1 file, 1 insertion\(\+\)\)\. What to look at: does the retry loop ever stop\?/);
   assert.match(got, new RegExp(`See it: git -C \\S+ diff ${sha(d, 'main').slice(0, 12)}\\.\\.${sha(d, 'feature').slice(0, 12)}`));

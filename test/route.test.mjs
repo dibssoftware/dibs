@@ -128,7 +128,7 @@ test('the asker never finds itself, and a file lease held now counts most', t =>
     { name: 'holder', session: 'sess-h' },
   ]);
   const cwd = tmp(t, 'proj');
-  assert.equal(w.dibs('holder', ['hold', 'files:src/db/**', '--for', '10m', '-m', 'migrating'], { cwd }).code, 0);
+  assert.equal(w.dibs('holder', ['hold', 'files:src/db/**', '--for', '10m', '-m', 'migrating in this test'], { cwd }).code, 0);
   const r = w.dibs('asker', ['who', 'knows', 'src/db'], { cwd });
   assert.equal(r.code, 0, r.err);
   assert.match(r.out, /best first:\n {2}holder: holds \S*\/src\/db\/\*\* now/);

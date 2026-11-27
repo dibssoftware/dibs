@@ -59,19 +59,18 @@ const withCommand = (input, command) => ({ ...input, tool_input: { ...input.tool
 
 // ----- Codex 0.167.1 -----
 
-test('Codex: a heavy command is run through dibs where Codex asks for nothing, and turned away with the exact line where it asks', t => {
+test('Codex: a heavy command is turned away with the exact line, whether Codex asks for approval or not', t => {
   const home = tmp(t);
   // codex exec runs with approval "never", which Codex's hooks call bypassPermissions (codex-rs/core/src/hook_runtime.rs).
   const real = fixture('codex-pre-bash');
   assert.equal(real.permission_mode, 'bypassPermissions');
-  const allow = hook(home, real).hookSpecificOutput;
-  assert.equal(allow.permissionDecision, 'allow');
-  assert.equal(allow.updatedInput.command, "dibs run xcode-build -m 'guard: xcodebuild build' -- xcodebuild build");
-  assert.doesNotMatch(allow.additionalContext, /Claude Code moves it/, "Codex doesn't move a waiting call to the background");
+  const bypass = hook(home, real).hookSpecificOutput;
+  assert.equal(bypass.permissionDecision, 'deny', 'never rewritten: only the agent knows what to put in -m');
+  assert.match(bypass.permissionDecisionReason, /dibs run xcode-build -m '<what this does and why, in plain words>' -- xcodebuild build/);
   // Any other approval policy is "default" there.
   const deny = hook(home, { ...real, permission_mode: 'default' }).hookSpecificOutput;
   assert.equal(deny.permissionDecision, 'deny');
-  assert.match(deny.permissionDecisionReason, /dibs run xcode-build -m 'guard: xcodebuild build' -- xcodebuild build/);
+  assert.match(deny.permissionDecisionReason, /dibs run xcode-build -m '<what this does and why, in plain words>' -- xcodebuild build/);
   assert.equal(hook(home, withCommand(real, 'git status')), null);
 });
 
@@ -118,17 +117,17 @@ test('Gemini CLI: run_shell_command is turned away with the exact dibs run line;
   assert.equal(real.tool_name, 'run_shell_command');
   const r = hook(home, withCommand(real, 'cd ios && xcodebuild build'));
   assert.equal(r.decision, 'deny');
-  assert.match(r.reason, /cd ios && dibs run xcode-build -m 'guard: xcodebuild build' -- xcodebuild build/);
+  assert.match(r.reason, /cd ios && dibs run xcode-build -m '<what this does and why, in plain words>' -- xcodebuild build/);
   assert.deepEqual(hook(home, withCommand(real, 'ls -la')), {});
   assert.deepEqual(hook(home, { ...real, tool_name: 'read_file', tool_input: { file_path: '/w/a' } }), {});
 });
 
-test('Gemini CLI: with guard.rewrite "always" the command is changed through tool_input', t => {
+test('Gemini CLI: guard.rewrite "always" is no longer read: the command is still turned away', t => {
   const home = tmp(t);
   config(home, { rewrite: 'always' });
   const r = hook(home, withCommand(fixture('gemini-before-shell'), 'npx playwright test'));
-  assert.equal(r.decision, undefined);
-  assert.equal(r.hookSpecificOutput.tool_input.command, "dibs run playwright -m 'guard: playwright test' -- npx playwright test");
+  assert.equal(r.decision, 'deny');
+  assert.match(r.reason, /dibs run playwright -m '<what this does and why, in plain words>' -- npx playwright test/);
 });
 
 test('Gemini CLI: write_file and replace into a leased file are turned away', t => {
@@ -171,15 +170,17 @@ test('Cursor: a heavy Shell call is denied with the exact command in user_messag
   const real = fixture('cursor-pre-shell.from-code');
   const r = cursorHook(home, withCommand(real, 'xcrun simctl boot "iPhone 17"'));
   assert.equal(r.permission, 'deny');
-  assert.match(r.user_message, /dibs run sim -m 'guard: simctl boot iPhone 17' -- xcrun simctl boot "iPhone 17"/);
+  assert.match(r.user_message, /dibs run sim -m '<what this does and why, in plain words>' -- xcrun simctl boot "iPhone 17"/);
   assert.deepEqual(cursorHook(home, withCommand(real, 'git diff')), {}, 'never "allow"');
   assert.deepEqual(cursorHook(home, { ...real, tool_name: 'Read', tool_input: { file_path: '/w/a' } }), {});
 });
 
-test('Cursor: guard.rewrite "always" sends the command back as updated_input alone; a leased file\'s Write is denied', { skip: posixOnly('the heredoc cursor-agent uses is sh') }, t => {
+test('Cursor: guard.rewrite "always" is no longer read, so a heavy command is still denied; a leased file\'s Write is denied', { skip: posixOnly('the heredoc cursor-agent uses is sh') }, t => {
   const { home, dir } = leased(t);
   config(home, { rewrite: 'always' });
-  assert.deepEqual(cursorHook(home, withCommand(fixture('cursor-pre-shell.from-code'), 'npm test')), { updated_input: { command: "dibs run test -m 'guard: npm test' -- npm test" } });
+  const sh = cursorHook(home, withCommand(fixture('cursor-pre-shell.from-code'), 'npm test'));
+  assert.equal(sh.permission, 'deny');
+  assert.match(sh.user_message, /dibs run test -m '<what this does and why, in plain words>' -- npm test/);
   const w = cursorHook(home, fixture('cursor-pre-write.from-code', { leased: dir }));
   assert.equal(w.permission, 'deny');
   assert.match(w.user_message, /is leased to other/);
@@ -210,7 +211,7 @@ test('OpenCode: the calls the plugin captured from both versions are turned away
   const { home, dir } = leased(t);
   for (const v of ['opencode1', 'opencode2']) {
     const shell = fixture(`${v}-before-${v === 'opencode1' ? 'bash' : 'shell'}`);
-    assert.match(hook(home, shell).block, /dibs run xcode-build -m 'guard: xcodebuild build' -- xcodebuild build/, v);
+    assert.match(hook(home, shell).block, /dibs run xcode-build -m '<what this does and why, in plain words>' -- xcodebuild build/, v);
     assert.equal(hook(home, { ...shell, args: { ...shell.args, command: 'echo quick' } }), null, v);
     assert.match(hook(home, fixture(`${v}-before-write`, { leased: dir })).block, /is leased to other/, v);
     const after = fixture(`${v}-after-${v === 'opencode1' ? 'bash' : 'shell'}`);
@@ -241,7 +242,7 @@ test('OpenCode: the plugin turns a heavy bash call away by throwing, the way Ope
   const p = await plugin(t, home);
   const v1 = await p.server({ directory: '/tmp' });
   await assert.rejects(v1['tool.execute.before']({ tool: 'bash', sessionID: 's', callID: 'c' }, { args: { command: 'npm test' } }),
-    /dibs run test -m 'guard: npm test' -- npm test/);
+    /dibs run test -m '<what this does and why, in plain words>' -- npm test/);
   const quick = { args: { command: 'git status' } };
   await v1['tool.execute.before']({ tool: 'bash', sessionID: 's', callID: 'c' }, quick);
   assert.deepEqual(quick.args, { command: 'git status' });
@@ -262,15 +263,15 @@ async function v2(p) {
   return hooks;
 }
 
-test('OpenCode 2: a write into a leased file is refused, a rewrite lands in the input, and a notice is added to a finished call\'s content only', async t => {
+test('OpenCode 2: a write into a leased file is refused, a heavy command is refused even with rewrite "always", and a notice is added to a finished call\'s content only', async t => {
   const { home, dir } = leased(t);
   config(home, { rewrite: 'always' });
   const hooks = await v2(await plugin(t, home));
   const call = { sessionID: 'ses_1', agent: 'build', messageID: 'msg_1', id: 'call_1' };
   await assert.rejects(hooks['execute.before']({ ...call, tool: 'write', input: { path: path.join(dir, 'x.txt'), content: 'hi' } }), /is leased to other/);
   const shell = { ...call, tool: 'shell', input: { command: 'npm test', workdir: '/tmp' } };
-  await hooks['execute.before'](shell);
-  assert.deepEqual(shell.input, { command: "dibs run test -m 'guard: npm test' -- npm test", workdir: '/tmp' });
+  await assert.rejects(hooks['execute.before'](shell), /dibs run test -m '<what this does and why, in plain words>' -- npm test/);
+  assert.deepEqual(shell.input, { command: 'npm test', workdir: '/tmp' });
   notice(home, 'oc', 'v2 notice');
   const failed = { ...call, tool: 'shell', input: {}, status: 'error', error: { message: 'boom' } };
   await hooks['execute.after'](failed);
@@ -284,14 +285,14 @@ test('OpenCode 2: a write into a leased file is refused, a rewrite lands in the 
   assert.match(parts.result.content.at(-1).text, /second notice/);
 });
 
-test('OpenCode 1: rewrite "always" changes the args in place, a leased file is refused, and a notice comes after the next call', async t => {
+test('OpenCode 1: rewrite "always" no longer changes the args, the call is refused, a leased file is refused, and a notice comes after the next call', async t => {
   const { home, dir } = leased(t);
   config(home, { rewrite: 'always' });
   const p = await plugin(t, home);
   const v1 = await p.server({ directory: '/tmp' });
   const out = { args: { command: 'npx jest', description: 'tests' } };
-  await v1['tool.execute.before']({ tool: 'bash', sessionID: 's', callID: 'c' }, out);
-  assert.deepEqual(out.args, { command: "dibs run test -m 'guard: jest' -- npx jest", description: 'tests' });
+  await assert.rejects(v1['tool.execute.before']({ tool: 'bash', sessionID: 's', callID: 'c' }, out), /dibs run test -m '<what this does and why, in plain words>' -- npx jest/);
+  assert.deepEqual(out.args, { command: 'npx jest', description: 'tests' });
   await assert.rejects(v1['tool.execute.before']({ tool: 'edit', sessionID: 's', callID: 'c' }, { args: { filePath: path.join(dir, 'a.ts'), oldString: 'a', newString: 'b' } }),
     /is leased to other/);
   notice(home, 'oc', 'your deploy finished: exit 0');

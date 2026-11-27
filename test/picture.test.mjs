@@ -47,7 +47,7 @@ const agentsOf = w => {
 test("a Claude Code agent: its title, its to-do list as plan and now, and what its runs meant from their output, the agent's words or its -m", t => {
   const w = world(t, { poker: 'sess-p' });
   const sess = { CLAUDE_CODE_SESSION_ID: 'sess-p' };
-  const pass = runAs(w, ['test', '-m', 'Full suite', '--', 'true'], sess);
+  const pass = runAs(w, ['test', '-m', 'Full suite in this test', '--', 'true'], sess);
   const fail = runAs(w, ['xcode-build', '-m', 'Archive build 214', '--', 'sh', '-c', 'exit 65'], sess);
   const plain = runAs(w, ['deploy', '-m', 'Ship to staging', '--', 'sh', '-c', 'exit 3'], sess);
   assert.equal(fail.code, 65);
@@ -118,7 +118,7 @@ test("a Codex agent: its plan, its run's outcome and its last message come from 
   const thread = '01a20517-6364-7163-991b-77a783d5cbb8';
   const codex = { agent: 'codex-api', env: { ...w.env, CODEX_THREAD_ID: thread } };
   assert.equal(sync(w.home, ['say', 'Porting the parser to Python.'], codex).code, 0);
-  const run = sync(w.home, ['run', 'test', '-m', 'pytest', '--', 'sh', '-c', 'exit 1'], codex);
+  const run = sync(w.home, ['run', 'test', '-m', 'pytest in this test', '--', 'sh', '-c', 'exit 1'], codex);
   assert.equal(run.code, 1);
   const at = Date.now() - 5 * MIN;
   const day = path.join(w.codex, '2026', '11', '26');
@@ -167,7 +167,7 @@ test('an agent waiting in line is blocked in words, one that asked the person ne
   const w = world(t, { poker: 'sess-p' });
   const sess = { CLAUDE_CODE_SESSION_ID: 'sess-p' };
   const gate = path.join(w.home, 'gate');
-  const other = bg(t, w.home, ['run', 'deploy', '-m', 'Other deploy', '--', 'sh', '-c', `while [ ! -e '${gate}' ]; do sleep 0.05; done`], { agent: 'other' });
+  const other = bg(t, w.home, ['run', 'deploy', '-m', 'Other deploy in this test', '--', 'sh', '-c', `while [ ! -e '${gate}' ]; do sleep 0.05; done`], { agent: 'other' });
   await until(() => JSON.parse(sync(w.home, ['--json']).out).held.length === 1);
   const waiting = bg(t, w.home, ['run', 'deploy', '-m', 'Ship to staging', '--', 'true'], { agent: '', env: { ...w.env, ...sess } });
   w.transcript('sess-p', [user('Build the poker hand tracker.', Date.now() - 5 * MIN), { type: 'ai-title', aiTitle: 'Poker hand tracker' }]);
@@ -190,7 +190,7 @@ test('an agent waiting in line is blocked in words, one that asked the person ne
 
 test('the page and phones read agents and one run\'s details over HTTP; a look-only phone may', async t => {
   const w = world(t, { poker: 'sess-p' });
-  const r = runAs(w, ['test', '-m', 'Full suite', '--', 'sh', '-c', 'exit 2'], { CLAUDE_CODE_SESSION_ID: 'sess-p' });
+  const r = runAs(w, ['test', '-m', 'Full suite in this test', '--', 'sh', '-c', 'exit 2'], { CLAUDE_CODE_SESSION_ID: 'sess-p' });
   const id = idOf(r);
   const p = await port();
   bg(t, w.home, ['web', '--port', String(p)], { env: { ...w.env, CLAUDECODE: '1' } });
