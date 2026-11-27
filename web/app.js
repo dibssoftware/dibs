@@ -1452,6 +1452,8 @@
     return b;
   }
   $('job').addEventListener('close', () => { sheetJob = null; confirming = false; forceOffer = null; });
+  $('viewer').addEventListener('close', () => { viewing = null; });
+  $('viewer').addEventListener('click', e => { if (e.target === $('viewer')) $('viewer').close(); });
   $('job').addEventListener('click', e => { if (e.target === $('job')) $('job').close(); });
 
   // ---- Questions -----------------------------------------------------------
@@ -1535,7 +1537,8 @@
   // A thread's conversation with the person: no receipts (they go under the message they're
   // about) and no other agent's messages (those are in Between agents).
   // A worded answer is also copied in as a message to the agent; the answer line already shows it.
-  const talkOf = th => th.messages.filter(m => !m.by && m.kind !== 'delivered' && !(m.kind === 'message' && /^\(answering your question #\d+\) /.test(m.text)));
+  // A vote's note to the asker is the agent's to read: the poll above it shows the count.
+  const talkOf = th => th.messages.filter(m => !m.by && !m.vote && m.kind !== 'delivered' && !(m.kind === 'message' && /^\(answering your question #\d+\) /.test(m.text)));
   // How a message sent now reaches the agent (reach, from dibs threads --json; older dibs: guessed).
   const reachOf = th => th.reach || (!th.alive ? 'ended' : th.listening ? 'listening' : 'working');
   const sub = th => th.to !== th.agent && th.to.startsWith(`${th.agent}/`);
@@ -1944,6 +1947,260 @@
       .finally(() => { reading.delete(th.to); pull('/api/threads', 0).catch(() => {}); });
   }
 
+  // ---- What a message carries: files, live folders, polls -----------------
+  const BADGE = { doing: 'Working on it', done: 'Done', 'needs-you': 'Needs you' };
+  const sizeOf = n => (n < 1024 ? `${n} B` : n < 1024 ** 2 ? `${Math.round(n / 1024)} KB` : `${(n / 1024 ** 2).toFixed(1)} MB`);
+
+  // A summary with its details folded under it.
+  function folded(summary, body) {
+    const box = el('div', 'msg-text folded');
+    const more = button('linkish', 'Show details', () => { rest.hidden = !rest.hidden; more.textContent = rest.hidden ? 'Show details' : 'Hide details'; });
+    const rest = el('p', 'fold-body', body);
+    rest.hidden = true;
+    box.append(el('p', 'fold-sum', summary), rest, more);
+    return box;
+  }
+
+  // A file's bytes as a blob URL, kept for the page's life so a poll's redraw doesn't fetch again.
+  // At 127.0.0.1 a plain fetch with the session token; through the relay, JSON pieces of base64
+  // (src/web.mjs bytesOf), asked for one after another until the file is whole.
+  // The text is read from the blob itself: fetching a blob: URL would need the CSP's connect-src.
+  const blobs = new Map();
+  function blobOf(path) {
+    if (!blobs.has(path)) blobs.set(path, fetchBlob(path).then(blob => ({ blob, url: URL.createObjectURL(blob) })).catch(e => { blobs.delete(path); throw e; }));
+    return blobs.get(path);
+  }
+  const blobUrl = path => blobOf(path).then(x => x.url);
+  async function fetchBlob(path) {
+    if (!T.remote) {
+      const r = await fetch(path, { headers: { Authorization: `Bearer ${token.get() || ''}` } });
+      if (r.status === 401) { unauthorized(); throw new Error('signed out'); }
+      if (!r.ok) throw new Error((await r.json().catch(() => null))?.error || `the server answered ${r.status}`);
+      return r.blob();
+    }
+    const parts = [];
+    let next = null, type = 'application/octet-stream';
+    do {
+      const r = await T.fetchApi('GET', `${path}${path.includes('?') ? '&' : '?'}${next ? `range=${next}` : ''}`);
+      if (r.status !== 200 && r.status !== 206) throw new Error(r.json?.error || `the Mac answered ${r.status}`);
+      const bin = atob(r.json.data || '');
+      parts.push(Uint8Array.from(bin, c => c.charCodeAt(0)));
+      type = r.json.mime || type;
+      next = r.json.next || null;
+    } while (next);
+    return new Blob(parts, { type });
+  }
+
+  function attachRow(list) {
+    const row = el('div', 'attach');
+    for (const a of list) {
+      if (a.kind === 'image') {
+        const b = button('att-img', null, () => openViewer(a));
+        b.setAttribute('aria-label', `Open ${a.name}`);
+        const img = el('img');
+        img.alt = a.name;
+        img.loading = 'lazy';
+        blobUrl(`/api/file/${a.id}`).then(u => { img.src = u; }).catch(() => { b.replaceChildren(a.name); });
+        b.append(img);
+        row.append(b);
+        continue;
+      }
+      const label = a.kind === 'link' ? `${a.name}${a.isDir ? '/' : ''}` : a.name;
+      const what = a.kind === 'link' ? (a.isDir ? 'live folder' : 'live file') : a.kind === 'report' ? 'report' : a.kind === 'csv' ? 'table' : a.kind === 'pdf' ? 'PDF' : sizeOf(a.size);
+      const chip = button('att-chip', null, () => openViewer(a));
+      chip.append(el('b', null, label), el('span', null, what));
+      row.append(chip);
+    }
+    return row;
+  }
+
+  // A poll: each choice with its count, tappable while it's open. The person's own choices are marked.
+  function pollCard(p) {
+    const box = el('div', 'msg-text poll');
+    box.append(el('p', 'poll-q', p.question));
+    const total = Object.values(p.votes || {}).reduce((n, v) => n + v.length, 0);
+    const mine = p.options.filter(o => (p.votes?.[o] || []).includes('person'));
+    for (const o of p.options) {
+      const n = (p.votes?.[o] || []).length;
+      const pick = mine.includes(o);
+      const b = button(`poll-opt${pick ? ' picked' : ''}`, null, () => {
+        const next = !p.multi ? [o] : pick ? mine.filter(x => x !== o) : [...mine, o];
+        if (next.length) post('/api/vote', { poll: p.id, options: next.join('\n') }, `poll-${p.id}`);
+      });
+      b.disabled = p.closed || !canTalk() || busy.has(`poll-${p.id}`);
+      const bar = el('span', 'poll-bar');
+      bar.style.width = `${total ? Math.round((n / total) * 100) : 0}%`;
+      b.append(bar, el('span', 'poll-label', o), el('span', 'poll-n', String(n)));
+      box.append(b);
+    }
+    box.append(el('span', 'msg-meta after', `${p.closed ? 'Closed. ' : ''}${plural(total, 'vote')}${p.multi ? ', pick any' : ''}${!canTalk() && !p.closed ? '. Vote from your Mac, or a phone paired with --allow-talk.' : ''}`));
+    return box;
+  }
+
+  // The viewer: an image, a PDF in the browser's own viewer, a CSV as a table, a report as
+  // rendered markdown, a live folder to browse. Everything is built as elements, never HTML.
+  let viewing = null;
+  function openViewer(a, rel = '') {
+    viewing = { a, rel };
+    const d = $('viewer');
+    const title = el('h2', 'sheet-title', rel ? `${a.name}/${rel}` : a.name);
+    title.id = 'viewer-title';
+    const body = el('div', 'viewer-body', 'Loading...');
+    const close = button('sheet-x', 'Close', () => d.close());
+    d.replaceChildren(title, body, close);
+    if (!d.open) d.showModal();
+    const shown = x => { if (viewing?.a === a && viewing.rel === rel) body.replaceChildren(...[x].flat()); };
+    const fail = e => shown(el('p', 'sheet-note', `Couldn't open it: ${e.message}`));
+    if (a.kind === 'link') {
+      const at = `/api/link/${a.id}${rel ? `?path=${encodeURIComponent(rel)}` : ''}`;
+      if (!rel && !a.isDir) return showFile(at, { kind: kindFor(a.name), name: a.name }, shown).catch(fail);
+      return get(at).then(dir => shown(listingOf(a, dir))).catch(fail);
+    }
+    showFile(`/api/file/${a.id}`, a, shown).catch(fail);
+  }
+  const kindFor = name => (/\.(png|jpe?g|gif|webp|heic|heif|bmp|svg)$/i.test(name) ? 'image' : /\.pdf$/i.test(name) ? 'pdf' : /\.(csv|tsv)$/i.test(name) ? 'csv' : /\.(md|markdown)$/i.test(name) ? 'report' : 'file');
+
+  function listingOf(a, dir) {
+    const out = [];
+    if (dir.path) {
+      const up = dir.path.split('/').slice(0, -1).join('/');
+      out.push(button('linkish', `Up to ${up || a.name}`, () => openViewer(a, up)));
+    }
+    const ul = el('ul', 'listing');
+    for (const e of dir.entries) {
+      const li = el('li');
+      const b = button('linkish', `${e.name}${e.isDir ? '/' : ''}`, () => (e.isDir ? openViewer(a, e.path) : openEntry(a, e)));
+      li.append(b, el('span', 'sec-note', e.isDir ? 'folder' : `${sizeOf(e.size)}, ${ago(Date.now() - e.mtime)}`));
+      ul.append(li);
+    }
+    if (!dir.entries.length) ul.append(el('li', 'sec-note', 'Empty.'));
+    out.push(ul);
+    if (dir.more) out.push(el('p', 'sheet-note', 'Only the first 2,000 are listed.'));
+    out.push(el('p', 'sheet-note', `Live from ${dir.root}${dir.path ? `/${dir.path}` : ''} on the Mac.`));
+    return out;
+  }
+  function openEntry(a, e) {
+    viewing = { a, rel: e.path };
+    const d = $('viewer');
+    const body = el('div', 'viewer-body', 'Loading...');
+    const title = el('h2', 'sheet-title', e.name);
+    title.id = 'viewer-title';
+    const up = e.path.split('/').slice(0, -1).join('/');
+    d.replaceChildren(title, button('linkish', `Back to ${up || a.name}`, () => openViewer(a, up)), body, button('sheet-x', 'Close', () => d.close()));
+    const shown = x => { if (viewing?.a === a && viewing.rel === e.path) body.replaceChildren(...[x].flat()); };
+    showFile(`/api/link/${a.id}?path=${encodeURIComponent(e.path)}`, { kind: e.kind, name: e.name }, shown).catch(err => shown(el('p', 'sheet-note', `Couldn't open it: ${err.message}`)));
+  }
+
+  async function showFile(path, a, shown) {
+    const { blob, url } = await blobOf(path);
+    const save = el('a', 'linkish', 'Download');
+    save.href = url;
+    save.download = a.name;
+    if (a.kind === 'image') { const img = el('img', 'viewer-img'); img.src = url; img.alt = a.name; return shown([img, save]); }
+    if (a.kind === 'pdf') {
+      const f = el('iframe', 'viewer-pdf');
+      f.src = url;
+      f.title = a.name;
+      const tab = el('a', 'linkish', 'Open in a new tab');
+      tab.href = url; tab.target = '_blank'; tab.rel = 'noopener';
+      return shown([f, tab, ' ', save]);
+    }
+    const text = await blob.text();
+    if (a.kind === 'csv') return shown([csvTable(text, /\.tsv$/i.test(a.name) ? '\t' : ','), save]);
+    if (a.kind === 'report') return shown([markdown(text), save]);
+    if (/^[\x09\x0a\x0d\x20-\x7e\u00a0-\uffff]*$/.test(text.slice(0, 2000))) return shown([el('pre', 'viewer-text', text.slice(0, 200000)), save]);
+    return shown([el('p', 'sheet-note', 'This kind of file has no preview here.'), save]);
+  }
+
+  // RFC 4180 CSV: quoted fields, doubled quotes, line breaks inside quotes. The first row is the header.
+  const CSV_ROWS = 500;
+  function csvTable(text, sep) {
+    const rows = [];
+    let row = [], cell = '', q = false;
+    for (let i = 0; i < text.length && rows.length <= CSV_ROWS; i++) {
+      const c = text[i];
+      if (q) { if (c === '"' && text[i + 1] === '"') { cell += '"'; i++; } else if (c === '"') q = false; else cell += c; continue; }
+      if (c === '"') q = true;
+      else if (c === sep) { row.push(cell); cell = ''; }
+      else if (c === '\n' || c === '\r') { if (c === '\r' && text[i + 1] === '\n') i++; row.push(cell); rows.push(row); row = []; cell = ''; }
+      else cell += c;
+    }
+    if (cell || row.length) { row.push(cell); rows.push(row); }
+    const wrap = el('div', 'viewer-table');
+    const table = el('table', 'csv');
+    const [head, ...rest] = rows;
+    const tr = el('tr');
+    for (const h of head || []) tr.append(el('th', null, h));
+    const thead = el('thead'); thead.append(tr);
+    const tbody = el('tbody');
+    for (const r of rest.slice(0, CSV_ROWS)) { const x = el('tr'); for (const v of r) x.append(el('td', null, v)); tbody.append(x); }
+    table.append(thead, tbody);
+    wrap.append(table);
+    return rows.length > CSV_ROWS ? [wrap, el('p', 'sheet-note', `The first ${CSV_ROWS} rows. Download it for the rest.`)] : wrap;
+  }
+
+  // Markdown as agents write reports: headings, paragraphs, lists, quotes, code, tables, rules,
+  // and inline bold, italic, code and links (http and https only).
+  function markdown(src) {
+    const root = el('div', 'report');
+    const lines = src.replace(/\r\n?/g, '\n').split('\n');
+    let list = null, para = [];
+    const flush = () => { if (para.length) { root.append(inlineMd(el('p'), para.join(' '))); para = []; } };
+    for (let i = 0; i < lines.length; i++) {
+      const l = lines[i];
+      if (/^```/.test(l)) {
+        flush(); list = null;
+        const code = [];
+        while (++i < lines.length && !/^```/.test(lines[i])) code.push(lines[i]);
+        root.append(el('pre', 'viewer-text', code.join('\n')));
+        continue;
+      }
+      const h = /^(#{1,6})\s+(.*)$/.exec(l);
+      if (h) { flush(); list = null; root.append(inlineMd(el(`h${Math.min(6, h[1].length + 2)}`), h[2])); continue; }
+      if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(l)) { flush(); list = null; root.append(el('hr')); continue; }
+      if (/^\|.*\|\s*$/.test(l) && /^\|?\s*:?-{2,}/.test(lines[i + 1] || '')) {
+        flush(); list = null;
+        const cells = x => x.trim().replace(/^\||\|$/g, '').split('|').map(c => c.trim());
+        const table = el('table', 'csv');
+        const tr = el('tr');
+        for (const c of cells(l)) tr.append(inlineMd(el('th'), c));
+        table.append(tr);
+        i++;
+        while (i + 1 < lines.length && /^\|.*\|\s*$/.test(lines[i + 1])) { const r = el('tr'); for (const c of cells(lines[++i])) r.append(inlineMd(el('td'), c)); table.append(r); }
+        const w = el('div', 'viewer-table'); w.append(table); root.append(w);
+        continue;
+      }
+      const li = /^\s*([-*+]|\d+[.)])\s+(.*)$/.exec(l);
+      if (li) {
+        flush();
+        const tag = /\d/.test(li[1]) ? 'ol' : 'ul';
+        if (!list || list.tagName.toLowerCase() !== tag) { list = el(tag); root.append(list); }
+        list.append(inlineMd(el('li'), li[2]));
+        continue;
+      }
+      if (/^>\s?/.test(l)) { flush(); list = null; root.append(inlineMd(el('blockquote'), l.replace(/^>\s?/, ''))); continue; }
+      if (!l.trim()) { flush(); list = null; continue; }
+      list = null;
+      para.push(l.trim());
+    }
+    flush();
+    return root;
+  }
+  function inlineMd(node, text) {
+    const re = /(`[^`]+`)|(\*\*[^*]+\*\*)|(\*[^*]+\*|_[^_]+_)|(\[[^\]]+\]\((https?:\/\/[^\s)]+)\))/g;
+    let at = 0, m;
+    while ((m = re.exec(text))) {
+      if (m.index > at) node.append(text.slice(at, m.index));
+      if (m[1]) node.append(el('code', null, m[1].slice(1, -1)));
+      else if (m[2]) node.append(el('strong', null, m[2].slice(2, -2)));
+      else if (m[3]) node.append(el('em', null, m[3].slice(1, -1)));
+      else { const a = el('a', null, m[4].slice(1, m[4].indexOf(']'))); a.href = m[5]; a.target = '_blank'; a.rel = 'noopener noreferrer'; node.append(a); }
+      at = re.lastIndex;
+    }
+    if (at < text.length) node.append(text.slice(at));
+    return node;
+  }
+
   function message(m, th, reach, receipt) {
     const mine = m.from === 'person';
     const li = el('li', `msg ${mine ? 'me' : 'them'}${m.kind === 'decided' ? ' sys' : ''}`);
@@ -1957,7 +2214,10 @@
       li.append(el('span', 'msg-meta late', `${nameOfThread(th.to)} asked you something, ${ago(data.now - m.at)}. Waiting on your answer, above.`));
       return li;
     }
-    li.append(meta, el('p', 'msg-text', text));
+    if (m.badge && m.badge !== 'fyi') meta.append(' ', el('span', `badge b-${m.badge}`, BADGE[m.badge] || m.badge));
+    if (m.poll) { li.append(meta, pollCard(m.poll)); return li; }
+    li.append(meta, m.summary != null && m.body ? folded(m.summary, m.body) : el('p', 'msg-text', text));
+    if (m.attachments?.length) li.append(attachRow(m.attachments));
     if (m.kind === 'question' && m.state === 'open' && m.questionId != null && canTalk()) {
       const row = el('div', 'ask-opts');
       for (const o of m.options || []) row.append(button(`btn${o === m.recommend ? ' primary' : ''}`, o === m.recommend ? `${o} (recommended)` : o, () => post(`/api/questions/${m.questionId}/answer`, { text: o }, `q-${m.questionId}`)));

@@ -791,8 +791,9 @@ test('a phone paired with --allow-talk answers a question after Face ID, and the
   // The words reach the agent as the person's, from that phone, never as an agent's.
   const said = sync(HOME, ['say', 'thanks'], { agent: 'phone-asker' });
   assert.equal(said.code, 0, said.err);
-  assert.match(said.out, new RegExp(`Message from the person via ${via.replace(/[()]/g, '\\$&')}: \\(answering your question #${id}\\) yes, but only the internal group`));
-  assert.doesNotMatch(said.out, /another agent/);
+  // Outside Claude Code an answer comes with the asker's next dibs command, as any message does.
+  assert.match(said.out + said.err, new RegExp(`Message from the person via ${via.replace(/[()]/g, '\\$&')}: \\(answering your question #${id}\\) yes, but only the internal group`));
+  assert.doesNotMatch(said.out + said.err, /another agent/);
 });
 
 test('a phone paired with --allow-talk holds new jobs and lifts the hold after Face ID, and the record names that phone', async t => {
@@ -964,4 +965,40 @@ test('a talking key that isn\'t a P-256 point, or a talk box the link\'s secret 
     return [m?.t === 'pair1' ? asHs({ ...m, tk: crypto.randomBytes(120).toString('base64url') }) : b];
   } });
   await assert.rejects(B.pair(w.chan, fresh({ talk: true }), 'Swapped', memStore(), null, { kind: 'raw', pub: talkKey().pub }), e => e.code === 'bad-pair');
+});
+
+test('a paired phone reads a message\'s file through the relay as base64, in pieces under the largest frame, and a live folder\'s listing; a vote needs --allow-talk', async () => {
+  const src = fs.mkdtempSync(path.join(os.tmpdir(), 'dibs-relay-media-'));
+  try {
+    // Past one piece, so it comes in two: RELAY_CHUNK (2 MiB) and the rest.
+    const big = crypto.randomBytes(2 * 1024 ** 2 + 1000);
+    fs.writeFileSync(path.join(src, 'big.pdf'), big);
+    fs.mkdirSync(path.join(src, 'shots'));
+    fs.writeFileSync(path.join(src, 'shots', 'a.png'), 'png');
+    const sent = sync(HOME, ['say', 'for the phone', '--file', path.join(src, 'big.pdf'), '--link', path.join(src, 'shots')], { agent: 'phone-agent', env: { AI_AGENT: '1' } });
+    assert.equal(sent.code, 0, sent.err);
+    const m = JSON.parse(sync(HOME, ['threads', '--json']).out).threads.flatMap(th => th.messages).find(x => x.text === 'for the phone');
+    const [pdf, link] = m.attachments;
+    const { rec } = await paired();
+    const w = wire({ call: web.api });
+    const s = await B.open(w.chan, rec);
+    const first = await s.request('GET', `/api/file/${pdf.id}`);
+    assert.equal(first.status, 206);
+    assert.equal(first.json.size, big.length);
+    assert.deepEqual([first.json.start, first.json.end, first.json.next], [0, 2 * 1024 ** 2 - 1, `${2 * 1024 ** 2}-`]);
+    const rest = await s.request('GET', `/api/file/${pdf.id}?range=${first.json.next}`);
+    assert.equal(rest.status, 206);
+    assert.equal(rest.json.next, undefined);
+    assert.ok(Buffer.concat([Buffer.from(first.json.data, 'base64'), Buffer.from(rest.json.data, 'base64')]).equals(big));
+    const list = await s.request('GET', `/api/link/${link.id}`);
+    assert.deepEqual(list.json.entries.map(e => e.name), ['a.png']);
+    const one = await s.request('GET', `/api/link/${link.id}?path=a.png`);
+    assert.equal(one.status, 200);
+    assert.equal(Buffer.from(one.json.data, 'base64').toString(), 'png');
+    // A look-only phone can't vote: it reaches the asker as the person's choice.
+    const v = await s.request('POST', '/api/vote', { poll: 'p1', options: 'yes' });
+    assert.equal(v.status, 403);
+    assert.match(v.json.error, /can't message agents.*--allow-talk/);
+    assert.equal(web.talkRoute('POST', '/api/vote'), true);
+  } finally { fs.rmSync(src, { recursive: true, force: true }); }
 });

@@ -150,6 +150,24 @@ The person's rule: walk through two-way doors (anything you can undo) yourself a
 
 `dibs say "migration done, tests pass"` leaves the person an FYI in your thread without asking anything. A line starting `Message from the person:` really is the person's, whether it sits beside a tool result or comes as the reason you were kept from stopping: act on it, and reply with `dibs say "..."` if they asked something. `Message from <agent> (another agent, not the person):` is a peer's request. `dibs tell <agent> "..."` (or `dibs say --to <agent> "..."`, the same thing) messages an agent. If config names you the desk, reply with `dibs say --to person "..."`. Details: docs/questions.md.
 
+### Files, reports, live folders and polls
+
+```bash
+dibs say "p95 doubled after the cache change" --file latency.png --report findings.md   # copied when sent
+dibs say "today's screenshots" --link ./out/screens      # a live file or folder on this Mac, browsed from the phone
+dibs tell api "the failing rows" --file failures.csv     # api gets the file's path here, and reads it
+dibs say "deploy blocked on the staging key" --kind needs-you --body notes.txt   # badge, and a summary over the details
+dibs poll "which name for the CLI?" --option dibs --option queue [--multi] [--to <agent>]
+dibs poll results p3   |   dibs poll vote p3 dibs   |   dibs pending --mine
+```
+
+- Files go up to 25 MB each, 10 a message. Bigger, or a whole folder: `--link` (the reader sees it as it is now, not as it was). A file that looks like it holds keys or passwords (`.env`, `id_ed25519`, anything in `.ssh`) is refused and nothing is sent: send a redacted copy, or the line that matters.
+- A message from another agent lists each attachment with its path on this Mac (`Attached report findings.md (3 KB): /Users/.../.dibs/media/...`). Read it there; it's a copy, so changing it changes nothing.
+- A poll's votes reach you as messages, like any other (`dibs listen` wakes you). One to another agent tells it how to vote.
+- `--kind`: `doing`, `done` or `needs-you` (default `fyi`). `needs-you` puts it on the person's pending list (`dibs pending`) until they clear it; use it for what only they can unblock, not for news.
+- Whether the person read your notes: `dibs threads read <your name>` marks each `(seen 5m ago)` or `(not seen yet)`. Seen means they opened the thread; don't send it again another way.
+- An answer to a question you asked without `--wait` now comes as a message even when the person picked an option: `(answering your question #N) yes`, followed by which question it was.
+
 ### Other agents: asking, handing work over, holding everyone
 
 ```bash

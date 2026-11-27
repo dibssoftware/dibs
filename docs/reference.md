@@ -52,6 +52,10 @@ dibs tell web-app "use the staging database"   # reaches the agent on its next t
 dibs tell desk "why is my build waiting?"      # the agent config.json names as "desk" answers you with dibs say --to person
 dibs tell --all "no deploys until 15:00"       # every agent running here: Claude Code sessions, their recent subagents, listeners
 dibs tell api "which port is staging on?" --wait 5m   # wait for its answer (its dibs say --to you) and print only that; exit 75: none in time
+dibs say "the latency chart" --file chart.png --report findings.md --link ./screenshots   # files (copied, 25 MB each), a markdown report, a live folder
+dibs say "deploy blocked" --kind needs-you --body notes.txt   # a badge (fyi, doing, done, needs-you) and a one-line summary over the details
+dibs poll "which name?" --option dibs --option queue [--multi] [--to <agent>]   # each vote reaches the asker as a message; dibs poll results p1
+dibs pending            # everything waiting on you: open questions, polls, needs-you notes; dibs pending clear <id>; agents: dibs pending --mine
 dibs handoff "fix the flaky login test" --to api -m "fails 1 in 5 on CI"   # hand work over; no --to: whichever agent takes it first
 dibs handoff take h3    # then: dibs handoff done h3 "what you did", or back h3 "why"; the sender hears each. dibs handoff list
 dibs halt --for 7m -m "restarting the mini"   # no new dibs job starts until then; running ones go on; every agent is told. dibs halt off
@@ -92,7 +96,7 @@ Open http://127.0.0.1:7421 and type the code. The rail on the left switches betw
 
 - **Now**: alerts first: anything wrong, why, and the one fix, until it resolves (then when it did). Then every agent's running and waiting jobs on a timeline that spans only the time something is in, file locks, tasks with their ETAs, and every `dibs progress` post, live. Click a job to make it go first, give it back its normal place, let others go first, pause, resume or stop it (stop asks twice). Pick an agent to hold all its jobs back (`dibs cap`).
 - **Questions**: what agents asked you at one-way doors. Answer with an option or your own words, or say not now.
-- **Messages**: one thread per agent. What you send reaches the agent with its next tool call.
+- **Messages**: one thread per agent. What you send reaches the agent with its next tool call. Images an agent sent show in the thread; PDFs, CSVs (as a table), reports (rendered markdown) and live folders open in a viewer, and polls take a tap.
 - **Stats**: run and wait time by agent and by resource, how often jobs waited longer than they ran, failures by exit code, what held jobs back, top commands, ETAs met, a daily trend, a day-by-hour heatmap, and the machine's load, memory and disk over time. Agents get the same numbers from `dibs stats --me`.
 - **Scheduled**: `dibs later` runs coming up and ended this week; cancel one.
 - **While you were away**: back after 15 minutes or more, the page starts with what agents finished, what they're stuck on, what missed a deadline and what they decided without you. `dibs recap` says the same in a terminal, and your phone gets a notification when an agent finishes a task or says it's stuck.
@@ -104,6 +108,17 @@ Every change on the page runs the same CLI command you would, as you, so `dibs h
 The same server is an MCP server at `http://127.0.0.1:7421/mcp`, so your own Claude can answer "what are my agents doing?". Add it to Claude Code with `claude mcp add --transport http dibs http://127.0.0.1:7421/mcp`; the client opens a sign-in page in your browser, and you type a code from `dibs pair`. With a plain `dibs pair` code it gets read-only tools: `board`, `agents`, `agent`, `progress`, `stats`, `questions`, `history`, `resource`, `machines` and `messages`. A code from `dibs pair --allow-actions` adds tools that act: post progress, answer questions, message agents and you, hold and release, and boost, pause, resume and stop jobs. It acts as an agent named after the client (`mcp-<name>`), never as you, so agents treat its messages as a peer's. A model reads text agents wrote, and text can steer a model, so give actions only to a client you'd trust with them. A code from `dibs pair --allow-commands` also lets a client signed in here (never through mcp.dibs.cc) queue commands to run on this Mac with `queue_run`, the way `dibs later` does. `dibs pair --list` shows what's signed in and `dibs pair --revoke <id|all>` signs it out.
 
 It answers only on 127.0.0.1 unless you pass `--bind <address>` (your Tailscale address, say), and only to requests that name that address, so a web page can't reach it by DNS rebinding. Codes and tokens are stored hashed in `~/.dibs/web.json`. After 10 wrong codes in 10 minutes every try is refused until the window passes; open codes stay good. To let claude.ai or another Claude account read your board, `dibs relay mcp on` serves it at `https://mcp.dibs.cc/mcp` through the relay (docs/relay.md).
+
+### What a message carries
+
+For anything that reads `dibs threads --json`, `/api/threads` or `dibs listen --json`. Every field here is optional; a client that ignores them still shows `text`, which holds the whole message.
+
+- `attachments: [{id, kind, name, size, mime, isDir?, path?}]`. `kind` is `image`, `pdf`, `csv`, `report` (markdown), `file` or `link`. A file is copied when sent (up to 25 MB, 10 a message, 500 MB kept in all, each for a week) and read with GET `/api/file/<id>`. A `link` is a live file or folder on the Mac (`isDir`, and `path`, where it is there), read with GET `/api/link/<id>[?path=<relative>]`: a folder answers `{id, name, root, path, isDir: true, entries: [{name, path, isDir, size, mtime, kind, mime}], more?}`. Reads under a link never leave it, and key-looking files (the rule that keeps them off other machines) are never sent, listed or served. In `dibs listen --json` each attachment also has `path`, the file on this Mac an agent reads.
+- `poll: {id, question, options, multi, votes: {option: [who]}, closed}`, on a line of `kind: "poll"` in the asker's thread (a poll to the person) or on a message to another agent. `who` is `person` or an agent's name. Vote with POST `/api/vote {poll, options}` (`options` a list, or one choice a line); the asker gets a message for each vote, marked `vote: <poll id>`.
+- `badge`: `fyi`, `doing`, `done` or `needs-you` (`dibs say --kind`). `summary` and `body`: a one-line summary and the details under it (`--body`, or the lines after the first); `text` is both.
+- `answers: {questionId, option?}` on the message that carries the person's answer to a question.
+- `seen`, `seenAt` on an agent's lines: whether the person has opened the thread since (the page, the phone, `dibs threads read`), and when.
+- GET `/api/pending` answers `{pending: [...], count}`, oldest first: `{type: "question", id: "q12", questionId, who, at, text, options, recommend, why, prio, oneWay, cantUndo, needsYou, waiting}`, `{type: "poll", id: "p3", who, at, text, poll}`, `{type: "note", id: "m40", who, at, text, body?, seen, seenAt}`. POST `/api/pending/clear {id}` dismisses the question, closes the poll or clears the note.
 
 ## Mac app
 

@@ -88,7 +88,9 @@ export function gather(cfg = loadConfig(), t = now()) {
   for (const x of th.threads) {
     if (!x.unread) continue;
     const unread = x.messages.filter(m => m.from === 'agent' && m.kind !== 'delivered').slice(-x.unread);
-    for (const m of unread) if (m.kind === 'note') out.push({ key: m.id, kind: 'note', who: x.desk ? 'dibs' : x.to, text: m.text, thread: x.to, held: off });
+    // A poll buzzes as a note does; a note marked needs-you (dibs say --kind needs-you) as a question that needs the person.
+    for (const m of unread) if (m.kind === 'note' || m.kind === 'poll') out.push({ key: m.id, kind: m.badge === 'needs-you' ? 'needs' : 'note', who: x.desk ? 'dibs' : x.to,
+      text: m.kind === 'poll' ? `Poll: ${m.text}` : m.summary ?? m.text, thread: x.to, held: off });
   }
   for (const x of handoffsNow(t)) {
     // Work a session left unfinished (src/carry.mjs): the person hears at once when no listening

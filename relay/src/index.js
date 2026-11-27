@@ -115,7 +115,7 @@ const machineId = async pub => b64u((await crypto.subtle.digest('SHA-256', new U
 // frame: the one origin the page may embed (the account page's person check on mcp.dibs.cc), or none.
 function pageHeaders(host, frame = null) {
   return {
-    'Content-Security-Policy': `default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self' wss://${host}${host.startsWith('127.0.0.1:') || host.startsWith('localhost:') ? ` ws://${host}` : ''}; manifest-src 'none'; worker-src 'none'; frame-src ${frame || "'none'"}; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types 'none'`,
+    'Content-Security-Policy': `default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' wss://${host}${host.startsWith('127.0.0.1:') || host.startsWith('localhost:') ? ` ws://${host}` : ''}; manifest-src 'none'; worker-src 'none'; frame-src ${frame ? `${frame} blob:` : 'blob:'}; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types 'none'`,
     'Strict-Transport-Security': 'max-age=63072000; includeSubDomains',
     'X-Frame-Options': 'DENY',
     'X-Content-Type-Options': 'nosniff',

@@ -113,7 +113,9 @@ test('questions and messages from the page: answer, dismiss, tell and read, each
   const told = await w.post('/api/tell', { to: 'a1', text: '-use the staging database' });
   assert.equal(told.status, 200, JSON.stringify(told.json));
   const th = (await w.get('/api/threads')).json.threads.find(x => x.to === 'a1');
-  const mine = th.messages.find(m => m.from === 'person' && m.kind === 'message');
+  // The picked option reached the agent too (nobody was waiting on it), tied to its question.
+  assert.deepEqual(th.messages.find(m => m.answers)?.answers, { questionId: first.id, option: 'yes' });
+  const mine = th.messages.find(m => m.from === 'person' && m.kind === 'message' && !m.answers);
   assert.equal(mine.text, '-use the staging database');
   assert.equal(mine.by, undefined, 'from the person, not an agent');
   assert.equal(overrides(w.home, 'tell')[0].by, 'the person');
