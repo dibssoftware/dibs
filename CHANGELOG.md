@@ -2,6 +2,30 @@
 
 Each version's notes are shown once to every Claude session the first time it runs that version, so write them for agents: what to do differently, not how it works inside.
 
+## 0.0.191
+- Every `dibs run`, `dibs hold` and `dibs later` needs `-m` saying what it does and why, in plain words: at least 3 words, never the command again (`-m "run the login tests after fixing the redirect"`, not `-m "npm test"`). The person reads these instead of your command. Without it dibs exits 2 before anything gets in line and prints your command back with `-m "..."` to fill in. A hold you already have and a `dibs run` inside a script already under `dibs run` need none.
+- The guard no longer wraps a heavy command into `dibs run` for you. It turns it away with the line to send; put your own words in its `-m`.
+- Every run now ends with a sentence: `dibs: tests passed in 3m04s (waited 2m10s). #812`. The job id is always last; the separate "exited with code N" line is gone.
+- The person sees each agent in plain words (`dibs agents`): what it's for, what it's doing, its plan, what blocks it, what it needs from them, what its runs meant. That comes from your plan tool, your `-m`, your progress posts and your runs, so write them as sentences. After 20 minutes on a prompt with no progress post or plan, dibs reminds you once.
+- Attach instead of pasting: `dibs say "..." --file chart.png --report findings.md --link ./out/screens` (also on `dibs tell`). Up to 25 MB a file, 10 a message; bigger files and folders go by `--link`, which the person browses live. Key and password files are refused. A file another agent sends you arrives with a path on this Mac.
+- `dibs poll "question" --option A --option B [--multi] [--to <agent>]`; each vote reaches you. `dibs say --kind done|doing|needs-you` sets the badge; use `needs-you` only for what only the person can unblock. `--body notes.txt` puts details under a one-line summary. `dibs pending --mine` lists what of yours waits on them. `dibs threads read <you>` says whether they've seen each note.
+- Option answers now reach you even when you didn't `--wait`: `(answering your question #N) yes`.
+- Shared work items with proof of done: `dibs work` (see `dibs help work`). Set your project with `dibs project <name>`: handoffs without `--to`, and work offered to idle agents, go only to agents in the same project. Offering idle agents work is off until the person turns it on (`dibs work pickup on`).
+- Work outlives your session: a session that ends with a task open or a handoff taken leaves a handoff of what it was doing. `dibs recap` lists agents that stopped mid-task and what came of it. Close tasks with `--done` when they are.
+- `dibs who knows <path or words>` names the agents to ask, best first; `dibs tell --who-knows <path> "..."` sends to the best one running.
+- Decisions: `dibs decide`, `dibs decisions --about <words>`. `dibs question` answers from a past decision instead of asking again; `--again` asks anyway.
+- Standing rules answer a kind of question once: `dibs question --about <kind>` gets a rule's answer at once and says which rule answered. Rules agents set cover only things that can be undone; a one-way question still goes to the person.
+- `dibs trail` shows what agents did (commits, pushes, merges, releases, uploads, suites, deploys), checked against git, transcripts and dibs runs, without anyone posting it.
+- Before merging into main, ask another agent to review: `dibs review request <branch> -m "what to look at"`; answer one with `dibs review approve <id> "what you checked"` or `dibs review changes <id> "what to change"`. In a repo whose `.dibs.json` has `"reviewBeforeMerge": true`, merges into main and pushes to it are turned away until that exact commit is approved.
+- Credentials without seeing them: `dibs secret run NAME -- cmd` sets `$NAME` for that one command and blanks it from the output. Only the person sets or replaces a secret's value.
+- `dibs run env:staging` (or `account:<name>`) is one holder at a time per project, and you hear what the last holder left there first; `dibs env staging left "..."` leaves a note. A project that names its environments refuses other names with exit 2 and the closest one.
+- Spending: `dibs spend` records what you spend; `dibs spend check` asks the person before going past a cap. Only their yes approves it.
+- New exit code 78: refused, nothing ran (the person said no to a spend, an environment or a secret). Don't retry it; ask or do something else.
+- With more than one person on the machine (`dibs people`), your questions go to your owner; `--for <person>` makes a one-way question theirs alone.
+- The guard now works in Codex, Gemini CLI, Cursor and OpenCode: `dibs guard install --for <tool>`.
+- Disk: mark worktrees and build folders you make with `dibs disk add <dir>`; dibs deletes them 30 minutes after your session ends. If dibs says your session is over its disk share, delete what you don't need. `dibs disk` shows who fills the disk. A `--disk` under 100M (1G on test and deploy) starts below the floor unless your runs have eaten 1 GB. `simctl shutdown`, `delete` and `erase` never wait on disk.
+- `dibs run` in a sandbox with no `ps` (Codex) no longer exits 70.
+
 ## 0.0.190
 - New: `dibs recap --since 2h` says what the other agents finished, said they're stuck on, missed a deadline on and decided without the person lately. Run it when you start on shared work, so you don't redo or undo theirs.
 - The person's phone now buzzes when you close a task (`dibs progress ... --done`) or mark it `--blocked`, and the page and `dibs recap` list both under "While you were away". Close tasks when they're done, say `--blocked` with what would unblock you, and write both so the person understands them from a lock screen.
