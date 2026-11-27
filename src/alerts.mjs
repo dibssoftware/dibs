@@ -36,6 +36,7 @@ import { sessionFiles } from './proc.mjs';
 import { EVENTS } from './events.mjs';
 import { serviceHealth, logName } from './service.mjs';
 import { hogHint } from './hogs.mjs';
+import { useHint } from './diskuse.mjs';
 import { underLock, heldBy } from './lock.mjs';
 import { now, bytes, clock, gb, die } from './util.mjs';
 import { dim, red, amber, wrap } from './style.mjs';
@@ -415,7 +416,7 @@ function memoryFix(list) {
 }
 
 function diskFix() {
-  return `Free disk: build output, caches and scratch folders${hogHint()}.`;
+  return `Free disk: build output, caches and scratch folders${hogHint()}${useHint()}.`;
 }
 
 const median = xs => { if (!xs.length) return 0; const a = [...xs].sort((x, y) => x - y); return a[Math.floor(a.length / 2)]; };

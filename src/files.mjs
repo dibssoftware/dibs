@@ -940,7 +940,7 @@ const ALIASES = { done: 'release', renew: 'hold', ls: 'status', board: 'status' 
 // their own. A word the hook can't read ($VAR) matches any one word.
 // Every other call is keyed the same way, by all its words, so two subagents
 // running `dibs run sim -- ...` at once each claim their own note.
-const TALK_VERBS = new Set(['say', 'question', 'later', 'progress', 'listen']);
+const TALK_VERBS = new Set(['say', 'question', 'later', 'progress', 'listen', 'disk']);
 export const talkKey = (verb, words) => `${verb}|${words.join('\0')}`;
 // A word the hook can't read ("files:$R/a.ts", $(...)) stands for any one word.
 const WILD = '\u0001';

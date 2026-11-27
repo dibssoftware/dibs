@@ -27,6 +27,7 @@ export const DEFAULT_CONFIG = {
   cores: 6,              // CPU cores running jobs may use at once: what each was last measured using, or asked for until then. Lower means a quieter fan and slower queues
   minFreeMem: 15,        // jobs of 2G+ wait while the OS reports less than this % of memory free
   minDisk: '5G',         // nothing starts below this much free disk
+  diskShare: null,       // disk each agent session may fill before dibs tells it it's over its share. null: an even split of what's free (src/diskuse.mjs)
   starveAfter: '3m',     // after this long at the head of the line, nobody jumps it
   quickUnder: '15s',     // a command that runs under this goes in the quick lane: it starts at once (src/schedule.mjs quickPass)
   roomyMemFree: 35,      // with at least this % of memory free...
@@ -119,6 +120,7 @@ export function loadConfig() {
   if (!['thin', 'fat', 'node'].includes(merged.waits)) die(`waits in ${paths.config} is "thin" or "fat", not ${JSON.stringify(merged.waits)}`);
   if (merged.maxSwap != null) bytes(merged.maxSwap);
   if (merged.swapRoom != null) bytes(merged.swapRoom);
+  if (merged.diskShare != null && !isSize(merged.diskShare)) die(`diskShare in ${paths.config} is a size like 10G, or null for an even split of free disk, not ${JSON.stringify(merged.diskShare)}`);
   for (const [k, v] of Object.entries(merged.resources)) {
     if (v.onRelease != null && typeof v.onRelease !== 'string') die(`resources.${k}.onRelease in ${paths.config} is a shell command, as a string`);
     if (v.onReleaseTimeout != null) ms(v.onReleaseTimeout);

@@ -13,7 +13,7 @@ import { jobSize } from './simpool.mjs';
 import { sized, grewLine, grewPlain, treeOf } from './measure.mjs';
 import { isQuota, quotaProblem, quotaBlock, takeQuota } from './quota.mjs';
 import { capWaiter, inversions, lift } from './override.mjs';
-import { verdict, forecast, expected, remaining, byRank, holdingOf, PRIORITY_SHIFT, PRIORITIES, NEEDS_REASON, used, overBy, STALL, neverFits, explicitAsk, capToMachine, quickPass } from './schedule.mjs';
+import { verdict, forecast, expected, remaining, byRank, holdingOf, PRIORITY_SHIFT, PRIORITIES, NEEDS_REASON, used, overBy, STALL, neverFits, explicitAsk, capToMachine, quickPass, freesOnly } from './schedule.mjs';
 import { event } from './events.mjs';
 import { startLine } from './overlap.mjs';
 import { dur, clock, die, say, sleep, now, ms, gb, SIGNALS, signalExit, KEY_SPLIT, noSpace, OFF_LIMITS, callerPid, POLLED_EVERY, UNPOLLED, GHOST_AFTER } from './util.mjs';
@@ -535,6 +535,8 @@ const HELD_BY = {
   load: "the machine's load", cpu: 'the cores dibs shares out on this machine', memory: 'the memory dibs shares out on this machine',
   ram: "this machine's free memory", oversize: "this machine's free memory", pressure: "this machine's memory pressure",
   swap: "this machine's swapping", swaproom: 'the free disk swap needs here', drain: 'free disk falling here',
+  // Under the disk floor: the VM has its own disk. On 2026-11-26 eight agents' jobs sat for hours under it with boat-1 asleep.
+  disk: 'too little free disk here',
   ahead: 'a job ahead of it waiting for memory',
 };
 // The waits on memory: those may also go to a VM made beside a full boat-1.
@@ -711,6 +713,7 @@ export async function acquire(o, kind, cfg) {
     if (o.mem != null) q.declared = true;   // a size to go on before dibs has measured it (src/overlap.mjs)
     if (o.cpu != null) q.cpuDeclared = true;   // asked for in so many words, which alone can make it never fit (neverFits)
     if (o.disk != null) q.diskDeclared = true;   // its own word on the disk it writes beats what earlier runs seemed to eat
+    if (kind === 'run' && freesOnly(o.cmd)) q.frees = true;   // simctl shutdown and the like: no disk or memory gates (src/schedule.mjs)
     return { ...q };
   });
   const me = w.me;

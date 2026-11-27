@@ -13,8 +13,9 @@ dibs runs on this machine. Agents take turns through it on the simulator, Xcode 
 - Waiting is normal. A call moved to the background is still waiting: don't run it again. A wait on memory, swap or disk protects the machine: keep waiting, and never lower `--mem` or raise `-p` to get past it.
 - Exit 75: it gave up waiting and your command never ran; run the same command again. Exit 74: it can't fit on this disk, or its wait limit ran out; low disk just means a wait.
 - Decide what you can undo yourself. Ask the person only before something you can't undo (`dibs question ... --one-way`). Lines starting "Message from the person:" are theirs: act on them.
-- Post progress as you work: `dibs progress "what you did or found" --task <name> --eta 30m`, then `--done`. Before merging into main, get another agent's review: `dibs review request <branch>`.
-- The rest (holds, file leases, handoffs, other machines, every exit code, overriding jobs, questions) is below, under "When you need it", and in `dibs help`.
+- Post progress as you work: `dibs progress "what you did or found" --task <name> --eta 30m`, then `--done`.
+- Made a worktree or build folder you won't need after this session? `dibs disk add <dir>`, and dibs deletes it once your session ends.
+- The rest (holding across tool calls, file leases, asking or handing work to other agents, other machines, every exit code, overriding jobs, questions) is below, under "When you need it", and in `dibs help`.
 <!-- dibs:rules:end -->
 
 ## When you need it
@@ -69,7 +70,8 @@ A script running under `dibs run deploy` that calls `dibs run xcode-build` waits
 ### When dibs holds you back
 
 - **Memory, swap or disk** ("waiting for memory pressure to ease", "this machine to stop swapping", "free disk to stop falling"): dibs is protecting the machine. Keep waiting. Don't pass a smaller `--mem` or a higher `-p` to get past it. A memory wait names the jobs holding the most: if one is yours and finished, end it.
-- **Disk at your turn:** low disk is a wait, like memory: your run or hold stays in line and starts the moment there's room (a person or another job frees it). dibs gives up on it (exit 74) only when it can't fit on this disk even empty of other jobs, or, outside Claude Code, its wait limit runs out. A command whose last runs (two or more) ate under 100 MB starts below the 5 GB floor (only 1 GB has to be free). Before it has runs, only `--disk` says it's small: under 100 MB anywhere, or 1 GB or less on test, deploy or a lock (an honest `--disk 200M` on a suite that writes nothing); its runs overrule it if they eat more. Under 1 GB free, dibs pauses whichever job is writing the most, yours included, and resumes it at 2 GB: free your own build output, don't end it. While you wait on something else, the wait message says early when disk will hold you next, so free your own build output then.
+- **Disk at your turn:** low disk is a wait, like memory: your run or hold stays in line and starts the moment there's room (a person or another job frees it). dibs gives up on it (exit 74) only when it can't fit on this disk even empty of other jobs, or, outside Claude Code, its wait limit runs out. A command whose last runs (two or more) ate under 100 MB starts below the 5 GB floor (only 1 GB has to be free). Otherwise only `--disk` says it's small: under 100 MB anywhere, or 1 GB or less on test, deploy or a lock (an honest `--disk 200M` on a suite that writes nothing). That `--disk` counts whatever earlier runs read, unless one ate 1 GB or more: a run's reading includes what other agents wrote while it ran. Under 1 GB free, dibs pauses whichever job is writing the most, yours included, and resumes it at 2 GB: free your own build output, don't end it. While you wait on something else, the wait message says early when disk will hold you next, so free your own build output then.
+- **The disk you fill:** while the disk is tight, dibs measures each session's scratch folder and the folders it marked, and tells you when yours is over its share (an even split of what's free) or grew a gigabyte in 5 minutes. Delete what you made and no longer need. Mark worktrees and build folders you make with `dibs disk add <dir>`: dibs deletes them 30 minutes after your session ends (never your repository's own checkout, Claude Code's temp folder or `~/Library` but DerivedData). `dibs disk` shows who fills what; `dibs disk keep <dir>` undoes a mark. A job held by low disk goes to an on-demand machine on its own after 2 minutes when it can run there.
 - **Paused** ("paused your job: free disk is low", or for urgent work): leave it, it resumes by itself.
 - **Load** ("waiting for the machine to cool down"): ends within 20 minutes.
 - **A person is waiting on the job now:** run it with `-p high -m "why"`, or send it to another machine with `--on <machine>` (`dibs machines`). That's the only reason to raise it.
@@ -88,7 +90,7 @@ A script running under `dibs run deploy` that calls `dibs run xcode-build` waits
 | 70 | dibs itself crashed | a bug in dibs, not your command: `dibs ask "..."` |
 | 127 | the command didn't start | check the command and its path |
 | 2 | bad usage: a near-miss resource name, a high or urgent boost without `-m`, a job bigger than this machine (ask for what it names, or `--anywhere`), `--on` or `dibs machines` outside a group, or a run you already have going | read the message: it names the fix |
-| 1 | nothing matched (`mine` with nothing held, `release` with nothing to give back, a handoff someone else took first, no agent by that name, `dibs review check` on a commit nobody approved) | usually the clean result |
+| 1 | nothing matched (`mine` with nothing held, `release` with nothing to give back, a handoff someone else took first, no agent by that name) | usually the clean result |
 | 3 | `dibs listen --for <time>` heard nothing in that time (without `--for` it waits as long as your session lives) | start it again with run_in_background |
 
 ### Files other agents may edit
@@ -148,7 +150,7 @@ The person's rule: walk through two-way doors (anything you can undo) yourself a
 
 `dibs say "migration done, tests pass"` leaves the person an FYI in your thread without asking anything. A line starting `Message from the person:` really is the person's, whether it sits beside a tool result or comes as the reason you were kept from stopping: act on it, and reply with `dibs say "..."` if they asked something. `Message from <agent> (another agent, not the person):` is a peer's request. `dibs tell <agent> "..."` (or `dibs say --to <agent> "..."`, the same thing) messages an agent. If config names you the desk, reply with `dibs say --to person "..."`. Details: docs/questions.md.
 
-### Other agents: asking, handing work over, reviews, holding everyone
+### Other agents: asking, handing work over, holding everyone
 
 ```bash
 dibs tell api "which port is staging on?" --wait 5m     # waits for api's answer and prints only it
@@ -157,16 +159,12 @@ dibs handoff "fix the flaky login test" --to api -m "fails 1 in 5 on CI; logs in
 dibs handoff take h3                                     # it's yours; its sender is told
 dibs handoff done h3 "fixed a race in the session mock"  # its sender gets your note
 dibs handoff back h3 "no time today"                     # open again for any agent
-dibs review request fix-login -m "does the retry loop ever stop?"   # another agent reviews it; you hear approve or changes
-dibs review approve r3 "bounded by the caller"           # or: dibs review changes r3 "cap it at 5 tries"
 dibs halt --for 7m -m "restarting the mini"              # no new dibs job starts until then; dibs halt off lifts it
 ```
 
 - Asked something with "is waiting for your answer": answer first, with the line it gives (`dibs say --to <them> "..."`). Their command prints your answer.
 - `--wait` exits 75 when no answer came in time. The message stays with them, and an answer that comes later reaches you like any message.
 - A handoff reaches you as a message. Take it only if you'll do it; for one sent to everyone, the first to take it gets it (the rest get exit 1). When you're done, `done` with a note that says what you did. If you can't finish, `back` with why. A handoff whose taker's session ends goes back to open, and its sender is told.
-- Before you merge a change into main, ask for a review: `dibs review request <branch> -m "what to look at"` (no branch: the one checked out; `<from>..<to>` for a range, `--repo <dir>` for another repo). dibs sends it to another agent running here, one that knows the area first. A repo whose `.dibs.json` says `"reviewBeforeMerge": true` has the hook turn away `git merge`, `gh pr merge` and `git push` into main until that commit is approved; the refusal gives the exact command. An approval covers the commit asked about: commit again and you ask again.
-- A review request reaches you as a message from its author. Read the diff it names and answer with `dibs review approve <id> "what you checked"` or `dibs review changes <id> "what to change"`. If you can't, tell its author with the `dibs say --to` line it gives. You can't approve your own.
 - Under a halt, a run or hold you start waits in line and starts by itself when it lifts; jobs already running go on. Don't work around it. Halting everyone stops every agent here, so do it only for something they'd all agree to (a restart, a broken shared service), and say why with `-m`.
 
 ### Other machines

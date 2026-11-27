@@ -46,7 +46,7 @@ function write(x) {
 }
 
 // Every session folder under the temp roots, by its real path.
-function sessionFolders() {
+export function sessionFolders() {
   const out = new Set();
   for (const root of claudeTmp()) {
     let projects = [];
@@ -108,7 +108,7 @@ function heavy(folder, size) {
 // Who to tell about a session's folder: the session's name from dibs's own
 // records, and the agent that made its biggest scratchpad folder (src/files.mjs
 // notes it), else the session's main thread.
-function ownerOf(folder, session, size) {
+export function ownerOf(folder, session, size) {
   let who = null;
   for (const f of [paths.state, path.join(HOME, 'messages.json')]) {
     try {
@@ -164,7 +164,7 @@ export async function hogsOnce(cfg, m, t = now()) {
           const folders = sessionFolders();
           const size = await sizes([...folders, ...Object.values(places())]);
           // The folders big enough to be worth freeing: their sessions are the ones told.
-          write(x = { ...x, under: false, folders: bigFolders(folders, size), ...readings(folders, size, m, was, t) });
+          write(x = { ...x, under: false, folders: bigFolders(folders, size), ...await withSwap(readings(folders, size, m, was, t), s) });
         }
         const keep = await warnOnce(cfg, m, x, hintOf(x), t);
         if (Object.keys(keep).length) write({ ...x, ...keep });
@@ -182,7 +182,7 @@ export async function hogsOnce(cfg, m, t = now()) {
     const size = await sizes([...folders, ...Object.values(places())]);
     const big = bigFolders(folders, size);
     const waiting = (s.queue || []).filter(q => q.pid).length;
-    const x = { ...(was?.cleaned && { cleaned: was.cleaned, cleanedCritical: was.cleanedCritical }), ...(was?.warned && { warned: was.warned }), under: true, drop, at: t, free: m.diskFree, floor, waiting, folders: big, ...readings(folders, size, m, was, t) };
+    const x = { ...(was?.cleaned && { cleaned: was.cleaned, cleanedCritical: was.cleanedCritical }), ...(was?.warned && { warned: was.warned }), under: true, drop, at: t, free: m.diskFree, floor, waiting, folders: big, ...await withSwap(readings(folders, size, m, was, t), s) };
     write(x);
     const keep = await warnOnce(cfg, m, x, hintOf(x), t);
     if (Object.keys(keep).length) write({ ...x, ...keep });
@@ -217,6 +217,18 @@ function readings(folders, size, m, was, t) {
   return { readings: now, readAt: t, writer, grew };
 }
 
+// When swap grew on the disk, what holds the memory: swap is memory written out, so deleting files
+// doesn't stop it, and closing what uses the most does. On 2026-11-26 swap stood at 8.3 GB of 9.2
+// with 3.1 GB of disk free, and the waits named only folders.
+async function withSwap(r, s) {
+  if (!r.grew.includes('swap')) return r;
+  try {
+    const { memoryUsers } = await import('./alerts.mjs');
+    const { processesNow, memoryUse } = await import('./platform.mjs');
+    return { ...r, memory: memoryUsers(s, processesNow(), memoryUse()).slice(0, 3).map(g => ({ name: g.name, bytes: g.bytes })) };
+  } catch { return r; }
+}
+
 // For a disk wait: what's growing and the biggest folder and whose it is, as words to add, or ''.
 export function hogHint(t = now()) {
   const x = read();
@@ -225,7 +237,11 @@ export function hogHint(t = now()) {
 }
 function hintOf(x) {
   const w = x.writer;
-  const grew = w ? `. Growing fastest: ${named(w.label, x)}, up ${GB(w.by)} in ${Math.max(1, Math.round(w.ms / 6e4))} min` : '';
+  const fastest = w ? `. Growing fastest: ${named(w.label, x)}, up ${GB(w.by)} in ${Math.max(1, Math.round(w.ms / 6e4))} min` : '';
+  // Swap is memory: what to close, not what to delete.
+  const grew = fastest + (x.memory?.length && x.grew?.includes('swap')
+    ? `. Swap grows with memory in use; the most is held by ${x.memory.map(g => `${g.name} (${GB(g.bytes)})`).join(', ')}`
+    : '');
   const h = x.folders?.[0];
   if (!h) return grew;
   const name = h.who || `session ${h.session.slice(0, 8)}`;

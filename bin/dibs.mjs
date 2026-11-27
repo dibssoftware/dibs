@@ -55,7 +55,6 @@ Other agents and their jobs
   dibs tell <agent> "..." --wait 5m          ...and wait for its answer, which it prints (exit 75: none in time)
   dibs tell --all "..."                      every agent running here
   dibs handoff "title" --to <agent> -m "context"   hand a task over (no --to: whichever agent takes it first)
-  dibs review request <branch> -m "what to look at"   another agent reviews it; you hear approve or changes
   dibs halt --for 7m -m "why"                no new dibs job starts until then; running ones go on (dibs halt off lifts it)
   dibs boost <id> high -m "why"              move a job up (urgent|high|normal|low|idle); --owner <its session> if not yours
 
@@ -65,6 +64,8 @@ Look around
   dibs when sim                              when you'd get it, without joining the queue
   dibs who sim  |  dibs mine  |  dibs history   who has it, what you have (exit 1: nothing), what happened this week
   dibs recap --since 2h                      what the other agents finished, got stuck on and decided lately
+  dibs disk                                  who fills the disk: each session's scratch and marked folders, against its share
+  dibs disk add <dir>                        a folder you made that dibs may delete 30 minutes after your session ends
   dibs yield web-app                         let another agent go first
 
 Set up
@@ -105,6 +106,13 @@ ask without joining the queue
   dibs alerts [--json] [--all]             what's wrong, each with its fix: long waits, memory holding work back, stuck or failed
                                            jobs, dibs's services and hook, a full disk. dibs alerts dismiss <id|all> closes one for a day
   dibs history [--since 7d] [--json]       what happened: busy time, waits and who waited, by resource, agent and hour
+  dibs disk [--json]                       who fills the disk: each session's scratch folder and the folders it marked, what
+                                           grew lately, and each running session's share (an even split of what's free above
+                                           minDisk, or diskShare in config.json). Over it, or growing 1 GB between readings, its agent is told
+  dibs disk add <dir> [<dir>...]           a folder your session made (a worktree, build output) that dibs deletes 30 minutes
+                                           after your session ends. Never in Claude Code's temp folder, ~/Library (but a
+                                           DerivedData folder), your home folder's own, or a repository's checkout (worktrees are fine)
+  dibs disk keep <dir>  |  dibs disk list  don't delete it after all  |  what's marked, and what dibs deleted
   dibs recap [--since 2h|09:00] [--json]   what happened since your last look: tasks done and stuck, failed runs, decisions
                                            made without you, notes (an agent's look starts 12h back and moves nothing)
   dibs stats [--json]                      waits against run times, today and the last 7 days: median and 90% by resource
@@ -126,14 +134,6 @@ work with other agents
   dibs handoff take|done|back|cancel <id>  take one (h3); finish it (done h3 "what you did"); give it back ("why"): open to
                                            any agent again; drop it. A taker whose session ends gives it back on its own
   dibs handoff list [--all] [--json]       open and taken handoffs (--all: closed ones too)
-  dibs review request [<branch>|<from>..<to>] [-m "what to look at"] [--to <agent>] [--repo <dir>] [--pr <n>]
-                                           another agent reviews the change (no branch: the one checked out, against main).
-                                           dibs picks one running here that knows the area, never your own session; it hears
-                                           the request as a message from you, and you hear its answer the same way
-  dibs review approve|changes <id> "notes" answer a review you were asked for (r3); changes needs notes. Its author is told
-  dibs review list [--all] [--json]  |  dibs review cancel <id>  |  dibs review check [<branch>] (exit 0: approved, 1: not)
-                                           A repo whose .dibs.json says "reviewBeforeMerge": true gets its merges and pushes
-                                           into main turned away by the hook until that commit has an approving review
   dibs halt [--for 7m|--until 14:30] -m "why"   no new dibs job starts on this machine until then (no time: until lifted);
                                            running ones go on. Every agent running here is told. dibs halt off lifts it;
                                            dibs halt says whether one is on
@@ -298,7 +298,7 @@ other jobs, or its wait limit ran out on disk (low disk otherwise just means you
 76 lost the coordinator or the other machine before the job started (safe to send again),
 77 lost it after the job started on another machine (it may have run: check before running it again),
 127 command didn't start, 2 bad usage (also: you already have this exact command waiting or running),
-1 nothing matched (mine, release, a handoff already taken, dibs review check with no approval), 3 dibs listen heard nothing in time, 70 dibs itself crashed (a bug in dibs; report it: dibs ask "...").
+1 nothing matched (mine, release, a handoff already taken), 3 dibs listen heard nothing in time, 70 dibs itself crashed (a bug in dibs; report it: dibs ask "...").
 A job sent to another machine takes the git working copy (tracked files plus new ones git doesn't ignore;
 outside git, the folder minus build output). .env files, keys and certificates never leave this machine.
 Config: ${paths.config}`;
@@ -392,7 +392,7 @@ const ALIASES = { done: 'release', renew: 'hold', news: 'changes', cool: 'thrott
 const VERBS = new Set(['run', 'hold', 'release', 'when', 'why', 'mine', 'who', 'yield', 'ask', 'requests', 'port', 'throttle', 'changes', 'status', 'help',
   'machines', 'serve', 'join', 'leave', 'worker', 'service', 'invite', 'kick', 'limit', 'guard', 'sims', 'pace', 'setup', 'history', 'stats',
   'question', 'questions', 'answer', 'hours', 'say', 'tell', 'threads', 'listen', 'boost', 'pause', 'resume', 'stop', 'cap', 'later',
-  'progress', 'web', 'pair', 'relay', 'connect', 'alerts', 'init', 'halt', 'handoff', 'council', 'recap', 'review']);
+  'progress', 'web', 'pair', 'relay', 'connect', 'alerts', 'init', 'halt', 'handoff', 'council', 'recap', 'disk']);
 
 // A job sent from another machine ends when the worker that started it does,
 // even if the worker was killed outright and couldn't say so.
@@ -532,7 +532,7 @@ async function main() {
     case 'handoff': return (await lazy('handoffs')).handoff(rest);
     case 'council': return (await lazy('council')).council(rest);
     case 'recap': return (await lazy('recap')).recap(rest);
-    case 'review': return (await lazy('reviews')).review(rest);
+    case 'disk': return (await lazy('diskuse')).disk(rest);
     case 'threads': return threads(rest);
     case 'listen': return listen(rest);
     case 'boost': return boost(rest, cfg);

@@ -182,6 +182,21 @@ test('a job the CPU budget holds goes to an on-demand machine on its own', async
   assert.equal(await busy.done, 0);
 });
 
+// 2026-11-26: eight agents' jobs sat for hours under the 5 GB disk floor while boat-1 slept.
+test("a job the disk floor holds goes to an on-demand machine on its own, unless its project's .dibs.json keeps it off that machine", async t => {
+  const { h, boatDir, hot, proj } = await setup(t, { config: { maxLoad: null }, machine: { load: 0, diskFree: 2 * 1024 ** 3 } });
+  const kept = gitProject(t, { '.dibs.json': JSON.stringify({ stayOn: ['mini'] }), 'a.txt': 'hi\n' });
+  const stays = bg(t, h, ['run', 'test', '-m', 'kept', '--', 'sh', '-c', 'echo "ran on $HOME"'], { ...hot, cwd: kept, agent: 'kept' });
+  const job = bg(t, h, ['run', 'test', '-m', 'count', '--', 'sh', '-c', 'echo "ran on $HOME"'], { ...hot, cwd: proj, agent: 'counter' });
+  assert.equal(await job.done, 0, job.err);
+  assert.match(job.out, new RegExp(`ran on ${boatDir}/vm-${ID}`), 'it ran on the VM');
+  assert.match(flat(job.err), /too little free disk here has held this job for .*, so it goes to boat-1, an on-demand machine with room/);
+  assert.ok(board(h).waiting.some(q => q.who === 'kept'), stays.err);
+  assert.doesNotMatch(stays.err, /so it goes to boat-1/);
+  stays.kill('SIGTERM');
+  await stays.done;
+});
+
 // 2026-10-20: a browser run naming /Users/alex/... paths shipped to boat-1, where they don't exist.
 test("a held job whose command names this machine's paths, or that runs outside git, stays here", async t => {
   const { h, hot, proj } = await setup(t);

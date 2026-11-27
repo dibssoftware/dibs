@@ -112,7 +112,7 @@ A cloud VM bills every second it runs, so dibs can keep one asleep and wake it o
 
 A job can also go there on its own, from any machine in the group, if the job can run there:
 
-- It's been held 2 minutes by the machine it was sent from: its load, the memory or CPU budget, memory pressure, swap growth, the free disk swap needs, or a job ahead reserving memory.
+- It's been held 2 minutes by the machine it was sent from: its load, the memory or CPU budget, memory pressure, swap growth, free disk under `minDisk` or the free disk swap needs, or a job ahead reserving memory. The VM has a disk of its own, so a job the disk floor holds on the Mac runs there.
 - It's held for memory and dibs knows it usually uses more than that machine has: it goes at once.
 - Its turn there is further off than 90 seconds plus its usual run time.
 

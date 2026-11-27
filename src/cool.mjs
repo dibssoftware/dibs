@@ -13,6 +13,7 @@ import { withState, history, peek } from './state.mjs';
 import { singleInstance } from './proc.mjs';
 import { processes, lower, memPressure, isDibs, runtimes } from './platform.mjs';
 import { hogsOnce, hogHint } from './hogs.mjs';
+import { useOnce } from './diskuse.mjs';
 import { pressureStep, pressurePause, pressureRequeue, pressureResume, diskStep, diskPause, diskPausesPerPass, diskLine, diskCritical, adoptPauses, diskRequeue, measured, hardStop, hardResume, HARD_STOP, HARD_RESUME } from './preempt.mjs';
 import { inversions, lift } from './override.mjs';
 import { swapGrowing } from './schedule.mjs';
@@ -241,6 +242,8 @@ export async function throttle(o, cfg) {
     try { lift(withState(s => inversions(s, cfg))); } catch (e) { if (!noSpace(e)) throw e; }
     // Not awaited: measuring a full temp folder can take a minute, and this loop keeps the machine's pace meanwhile.
     hogsOnce(cfg, machine());
+    // Each session's share of the disk, and the folders of sessions that ended (src/diskuse.mjs). Not awaited either.
+    useOnce(cfg, machine());
     // Alerts open and close even while nobody looks at the board (src/alerts.mjs); the scan itself keeps its pace.
     scanAlerts({ s: peek(), cfg, hist: history(), watcher: true });
     // Open progress tasks gone quiet or past their ETA: their agents hear about it (src/notices.mjs).
