@@ -20,9 +20,12 @@ struct ThreadView: View {
     @State private var showDecisions = false
     @State private var draft = ""
     @State private var focus = 0
+    @FocusState private var typing: Bool
     @State private var look: Preview?
     // When each of the agent's bubbles came on screen, for marking it seen after a second.
     @State private var onScreen: [String: Date] = [:]
+
+    private var sheetOpen: Bool { about || showDecisions || look != nil }
 
     private var entries: [Timeline.Entry] {
         let mine = (store.board?.recent ?? []).filter { r in thread.map { Describe.mine($0, who: r.who, label: nil) } ?? false }
@@ -43,10 +46,12 @@ struct ThreadView: View {
     var body: some View {
         conversation
             // Solid and above the conversation, never over it: content starts below the strip.
-            .safeAreaInset(edge: .top, spacing: 0) { bars.background(Palette.canvas) }
+            // The canvas runs up behind the title bar too: iOS 26's bar is see-through, and messages
+            // scrolled up read through the gap between it and the strip (TestFlight, build 11).
+            .safeAreaInset(edge: .top, spacing: 0) { bars.frame(maxWidth: .infinity).background(Palette.canvas.ignoresSafeArea(edges: .top)) }
             .backdrop()
-            .safeAreaInset(edge: .bottom) {
-                Composer(to: to, reach: thread?.reach ?? .working, text: $draft, focusTick: focus)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                Composer(to: to, reach: thread?.reach ?? .working, text: $draft, focusTick: focus, focused: $typing)
             }
             .toolbar(.hidden, for: .tabBar)
             .modifier(Chrome(to: to, picture: picture, about: $about))
@@ -70,10 +75,22 @@ struct ThreadView: View {
                 AgentSheet(to: to, decisions: decisions, inline: true)
                     .inspectorColumnWidth(min: 300, ideal: 340, max: 420)
             }
-            // The sheet over a raised keyboard was half hidden (TestFlight feedback, build 8).
-            .onChange(of: about) { _, open in
-                if open { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) }
+            // A sheet over a raised keyboard was half hidden (TestFlight feedback, builds 8 and 11):
+            // any sheet this screen opens puts the keyboard away first.
+            .onChange(of: sheetOpen) { _, open in if open { typing = false; Keyboard.dismiss() } }
+            .environment(\.editUnsent) { words in
+                draft = words
+                focus += 1
             }
+            #if DEBUG
+            .task {
+                if let words = Demo.typing { draft = words; focus += 1 }
+                if ProcessInfo.processInfo.environment["DIBS_DEMO_SHEET"] == "agent" {
+                    try? await Task.sleep(for: .seconds(1.5))
+                    about = true
+                }
+            }
+            #endif
             .onAppear { store.opened(to) }
             .onChange(of: thread?.last) { store.opened(to) }
             // Again whenever its task moves on or it says something, so a new post shows without a pull.
@@ -133,9 +150,14 @@ struct ThreadView: View {
                 .frame(maxWidth: 760)
                 .frame(maxWidth: .infinity)
             }
+            // Pinned to the newest message, also when the keyboard or a taller field shrinks the view.
             .defaultScrollAnchor(.bottom)
+            .defaultScrollAnchor(.bottom, for: .sizeChanges)
             .scrollDismissesKeyboard(.interactively)
             .onChange(of: entries.count) { withAnimation(.snappy) { reader.scrollTo("end", anchor: .bottom) } }
+            .onChange(of: typing) { _, up in
+                if up { withAnimation(.snappy) { reader.scrollTo("end", anchor: .bottom) } }
+            }
         }
         .refreshable { await store.refreshNow(); await loadPosts() }
     }
@@ -221,6 +243,8 @@ struct Preview: Identifiable {
 }
 
 extension EnvironmentValues {
+    // Puts a message that wasn't sent back in the field to change it.
+    @Entry var editUnsent: (String) -> Void = { _ in }
     // The iPad is wide enough for the agent's details beside the conversation (Layout.inspectorMin).
     @Entry var wide = false
     // Opens an attachment in QuickLook with the rest of the conversation's pictures.
@@ -517,12 +541,15 @@ private struct BetweenLine: View {
 private struct Bubble: View {
     @Environment(PhoneStore.self) private var store
     @Environment(\.openAttachment) private var openAttachment
+    @Environment(\.editUnsent) private var editUnsent
     let item: ChatItem
     let all: [ChatItem]
     var first = true
     var last = true
     @State private var more = false
-    @State private var sending: String?
+
+    // Past this a bubble reads as a page, not a message (iPad, landscape): Messages stops near here.
+    static let widest: CGFloat = 520
 
     // A question still waiting on the person: the same ticket as the Inbox's, answered right here.
     private var open: Question? {
@@ -557,26 +584,63 @@ private struct Bubble: View {
     }
 
     private var mine: some View {
-        VStack(alignment: .trailing, spacing: 3) {
-            Text(words(item.text))
-                .font(Typeface.body)
-                .foregroundStyle(Palette.onInk)
-                .tint(Palette.onInk)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 9)
-                .background(Palette.ink, in: shape(mine: true))
-                .contextMenu { copy }
-            if last, let status = item.shortDelivery {
+        VStack(alignment: .trailing, spacing: 4) {
+            HStack(alignment: .center, spacing: 8) {
+                if failed != nil {
+                    Image(systemName: "exclamationmark.circle.fill")
+                        .font(.body).foregroundStyle(Palette.accent)
+                        .accessibilityHidden(true)
+                }
+                Text(words(item.text))
+                    .font(Typeface.body)
+                    .foregroundStyle(Palette.onInk)
+                    .tint(Palette.onInk)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 9)
+                    .background(Palette.ink, in: shape(mine: true))
+                    // Sending reads a shade lighter until the Mac has it, as in Messages.
+                    .opacity(item.outgoing == .sending ? 0.7 : 1)
+                    .contextMenu { copy }
+            }
+            if let failed {
+                notSent(failed)
+            } else if last || item.outgoing == .sending, let status = item.shortDelivery {
                 Text(status == "Delivered" && item.seen ? "Seen" : status)
                     .font(Typeface.label)
                     .foregroundStyle(item.queued ? Palette.accent : Palette.ink3)
                     .padding(.trailing, 4)
+                    .contentTransition(.opacity)
             }
         }
+        .frame(maxWidth: Self.widest, alignment: .trailing)
         .frame(maxWidth: .infinity, alignment: .trailing)
-        .padding(.leading, 56)
+        .padding(.leading, 48)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("You: \(item.text). \(item.delivery ?? "")")
+        .accessibilityLabel("You: \(item.text). \(failed.map { "Not sent. \($0)" } ?? item.delivery ?? item.shortDelivery ?? "")")
+    }
+
+    private var failed: String? {
+        if case .failed(let why)? = item.outgoing { return why }
+        return nil
+    }
+
+    // Why it wasn't sent, and the two ways on: send it again, or take its words back to change them.
+    private func notSent(_ why: String) -> some View {
+        VStack(alignment: .trailing, spacing: 6) {
+            Text("Not sent. \(why)")
+                .font(Typeface.footnote).foregroundStyle(Palette.accent)
+                .multilineTextAlignment(.trailing)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 8) {
+                Button("Edit") {
+                    if let id = item.messageId, let w = store.unsend(id) { editUnsent(w) }
+                }
+                .buttonStyle(.dibs)
+                Button("Try again") { if let id = item.messageId { store.retry(id) } }
+                    .buttonStyle(.dibsPrimary)
+            }
+        }
+        .padding(.trailing, 4)
     }
 
     private var theirs: some View {
@@ -589,8 +653,9 @@ private struct Bubble: View {
             if !item.options.isEmpty { options }
             if let q = item.question, !q.open { closedQuestion(q) }
         }
+        .frame(maxWidth: Self.widest, alignment: .leading)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.trailing, 56)
+        .padding(.trailing, 48)
     }
 
     private var textBubble: some View {
@@ -634,22 +699,12 @@ private struct Bubble: View {
         }
     }
 
+    // Sent at once: the pick shows as the person's bubble (Sending, then Delivered) and the
+    // buttons turn into "You answered".
     private var optionButtons: some View {
         ForEach(item.options, id: \.self) { o in
-            Button {
-                Task {
-                    sending = o
-                    _ = await store.reply(item.to, option: o, answering: item.messageId)
-                    sending = nil
-                }
-            } label: {
-                HStack(spacing: 6) {
-                    Text(o)
-                    if sending == o { ProgressView().controlSize(.small) }
-                }
-            }
-            .buttonStyle(.dibs)
-            .disabled(sending != nil)
+            Button(o) { store.reply(item.to, option: o, answering: item.messageId) }
+                .buttonStyle(.dibs)
         }
     }
 
@@ -670,7 +725,8 @@ private struct Bubble: View {
     }
 }
 
-// The box at the foot of a thread. Hidden, with one line, when this phone can only read.
+// The box at the foot of a thread, on a solid bar: the conversation ends above it and never
+// shows through. Hidden, with one line, when this phone can only read.
 private struct Composer: View {
     @Environment(PhoneStore.self) private var store
     @Environment(Navigator.self) private var nav
@@ -678,91 +734,93 @@ private struct Composer: View {
     let reach: Reach
     @Binding var text: String
     let focusTick: Int
-    @State private var sending = false
+    var focused: FocusState<Bool>.Binding
     @State private var sent = 0
-    @FocusState private var focused: Bool
 
     var body: some View {
-        if let line = store.talkLine {
-            DoOnMac(text: line, command: store.level.limitCommand)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(.bar)
-        } else {
-            VStack(alignment: .leading, spacing: 6) {
-                // Said while typing, and only to an agent that won't see it soon.
-                if focused && (reach == .idle || reach == .ended) {
-                    Text(Picture.reachLine(reach)).font(Typeface.footnote).foregroundStyle(Palette.ink2).padding(.horizontal, 6)
-                }
-                let empty = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                // The agent asked a yes or no question in its own words: answer it in one tap.
-                let replies = Timeline.quickReplies(store.conversation(to))
-                if !replies.isEmpty && empty && !sending {
-                    HStack(spacing: 8) {
-                        ForEach(replies, id: \.self) { r in
-                            Button(r) { Task { await send(r) } }
-                                .font(Typeface.callout.weight(.semibold))
-                                .buttonStyle(.glass)
-                        }
-                    }
-                    .padding(.horizontal, 2)
-                    .transition(.opacity.combined(with: .move(edge: .bottom)))
-                }
-                // One glass field with the send button inside it, as in Messages.
-                GlassEffectContainer(spacing: 8) {
-                    HStack(alignment: .bottom, spacing: 6) {
-                        TextField("Message", text: $text, axis: .vertical)
-                            .font(Typeface.body)
-                            .lineLimit(1 ... 6)
-                            .focused($focused)
-                            .padding(.leading, 16)
-                            .padding(.vertical, 11)
-                        if !empty || sending {
-                            Button {
-                                Task { await send() }
-                            } label: {
-                                Image(systemName: sending ? "ellipsis" : "arrow.up")
-                                    .font(.callout.weight(.bold))
-                                    .frame(width: 30, height: 30)
-                            }
-                            .buttonStyle(.glassProminent)
-                            .buttonBorderShape(.circle)
-                            .tint(Palette.accent)
-                            .disabled(sending || empty)
-                            .padding(.trailing, 5)
-                            .padding(.bottom, 5)
-                            .transition(.scale(scale: 0.5).combined(with: .opacity))
-                            .accessibilityLabel(sending ? "Sending" : "Send")
-                        }
-                    }
-                    .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 22))
-                }
-                .animation(.snappy(duration: 0.2), value: empty)
+        Group {
+            if let line = store.talkLine {
+                DoOnMac(text: line, command: store.level.limitCommand)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                box
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .frame(maxWidth: 760)
-            .frame(maxWidth: .infinity)
-            .sensoryFeedback(.success, trigger: sent)
-            .onChange(of: focusTick) { focused = true }
-            // ⌘Return sends.
-            .onChange(of: nav.pressed) { _, press in
-                let typed = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                if press?.key == .send, nav.openAgent == to, typed { Task { await send() } }
+        }
+        .background(Palette.canvas.ignoresSafeArea(edges: .bottom))
+        .overlay(alignment: .top) { Rectangle().fill(Palette.hairline).frame(height: 0.5) }
+    }
+
+    private var empty: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    private var box: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            // Said while typing, and only to an agent that won't see it soon.
+            if focused.wrappedValue && (reach == .idle || reach == .ended) {
+                Text(Picture.reachLine(reach)).font(Typeface.footnote).foregroundStyle(Palette.ink2).padding(.horizontal, 6)
             }
+            // The agent asked a yes or no question in its own words: answer it in one tap.
+            let replies = Timeline.quickReplies(store.conversation(to))
+            if !replies.isEmpty && empty {
+                HStack(spacing: 8) {
+                    ForEach(replies, id: \.self) { r in
+                        Button(r) { send(r) }
+                            .font(Typeface.callout.weight(.semibold))
+                            .buttonStyle(.dibs)
+                    }
+                }
+                .transition(.opacity.combined(with: .move(edge: .bottom)))
+            }
+            // One field with the send button inside it, as in Messages.
+            HStack(alignment: .bottom, spacing: 6) {
+                TextField("Message", text: $text, axis: .vertical)
+                    .font(Typeface.body)
+                    .lineLimit(1 ... 6)
+                    .focused(focused)
+                    .padding(.leading, 16)
+                    .padding(.vertical, 10)
+                if !empty {
+                    Button { send() } label: {
+                        Image(systemName: "arrow.up")
+                            .font(.callout.weight(.bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 32, height: 32)
+                            .background(Palette.accent, in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.trailing, 5)
+                    .padding(.bottom, 5)
+                    .transition(.scale(scale: 0.5).combined(with: .opacity))
+                    .accessibilityLabel("Send")
+                }
+            }
+            .frame(minHeight: 42)
+            .background(Palette.surface, in: .rect(cornerRadius: 21, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 21, style: .continuous).strokeBorder(Palette.hairline))
+            .animation(.snappy(duration: 0.2), value: empty)
+        }
+        .padding(.horizontal, 12)
+        .padding(.top, 8)
+        .padding(.bottom, 8)
+        .frame(maxWidth: 760)
+        .frame(maxWidth: .infinity)
+        .sensoryFeedback(.impact(weight: .light), trigger: sent)
+        .onChange(of: focusTick) { focused.wrappedValue = true }
+        // Cmd-Return sends.
+        .onChange(of: nav.pressed) { _, press in
+            if press?.key == .send, nav.openAgent == to, !empty { send() }
         }
     }
 
-    private func send(_ reply: String? = nil) async {
+    // On screen at once (Sending), the field cleared for the next one. A message that fails stays
+    // on its bubble with Try again and Edit, so nothing typed is lost.
+    private func send(_ reply: String? = nil) {
         let words = (reply ?? text).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !words.isEmpty else { return }
-        sending = true
-        if await store.tell(to, words) {
-            if reply == nil { text = "" }
-            sent += 1
-        }
-        sending = false
+        store.send(to, words)
+        if reply == nil { text = "" }
+        sent += 1
     }
 }
 

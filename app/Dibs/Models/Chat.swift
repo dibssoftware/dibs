@@ -57,8 +57,17 @@ struct ChatItem: Identifiable, Sendable, Hashable {
     var answersMessage: String?
     var answersQuestion: String?
     var answerOption: String?
+    // The person's message from this phone that the Mac's thread doesn't have yet (Outbox):
+    // nil for every message the Mac sent.
+    var outgoing: Outgoing?
 
     var date: Date { Date(ms: at) }
+
+    enum Outgoing: Sendable, Hashable, Codable {
+        case sending, delivered
+        // Not sent, and why in the app's words. The words stay on the bubble for a retry.
+        case failed(String)
+    }
 }
 
 struct ChatQuestion: Sendable, Hashable {

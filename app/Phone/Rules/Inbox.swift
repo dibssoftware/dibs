@@ -224,11 +224,18 @@ enum Inbox {
     // The answers a question's Inbox row shows, recommended first: both when it has two, else the
     // recommended one alone (or the first) with the rest behind "More answers".
     static func inline(_ q: Question) -> (shown: [String], more: Bool) {
-        let all = q.options ?? []
+        let all = answers(q)
         let first = q.recommend.flatMap { r in all.contains(r) ? r : nil } ?? all.first
         let ordered = all.filter { $0 == first } + all.filter { $0 != first }
         if ordered.count <= inlineOptions { return (ordered, false) }
         return (Array(ordered.prefix(1)), true)
+    }
+
+    // A question's answers: its own options, or Yes and No for one asked without options in
+    // words that take a yes or a no, so it's answered in one tap without opening it.
+    static func answers(_ q: Question) -> [String] {
+        if let o = q.options, !o.isEmpty { return o }
+        return Timeline.yesNo(q.text) ? ["Yes", "No"] : []
     }
 
     static func name(of t: AgentThread, desk: String? = nil) -> String {

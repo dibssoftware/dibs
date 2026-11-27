@@ -18,6 +18,25 @@ enum Demo {
     static var big: Bool { ProcessInfo.processInfo.environment["DIBS_DEMO_BIG"] != nil }
     static var dark: Bool { ProcessInfo.processInfo.environment["DIBS_DEMO_DARK"] != nil }
     static var ipad: Bool { ProcessInfo.processInfo.environment["DIBS_DEMO_IPAD"] != nil }
+    // DIBS_DEMO_SEND=slow: a message sent stays Sending; fail: it isn't sent.
+    static var send: String? { ProcessInfo.processInfo.environment["DIBS_DEMO_SEND"] }
+    // DIBS_DEMO_OUTBOX=1: the opened thread ends with one message delivered, one sending and one not sent.
+    // DIBS_DEMO_TYPE=<words>: the opened thread's field holds these words, with the keyboard up.
+    static var typing: String? { ProcessInfo.processInfo.environment["DIBS_DEMO_TYPE"] }
+
+    static func outbox() -> Outbox {
+        var o = Outbox()
+        guard ProcessInfo.processInfo.environment["DIBS_DEMO_OUTBOX"] != nil, let open, open.hasPrefix("thread:") else { return o }
+        let to = String(open.dropFirst(7))
+        let t = Double(now)
+        o.add(to: to, text: "Sounds good. Ship PokerStars once the tests pass.", at: t - 40_000, id: "d1")
+        o.delivered("d1")
+        o.add(to: to, text: "And keep the old parser around until Friday.", at: t - 20_000, id: "d2")
+        o.failed("d2", why: "Couldn't reach your Mac. Nothing was sent.")
+        o.add(to: to, text: "What's left after GG?", at: t, id: "d3")
+        return o
+    }
+
     // Opens a screen at launch: "agents", "jobs", "thread:<to>", "question:<id>", "job:<id>".
     static var open: String? { ProcessInfo.processInfo.environment["DIBS_DEMO_OPEN"] }
 
@@ -116,7 +135,9 @@ enum Demo {
           {"id": 42, "who": "web-app", "agent": "web-app", "text": "Which way do we move the sessions table before Friday's release? The old table holds 14 months of logins and the new schema splits it in two.",
            "options": ["Copy everything, then drop the old table", "Copy the last 90 days and archive the rest to S3", "Keep both tables until next month", "Rename the old table and start fresh", "Wait and decide after the release"],
            "recommend": "Copy the last 90 days and archive the rest to S3", "purpose": "It keeps the migration under 10 minutes and nothing is lost.",
-           "cantUndo": "dropping the old table deletes the logins it holds", "oneWay": true, "asked": \(ago(18)), "state": "open"}
+           "cantUndo": "dropping the old table deletes the logins it holds", "oneWay": true, "asked": \(ago(18)), "state": "open"},
+          {"id": 44, "who": "poker", "agent": "poker", "text": "The GG parser passes all 128 hands. Should I merge gg-import into main now?",
+           "oneWay": true, "asked": \(ago(1)), "state": "open"}
         ]}
         """
     }
@@ -149,7 +170,8 @@ enum Demo {
             {"id": "p9", "at": \(ago(9)), "from": "agent", "kind": "note", "text": "The 128 hands from last night's session, and what I found in them.", "attachments": [
               {"id": "hands-csv", "kind": "csv", "name": "hands-2026-11-25.csv", "size": 9214, "rows": 128, "cols": 9},
               {"id": "edge-md", "kind": "report", "name": "edge-cases.md", "size": 1480, "title": "Edge cases in the PokerStars export", "excerpt": "I parsed 128 hands from last night's session. Five kinds of hand need care, and two of them broke the first parser."}], "seen": \(quiet)},
-            {"id": "p10", "at": \(ago(2)), "from": "agent", "kind": "note", "text": "Which should the hand list sort by first?", "poll": {"id": "p3", "question": "Which should the hand list sort by first?", "options": ["Biggest pots", "Newest hands", "Biggest losses"], "multi": false, "votes": {"Biggest pots": ["poker/Explore#77ab20"], "Biggest losses": ["api-server"]}, "closed": false, "closesAt": \(ago(-40))}, "seen": \(quiet)}]},
+            {"id": "p10", "at": \(ago(2)), "from": "agent", "kind": "note", "text": "Which should the hand list sort by first?", "poll": {"id": "p3", "question": "Which should the hand list sort by first?", "options": ["Biggest pots", "Newest hands", "Biggest losses"], "multi": false, "votes": {"Biggest pots": ["poker/Explore#77ab20"], "Biggest losses": ["api-server"]}, "closed": false, "closesAt": \(ago(-40))}, "seen": \(quiet)},
+            {"id": "p11", "at": \(ago(1)), "from": "agent", "kind": "question", "text": "The GG parser passes all 128 hands. Should I merge gg-import into main now?", "questionId": 44, "state": "\(quiet ? "answered" : "open")"}]},
           {"agent": "poker", "label": "Explore", "to": "poker/Explore#77ab20", "session": "\(s4)", "agentId": "a77ab21", "reach": "working", "about": {"kind": "Explore", "brief": "Find how GG numbers its seats", "model": "Haiku 4.5", "project": "poker"}, "unread": 0, "last": \(ago(3)), "messages": [
             {"id": "e1", "at": \(ago(3)), "from": "agent", "kind": "note", "text": "GG numbers seats from 0 and skips empty ones."}]},
           {"agent": "ios-release", "to": "ios-release", "session": "\(s3)", "agentId": "main", "reach": "working", "unread": \(unread), "last": \(ago(3)),

@@ -30,6 +30,8 @@ final class PhoneStore {
     private(set) var updated: Date?
     // When the person last opened each thread here, so notes they've seen stop counting.
     private(set) var seen: [String: Double] = [:]
+    // What the person sent from here that the Mac's thread doesn't show yet (Outbox).
+    private(set) var outbox = Outbox()
     var notice: String?
     // A tapped notification's question or thread, for RootView to open.
     var opening: PushTarget?
@@ -127,7 +129,7 @@ final class PhoneStore {
 
     func conversation(_ to: String) -> [ChatItem] {
         guard let t = thread(to) else { return [] }
-        return Inbox.conversation(t, questions: questions?.questions ?? [], desk: threads?.desk)
+        return outbox.conversation(to, agent: t.agent, thread: Inbox.conversation(t, questions: questions?.questions ?? [], desk: threads?.desk))
     }
 
     // What a screen says about the connection, in the app's own words: nothing the relay
@@ -190,7 +192,10 @@ final class PhoneStore {
             let (br, tr, qr) = try await (b, t, q)
             guard mac.id == current?.id else { return }
             if br.status == 200, let read = try? JSONDecoder().decode(PageBoard.self, from: br.json) { took(read, for: mac) }
-            if tr.status == 200 { threads = try? JSONDecoder().decode(ThreadList.self, from: tr.json) }
+            if tr.status == 200 {
+                threads = try? JSONDecoder().decode(ThreadList.self, from: tr.json)
+                settleOutbox()
+            }
             if qr.status == 200 { questions = try? JSONDecoder().decode(QuestionList.self, from: qr.json) }
             connection = .ready
             updated = Date()
@@ -350,8 +355,8 @@ final class PhoneStore {
     // An option under one of the agent's messages: sent as the person's words. The engine's
     // `answers` on /api/tell names a question id (it answers that question), so a plain message's
     // option goes without it; the conversation ties the reply to its message by its words.
-    func reply(_ to: String, option: String, answering messageId: String?) async -> Bool {
-        await talk("/api/tell", [("to", .string(to)), ("text", .string(option))])
+    func reply(_ to: String, option: String, answering messageId: String?) {
+        send(to, option)
     }
 
     // A vote on a poll, as dibs poll vote. Through the relay a signed body is flat strings, so the
@@ -442,30 +447,108 @@ final class PhoneStore {
     }
 
     private func talk(_ path: String, _ body: [(String, JS)], quiet: Bool = false) async -> Bool {
-        if demo { return canTalk }
+        let why = await signed(path, body)
+        if why == nil {
+            await refresh()
+            return true
+        }
+        if !quiet, let why { notice = why }
+        return false
+    }
+
+    // A call signed with the talk key (Face ID). nil when the Mac did it, else why not, in the app's words.
+    private func signed(_ path: String, _ body: [(String, JS)]) async -> String? {
+        if demo {
+            #if DEBUG
+            if Demo.send == "slow" { try? await Task.sleep(for: .seconds(60)) }
+            if Demo.send == "fail" { return "Couldn't reach your Mac. Nothing was sent." }
+            #endif
+            return canTalk ? nil : talkLine ?? "This phone can read but not reply."
+        }
         guard canTalk, let link, let mac = current,
               let key = mac.talkKey(context: LAContextBox(context: TalkAuth.context())) else {
-            if !quiet { notice = talkLine }
-            return false
+            return talkLine ?? "This phone can read but not reply."
         }
         do {
             let did = mac.record.did
             // Face ID blocks the thread that asks for it, so the signing runs off the main one.
             let signed = try await Task.detached { try TalkSigner.signed(body, key: key, did: did, method: "POST", path: path) }.value
             let r = try await link.call("POST", path, body: signed)
-            if r.status == 200 {
-                await refresh()
-                return true
-            }
+            if r.status == 200 { return nil }
             let said = (try? JSONSerialization.jsonObject(with: r.json) as? [String: Any])?["error"] as? String
-            if !quiet { notice = said ?? "Your Mac refused that (\(r.status))." }
+            return said ?? "Your Mac refused that (\(r.status))."
         } catch let e as RelayError {
-            if !quiet { notice = e.code == .timeout ? "Your Mac didn't answer in time. It may still have gone through: check before sending again." : "Couldn't reach your Mac. Nothing was sent." }
+            return e.code == .timeout ? "Your Mac didn't answer in time. It may still have gone through: check before sending again." : "Couldn't reach your Mac. Nothing was sent."
         } catch {
             TalkAuth.forget()
-            if !quiet { notice = "Face ID didn't go through, so nothing was sent." }
+            return "Face ID didn't go through, so nothing was sent."
         }
-        return false
+    }
+
+    // MARK: Sending a message (Outbox)
+
+    // The person's message to an agent: on screen at once as Sending, the field free for the next
+    // one; Delivered once the Mac has it, or Not sent with its words kept. Only the thread is read
+    // again after it, in the background.
+    func send(_ to: String, _ text: String) {
+        let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !words.isEmpty else { return }
+        let m = outbox.add(to: to, text: words, at: Date.now.timeIntervalSince1970 * 1000)
+        saveOutbox()
+        deliver(m)
+    }
+
+    func retry(_ id: String) {
+        guard let m = outbox.retry(id) else { return }
+        deliver(m)
+    }
+
+    // A message that wasn't sent, off the conversation: its words, for the field.
+    func unsend(_ id: String) -> String? {
+        let words = outbox.remove(id)
+        saveOutbox()
+        return words
+    }
+
+    private func deliver(_ m: Outbox.Message) {
+        Task {
+            if let why = await signed("/api/tell", [("to", .string(m.to)), ("text", .string(m.text))]) {
+                outbox.failed(m.id, why: why)
+            } else {
+                outbox.delivered(m.id)
+                await refreshThreads()
+            }
+            saveOutbox()
+        }
+    }
+
+    // Only the threads: what a message just sent changes.
+    func refreshThreads() async {
+        guard !demo, let link, let mac = current else { return }
+        guard let r = try? await link.call("GET", "/api/threads"), r.status == 200, mac.id == current?.id,
+              let list = try? JSONDecoder().decode(ThreadList.self, from: r.json) else { return }
+        threads = list
+        settleOutbox()
+    }
+
+    private func settleOutbox() {
+        let before = outbox
+        for to in Set(outbox.messages.map(\.to)) {
+            guard let t = thread(to) else { continue }
+            outbox.settle(to, thread: Inbox.conversation(t, questions: questions?.questions ?? [], desk: threads?.desk))
+        }
+        if outbox != before { saveOutbox() }
+    }
+
+    private func saveOutbox() {
+        guard let mac = current, !demo else { return }
+        UserDefaults.standard.set(try? JSONEncoder().encode(outbox), forKey: "outbox.\(mac.id)")
+    }
+
+    private func loadOutbox() {
+        outbox = current.flatMap { UserDefaults.standard.data(forKey: "outbox.\($0.id)") }
+            .flatMap { try? JSONDecoder().decode(Outbox.self, from: $0) } ?? Outbox()
+        outbox.reopened()
     }
 
     #if DEBUG
@@ -479,6 +562,7 @@ final class PhoneStore {
         self.board = board
         self.connection = connection
         updated = Date()
+        outbox = Demo.outbox()
     }
     #endif
 
@@ -551,6 +635,7 @@ final class PhoneStore {
         connection = .connecting
         link = current.map { MacLink(mac: $0, session: session) }
         seen = current.flatMap { UserDefaults.standard.dictionary(forKey: "seen.\($0.id)") as? [String: Double] } ?? [:]
+        loadOutbox()
     }
 
     // The talk key for a new pairing: in the Secure Enclave behind Face ID. The Simulator

@@ -383,6 +383,22 @@ private struct PendingRow: View {
                 .accessibilityHint("Opens the agent")
                 if let poll = item.poll {
                     PollCard(poll: poll, asker: item.who, fallbackQuestion: item.text)
+                } else if store.canTalk && (Timeline.yesNo(item.text) || item.body.map(Timeline.yesNo) == true) {
+                    // A yes or no question in a note: answered here in one tap, which clears it.
+                    HStack(spacing: 8) {
+                        ForEach(["Yes", "No"], id: \.self) { r in
+                            Button(r) {
+                                store.send(item.who, r)
+                                Task {
+                                    clearing = true
+                                    _ = await store.clear(item)
+                                    clearing = false
+                                }
+                            }
+                            .buttonStyle(r == "Yes" ? DibsButton(primary: true) : DibsButton())
+                            .disabled(clearing)
+                        }
+                    }
                 } else if store.canTalk {
                     Button(clearing ? "Clearing" : "Clear") {
                         Task {

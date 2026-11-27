@@ -79,6 +79,14 @@ struct JobsView: View {
             await loadExtra()
         }
         .task { await loadExtra() }
+        #if DEBUG
+        // DIBS_DEMO_JOB=<id>: that job's sheet open, for screenshots.
+        .task {
+            guard let id = ProcessInfo.processInfo.environment["DIBS_DEMO_JOB"].flatMap(Int.init) else { return }
+            try? await Task.sleep(for: .seconds(1))
+            open = store.board?.jobs.first { $0.id == id }
+        }
+        #endif
         .navigationTitle("Queue")
         .navigationBarTitleDisplayMode(.inline)
         .sheet(item: $open) { j in JobSheet(id: j.id) }
@@ -142,8 +150,7 @@ struct JobSheet: View {
             ScrollView {
                 if let j = job {
                     VStack(alignment: .leading, spacing: 18) {
-                        Text(j.title).font(Typeface.question).foregroundStyle(Palette.ink)
-                            .fixedSize(horizontal: false, vertical: true)
+                        lead(j)
                         why(j)
                         if store.level.canAct { actions(j) } else {
                             DoOnMac(text: "This phone can look but not move, pause or stop jobs.", command: "dibs pair --remote --allow-actions")
@@ -161,9 +168,23 @@ struct JobSheet: View {
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
         .presentationDetents([.medium, .large])
+        .onAppear { Keyboard.dismiss() }
         .sensoryFeedback(.success, trigger: done)
         // Why it sits where it does (its moves) isn't in the poll: read once when the sheet opens.
         .task { detail = await store.read(Jobs.Extra.self, "/api/board?posts=0")?.detail(id) }
+    }
+
+    // What it's for, then whose work it is and what it's doing: the person thinks in agents.
+    private func lead(_ j: PageBoard.Job) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(Jobs.purpose(j)).font(Typeface.question).foregroundStyle(Palette.ink)
+                .fixedSize(horizontal: false, vertical: true)
+            (Text(store.known(j.who)).fontWeight(.semibold).foregroundStyle(Palette.ink2)
+                + Text(" · \(Describe.line(j))").foregroundStyle(Palette.ink3))
+                .font(Typeface.callout)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .accessibilityElement(children: .combine)
     }
 
     // Why it waits, or that a running one has gone quiet, before anything else.
@@ -187,15 +208,14 @@ struct JobSheet: View {
 
     private func facts(_ j: PageBoard.Job) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            fact("Agent", store.who(j.who).spoken)
-            fact("Needs", Jobs.resources(j.res))
-            if let cmd = j.cmd { fact("Command", cmd, mono: true) }
+            fact("Uses", Jobs.resources(j.res))
             if let p = j.project { fact("Folder", p) }
             if j.waiting, let q = j.queued { fact("In line since", Date(ms: q).formatted(date: .omitted, time: .shortened)) }
             if let s = j.started, !j.waiting { fact("Started", Date(ms: s).formatted(date: .omitted, time: .shortened)) }
             if let e = j.ends, !j.waiting { fact("Ends", "in \(e)") }
             if let p = j.paused { fact("Paused", p) }
             if j.prio != "normal" { fact("Priority", j.prio) }
+            if let cmd = j.cmd { fact("Command", cmd, mono: true) }
         }
     }
 
@@ -211,28 +231,38 @@ struct JobSheet: View {
 
     private func actions(_ j: PageBoard.Job) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            GlassEffectContainer(spacing: 8) {
-                VStack(spacing: 8) {
-                    ForEach(Jobs.actions(j).filter { $0 != .stop }, id: \.self) { a in
-                        Button { Task { await run(a, j) } } label: {
-                            HStack {
+            VStack(spacing: 8) {
+                ForEach(Jobs.actions(j).filter { $0 != .stop }, id: \.self) { a in
+                    Button { Task { await run(a, j) } } label: {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
                                 Text(a.title).font(Typeface.headline)
-                                Spacer()
-                                if busy == a { ProgressView() }
+                                Text(Jobs.effect(a, on: j)).font(Typeface.footnote).foregroundStyle(Palette.ink2)
+                                    .multilineTextAlignment(.leading)
+                                    .fixedSize(horizontal: false, vertical: true)
                             }
-                            .frame(maxWidth: .infinity, minHeight: 34)
+                            Spacer()
+                            if busy == a { ProgressView() }
                         }
-                        .buttonStyle(.dibs)
-                        .foregroundStyle(Palette.ink)
-                        .disabled(busy != nil)
+                        .frame(maxWidth: .infinity, minHeight: 34)
+                        .padding(.vertical, 2)
                     }
+                    .buttonStyle(ActionRow())
+                    .foregroundStyle(Palette.ink)
+                    .disabled(busy != nil)
                 }
             }
             Button(role: .destructive) { stopping = true } label: {
-                Text(j.waiting ? "Take it out of line" : "Stop it").font(Typeface.headline).frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(j.waiting ? "Take it out of line" : "Stop it").font(Typeface.headline).foregroundStyle(Palette.accent)
+                    Text(Jobs.effect(.stop, on: j)).font(Typeface.footnote).foregroundStyle(Palette.ink2)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
+                .padding(.vertical, 2)
             }
-            .buttonStyle(.dibs)
-            .tint(Palette.accent)
+            .buttonStyle(ActionRow())
             .disabled(busy != nil)
             .confirmationDialog(Jobs.stopTitle(j), isPresented: $stopping, titleVisibility: .visible) {
                 Button(Jobs.stopButton(j), role: .destructive) { Task { await run(.stop, j) } }
@@ -250,5 +280,21 @@ struct JobSheet: View {
             done += 1
             if a == .stop { dismiss() }
         }
+    }
+}
+
+// A job sheet's action: what it is over what it does, on a rounded card (a capsule can't hold two lines).
+private struct ActionRow: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(Palette.ink)
+            .padding(.horizontal, 14).padding(.vertical, 8)
+            .background(Palette.surface, in: .rect(cornerRadius: 14, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Palette.hairline))
+            .opacity(enabled ? 1 : 0.5)
+            .scaleEffect(configuration.isPressed ? 0.98 : 1)
+            .animation(.easeOut(duration: 0.09), value: configuration.isPressed)
     }
 }

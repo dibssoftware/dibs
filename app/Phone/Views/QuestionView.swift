@@ -27,7 +27,7 @@ struct QuestionCard: View {
     // The answer a notification chose, else the recommended one, first: one tap for the usual case.
     private var first: String? { pick ?? q.recommend }
     private var options: [String] {
-        let all = q.options ?? []
+        let all = Inbox.answers(q)
         return all.filter { $0 == first } + all.filter { $0 != first }
     }
 

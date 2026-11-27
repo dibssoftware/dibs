@@ -175,15 +175,19 @@ enum Timeline {
     // that came with its own options has those under it instead.
     static func quickReplies(_ items: [ChatItem]) -> [String] {
         guard let last = items.last(where: { $0.kind != .decided && !folds($0) }), last.kind == .note, last.options.isEmpty, last.poll == nil else { return [] }
-        let t = last.text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if t.hasSuffix("yes or no?") || t.hasSuffix("yes or no.") || t.hasSuffix("yes or no") || t.hasSuffix("(yes/no)") || t.hasSuffix("y/n?") { return ["Yes", "No"] }
-        // The last sentence is a question that opens the way yes or no questions do.
-        guard t.hasSuffix("?") else { return [] }
+        return yesNo(last.text) ? ["Yes", "No"] : []
+    }
+
+    // Whether a text ends on a question that takes a yes or a no: "Yes or no?", or a last sentence
+    // that opens the way those do ("Want me to add those 5?"). "A or B?" isn't one.
+    static func yesNo(_ text: String) -> Bool {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if t.hasSuffix("yes or no?") || t.hasSuffix("yes or no.") || t.hasSuffix("yes or no") || t.hasSuffix("(yes/no)") || t.hasSuffix("y/n?") { return true }
+        guard t.hasSuffix("?") else { return false }
         let sentence = t.dropLast().split(whereSeparator: { ".!?\n".contains($0) }).last.map(String.init)?.trimmingCharacters(in: .whitespaces) ?? ""
-        // "A or B?" isn't a yes or no question.
-        if sentence.contains(" or ") { return [] }
+        if sentence.contains(" or ") { return false }
         let openers = ["should i", "should we", "shall i", "shall we", "want me to", "do you want", "can i", "may i", "ok to", "okay to", "go ahead", "ready to", "is it ok", "is that ok", "sound good", "does that work", "good to go", "ship it", "proceed"]
-        return openers.contains(where: { sentence.hasPrefix($0) || sentence.contains(", \($0)") }) ? ["Yes", "No"] : []
+        return openers.contains(where: { sentence.hasPrefix($0) || sentence.contains(", \($0)") })
     }
 
     // "Today 12:05 PM", "Yesterday 9:10 PM", "Tue 9:10 PM", "Nov 12, 9:10 PM".

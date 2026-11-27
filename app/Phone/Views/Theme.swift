@@ -293,3 +293,10 @@ struct PillPicker<T: Hashable>: View {
         .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(Palette.hairline, lineWidth: 1))
     }
 }
+
+enum Keyboard {
+    // Puts away whatever keyboard is up, from any screen: a sheet opening over it was half hidden.
+    @MainActor static func dismiss() {
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+    }
+}

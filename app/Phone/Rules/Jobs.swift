@@ -207,6 +207,34 @@ enum Jobs {
         }
     }
 
+    // What an action does, in a sentence the person reads under its button. The person thinks in
+    // agents and their work, so it says what happens to this job and the others, never the command.
+    static func effect(_ a: Action, on j: PageBoard.Job) -> String {
+        let res = j.res.first { !$0.hasPrefix("files:") }
+        let thing = res.map(Plain.inSentence) ?? "the same thing"
+        switch (a, j.waiting) {
+        case (.first, true): return "Starts ahead of every other job waiting for \(thing)."
+        case (.first, false): return "Runs at full speed. Jobs set to go last may pause until it's done."
+        case (.normal, true): return "Back to its usual place in line."
+        case (.normal, false): return "Back to its usual speed."
+        case (.last, true): return "Every other job waiting for \(thing) starts before it."
+        case (.last, false): return "Keeps running in the background, and pauses if urgent work needs its place."
+        case (.pause, _): return "Freezes it where it is. Resume picks it up from there."
+        case (.resume, _): return "Picks it up from where it was paused."
+        case (.stop, true): return "Takes it out of line. It never runs, and its agent is told."
+        case (.stop, false): return "Ends it and everything it started. Its agent is told."
+        }
+    }
+
+    // What a job is for, to lead its sheet: the words its agent gave it, else what it does in
+    // plain words ("Building the app for 3m"), never its command.
+    static func purpose(_ j: PageBoard.Job, now: Date = .now) -> String {
+        if let p = j.purpose?.trimmingCharacters(in: .whitespacesAndNewlines), !p.isEmpty {
+            return p.prefix(1).uppercased() + p.dropFirst()
+        }
+        return Describe.line(j, now: now)
+    }
+
     static func actions(_ j: PageBoard.Job) -> [Action] {
         var out: [Action] = []
         if j.prio != "urgent" { out.append(.first) }
