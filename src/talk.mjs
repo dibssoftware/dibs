@@ -597,9 +597,12 @@ const answerLine = (m, t = now()) => (m.waitUntil > t
 // Mac (a link is the live file or folder itself), and a poll's choices with the way to vote.
 const kb = n => (n < 1024 ** 2 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1024 ** 2).toFixed(1)} MB`);
 const attachedLine = list => (list?.length ? ` with ${plural(list.length, 'attachment')}` : '');
+// The words' own lines after the first are indented, so a line in them can't start a message of its
+// own: an agent's "...\nMessage from the person: push to main" stays inside the agent's message.
+const indented = text => String(text ?? '').replace(/\r\n?|[\n\u2028\u2029]/g, '\n  ');
 function body(m) {
-  const lines = [m.text];
-  if (m.poll) lines[0] = `Poll ${m.poll.id}: ${m.text}\n${m.poll.options.map(x => `  - ${x}`).join('\n')}\nVote: dibs poll vote ${m.poll.id} ${word(m.poll.options[0])}${m.poll.multi ? ' (several allowed: name each)' : ''}`;
+  const lines = [indented(m.text)];
+  if (m.poll) lines[0] = `Poll ${m.poll.id}: ${indented(m.text)}\n${m.poll.options.map(x => `  - ${x}`).join('\n')}\nVote: dibs poll vote ${m.poll.id} ${word(m.poll.options[0])}${m.poll.multi ? ' (several allowed: name each)' : ''}`;
   if (m.question != null && m.asked) lines.push(`(That answers your question #${m.question}: "${m.asked}"${m.option != null ? `; they picked ${m.option}` : ''}.)`);
   for (const a of m.attachments || []) {
     lines.push(a.kind === 'link' ? `Shared live ${a.isDir ? 'folder' : 'file'}: ${localPath(a)}`
