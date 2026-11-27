@@ -35,6 +35,7 @@ import { qr, render } from './qr.mjs';
 import { logChange } from './owner.mjs';
 import { remoteAccess, talkRoute, LOCAL_ONLY_TEXT, lookOnlyText, talkText, remoteMcp, MCP_ORIGIN, mcpCodes } from './web.mjs';
 import { pusher } from './push.mjs';
+import { giveDevice } from './people.mjs';
 
 export const PAGE = process.env.DIBS_RELAY_PAGE || 'https://app.dibs.cc/';
 export const RELAY = process.env.DIBS_RELAY_URL || 'wss://app.dibs.cc';
@@ -311,7 +312,8 @@ function locked(fn) {
 // (the page at /account opens it), which may then give this Mac its account key (join, below).
 // talk: it may also message agents and answer them, with Face ID each time (it implies act). The
 // link ends in .t so the phone knows to make its talking key before it pairs.
-export function newPairing({ act = false, account = false, talk = false } = {}) {
+// person: whose phone it is (dibs people), given the device as it pairs.
+export function newPairing({ act = false, account = false, talk = false, person = null } = {}) {
   const k = keys();
   const secret = crypto.randomBytes(32);
   if (talk) act = true;
@@ -322,7 +324,7 @@ export function newPairing({ act = false, account = false, talk = false } = {}) 
   const box = code && sealCode(frag, code.slice(0, 4), code.slice(4));
   const pid = b64u(pairId(secret));
   locked(w => {
-    w.pairs.push({ pid, key: b64u(pairKey(secret)), nk: b64u(nameKey(secret)), th: tokenHash(pairTicket(secret)), exp: now() + PAIR_LIFE, fails: 0, ...(act ? { act: true } : {}), ...(talk ? { talk: true } : {}), ...(account ? { acct: true } : {}), ...(code ? { cr: code.slice(0, 4), cb: box } : {}) });
+    w.pairs.push({ pid, key: b64u(pairKey(secret)), nk: b64u(nameKey(secret)), th: tokenHash(pairTicket(secret)), exp: now() + PAIR_LIFE, fails: 0, ...(act ? { act: true } : {}), ...(talk ? { talk: true } : {}), ...(account ? { acct: true } : {}), ...(code ? { cr: code.slice(0, 4), cb: box } : {}), ...(person ? { person } : {}) });
     w.pairs = w.pairs.slice(-MAX_PAIRS);
   });
   return { link: account ? `${PAGE}account#join=${frag}` : `${PAGE}#p=${frag}`, ...(code ? { code: showCode(code) } : {}), pid, frag, mid: k.mid, fp: k.fp, life: PAIR_LIFE, exp: now() + PAIR_LIFE, act, talk };
@@ -649,9 +651,10 @@ export function macPeer({ k = keys(), send, kick, call, admit = () => {}, clock 
       w.pairs = w.pairs.filter(x => x !== p);
       const did = b64u(crypto.randomBytes(16));
       w.devices[did] = { pub: b64u(d), name, rth, created: clock(), ...(p.act === true ? { act: true } : {}), ...(tk ? { talk: true, tk } : {}), ...(p.acct === true ? { acct: true } : {}) };
-      return { did, key: unb64u(p.key, 32) };
+      return { did, key: unb64u(p.key, 32), person: typeof p.person === 'string' ? p.person : null };
     });
     if (r.err) return refuse(ch, r.err);
+    if (r.person) { try { giveDevice(r.person, r.did); } catch (e) { log(`relay: couldn't give ${r.did.slice(0, 8)} to ${r.person}: ${e.message}`); } }
     const nm = crypto.randomBytes(32);
     const t2 = tx('dibs-pair2-v1', k.mid, pid, d, nb, box, k.idPub, nm, utf8(r.did));
     const s2 = crypto.sign(null, t2, k.identity);
@@ -967,9 +970,9 @@ export function connectOnce(base, k, call) {
 const ago = t => (t ? `${dur(now() - t)} ago` : 'never');
 
 // The remote half of `dibs pair`: --remote [--allow-actions], and its rows in --list and --revoke.
-export async function pairRemote({ act = false, talk = false } = {}) {
-  const p = newPairing({ act, talk });
-  logChange('pair remote', { actions: p.act, ...(talk && { talk: true }) });
+export async function pairRemote({ act = false, talk = false, person = null } = {}) {
+  const p = newPairing({ act, talk, person });
+  logChange('pair remote', { actions: p.act, ...(talk && { talk: true }), ...(person && { person }) });
   // The code is shown only once the relay has taken it, so the one printed works. Another Mac
   // holding the same drop name gets a fresh code for the same link; no answer from the relay
   // (it's slow, or the connector isn't running) prints the code with a warning.
@@ -994,6 +997,7 @@ export async function pairRemote({ act = false, talk = false } = {}) {
   console.log(talk ? 'It can talk: message agents and answer their questions, asking for Face ID (or the passcode) on that phone every time. Agents read those as from you, via that phone. It can also act: boost, pause, resume and stop jobs, cap an agent, set the pace, cancel scheduled runs. Never change the hook or your hours. Revoke it at once if the phone is lost.'
     : act ? 'It can act: boost, pause, resume and stop jobs, cap an agent, set the pace, cancel scheduled runs. Never message agents, answer their questions, or change the hook or your hours. Revoke it if the device is lost.'
     : 'It can only look. To let a browser change things too: dibs pair --remote --allow-actions');
+  if (person) console.log(`\nIt's ${person}'s phone: it hears about ${person}'s agents and what's everyone's (dibs people).`);
   if (!s || s.startsWith('not running')) console.log(`\nThis Mac isn't connected to the relay yet. Turn it on: dibs service install relay`);
 }
 // dibs connect --account: a link a browser signed in to a dibs account opens, to add this Mac to

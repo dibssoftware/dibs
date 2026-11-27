@@ -63,7 +63,8 @@ Two people's agents on one shared Mac mini (or one group of machines) need dibs 
 ```bash
 dibs people add jordan                       # the first person gets this Mac's macOS user
 dibs people add sam --user sam --hours 10:00-18:00 --notify asks
-dibs people set sam --device 3f9a2c1b       # sam's paired phone (ids: dibs connect --list)
+dibs connect --phone --for sam              # pair a phone that is sam's from its first connection
+dibs people set sam --device 3f9a2c1b       # or give sam a phone paired earlier (ids: dibs connect --list)
 dibs people                                 # who's here; --json for scripts
 dibs people me                              # an agent: whose it is; a person: who dibs thinks you are
 dibs people remove sam
@@ -72,10 +73,10 @@ dibs people remove sam
 With one person named, or none, nothing changes: dibs says "the person" everywhere, as before. With two or more:
 
 - **An agent's owner** is, first match wins: `DIBS_PERSON` in its environment (two people on one macOS account each export their own), the project's `.dibs.json` (`{"owner": "sam"}` in a repo, or `{"owners": {"ios-app": "sam", "web": "jordan"}}` in a folder above several), the macOS user running it (`--user`), and with one person, that person.
-- **A question** goes to its agent's owner: it waits for that person's hours (`--hours`, else everyone's `dibs hours`) and buzzes their phone. `dibs question ... --one-way "..." --for sam` sends it to sam instead, and then only sam may answer: anyone else gets exit 2 and nothing changes. Anyone may answer the rest, and the waiting asker hears `answered by jordan, not sam, who it was for` on stderr when it wasn't its own person.
+- **A question** goes to its agent's owner: it waits for that person's hours (`--hours`, else everyone's `dibs hours`) and buzzes their phone. `dibs question ... --one-way "..." --for sam` sends it to sam instead, and then only sam may answer: anyone else, another agent included, gets exit 2 and nothing changes. Anyone may answer the rest, and the waiting asker hears `answered by jordan, not sam, who it was for` on stderr when it wasn't its own person.
 - **A message** names the person who sent it, the device it came through, and whether they're the agent's own person: `Message from sam (a person, who you work for) via Safari on iPhone (remote 3f9a2c1b): ...`, or `Message from jordan (a person, not sam, who you work for): ...`. One dibs can't attribute (no `DIBS_PERSON`, a macOS user nobody has) reads `Message from a person here (dibs couldn't tell which one)`. Another agent's message still reads `(another agent, not the person)`.
 - **The page, `dibs threads`, `dibs questions` and `dibs recap`** show the reader's own agents first and say whose the others are; everyone's stay visible. Each person's `dibs recap` starts from their own last look.
-- **Phones** (see docs/relay.md): a phone given to a person hears about their agents' questions, notes and tasks, and what's everyone's (an agent's hold on new jobs, an untaken handoff). `--notify asks` limits it to questions; `--notify off` silences it. A phone nobody has been given hears everything, as before.
+- **Phones** (see docs/relay.md): a phone given to a person hears about their agents' questions, notes and tasks, and what's everyone's (an agent's hold on new jobs, an untaken handoff). `--notify asks` limits it to questions; `--notify off` silences it. A phone nobody has been given hears only what's everyone's.
 - `dibs history` names the person who answered, dismissed, told or changed something, where it said "the person".
 
 People live in `~/.dibs/config.json` under `"people"`. Adding, changing and removing them is logged like any other setting, and agents may do it too.

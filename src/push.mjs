@@ -135,11 +135,12 @@ export function describe(items) {
 }
 
 // What one phone hears of items: its person's (dibs people set <name> --device), and what's
-// everyone's, as their notify setting allows. A phone that's nobody's hears everything, as before.
+// everyone's, as their notify setting allows. A phone that's nobody's hears only what's everyone's
+// once two or more people are named (the owner, 2026-11-26), and everything before that.
 const ASKS = new Set(['question', 'needs']);
 export function forPhone(items, did, p = readPeople()) {
   const who = byDevice(p, did);
-  if (!who) return items;
+  if (!who) return several(p) ? items.filter(x => !x.for) : items;
   const notify = p[who].notify || 'all';
   if (notify === 'off') return [];
   return items.filter(x => (!x.for || x.for === who) && (notify === 'all' || ASKS.has(x.kind)));

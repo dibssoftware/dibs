@@ -229,7 +229,7 @@ test('an agent holding every new job tells the person\'s phone; the person\'s ow
   sync(HOME, ['halt', 'off'], { env: { DIBS_OWNER: '1' } });
 });
 
-test('with two people, each phone hears its own person\'s agents and what is everyone\'s; a phone nobody owns hears it all', async () => {
+test('with two people, each phone hears its own person\'s agents and what is everyone\'s; a phone nobody owns hears only what is everyone\'s', async () => {
   fresh();
   setHours('off');
   const jordan = await signedUp(), sam = await signedUp(), nobody = await signedUp();
@@ -254,7 +254,35 @@ test('with two people, each phone hears its own person\'s agents and what is eve
     // sam asked for questions only: the note doesn't buzz.
     assert.equal(s.title, 'sam-bot asks');
     assert.equal(s.body, 'Drop the old analytics table now?');
-    assert.equal(all.title, '2 questions, 1 note');
+    assert.equal(all, null, 'a phone nobody owns hears no one person\'s agents');
+    // An agent's hold on new jobs is everyone's: the unowned phone hears it, sam (questions only) doesn't.
+    const halt = sync(HOME, ['halt', '--for', '7m', '-m', 'the build machine is rebooting'], { agent: 'freezer', env: { CLAUDECODE: '1' } });
+    assert.equal(halt.code, 0, halt.err);
+    settle(); at(30e3);
+    assert.equal(sent.length, 2);
+    const n2 = JSON.parse(sent[1]).n;
+    const heard2 = p => { const x = n2.find(y => y.h === device(p.rec.did).rth); return x ? openPush(p.key, relay.keys().mid, p.rec.did, x.d) : null; };
+    assert.equal(heard2(nobody).kind, 'halt');
+    assert.equal(heard2(jordan).kind, 'halt');
+    assert.equal(heard2(sam), null);
+  } finally {
+    sync(HOME, ['halt', 'off'], { env: { DIBS_OWNER: '1' } });
+    people('remove', 'sam');
+    people('remove', 'jordan');
+  }
+});
+
+test('a phone paired for a person is theirs from its first connection; a name nobody here goes by pairs nothing', async () => {
+  const people = (...args) => { const r = sync(HOME, ['people', ...args], { env: { DIBS_OWNER: '1' } }); assert.equal(r.code, 0, r.err); };
+  people('add', 'jordan', '--user', os.userInfo().username);
+  people('add', 'sam', '--user', 'not-a-mac-user-here');
+  try {
+    const p = await phone({ person: 'sam' });
+    const list = JSON.parse(sync(HOME, ['people', '--json']).out).people;
+    assert.deepEqual(list.map(x => [x.name, x.devices]), [['jordan', []], ['sam', [p.rec.did]]]);
+    const bad = sync(HOME, ['connect', '--phone', '--for', 'alex'], { env: { DIBS_OWNER: '1' } });
+    assert.equal(bad.code, 2);
+    assert.match(bad.err, /nobody called alex here\. People: jordan, sam\./);
   } finally {
     people('remove', 'sam');
     people('remove', 'jordan');

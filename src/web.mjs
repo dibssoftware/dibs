@@ -207,8 +207,18 @@ export async function pair(args) {
   if (args[0] === '--machine' || args[0] === 'machine') return (await import('./admin.mjs')).pairMachine(args.slice(1));
   if (args[0] === '--remote' || args[0] === 'remote') {
     const rest = args.slice(1);
-    if (rest.some(x => x !== '--allow-actions' && x !== '--allow-talk')) die('dibs pair --remote [--allow-actions | --allow-talk]: --allow-actions lets that browser change things, not only look; --allow-talk also lets it message agents and answer them, with Face ID each time');
-    return (await import('./relay.mjs')).pairRemote({ act: rest.includes('--allow-actions'), talk: rest.includes('--allow-talk') });
+    // --for <person>: the phone is theirs once it pairs (dibs people).
+    const f = rest.indexOf('--for');
+    let person = null;
+    if (f >= 0) {
+      const { readPeople, find } = await import('./people.mjs');
+      const p = readPeople();
+      const name = rest[f + 1] ?? die('--for needs a person\'s name: dibs connect --phone --for sam');
+      person = find(p, name) || die(`nobody called ${name} here. ${Object.keys(p).length ? `People: ${Object.keys(p).join(', ')}.` : 'Add them first: dibs people add ' + name}`);
+      rest.splice(f, 2);
+    }
+    if (rest.some(x => x !== '--allow-actions' && x !== '--allow-talk')) die('dibs pair --remote [--allow-actions | --allow-talk] [--for <person>]: --allow-actions lets that browser change things, not only look; --allow-talk also lets it message agents and answer them, with Face ID each time');
+    return (await import('./relay.mjs')).pairRemote({ act: rest.includes('--allow-actions'), talk: rest.includes('--allow-talk'), person });
   }
   if (args[0] === '--list' || args[0] === 'list') {
     const w = load();

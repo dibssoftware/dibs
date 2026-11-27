@@ -64,7 +64,7 @@ test("an agent's owner is DIBS_PERSON, else its project's .dibs.json, else the m
 const pick = q => ({ owner: q.owner, for: q.for, onlyFor: q.onlyFor, held: q.held });
 const hoursAway = () => { const h = new Date().getHours(); const f = x => `${String(x % 24).padStart(2, '0')}:00`; return `${f(h + 2)}-${f(h + 3)}`; };
 
-test('a question --for one person is theirs alone to answer: the other person is refused, and the asker hears who answered', async t => {
+test('a question --for one person is theirs alone to answer: the other person and agents are refused, and the asker hears who answered', async t => {
   const h = tmp(t);
   two(h);
   const w = bg(t, h, ['question', 'Drop the production users table?', '--options', 'yes,no', ...ONE_WAY, '--for', 'sam', '--wait'], asAgent('jordan-bot'));
@@ -74,6 +74,11 @@ test('a question --for one person is theirs alone to answer: the other person is
   const no = sync(h, ['answer', String(q.id), 'yes']);
   assert.equal(no.code, 2);
   assert.match(no.err, /question \d+ is for sam, and only sam may answer it .* You're jordan\. Nothing was changed/);
+  assert.equal(questions(h)[0].state, 'open');
+  // Nor may an agent, though it may answer any other question.
+  const bot = sync(h, ['answer', String(q.id), 'yes'], asAgent('helper'));
+  assert.equal(bot.code, 2);
+  assert.match(bot.err, /only sam may answer it .* You're an agent \(helper\): ask sam to answer it\. Nothing was changed/);
   assert.equal(questions(h)[0].state, 'open');
   ok(sync(h, ['answer', String(q.id), 'no'], SAM));
   assert.equal(await w.done, 0);

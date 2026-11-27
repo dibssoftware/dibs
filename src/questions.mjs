@@ -345,10 +345,13 @@ function close(idArg, verb, change) {
     const q = s.questions.find(x => x.id === n);
     if (!q) return { no: [`no question ${n}. See them: dibs questions`, 1] };
     if (q.state !== OPEN) return { no: [`question ${n} is already ${q.state}${q.answer != null ? ` ("${q.answer}")` : ''}`, 1] };
-    // The asker said only this person may answer (--for). Another person isn't them, and neither is
-    // someone dibs can't name. An agent may still, as it may do anything a person can, and its asker hears it was an agent.
-    if (q.onlyFor && !who.agent && who.person !== q.for)
-      return { no: [`question ${n} is for ${q.for}, and only ${q.for} may answer it (the agent asked with --for ${q.for}). ${who.person ? `You're ${who.person}.` : 'dibs can\'t tell who you are: if you are ' + q.for + ', set DIBS_PERSON=' + q.for + ' or dibs people set ' + q.for + ' --user <your macOS user>.'} Nothing was changed.`, 2] };
+    // The asker said only this person may answer (--for): not another person, not someone dibs
+    // can't name, and not an agent. The one thing an agent can't do for a person (the owner, 2026-11-26).
+    if (q.onlyFor && (who.agent || who.person !== q.for)) {
+      const you = who.agent ? `You're an agent (${who.name}): ask ${q.for} to answer it.` : who.person ? `You're ${who.person}.`
+        : `dibs can't tell who you are: if you are ${q.for}, set DIBS_PERSON=${q.for} or dibs people set ${q.for} --user <your macOS user>.`;
+      return { no: [`question ${n} is for ${q.for}, and only ${q.for} may answer it (the agent asked with --for ${q.for}). ${you} Nothing was changed.`, 2] };
+    }
     const no = change(q);
     if (no) return { no: [no, 2] };
     q.answeredAt = now();

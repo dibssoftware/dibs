@@ -179,6 +179,7 @@ the person's page and MCP server
                                            It can only look unless --allow-actions; the hook and hours never change remotely
   dibs pair --remote --allow-talk          the same, and that phone may also message agents and answer their questions,
                                            asking for Face ID every time; agents read it as the person via that phone
+  dibs pair --remote --for <person>        (or dibs connect --phone --for <person>) the phone is that person's once it pairs (dibs people)
   dibs relay [--url wss://app.dibs.cc]     the relay connection itself, in the foreground
   dibs relay mcp on|off                    let MCP clients (another Claude account's connectors) reach this Mac's read-only MCP at
                                            https://mcp.dibs.cc/mcp through the relay, signing in with a dibs pair code. Off by default

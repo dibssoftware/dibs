@@ -97,6 +97,18 @@ export const hoursCfg = (cfg, name, p = readPeople()) => {
   return h ? { ...cfg, hours: h } : cfg;
 };
 
+// A phone paired for a person (dibs connect --phone --for sam) is theirs from its first connection.
+// Taken from whoever had it; nothing happens if that person was removed meanwhile.
+export function giveDevice(name, did) {
+  const p = readPeople();
+  const who = find(p, name);
+  if (!who) return false;
+  for (const k of Object.keys(p)) p[k] = { ...p[k], devices: (p[k].devices || []).filter(d => d !== did) };
+  p[who].devices.push(did);
+  writePeople(p);
+  return true;
+}
+
 function writePeople(p) {
   const c = JSON.parse(fs.readFileSync(paths.config, 'utf8'));
   c.people = p;
