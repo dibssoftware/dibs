@@ -322,6 +322,30 @@ test('with the broker unable to start, a thin waiter waits in Node within second
   assert.equal(await q2.done, 0, q2.err);
 });
 
+// Codex's sandbox can't run ps (2026-11-26): dibs run crashed with 70 checking on the broker it started.
+// A PATH holding every command but ps does the same here.
+function withoutPs(t) {
+  const bin = tmp(t, 'bin');
+  for (const dir of process.env.PATH.split(path.delimiter)) {
+    let names = [];
+    try { names = fs.readdirSync(dir); } catch { continue; }
+    for (const n of names) if (n !== 'ps' && !fs.existsSync(path.join(bin, n))) try { fs.symlinkSync(path.join(dir, n), path.join(bin, n)); } catch {}
+  }
+  return bin;
+}
+test('where ps can\'t run, a broker that won\'t start is waited out as a slow one, not a dibs crash', async t => {
+  const home = tmp(t);
+  block(home);
+  fs.mkdirSync(path.join(home, 'ctl'));
+  fs.writeFileSync(path.join(home, 'ctl', 'x'), '');
+  const p = thin(t, home, ['run', 'deploy', '--', 'echo', 'ran'], { env: { PATH: withoutPs(t), DIBS_BROKER_START_WAIT: '2000' } });
+  await until(() => events(home).some(e => e.kind === 'thin' && /start/.test(e.why)) || p.exitCode != null, 60e3);
+  assert.equal(p.exitCode, null, p.err);
+  unblock(home);
+  assert.equal(await p.done, 0, p.err);
+  assert.match(p.out, /ran/);
+});
+
 test('a broker that dies and cannot be restarted: its waiters move to Node within seconds', async t => {
   const home = tmp(t);
   stopBroker(t, home);

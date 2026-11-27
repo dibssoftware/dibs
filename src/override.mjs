@@ -180,7 +180,8 @@ export function boost(args) {
     if (c.place) line += `, now #${c.place} in the queue`;
     if (c.qos) {
       // One that exited meanwhile has nothing left to move, a zombie its parent hasn't reaped included.
-      const gone = pid => !/^[^Z]/.test(spawnSync('ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8' }).stdout.trim());
+      // Where ps can't run, the move counts as failed.
+      const gone = pid => { const r = spawnSync('ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8' }); return r.stdout != null && !/^[^Z]/.test(r.stdout.trim()); };
       const move = pid => (c.qos.bg ? lower(pid) : raise(pid)) || gone(pid);
       // Whether each process was moved, the last time it was tried.
       const done = new Map(c.qos.pids.map(pid => [pid, move(pid)]));
@@ -214,6 +215,9 @@ export function inversions(s, cfg) {
     if (l.kind !== 'run' || !l.pgid || !(l.background ?? BACKGROUND.has(l.prio))) continue;
     const stuck = s.queue.find(q => q.pid && !BACKGROUND.has(q.prio || 'normal') && q.res.some(r => l.res.includes(r) && roomFor(s, q, r, cfg).open <= 0));
     if (stuck && !l.lifted) { l.lifted = stuck.id; moves.push({ id: l.id, res: l.res, who: l.who, pgid: l.pgid, pgstart: l.pgstart, groups: l.groups, bg: false, for: stuck.id }); }
+    // Paused, it stays up until it resumes: lowered now, a stop that hasn't landed yet waits on a core
+    // it may not get for 45 s (preempt.test, 2026-11-26). The resume lowers it (src/preempt.mjs sync).
+    else if (!stuck && l.lifted && l.pausedAt) { l.raisedToStop = true; delete l.lifted; }
     else if (!stuck && l.lifted) { moves.push({ id: l.id, res: l.res, who: l.who, pgid: l.pgid, pgstart: l.pgstart, groups: l.groups, bg: true, for: l.lifted }); delete l.lifted; }
   }
   return moves;

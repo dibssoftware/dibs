@@ -70,6 +70,24 @@ function notifier() {
   // The notifier sees what's new on one tick and sends it once nothing more has come for 5 seconds.
   return { n, sent, at, settle: () => { at(100); at(6000); } };
 }
+// Whether a word is readable in a message to the relay: in its clear fields, or in what any string
+// in it decodes to. The sealed and random fields (d, id, h, tok) are left out of the first look:
+// "yes" turned up in their random base64 by chance in about 1 run in 100. Inside them only words
+// of LONG letters or more are looked for, which chance never makes, and a seal that leaks shows
+// the question's own words there, not just its "yes".
+const OPAQUE = new Set(['d', 'id', 'h', 'tok']);
+const LONG = 8;
+function relaySees(text, word) {
+  const strings = [];
+  const clear = JSON.stringify(JSON.parse(text, (k, v) => {
+    if (typeof v !== 'string') return v;
+    strings.push(v);
+    return OPAQUE.has(k) ? '' : v;
+  }));
+  if (clear.includes(word)) return true;
+  if (word.length < LONG) return false;
+  return text.includes(word) || strings.some(s => Buffer.from(s, 'base64url').includes(word) || Buffer.from(s, 'hex').includes(word));
+}
 const fresh = () => fs.rmSync(path.join(HOME, 'push.json'), { force: true });
 const setHours = h => assert.equal(sync(HOME, ['hours', h], { env: { DIBS_OWNER: '1' } }).code, 0);
 // Hours that leave out the present: they start two hours from now and last one.
@@ -109,7 +127,7 @@ test('what reaches the person goes out once per phone, however much came at once
   assert.equal(m.t, 'push');
   const ours = m.n.filter(x => [one.rec.did, two.rec.did].some(did => device(did).rth === x.h));
   assert.equal(ours.length, 2, 'one notification per phone');
-  for (const word of ['Delete the staging', 'staging backup', 'push-asker', 'yes', '41 GB']) assert.ok(!sent[0].includes(word), `the relay would see "${word}"`);
+  for (const word of ['Delete the staging', 'staging backup', 'push-asker', 'yes', '41 GB']) assert.ok(!relaySees(sent[0], word), `the relay would see "${word}"`);
   for (const p of [one, two]) {
     const x = m.n.find(y => y.h === device(p.rec.did).rth);
     assert.equal(x.tok, p.tok);

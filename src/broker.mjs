@@ -145,7 +145,11 @@ export function ensureBroker() {
       fs.closeSync(log);
     }
     // This loop never yields, so a child that died is a zombie, not an exit event.
-    const died = () => !/^[^Z]/.test(spawnSync('ps', ['-o', 'stat=', '-p', String(child.pid)], { encoding: 'utf8' }).stdout.trim());
+    // Where ps can't run (Codex's sandbox, 2026-11-26) there's no telling: it's waited out as a slow start.
+    const died = () => {
+      const r = spawnSync('ps', ['-o', 'stat=', '-p', String(child.pid)], { encoding: 'utf8' });
+      return r.stdout != null && !/^[^Z]/.test(r.stdout.trim());
+    };
     for (let t0 = now(), checked = t0; now() - t0 < START_WAIT; sleepSync(20)) {
       if (kick()) { try { fs.rmSync(BROKEN, { force: true }); } catch {} return true; }
       if (child && now() - checked > CRASH_CHECK) {
