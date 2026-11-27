@@ -111,75 +111,12 @@ struct HandoffCard: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .onTapGesture { withAnimation(.snappy) { more.toggle() } }
             }
-            Text(h.to.map { "For \($0). It hasn't picked it up." } ?? "For any agent. None has picked it up.")
+            Text(h.to.map { "\(store.known($0)) hasn't taken this." } ?? "No agent has taken this.")
                 .font(Typeface.footnote).foregroundStyle(Palette.yellowInk)
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .card()
         .accessibilityElement(children: .combine)
-    }
-}
-
-// A choice an agent made without asking. Opens its conversation, where a message overrules it.
-struct DecisionRow: View {
-    let d: Inbox.Decision
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            HeadLine {
-                AgentName(who: d.who)
-            } trail: {
-                Text(Date(ms: d.at), format: .relative(presentation: .named)).font(Typeface.footnote).foregroundStyle(Palette.ink3)
-            }
-            Text(d.text).font(Typeface.callout).foregroundStyle(Palette.ink)
-                .lineLimit(3).multilineTextAlignment(.leading)
-            if let chose = d.chose {
-                (Text(d.pending ? "Leaning to " : "Chose ").foregroundStyle(Palette.ink3) + Text(chose).foregroundStyle(Palette.ink).fontWeight(.semibold))
-                    .font(Typeface.footnote)
-                    .lineLimit(2)
-            }
-            if let why = d.why {
-                Text(why).font(Typeface.footnote).foregroundStyle(Palette.ink2).lineLimit(2)
-            }
-        }
-        .padding(.horizontal, 16).padding(.vertical, 12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .contentShape(.rect)
-        .accessibilityElement(children: .combine)
-        .accessibilityHint("Opens the conversation, where a message changes its mind")
-    }
-}
-
-// The hold on new jobs, with a way to lift it when this phone can.
-struct HoldBanner: View {
-    @Environment(PhoneStore.self) private var store
-    let halt: PageBoard.Halt
-    @State private var lifting = false
-
-    var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Image(systemName: "pause.circle.fill").foregroundStyle(Palette.yellowInk).accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(Jobs.haltLine(halt)).font(Typeface.callout.weight(.medium)).foregroundStyle(Palette.ink)
-                Text(Jobs.haltDetail(halt, canLift: store.canTalk)).font(Typeface.footnote).foregroundStyle(Palette.ink2)
-                if store.canTalk {
-                    Button(lifting ? "Lifting" : "Lift the hold") {
-                        Task {
-                            lifting = true
-                            _ = await store.liftHalt()
-                            lifting = false
-                        }
-                    }
-                    .font(Typeface.footnote.weight(.semibold))
-                    .disabled(lifting)
-                    .padding(.top, 2)
-                }
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(14)
-        .background(Palette.yellowWash, in: .rect(cornerRadius: Look.radius, style: .continuous))
-        .accessibilityElement(children: .contain)
     }
 }

@@ -17,9 +17,6 @@ struct MacHealth: View {
                         .font(Typeface.title.weight(.semibold))
                         .foregroundStyle(problems.isEmpty ? Palette.ink : Palette.accent)
                     ForEach(problems, id: \.self) { Text($0).font(Typeface.callout).foregroundStyle(Palette.ink) }
-                    if let hold = board.hold, store.board?.halt == nil {
-                        Text("Nothing new starts right now: \(hold)").font(Typeface.callout).foregroundStyle(Palette.yellowInk)
-                    }
                 }
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityElement(children: .combine)

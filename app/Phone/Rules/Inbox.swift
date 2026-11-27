@@ -129,110 +129,73 @@ enum Inbox {
     }
 
     // Work one agent handed over that no agent has taken, oldest first: the longer it sits, the
-    // likelier the person has to start someone on it.
-    static func unclaimed(_ b: PageBoard?) -> [PageBoard.Handoff] {
-        (b?.handoffs ?? []).filter { $0.state == "open" }.sorted { ($0.at ?? 0) < ($1.at ?? 0) }
+    // likelier the person has to start someone on it. Shared work items (dibs work) nobody claimed
+    // count too; h8 and w8 are the same item, listed once.
+    static func unclaimed(_ b: PageBoard?, work: WorkList? = nil) -> [PageBoard.Handoff] {
+        var out = (b?.handoffs ?? []).filter { $0.state == "open" }
+        let have = Set(out.map { number($0.id) })
+        for i in work?.items ?? [] where i.state == "open" && i.owner == nil && !have.contains(number(i.id)) {
+            out.append(PageBoard.Handoff(id: i.id, title: i.title, context: i.context, from: i.from ?? "an agent", to: i.to, state: "open", at: i.at))
+        }
+        return out.sorted { ($0.at ?? 0) < ($1.at ?? 0) }
     }
 
-    // Everything on Needs you, in its sections, the most urgent first.
+    static func number(_ id: String) -> String { String(id.drop { !$0.isNumber }) }
+
+    // The Inbox (3.2): only what the person has to press a button on, and nobody else will. Its
+    // length is the headline, the tab badge and the app icon's badge: the one red number.
     struct Needs {
         var questions: [Question] = []
         var alerts: [DibsAlert] = []
         var handoffs: [PageBoard.Handoff] = []
-        var notes: [Note] = []
+        // Not counted, not listed in the Inbox: pinned in each conversation and in the catch-up.
         var decisions: [Decision] = []
-        // Decisions are there to look over, not to act on, so they don't count.
-        var count: Int { questions.count + alerts.count + handoffs.count + notes.count }
-        var isEmpty: Bool { count == 0 && decisions.isEmpty }
+        var count: Int { questions.count + alerts.count + handoffs.count }
+        var isEmpty: Bool { count == 0 }
+        var rows: [Row] { questions.map(Row.question) + alerts.map(Row.alert) + handoffs.map(Row.handoff) }
     }
 
-    static func needs(_ list: QuestionList?, threads: [AgentThread], seen: [String: Double], board: PageBoard?, now: Date = .now) -> Needs {
+    // One Inbox row, in the order to deal with them: questions (one an agent is stopped on first),
+    // urgent alerts, then work nobody took.
+    enum Row: Identifiable, Hashable {
+        case question(Question)
+        case alert(DibsAlert)
+        case handoff(PageBoard.Handoff)
+
+        var id: String {
+            switch self {
+            case let .question(q): "q-\(q.id)"
+            case let .alert(a): "a-\(a.id)"
+            case let .handoff(h): "h-\(h.id)"
+            }
+        }
+    }
+
+    static func needs(_ list: QuestionList?, threads: [AgentThread], seen: [String: Double], board: PageBoard?, work: WorkList? = nil, now: Date = .now) -> Needs {
         let qs = questions(list)
-        return Needs(questions: qs.filter(\.waiting) + qs.filter { !$0.waiting }, alerts: urgentAlerts(board), handoffs: unclaimed(board),
-                     notes: unreadNotes(threads, questions: list?.questions ?? [], seen: seen),
+        return Needs(questions: qs.filter(\.waiting) + qs.filter { !$0.waiting }, alerts: urgentAlerts(board), handoffs: unclaimed(board, work: work),
                      decisions: decisions(threads, questions: list?.questions ?? [], seen: seen, now: now))
     }
 
-    // Which agents the Agents tab lists.
-    enum Show: String, CaseIterable, Identifiable {
-        case all, working, listening, ended
-        var id: String { rawValue }
-        var title: String {
-            switch self {
-            case .all: "All"
-            case .working: "Working"
-            case .listening: "Listening"
-            case .ended: "Ended"
-            }
-        }
+    // At most this many answers sit on an Inbox row; with more, the recommended one and "More answers".
+    static let inlineOptions = 2
 
-        func matches(_ t: AgentThread) -> Bool {
-            switch self {
-            case .all: true
-            case .working: t.reach == .working || t.reach == .command
-            case .listening: t.reach == .listening
-            case .ended: t.reach == .ended
-            }
-        }
-    }
-
-    // Does an agent match what the person typed: its name, what it's for, its folder, its task.
-    static func matches(_ t: AgentThread, search: String) -> Bool {
-        let s = search.trimmingCharacters(in: .whitespaces)
-        guard !s.isEmpty else { return true }
-        let hay = [t.to, t.about?.headline, t.about?.project, t.about?.branch, t.about?.kind, t.task?.name, t.task?.text, t.about?.now?.text]
-        return hay.compactMap { $0 }.contains { $0.localizedCaseInsensitiveContains(s) }
-    }
-
-    // The groups the Agents tab shows: those with a member that matches, keeping only the
-    // matching subagents. A session whose every agent has ended goes under Earlier.
-    static func agentGroups(_ groups: [AgentGroup], show: Show, search: String) -> (now: [AgentGroup], earlier: [AgentGroup]) {
-        let hit = { (t: AgentThread) in show.matches(t) && matches(t, search: search) }
-        var now: [AgentGroup] = [], earlier: [AgentGroup] = []
-        for var g in groups {
-            let mainHit = g.main.map(hit) ?? false
-            g.subs = g.subs.filter(hit)
-            guard mainHit || !g.subs.isEmpty else { continue }
-            let all = (g.main.map { [$0] } ?? []) + g.subs
-            if all.allSatisfy({ $0.reach == .ended }) && show != .ended { earlier.append(g) } else { now.append(g) }
-        }
-        return (now, earlier)
+    // The answers a question's Inbox row shows, recommended first: both when it has two, else the
+    // recommended one alone (or the first) with the rest behind "More answers".
+    static func inline(_ q: Question) -> (shown: [String], more: Bool) {
+        let all = q.options ?? []
+        let first = q.recommend.flatMap { r in all.contains(r) ? r : nil } ?? all.first
+        let ordered = all.filter { $0 == first } + all.filter { $0 != first }
+        if ordered.count <= inlineOptions { return (ordered, false) }
+        return (Array(ordered.prefix(1)), true)
     }
 
     static func name(of t: AgentThread, desk: String? = nil) -> String {
         Chat.isDesk(t, desk) && t.isMain ? "dibs" : t.name
     }
 
-    // Agents busy right now: at work, or listening with a task still open or a job on the Mac.
-    // The one that moved last first.
-    static func atWork(_ groups: [AgentGroup], now: Date = .now) -> [AgentThread] {
-        let all = groups.flatMap { ($0.main.map { [$0] } ?? []) + $0.subs }
-        return all.filter { t in
-            guard t.alive, t.about?.finished != true else { return false }
-            if t.reach == .working || t.reach == .command { return true }
-            return t.reach == .listening && Describe.task(t, now: now).map { !$0.done } == true
-        }
-        .sorted { (Describe.now($0)?.at ?? $0.last) > (Describe.now($1)?.at ?? $1.last) }
-    }
-
-    // What a busy agent is doing, in a line: this minute's step, else its task, else its job.
-    static func doing(_ t: AgentThread, board: PageBoard?, now: Date = .now) -> String {
-        if let n = Describe.now(t) { return n.text }
-        if let k = Describe.task(t, now: now) { return k.text }
-        if let j = Describe.jobs(t, board: board, now: now).first { return j }
-        let s = state(of: t); return s.prefix(1).uppercased() + s.dropFirst()
-    }
-
-    // Its state in one word or two: working, idle, listening, not running.
-    static func state(of t: AgentThread) -> String {
-        switch t.reach {
-        case .listening: "listening"
-        case .working: "working"
-        case .idle: "idle"
-        case .ended: "not running"
-        case .command: "working outside Claude Code"
-        }
-    }
+    // Its state in a word: Working, Ready, Idle, Ended (3.3; "listening" read as "it hears me").
+    static func state(of t: AgentThread) -> String { Picture.State.of(t.reach).word }
 
     // The thread's conversation with the person, oldest first: no delivery receipts,
     // no dibs notices, no other agent's messages.

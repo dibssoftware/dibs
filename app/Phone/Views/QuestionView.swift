@@ -1,21 +1,29 @@
 import SwiftUI
 
-// A question an agent is waiting on, as a dibs ticket: who asks and what, then, below the
-// tear line, the answers. On Needs you it answers in one tap (and Face ID); the full
-// screen adds the person's own words.
+// A question an agent is waiting on, as a dibs ticket: who asks and what, anything it sent to
+// decide by, then, below the tear line, the answers as actions, the recommended one first and
+// filled. Lives in the conversation and on its own screen; the Inbox lists it as a compact row.
 struct QuestionCard: View {
     @Environment(PhoneStore.self) private var store
+    @Environment(Navigator.self) private var nav
+    @Environment(\.openAttachment) private var openAttachment
     let q: Question
-    // The Needs you list: the question kept to a few lines, a link to the full screen.
+    // In the conversation: the question kept to a few lines, a link to the full screen.
     var compact = false
+    // What the agent sent with it to decide by: the screenshot to approve, the release notes.
+    var attachments: [Attachment] = []
     // The answer a notification's button chose: shown first and filled in, still waiting for Face ID.
     var pick: String? = nil
     @State private var sending: String?
     @State private var answered = 0
     @State private var failed = 0
     @State private var tear: CGFloat = 0
+    @State private var closing = false
+    // Picking an answer other than the recommended one offers to say why first.
+    @State private var asking: String?
+    @State private var why = ""
 
-    private var who: Inbox.Who { store.who(q.agent ?? q.who) }
+    private var who: String { store.known(q.agent ?? q.who) }
     // The answer a notification chose, else the recommended one, first: one tap for the usual case.
     private var first: String? { pick ?? q.recommend }
     private var options: [String] {
@@ -43,14 +51,32 @@ struct QuestionCard: View {
                 .shadow(color: .black.opacity(0.06), radius: 1, y: 1)
                 .shadow(color: .black.opacity(0.06), radius: 10, y: 8)
         }
+        .frame(maxWidth: 560, alignment: .leading)
         .sensoryFeedback(.success, trigger: answered)
         .sensoryFeedback(.error, trigger: failed)
+        .confirmationDialog("Close without answering?", isPresented: $closing, titleVisibility: .visible) {
+            Button("Close without answering", role: .destructive) { Task { await go(nil) } }
+        } message: {
+            Text("\(who) won't get an answer.")
+        }
+        .alert("Tell it why", isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } })) {
+            TextField("Optional", text: $why)
+            Button("Send") { if let o = asking { Task { await go(o, why: why) } } }
+            Button("Cancel", role: .cancel) { why = "" }
+        } message: {
+            Text("You picked \(asking ?? ""), not what \(who) recommended.")
+        }
+        // ⌘Return on a question's own screen: the recommended answer (Face ID still asks).
+        .onChange(of: nav.pressed) { _, p in
+            guard !compact, p?.key == .send, case .question(let id)? = nav.inboxPath.last, id == q.id, let f = first, sending == nil else { return }
+            Task { await go(f) }
+        }
     }
 
     private var top: some View {
         VStack(alignment: .leading, spacing: 10) {
             HeadLine {
-                AgentName(who: who)
+                Text(who).font(Typeface.footnote.weight(.semibold)).foregroundStyle(Palette.ink2).lineLimit(1)
             } trail: {
                 Text(q.askedDate, format: .relative(presentation: .named))
                     .font(Typeface.footnote).foregroundStyle(Palette.ink3)
@@ -79,24 +105,12 @@ struct QuestionCard: View {
                     .lineLimit(compact ? 3 : nil)
                     .fixedSize(horizontal: false, vertical: true)
             }
-        }
-    }
-
-    @ViewBuilder private var ownWords: some View {
-        if compact {
-            NavigationLink(value: Route.question(q.id)) {
-                Text(options.isEmpty ? "Answer" : "Answer in your own words")
-                    .font(Typeface.callout.weight(.semibold))
-                    .multilineTextAlignment(.leading)
+            if !attachments.isEmpty {
+                let pictures = attachments.filter(\.visual)
+                if !pictures.isEmpty { PictureGrid(items: pictures, open: openAttachment) }
+                ForEach(attachments.filter { !$0.visual }) { a in AttachmentCard(attachment: a) }
             }
         }
-    }
-
-    private var notNow: some View {
-        Button("Not now") { Task { await go(nil) } }
-            .font(Typeface.callout)
-            .foregroundStyle(Palette.ink2)
-            .disabled(sending != nil)
     }
 
     // What only the person can do (dibs question --needs-you): the loudest thing on the card.
@@ -116,30 +130,33 @@ struct QuestionCard: View {
     @ViewBuilder
     private var bottom: some View {
         if let line = store.talkLine {
-            // A phone that can't answer still sees the choices. Why it can't is said once, at the
-            // top of Needs you (LevelLine); a card that stands alone says it too.
+            // A phone that can't answer still sees the choices.
             VStack(alignment: .leading, spacing: 6) {
                 if !options.isEmpty {
                     Text(options.joined(separator: "  /  ")).font(Typeface.callout).foregroundStyle(Palette.ink2)
                 }
-                if !compact { Text(line).font(Typeface.footnote).foregroundStyle(Palette.ink3) }
+                if !compact { DoOnMac(text: line, command: store.level.limitCommand) }
             }
             .padding(.horizontal, 4)
         } else {
-            VStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 8) {
                 GlassEffectContainer(spacing: 8) {
                     VStack(spacing: 8) {
                         ForEach(options, id: \.self) { o in option(o) }
                     }
                 }
-                // Side by side, or one over the other once the text is too big for both on a line.
-                ViewThatFits(in: .horizontal) {
-                    HStack { ownWords.fixedSize(); Spacer(); notNow.fixedSize() }
-                    VStack(alignment: .leading, spacing: 12) { ownWords; notNow }.frame(maxWidth: .infinity, alignment: .leading)
+                if compact {
+                    NavigationLink(value: Route.question(q.id)) {
+                        Text(options.isEmpty ? "Answer" : "Write an answer").font(Typeface.callout.weight(.semibold))
+                    }
+                    .padding(.horizontal, 6).frame(minHeight: 40)
+                } else {
+                    Button("Close without answering") { closing = true }
+                        .font(Typeface.callout)
+                        .foregroundStyle(Palette.ink2)
+                        .disabled(sending != nil)
+                        .padding(.horizontal, 6).frame(minHeight: 40)
                 }
-                .padding(.horizontal, 6)
-                .padding(.top, 4)
-                .frame(minHeight: 44)
             }
         }
     }
@@ -148,7 +165,10 @@ struct QuestionCard: View {
     private func option(_ o: String) -> some View {
         let rec = o == q.recommend
         let lead = o == first
-        let b = Button { Task { await go(o) } } label: {
+        let b = Button {
+            // Not what the agent recommended: say why first, if the person wants to.
+            if !compact, q.recommend != nil, !rec { why = ""; asking = o } else { Task { await go(o) } }
+        } label: {
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(o).font(Typeface.headline).multilineTextAlignment(.leading)
@@ -166,10 +186,12 @@ struct QuestionCard: View {
         if lead { b.buttonStyle(.dibsPrimary) } else { b.buttonStyle(.dibs) }
     }
 
-    // An answer, or nil to let the question go for now.
-    private func go(_ answer: String?) async {
+    // An answer (and why, if the person said), or nil to close it without one.
+    private func go(_ answer: String?, why: String = "") async {
         sending = answer ?? ""
-        let ok = if let answer { await store.answer(q, answer) } else { await store.dismiss(q) }
+        var ok = if let answer { await store.answer(q, answer) } else { await store.dismiss(q) }
+        let reason = why.trimmingCharacters(in: .whitespacesAndNewlines)
+        if ok, !reason.isEmpty { ok = await store.tell(q.agent ?? q.who, "Why I picked \(answer ?? "that"): \(reason)") }
         sending = nil
         if ok { answered += 1 } else { failed += 1 }
     }
@@ -184,15 +206,20 @@ struct QuestionView: View {
     @State private var words = ""
     @State private var sending = false
     @State private var sent = 0
+    @State private var look: Preview?
     @FocusState private var typing: Bool
 
     private var q: Question? { store.question(id) }
+    private var attachments: [Attachment] {
+        guard let q else { return [] }
+        return store.conversation(q.agent ?? q.who).first { $0.question?.id == id }?.attachments ?? []
+    }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 if let q, q.state == .open {
-                    QuestionCard(q: q, pick: pick)
+                    QuestionCard(q: q, attachments: attachments, pick: pick)
                     if store.canTalk { ownWords(q) }
                 } else if let q {
                     Text(closed(q)).font(Typeface.headline).foregroundStyle(Palette.ink2)
@@ -201,6 +228,8 @@ struct QuestionView: View {
                 }
             }
             .padding(16)
+            .frame(maxWidth: 600, alignment: .leading)
+            .frame(maxWidth: .infinity)
         }
         .scrollDismissesKeyboard(.interactively)
         .backdrop()
@@ -209,13 +238,17 @@ struct QuestionView: View {
         // Answered from here or anywhere else: back to the list.
         .onChange(of: q?.state) { _, state in if state != nil && state != .open { dismiss() } }
         .sensoryFeedback(.success, trigger: sent)
+        .sheet(item: $look) { l in QuickLook(urls: l.urls, start: l.start).ignoresSafeArea() }
+        .environment(\.openAttachment) { a in
+            Task { if let url = try? await store.fetch(a) { look = Preview(urls: [url], start: 0) } }
+        }
     }
 
     private func ownWords(_ q: Question) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(q.options?.isEmpty == false ? "Or answer in your own words" : "Your answer")
+            Text(q.options?.isEmpty == false ? "Write an answer" : "Your answer")
                 .font(Typeface.footnote.weight(.semibold)).foregroundStyle(Palette.ink2)
-            TextField("It reaches \(store.who(q.agent ?? q.who).name) as your words", text: $words, axis: .vertical)
+            TextField("Your answer", text: $words, axis: .vertical)
                 .font(Typeface.body)
                 .lineLimit(3 ... 8)
                 .focused($typing)
@@ -238,7 +271,7 @@ struct QuestionView: View {
     private func closed(_ q: Question) -> String {
         switch q.state {
         case .answered: "Answered\(q.answer.map { ": \($0)" } ?? ".")"
-        case .dismissed: "You let this one go."
+        case .dismissed: "Closed without an answer."
         case .decided: "It decided this itself\(q.answer.map { ": \($0)" } ?? ".")"
         default: "Closed without an answer."
         }

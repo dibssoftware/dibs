@@ -1,20 +1,20 @@
 import SwiftUI
 
-// The Mac tab, titled with the Mac's name: how it's doing, what's wrong and its fix, the hold
-// on new jobs, the other machines, its settings, who can reach it, the Macs on this phone,
-// and what only the Mac itself can do. Everything the page's Machines and Settings show.
+// The Mac tab (3.6): the Mac's name first, then how it's doing (Status), the queue of jobs and the
+// history one tap down, the hold on new jobs, its settings, the other machines, who can reach it,
+// and the Macs on this phone. Anything only the Mac can do offers its command to copy.
 struct MacView: View {
     @Environment(PhoneStore.self) private var store
-    @State private var info = MacReads()
+    let info: MacReads
     @State private var visible = false
 
     // Screenshots of the lower sections (debug builds): DIBS_DEMO_MAC_AT names the one to start at.
-    private static let order = ["health", "hold", "machines", "settings", "devices", "macs"]
+    private static let order: [MacSection] = [.status, .hold, .settings, .machines, .devices, .macs]
 
-    private func shows(_ section: String) -> Bool {
+    private func shows(_ section: MacSection) -> Bool {
         #if DEBUG
-        if let at = ProcessInfo.processInfo.environment["DIBS_DEMO_MAC_AT"], let from = Self.order.firstIndex(of: at),
-           let i = Self.order.firstIndex(of: section) { return i >= from }
+        if let at = ProcessInfo.processInfo.environment["DIBS_DEMO_MAC_AT"].flatMap(MacSection.init(rawValue:)),
+           let from = Self.order.firstIndex(of: at), let i = Self.order.firstIndex(of: section) { return i >= from }
         #endif
         return true
     }
@@ -22,19 +22,15 @@ struct MacView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
-                StatusBanners(hold: false)
-                if shows("health") {
-                    MacHealth(board: info.board, maxLoad: info.machines?.maxLoad, pace: info.settings?.pace?.pace ?? info.machines?.pace)
-                    MacAlerts(alerts: info.board?.alerts ?? store.board?.alerts ?? []) { await info.readBoard(store) }
+                if let name = store.board?.name ?? store.current?.title {
+                    Text(name).font(Typeface.footnote).foregroundStyle(Palette.ink3).padding(.horizontal, 4)
                 }
-                if shows("hold") { MacHold() }
-                if shows("machines") { MacGroup(machines: info.machines) }
-                if shows("settings") { MacSettings(settings: info.settings, caps: info.board?.caps ?? []) { await info.readSettings(store) } }
-                if shows("devices") { MacDevices(devices: info.devices) { await info.readDevices(store) } }
-                if shows("macs") {
-                    MacSwitch()
-                    PhoneSettings()
+                StatusBanners()
+                if shows(.status) {
+                    MacParts(section: .status, info: info)
+                    MacLinks()
                 }
+                ForEach(Self.order.dropFirst().filter(shows), id: \.self) { s in MacParts(section: s, info: info) }
                 MacOnly()
             }
             .padding(.horizontal, 16)
@@ -45,7 +41,7 @@ struct MacView: View {
             await store.refreshNow()
             await info.readAll(store)
         }
-        .navigationTitle(store.current?.title ?? "Mac")
+        .navigationTitle("Mac")
         .toolbar { MacMenu() }
         .task(id: store.current?.id) { await info.readAll(store) }
         .onAppear { visible = true }
@@ -57,6 +53,63 @@ struct MacView: View {
                 await info.readBoard(store)
                 await info.readMachines(store)
             }
+        }
+    }
+}
+
+// Queue and History: one row each, one tap down.
+private struct MacLinks: View {
+    @Environment(PhoneStore.self) private var store
+
+    var body: some View {
+        VStack(spacing: 0) {
+            NavigationLink(value: Route.queue) { link("Queue", queueLine) }
+            MacRule().padding(.leading, 16)
+            NavigationLink(value: Route.history) { link("History", "Day, week, month") }
+        }
+        .buttonStyle(.plain)
+        .card()
+        .padding(.top, 4)
+    }
+
+    // "2 running, 17 waiting".
+    private var queueLine: String {
+        let running = Jobs.running(store.board).count, waiting = Jobs.waiting(store.board).count
+        if running + waiting == 0 { return "Nothing running" }
+        return waiting == 0 ? "\(running) running" : "\(running) running, \(waiting) waiting"
+    }
+
+    private func link(_ title: String, _ detail: String) -> some View {
+        HStack {
+            Text(title).font(Typeface.body).foregroundStyle(Palette.ink)
+            Spacer()
+            Text(detail).font(Typeface.callout).foregroundStyle(Palette.ink2)
+            Image(systemName: "chevron.right").font(Typeface.footnote.weight(.semibold)).foregroundStyle(Palette.ink3)
+        }
+        .padding(.horizontal, 16).padding(.vertical, 13)
+        .contentShape(.rect)
+    }
+}
+
+// One section's cards, the same on a phone's one scroll and in an iPad's detail column.
+struct MacParts: View {
+    @Environment(PhoneStore.self) private var store
+    let section: MacSection
+    let info: MacReads
+
+    var body: some View {
+        switch section {
+        case .status:
+            MacHealth(board: info.board, maxLoad: info.machines?.maxLoad, pace: info.settings?.pace?.pace ?? info.machines?.pace)
+            MacAlerts(alerts: info.board?.alerts ?? store.board?.alerts ?? []) { await info.readBoard(store) }
+        case .hold: MacHold()
+        case .settings: MacSettings(settings: info.settings, caps: info.board?.caps ?? []) { await info.readSettings(store) }
+        case .machines: MacGroup(machines: info.machines)
+        case .devices: MacDevices(devices: info.devices) { await info.readDevices(store) }
+        case .macs:
+            MacSwitch()
+            PhoneSettings()
+        case .queue, .history: EmptyView()
         }
     }
 }

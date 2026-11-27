@@ -73,22 +73,6 @@ struct DescribeTests {
         #expect(Jobs.ended(b.recent[0]) == "Failed after 12s (exit 3)")
     }
 
-    @Test func atWorkListsBusyAgentsAndWhatEachIsDoingNotTheIdleOrFinished() {
-        let ts = RulesTests.threads("""
-        {"threads": [
-          {"agent": "web", "to": "web", "agentId": "main", "reach": "working", "last": 5, "messages": [], "about": {"title": "Login fix", "now": {"text": "Run the login tests", "at": 9}}},
-          {"agent": "web", "label": "Explore", "to": "web/Explore#aa11", "agentId": "aa11", "reach": "working", "last": 8, "messages": [], "about": {"brief": "Find the handler", "finished": true}},
-          {"agent": "ios", "to": "ios", "agentId": "main", "reach": "listening", "last": 7, "messages": [], "task": {"name": "ship", "text": "build 4 uploading", "state": "open", "at": 9000000}},
-          {"agent": "docs", "to": "docs", "agentId": "main", "reach": "listening", "last": 9, "messages": []},
-          {"agent": "old", "to": "old", "agentId": "main", "alive": false, "reach": "ended", "last": 10, "messages": []}
-        ]}
-        """)
-        let busy = Inbox.atWork(AgentTree.groups(ts), now: now)
-        #expect(busy.map(\.to) == ["web", "ios"], "a finished subagent, a listener with nothing open and an ended agent aren't at work")
-        #expect(Inbox.doing(busy[0], board: nil, now: now) == "Run the login tests")
-        #expect(Inbox.doing(busy[1], board: nil, now: now) == "build 4 uploading")
-    }
-
     @Test func aFileLockIsntARunningJob() {
         let b = board("""
         {"jobs": [{"id": 1, "state": "running", "who": "web", "res": ["files:src/a.swift"]},
@@ -106,24 +90,28 @@ struct DescribeTests {
         #expect(Reach.shortWords(state: "queued", reach: .ended) == "Not delivered: not running")
     }
 
-    @Test func awayAWhileTheInboxSaysWhatGotDoneWhatBrokeAndWhoWrote() {
+    @Test func awayAWhileTheCatchUpSaysOneLinePerAgentByWhatItsFor() {
         let since = Date(ms: 5_000_000)
         let ts = RulesTests.threads("""
         {"threads": [
-          {"agent": "ios", "to": "ios", "agentId": "main", "last": 9000000, "messages": [
-             {"id": "m1", "at": 6000000, "from": "agent", "kind": "note", "text": "Uploaded"},
-             {"id": "m2", "at": 4000000, "from": "agent", "kind": "note", "text": "Before you left"}],
-           "task": {"name": "release-2.4", "text": "on TestFlight", "state": "done", "at": 7000000}},
-          {"agent": "web", "to": "web", "agentId": "main", "last": 1, "messages": [],
-           "task": {"name": "old", "text": "done long ago", "state": "done", "at": 1000}}
+          {"agent": "ios", "to": "ios", "agentId": "main", "last": 9000000, "messages": [], "about": {"title": "Ship build 214"}},
+          {"agent": "web", "to": "web", "agentId": "main", "last": 1, "messages": [], "about": {"title": "Move the sessions table"}},
+          {"agent": "poker", "to": "poker", "agentId": "main", "last": 1, "messages": [], "about": {"title": "Poker hand tracker"}}
         ]}
         """)
         let b = board("""
-        {"jobs": [], "recent": [{"id": 1, "who": "ios", "res": ["xcode-build"], "purpose": "Archive build 214", "code": 1, "ms": 1000, "at": 6500000},
-                                {"id": 2, "who": "web", "res": ["test"], "purpose": "npm test", "code": 0, "ms": 1000, "at": 6600000}]}
+        {"jobs": [], "recent": [{"id": 1, "who": "ios", "res": ["xcode-build"], "purpose": "Archive build 214", "code": 1, "ms": 61000, "at": 6500000},
+                                {"id": 2, "who": "poker", "res": ["test"], "purpose": "Full test suite", "code": 0, "ms": 1000, "at": 6600000},
+                                {"id": 3, "who": "web", "res": ["test"], "purpose": "Old run", "code": 0, "ms": 1000, "at": 4000000}]}
         """)
-        let c = CatchUp.summary(since: since, threads: ts, decisions: [], board: b, now: now)
-        #expect(c?.lines.map(\.text) == ["1 task done: release-2.4", "1 run failed: Archive build 214", "1 run finished fine", "1 note from one agent"])
-        #expect(CatchUp.summary(since: now.addingTimeInterval(-60), threads: ts, decisions: [], board: b, now: now) == nil, "back after a minute: nothing to catch up on")
+        let agents = ts.map { Picture.of($0, work: nil, board: b, now: now) }
+        let decided = [Inbox.Decision(thread: "web", who: Inbox.who("web"), text: "Thursday?", chose: "Thursday", why: nil, at: 6_000_000, pending: false, id: "d1"),
+                       Inbox.Decision(thread: "web", who: Inbox.who("web"), text: "Copy first?", chose: "yes", why: nil, at: 6_100_000, pending: false, id: "d2")]
+        let c = CatchUp.summary(since: since, agents: agents, decisions: decided, now: now)
+        #expect(c?.lines.map(\.text) == ["Poker hand tracker · Full test suite: worked in under a minute",
+                                          "Ship build 214 · Archive build 214: failed after 1 min",
+                                          "Move the sessions table: 2 decisions made without you"])
+        #expect(c?.lines.map(\.to) == ["poker", "ios", "web"], "each line opens its agent")
+        #expect(CatchUp.summary(since: now.addingTimeInterval(-60), agents: agents, decisions: [], now: now) == nil, "back after a minute: nothing to catch up on")
     }
 }

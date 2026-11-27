@@ -22,7 +22,7 @@ struct MacSettings: View {
                 MacCard {
                     Text(g.subagents.map { "At most \($0.slots) at once, across every session." } ?? "No limit.")
                         .font(Typeface.callout).foregroundStyle(Palette.ink)
-                    MacNote("Change it on the Mac: agents.slots in config.json.", color: Palette.ink3)
+                    MacNote("Change it on the Mac.", color: Palette.ink3)
                 }
                 .accessibilityElement(children: .combine)
             }
@@ -61,7 +61,7 @@ private struct MacSpeedCard: View {
                 .accessibilityAddTraits(now == sp.pace ? .isSelected : [])
             }
             if now == nil { MacNote("Not set, so config.json decides and nothing limits the load.", color: Palette.ink3) }
-            if !store.level.canAct { MacNote("Changing it takes a phone paired with --allow-actions.", color: Palette.ink3) }
+            if !store.level.canAct { MacNote("This phone can look but not change settings.", color: Palette.ink3) }
         }
     }
 

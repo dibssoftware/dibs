@@ -20,7 +20,7 @@ struct MacDevices: View {
                     row(d, mine: MacInfo.isThisPhone(d, did: did))
                 }
                 if !store.level.canTalk {
-                    MacNote("Signing a device out takes a phone paired with --allow-talk.", color: Palette.ink3)
+                    MacNote("This phone can read but not reply, so it can't sign devices out.", color: Palette.ink3)
                 }
             }
             .confirmationDialog("Sign out \(leaving?.name ?? "this device")?", isPresented: Binding(get: { leaving != nil }, set: { if !$0 { leaving = nil } }),
@@ -107,7 +107,7 @@ struct MacSwitch: View {
                 if let id = forgetting?.id { store.forget(id) }
             }
         } message: {
-            Text("This phone stops reaching it. To take the phone off the Mac too, run dibs pair --revoke there.")
+            Text("This phone stops reaching it. The Mac still lists the phone until it's signed out there.")
         }
     }
 
@@ -150,12 +150,12 @@ struct PhoneSettings: View {
     @AppStorage(LiveRunning.setting) private var liveOn = true
 
     var body: some View {
-        MacHeader(title: "This iPhone")
+        MacHeader(title: "This \(UIDevice.current.model)")
         MacCard {
             Toggle(isOn: $liveOn) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("Jobs on the Lock Screen").font(Typeface.body).foregroundStyle(Palette.ink)
-                    MacNote("A running job counts down there and in the Dynamic Island.")
+                    Text("Agents on the Lock Screen").font(Typeface.body).foregroundStyle(Palette.ink)
+                    MacNote("What an agent is doing shows there and in the Dynamic Island while it works.")
                 }
             }
             .tint(Palette.working)

@@ -8,7 +8,11 @@ struct MacHold: View {
     @State private var busy = false
 
     var body: some View {
-        MacHeader(title: "New jobs")
+        MacHeader(title: "Hold")
+        // The Mac's own hold (short on memory, say) reads apart from a person's: it lifts by itself.
+        if let hold = store.board?.hold, store.board?.halt == nil {
+            Banner(kind: .hold, text: "New jobs are waiting: \(hold)")
+        }
         if let h = store.board?.halt {
             Banner(kind: .hold, text: Jobs.haltLine(h), detail: detail(h))
             if store.level.canTalk {
@@ -25,7 +29,7 @@ struct MacHold: View {
                 .disabled(busy)
                 .accessibilityHint("Asks for Face ID. Waiting jobs start as their turn comes.")
             } else {
-                MacNote("Lifting it takes a phone paired with --allow-talk.").padding(.horizontal, 4)
+                DoOnMac(text: "This phone can read but not reply, so it can't lift the hold.", command: store.level.limitCommand)
             }
         } else {
             MacCard {
@@ -38,7 +42,7 @@ struct MacHold: View {
                     .buttonStyle(.dibs)
                     .foregroundStyle(Palette.ink)
                 } else {
-                    MacNote("Starting one takes a phone paired with --allow-talk.", color: Palette.ink3)
+                    DoOnMac(text: "This phone can read but not reply, so it can't hold jobs.", command: store.level.limitCommand)
                 }
             }
             .sheet(isPresented: $starting) { MacHoldSheet() }

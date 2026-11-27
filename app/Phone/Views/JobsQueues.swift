@@ -48,19 +48,25 @@ struct QueueCard: View {
     }
 }
 
-// One job in a queue: a stub with its place in line, or how long it's run, then what it's for.
+// One job in a queue: a stub with its place in line ("1" over "next") or how long it's run
+// ("6m" over "running"), then what it's for, whose it is by what that agent is for, and the
+// resource as a small dot and a word.
 struct JobRow: View {
     @Environment(PhoneStore.self) private var store
     let job: PageBoard.Job
 
     var body: some View {
         HStack(alignment: .center, spacing: 0) {
-            stub.frame(width: 58)
+            stub.frame(width: 64)
             VStack(alignment: .leading, spacing: 3) {
                 Text(job.title)
                     .font(Typeface.callout.weight(.semibold)).foregroundStyle(Palette.ink)
                     .lineLimit(2).multilineTextAlignment(.leading)
-                AgentName(who: store.who(job.who))
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(store.known(job.who)).font(Typeface.footnote).foregroundStyle(Palette.ink2).lineLimit(1)
+                    Circle().fill(ResTint.of(job.res.first ?? "")).frame(width: 6, height: 6).accessibilityHidden(true)
+                    Text(Jobs.resources(job.res)).font(Typeface.footnote).foregroundStyle(Palette.ink3).lineLimit(1)
+                }
                 if let detail {
                     Text(detail).font(Typeface.footnote).foregroundStyle(job.isPaused ? Palette.yellowInk : Palette.ink2)
                         .lineLimit(2).multilineTextAlignment(.leading)
@@ -74,7 +80,7 @@ struct JobRow: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(.rect)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(placeWords): \(job.title). \(store.who(job.who).spoken). \(detail ?? "")")
+        .accessibilityLabel("\(placeWords): \(job.title). \(store.known(job.who)). \(detail ?? "")")
         .accessibilityHint(store.level.canAct ? "Opens the job to move, pause or stop it" : "Opens the job")
     }
 
@@ -85,15 +91,21 @@ struct JobRow: View {
     @ViewBuilder private var stub: some View {
         if job.waiting {
             // The number on the deli ticket.
-            Text(job.place.map(String.init) ?? "-").font(Typeface.place).foregroundStyle(Palette.ink)
+            VStack(spacing: 0) {
+                Text(job.place.map(String.init) ?? "-").font(Typeface.place).foregroundStyle(Palette.ink)
+                Text(job.place == 1 ? "next" : "in line").font(Typeface.footnote).foregroundStyle(Palette.ink3)
+            }
         } else if job.isPaused {
-            Image(systemName: "pause.fill").font(.body).foregroundStyle(Palette.yellowInk)
+            VStack(spacing: 2) {
+                Image(systemName: "pause.fill").font(.body).foregroundStyle(Palette.yellowInk)
+                Text("paused").font(Typeface.footnote).foregroundStyle(Palette.ink3)
+            }
         } else {
             // How long it's been at it: the one number that says whether it's stuck.
             VStack(spacing: 0) {
-                Text(job.started.map { "\(max(0, Int(Date.now.timeIntervalSince(Date(ms: $0)) / 60)))" } ?? "-")
+                Text(job.started.map { "\(max(0, Int(Date.now.timeIntervalSince(Date(ms: $0)) / 60)))m" } ?? "-")
                     .font(Typeface.headline.monospacedDigit()).foregroundStyle(Palette.working)
-                Text("min").font(Typeface.footnote).foregroundStyle(Palette.ink3)
+                Text("running").font(Typeface.footnote).foregroundStyle(Palette.ink3)
             }
         }
     }
@@ -239,26 +251,5 @@ struct CapRow: View {
         }
         .padding(14)
         .card()
-    }
-}
-
-// A handoff in the Jobs list: what, from whom, and whether someone took it.
-struct HandoffRow: View {
-    let h: PageBoard.Handoff
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(h.title).font(Typeface.callout.weight(.semibold)).foregroundStyle(Palette.ink)
-            Text(line).font(Typeface.footnote).foregroundStyle(h.state == "open" ? Palette.yellowInk : Palette.ink2)
-        }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .card()
-        .accessibilityElement(children: .combine)
-    }
-
-    private var line: String {
-        if h.state == "taken", let taker = h.taker { return "From \(h.from). \(taker) took it." }
-        return "From \(h.from), \(h.to.map { "for \($0)" } ?? "for any agent"). Not taken yet."
     }
 }

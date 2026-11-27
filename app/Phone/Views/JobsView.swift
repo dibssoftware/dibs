@@ -1,12 +1,14 @@
 import SwiftUI
 
-// What the Mac is doing, by resource, like the counter at a deli: who has the simulator, the
-// builds, the tests, who's next, and what's free. Then file locks, runs booked for later,
-// handoffs and what finished today. A phone that can act opens a job to move, pause or stop it.
+// Mac > Queue: each resource's line, every job led by what it's for and whose it is, the resource
+// a small dot and a word after. Runs booked for later and what finished today under it; file
+// locks and agents set to run behind others fold under More. A phone that can act opens a job
+// to move, pause or stop it.
 struct JobsView: View {
     @Environment(PhoneStore.self) private var store
     @State private var open: PageBoard.Job?
     @State private var extra: Jobs.Extra?
+    @State private var more = false
 
     var body: some View {
         let queues = Jobs.queues(store.board), locks = Jobs.locks(store.board), upcoming = Jobs.upcoming(store.board)
@@ -14,18 +16,43 @@ struct JobsView: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 10) {
                 StatusBanners()
-                if let hold = store.board?.hold, store.board?.halt == nil {
-                    Banner(kind: .hold, text: "Nothing new starts right now: \(hold)")
-                }
                 if let line = summary { Text(line).font(Typeface.callout).foregroundStyle(Palette.ink2).padding(.horizontal, 4) }
                 if !queues.isEmpty {
                     ForEach(queues) { q in QueueCard(queue: q) { open = $0 } }
                     let free = Jobs.free(store.board)
                     if !free.isEmpty { FreeLine(free: free).padding(.top, 2) }
                 } else if store.board != nil {
-                    idle
+                    Text("Nothing running.").font(Typeface.title).foregroundStyle(Palette.ink).padding(.top, 12).padding(.horizontal, 4)
                 }
-                if !locks.isEmpty {
+                if !upcoming.isEmpty {
+                    SectionHead(title: "Later", count: upcoming.count)
+                    ForEach(upcoming) { u in LaterRow(u: u) }
+                }
+                if let recent = store.board?.recent, !recent.isEmpty {
+                    SectionHead(title: "Finished today", count: recent.count)
+                    VStack(spacing: 0) {
+                        ForEach(Array(recent.enumerated()), id: \.element.id) { i, r in
+                            if i > 0 { Rectangle().fill(Palette.hairline).frame(height: 1).padding(.leading, 40) }
+                            NavigationLink(value: Route.run(r.id)) { RecentRow(r: r) }.buttonStyle(.plain)
+                        }
+                    }
+                    .card()
+                }
+                if !locks.isEmpty || !caps.isEmpty {
+                    Button { withAnimation(.snappy) { more.toggle() } } label: {
+                        HStack {
+                            Text("More").font(Typeface.footnote.weight(.semibold)).foregroundStyle(Palette.ink2)
+                            Spacer()
+                            Image(systemName: "chevron.right").font(Typeface.footnote.weight(.semibold)).foregroundStyle(Palette.ink3)
+                                .rotationEffect(.degrees(more ? 90 : 0))
+                        }
+                        .padding(.horizontal, 4).padding(.top, 12)
+                        .frame(minHeight: 36)
+                        .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                }
+                if more && !locks.isEmpty {
                     SectionHead(title: "File locks", count: locks.count)
                     VStack(spacing: 0) {
                         ForEach(Array(locks.enumerated()), id: \.element.id) { i, j in
@@ -35,31 +62,15 @@ struct JobsView: View {
                     }
                     .card()
                 }
-                if !caps.isEmpty {
+                if more && !caps.isEmpty {
                     SectionHead(title: "Set to run behind others", count: caps.count)
                     ForEach(caps, id: \.who) { c in CapRow(cap: c) { await loadExtra() } }
-                }
-                if !upcoming.isEmpty {
-                    SectionHead(title: "Coming up", count: upcoming.count)
-                    ForEach(upcoming) { u in LaterRow(u: u) }
-                }
-                if let handoffs = store.board?.handoffs, !handoffs.isEmpty {
-                    SectionHead(title: "Handed over", count: handoffs.count)
-                    ForEach(handoffs) { h in HandoffRow(h: h) }
-                }
-                if let recent = store.board?.recent, !recent.isEmpty {
-                    SectionHead(title: "Finished today", count: recent.count)
-                    VStack(spacing: 0) {
-                        ForEach(Array(recent.enumerated()), id: \.element.id) { i, r in
-                            if i > 0 { Rectangle().fill(Palette.hairline).frame(height: 1).padding(.leading, 40) }
-                            RecentRow(r: r)
-                        }
-                    }
-                    .card()
                 }
             }
             .padding(.horizontal, 16)
             .padding(.bottom, 24)
+            .frame(maxWidth: 760)
+            .frame(maxWidth: .infinity)
         }
         .backdrop()
         .refreshable {
@@ -67,7 +78,8 @@ struct JobsView: View {
             await loadExtra()
         }
         .task { await loadExtra() }
-        .navigationTitle("Jobs")
+        .navigationTitle("Queue")
+        .navigationBarTitleDisplayMode(.inline)
         .sheet(item: $open) { j in JobSheet(id: j.id) }
     }
 
@@ -80,16 +92,6 @@ struct JobsView: View {
         if paused > 0 { parts.append("\(paused) paused") }
         parts.append(waiting == 0 ? "nobody waiting" : "\(waiting) waiting")
         return parts.joined(separator: ", ") + "."
-    }
-
-    private var idle: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("Nothing running right now").font(Typeface.title).foregroundStyle(Palette.ink)
-            Text("Every simulator, build, test and deploy slot on \(store.board?.name ?? "the Mac") is free. When an agent starts one through dibs, it shows here with how long it's taken.")
-                .font(Typeface.callout).foregroundStyle(Palette.ink2)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(.top, 12).padding(.horizontal, 4)
     }
 
     // What the board says that the poll leaves out (who's set to run behind), read when the tab opens.
@@ -110,8 +112,8 @@ private struct RecentRow: View {
                 .padding(.top, 2)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Text(r.title).font(Typeface.callout).foregroundStyle(Palette.ink).lineLimit(2)
-                Text("\(store.known(r.who)) · \(Jobs.ended(r)) · \(Span.ago(Date.now.timeIntervalSince(Date(ms: r.at))))")
+                Text(Outcome.sentence(r)).font(Typeface.callout).foregroundStyle(Palette.ink).lineLimit(2)
+                Text("\(store.known(r.who)) · \(Span.ago(Date.now.timeIntervalSince(Date(ms: r.at))))")
                     .font(Typeface.footnote).foregroundStyle(Palette.ink3).lineLimit(2)
             }
             Spacer(minLength: 0)
@@ -143,8 +145,7 @@ struct JobSheet: View {
                             .fixedSize(horizontal: false, vertical: true)
                         why(j)
                         if store.level.canAct { actions(j) } else {
-                            Text("This phone can only look. To move, pause or stop jobs from it, run dibs pair --remote --allow-actions on your Mac and pair again.")
-                                .font(Typeface.footnote).foregroundStyle(Palette.ink3)
+                            DoOnMac(text: "This phone can look but not move, pause or stop jobs.", command: "dibs pair --remote --allow-actions")
                         }
                         facts(j)
                     }
@@ -237,8 +238,6 @@ struct JobSheet: View {
             } message: {
                 Text(Jobs.stopWarning(j))
             }
-            Text("Each runs the same dibs command you would, and the history says this phone did it.")
-                .font(Typeface.footnote).foregroundStyle(Palette.ink3)
         }
     }
 

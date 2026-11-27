@@ -1,59 +1,43 @@
 import SwiftUI
 
-// What happened on the Mac, in three parts: what agents say they're doing (Progress), what
-// went through dibs and who waited (History), and the numbers per resource and agent (Stats).
-struct ActivityView: View {
-    enum Part: String, CaseIterable, Identifiable {
-        case progress = "Progress", history = "History", stats = "Stats"
-        var id: String { rawValue }
-    }
+// Mac > History (3.6): what went through dibs in the window, then the numbers per resource and
+// agent, stacked under one window picker. The Activity tab's History and Stats, moved here.
+struct MacHistoryView: View {
+    enum Part: String { case history, stats }
 
     @Environment(PhoneStore.self) private var store
-    @State private var part: Part = .progress
     @State private var window: Activity.Window = .day
     @State private var data = ActivityData()
-    // Only the demo sets it, to open an agent's numbers for a screenshot.
-    @State private var demoAgent: AgentStatsRoute?
 
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 10) {
-                StatusBanners(hold: false)
-                PillPicker(selection: $part, options: Part.allCases.map { ($0, $0.rawValue) })
-                .padding(.bottom, 4)
-                switch part {
-                case .progress: ProgressPart(data: data)
-                case .history: HistoryPart(data: data, window: $window)
-                case .stats: StatsPart(data: data, window: $window)
-                }
+                StatusBanners()
+                HistoryPart(data: data, window: $window)
+                StatsPart(data: data, window: $window, picker: false)
             }
             .padding(.horizontal, 16)
             .padding(.bottom, 24)
+            .frame(maxWidth: 760)
+            .frame(maxWidth: .infinity)
         }
         .backdrop()
-        .task(id: Load(part: part, window: window, mac: store.current?.id)) { await data.load(part, window, store) }
-        .refreshable { await data.load(part, window, store) }
-        .navigationTitle("Activity")
+        .task(id: Load(window: window, mac: store.current?.id)) {
+            async let h: Void = data.load(.history, window, store)
+            async let s: Void = data.load(.stats, window, store)
+            _ = await (h, s)
+        }
+        .refreshable {
+            await data.load(.history, window, store)
+            await data.load(.stats, window, store)
+        }
+        .navigationTitle("History")
+        .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(for: AgentStatsRoute.self) { r in AgentStatsView(route: r) }
-        .navigationDestination(item: $demoAgent) { r in AgentStatsView(route: r) }
-        #if DEBUG
-        .task { openDemo() }
-        #endif
     }
-
-    #if DEBUG
-    // DIBS_DEMO_OPEN=activity:history, activity:stats or activity:agent:<name>, for screenshots.
-    private func openDemo() {
-        let parts = (Demo.open ?? "").split(separator: ":", maxSplits: 2).map(String.init)
-        guard parts.first == "activity", parts.count > 1 else { return }
-        part = Part.allCases.first { $0.rawValue.lowercased() == parts[1] } ?? (parts[1] == "agent" ? .stats : part)
-        if parts[1] == "agent", parts.count > 2 { demoAgent = AgentStatsRoute(who: parts[2], window: window) }
-    }
-    #endif
 }
 
 private struct Load: Hashable {
-    var part: ActivityView.Part
     var window: Activity.Window
     var mac: String?
 }
@@ -62,23 +46,18 @@ private struct Load: Hashable {
 // answer at once while a fresh one loads. A Mac switch starts over.
 @MainActor @Observable
 final class ActivityData {
-    var posts: [ProgressPost]?
     var past: [Activity.Window: Activity.Past] = [:]
     var stats: [Activity.Window: Stats] = [:]
-    var failed: Set<ActivityView.Part> = []
+    var failed: Set<MacHistoryView.Part> = []
     private var mac: String?
 
-    func load(_ part: ActivityView.Part, _ window: Activity.Window, _ store: PhoneStore) async {
+    func load(_ part: MacHistoryView.Part, _ window: Activity.Window, _ store: PhoneStore) async {
         if mac != store.current?.id {
             mac = store.current?.id
-            (posts, past, stats, failed) = (nil, [:], [:], [])
+            (past, stats, failed) = ([:], [:], [])
         }
         let ok: Bool
         switch part {
-        case .progress:
-            let read = await store.read([ProgressPost].self, "/api/posts")
-            if let read { posts = read }
-            ok = read != nil
         case .history:
             let read = await store.read(Activity.Past.self, "/api/history?since=\(window.rawValue)")
             if let read { past[window] = read }

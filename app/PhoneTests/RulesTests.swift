@@ -84,7 +84,7 @@ struct RulesTests {
         #expect(!Level.look.marksRead)
         #expect(Level.act.marksRead && Level.talk.marksRead)
         #expect(Level.talk.limit == nil)
-        #expect(Level.act.limit?.contains("--allow-talk") == true)
+        #expect(Level.act.limitCommand?.contains("--allow-talk") == true, "the fix is a command to copy, not words in the sentence")
     }
 
     let board = try! JSONDecoder().decode(PageBoard.self, from: Data("""

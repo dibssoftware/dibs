@@ -14,7 +14,7 @@ struct MacGroup: View {
                         MacNote("\(error). This Mac keeps its own line meanwhile.")
                     } else if m.others.isEmpty {
                         Text("No other machine has joined yet.").font(Typeface.callout).foregroundStyle(Palette.ink)
-                        MacNote("Machines join from the Mac running the coordinator: dibs pair --machine.")
+                        DoOnMac(text: "Machines join from the Mac running the coordinator.", command: "dibs pair --machine")
                     } else {
                         ForEach(Array(m.others.enumerated()), id: \.element.id) { i, p in
                             if i > 0 { MacRule() }
@@ -23,7 +23,7 @@ struct MacGroup: View {
                     }
                 } else {
                     Text("This Mac works alone.").font(Typeface.callout).foregroundStyle(Palette.ink)
-                    MacNote("To share work with other machines, run dibs service install serve on it.")
+                    DoOnMac(command: "dibs service install serve")
                 }
             }
         }

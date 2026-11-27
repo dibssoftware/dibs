@@ -41,6 +41,22 @@ struct ChatItem: Identifiable, Sendable, Hashable {
     var delivery: String?
     // The same in a word or two, for under a bubble on the phone.
     var shortDelivery: String?
+    // The thread message it came from, by the id dibs gave it ("m12").
+    var messageId: String?
+    // What the message is beyond its words (all optional, from a newer dibs): its badge (doing,
+    // done, fyi, needs-you), a summary over a long body, what it carries, answers tied to it.
+    var badge: String?
+    var summary: String?
+    var body: String?
+    var attachments: [Attachment] = []
+    var poll: Poll?
+    var options: [String] = []
+    // The person saw it: from dibs, or from this phone.
+    var seen = false
+    // The person's message answering another's options: which message, and the pick.
+    var answersMessage: String?
+    var answersQuestion: String?
+    var answerOption: String?
 
     var date: Date { Date(ms: at) }
 }
@@ -82,6 +98,17 @@ enum Chat {
                                     delivery: m.fromPerson && m.kind == "message"
                                         ? Reach.words(state: m.state, deliveredAt: m.deliveredAt, via: m.via, reach: t.reach, receipt: receipts[m.id]) : nil)
                 if m.fromPerson && m.kind == "message" { item.shortDelivery = Reach.shortWords(state: m.state, reach: t.reach) }
+                item.messageId = m.id
+                item.badge = m.badge
+                item.summary = m.summary
+                item.body = m.body
+                item.attachments = m.attachments
+                item.poll = m.poll
+                if m.kind != "question" && m.kind != "decided" && !m.fromPerson { item.options = m.options ?? [] }
+                item.seen = m.seen ?? (m.seenAt != nil)
+                item.answersMessage = m.answers?.messageId
+                item.answersQuestion = m.answers?.questionId
+                item.answerOption = m.answers?.option
                 if m.kind == "question" {
                     let open = (q?.state ?? Question.State(rawValue: m.state ?? "") ?? .expired) == .open
                     item.question = ChatQuestion(id: m.questionId ?? m.id, options: q?.options ?? m.options ?? [],

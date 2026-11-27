@@ -1,8 +1,8 @@
 import ActivityKit
 import Foundation
 
-// Keeps the Lock Screen's running-jobs Live Activity in step with the board while the app is
-// open: started when a job runs, updated when what runs changes, ended when nothing does.
+// Keeps the Lock Screen's Live Activity in step with the agents while the app is open: one
+// agent's For and Now and how many others work, started when one works, ended when none does.
 enum LiveRunning {
     static let setting = "liveJobs"
     // Past this without a look from the app, the Lock Screen says when it last checked.
@@ -10,14 +10,15 @@ enum LiveRunning {
 
     static var on: Bool { UserDefaults.standard.object(forKey: setting) as? Bool ?? true }
 
-    // What the Lock Screen should show for this board, or nil for nothing running.
-    static func state(_ board: PageBoard?, who: (String) -> String, now: Date = .now) -> RunningAttributes.ContentState? {
-        let running = Jobs.running(board).filter { !$0.isPaused }
-        guard let first = running.first else { return nil }
+    // What the Lock Screen should show, or nil when no agent is at work. A job's countdown shows
+    // only when the agent's Now is that job.
+    static func state(_ agents: [Picture.Agent], board: PageBoard?, now: Date = .now) -> RunningAttributes.ContentState? {
+        guard let (a, others) = Picture.lead(agents), let doing = a.now else { return nil }
+        let job = a.nowJob.flatMap { id in board?.jobs.first { $0.id == id } }
         return RunningAttributes.ContentState(
-            title: first.title, who: who(first.who),
-            started: first.started.map { Date(ms: $0) }, endsAt: first.endsAt.map { Date(ms: $0) },
-            more: running.count - 1, waiting: Jobs.waiting(board).count, checked: now)
+            title: a.forText, who: doing,
+            started: job?.started.map { Date(ms: $0) }, endsAt: job?.endsAt.map { Date(ms: $0) },
+            more: others, waiting: 0, checked: now, plan: a.plan.map(Picture.progress))
     }
 
     static func sync(_ state: RunningAttributes.ContentState?, mac: String) async {

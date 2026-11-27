@@ -1,6 +1,7 @@
 import CryptoKit
 import Foundation
 import Observation
+import UserNotifications
 
 // Everything the screens show, for the Mac picked now, and every call they make.
 // Reads poll while the app is open (PhoneApp); writes go out at once and refresh.
@@ -20,6 +21,9 @@ final class PhoneStore {
     private(set) var questions: QuestionList?
     // The page's board: jobs, a halt, handoffs, and what this phone may do.
     private(set) var board: PageBoard?
+    // Each agent's work in plain words (GET /api/agents) and shared work items (GET /api/work);
+    // nil from a dibs with neither.
+    private(set) var work: WorkList?
     private(set) var connection: Connection = .connecting
     private(set) var updated: Date?
     // When the person last opened each thread here, so notes they've seen stop counting.
@@ -30,7 +34,7 @@ final class PhoneStore {
     // When the person last had the app open on this Mac: the Inbox catches them up since then.
     private(set) var away: Date?
 
-    private var link: MacLink?
+    private(set) var link: MacLink?
     // Demo data for screenshots (Demo.swift, debug builds only): nothing is read or sent.
     private(set) var demo = false
 
@@ -48,11 +52,37 @@ final class PhoneStore {
     // MARK: What the screens list
 
     var waiting: [Question] { Inbox.questions(questions) }
-    var notes: [Inbox.Note] { Inbox.unreadNotes(threads?.threads ?? [], questions: questions?.questions ?? [], seen: seen) }
-    var inbox: [Inbox.Item] { Inbox.items(questions, threads: threads?.threads ?? [], seen: seen) }
-    var groups: [AgentGroup] { AgentTree.groups((threads?.threads ?? []).map { $0.hidingRead(at: seen[$0.to]) }, desk: threads?.desk) }
-    // Everything Needs you lists that asks something of the person: the title and the tab badge agree.
-    var needsCount: Int { Inbox.needs(questions, threads: threads?.threads ?? [], seen: seen, board: board).count }
+    var groups: [AgentGroup] { AgentTree.groups(readThreads, desk: threads?.desk) }
+    private var readThreads: [AgentThread] { (threads?.threads ?? []).map { $0.hidingRead(at: seen[$0.to]) } }
+    // The Inbox: only what the person has to press a button on.
+    var needs: Inbox.Needs {
+        var n = Inbox.needs(questions, threads: threads?.threads ?? [], seen: seen, board: board, work: work)
+        n.handoffs.removeAll { hidden.contains($0.id) }
+        return n
+    }
+    // Handoffs the person swiped away on this phone: hidden here, still open for any agent.
+    private(set) var hidden: Set<String> = Set(UserDefaults.standard.stringArray(forKey: "hiddenHandoffs") ?? [])
+
+    func hide(_ h: PageBoard.Handoff) {
+        hidden.insert(h.id)
+        UserDefaults.standard.set(Array(hidden), forKey: "hiddenHandoffs")
+    }
+    // The one red number: the Inbox's headline, its tab's badge and the app icon's badge.
+    var needsCount: Int { needs.count }
+    // One row per session, by its work (Picture): live ones, and ended ones for Earlier.
+    var agents: (now: [Picture.Agent], earlier: [Picture.Agent]) {
+        Picture.list(readThreads, desk: threads?.desk, work: work, questions: questions?.questions ?? [], board: board)
+    }
+    // Any agent's picture, a helper's too.
+    func picture(_ to: String) -> Picture.Agent? {
+        guard let t = thread(to) else { return nil }
+        let group = groups.first { $0.main?.to == to }
+        return Picture.of(t.hidingRead(at: seen[to]), work: work?.agent(to), helpers: group?.subs ?? [], questions: questions?.questions ?? [], board: board)
+    }
+    // A session's helpers (its subagents), the live ones first.
+    func helpers(of to: String) -> [AgentThread] {
+        (groups.first { $0.main?.to == to }?.subs ?? []).sorted { ($0.alive ? 0 : 1, -$0.last) < ($1.alive ? 0 : 1, -$1.last) }
+    }
     var loaded: Bool { threads != nil }
     func who(_ to: String) -> Inbox.Who {
         var w = Inbox.who(to, desk: threads?.desk)
@@ -74,12 +104,12 @@ final class PhoneStore {
         UserDefaults.standard.set(Date.now.timeIntervalSince1970, forKey: "look.\(mac.id)")
     }
 
-    // "Got it": the catch-up goes until the next time away.
+    // "OK": the catch-up goes until the next time away.
     func caughtUp() { away = nil }
 
     var catchUp: CatchUp.Summary? {
-        let n = Inbox.needs(questions, threads: threads?.threads ?? [], seen: seen, board: board)
-        return CatchUp.summary(since: away, threads: threads?.threads ?? [], decisions: n.decisions, board: board).flatMap { $0.isEmpty ? nil : $0 }
+        let all = agents
+        return CatchUp.summary(since: away, agents: all.now + all.earlier, decisions: needs.decisions).flatMap { $0.isEmpty ? nil : $0 }
     }
 
     func thread(_ to: String) -> AgentThread? { threads?.threads.first { $0.to == to } }
@@ -104,6 +134,8 @@ final class PhoneStore {
         var text: String
         var detail: String?
         var retry = true
+        // What to run on the Mac about it, offered to copy, never written into the sentence.
+        var command: String? = nil
     }
 
     var connectionLine: ConnectionLine? {
@@ -112,9 +144,9 @@ final class PhoneStore {
         case .connecting: threads == nil ? ConnectionLine(text: "Connecting to \(current?.title ?? "your Mac").", retry: false) : nil
         case .retrying: ConnectionLine(text: "Can't reach \(current?.title ?? "your Mac") right now.", detail: "Trying again on its own. What's here may be out of date.")
         case .offline: ConnectionLine(text: "\(current?.title ?? "Your Mac") isn't connected.",
-                                      detail: "It may be asleep or offline. If it's on, check the relay there: dibs service status relay")
+                                      detail: "It may be asleep or offline.", command: "dibs service status relay")
         case .unpaired: ConnectionLine(text: "\(current?.title ?? "Your Mac") doesn't know this phone anymore.",
-                                       detail: "Pair again: on the Mac, run dibs pair --remote --allow-talk.", retry: false)
+                                       detail: "Pair again from the Mac.", retry: false, command: "dibs pair --remote --allow-talk")
         case .broken: ConnectionLine(text: "The connection failed a security check, so this phone dropped it. Nothing was sent.",
                                      detail: "It tries again with new keys.")
         }
@@ -160,6 +192,17 @@ final class PhoneStore {
             if qr.status == 200 { questions = try? JSONDecoder().decode(QuestionList.self, from: qr.json) }
             connection = .ready
             updated = Date()
+            // Each agent's work (/api/agents) and shared work items (/api/work). A dibs without them
+            // answers 404 or refuses: the screens fall back to the threads and the board.
+            async let ag = try? link.call("GET", "/api/agents")
+            async let wi = try? link.call("GET", "/api/work")
+            let (a, w) = await (ag, wi)
+            if mac.id == current?.id {
+                var list = a.flatMap { $0.status == 200 ? try? JSONDecoder().decode(WorkList.self, from: $0.json) : nil } ?? WorkList()
+                if let w, w.status == 200, let items = try? JSONDecoder().decode(WorkList.self, from: w.json) { list.items = items.items }
+                work = a?.status == 200 || !list.items.isEmpty ? list : nil
+            }
+            badge()
         } catch let e as RelayError {
             guard mac.id == current?.id else { return }
             connection = switch e.code {
@@ -300,6 +343,85 @@ final class PhoneStore {
         await talk("/api/tell", [("to", .string(to)), ("text", .string(text))])
     }
 
+    // An option under one of the agent's messages: sent as the person's words, tied to that message.
+    func reply(_ to: String, option: String, answering messageId: String?) async -> Bool {
+        var body: [(String, JS)] = [("to", .string(to)), ("text", .string(option))]
+        if let messageId { body.append(("answers", .string(messageId))) }
+        return await talk("/api/tell", body)
+    }
+
+    // A vote on a poll, as dibs poll vote. Through the relay a signed body is flat strings, so the
+    // options go as one string, a choice a line.
+    func vote(_ poll: Poll, _ options: [String]) async -> Bool {
+        await talk("/api/vote", [("poll", .string(poll.id)), ("options", .string(options.joined(separator: "\n")))])
+    }
+
+    // Work nobody took: hand it to an agent (a message saying take it), or drop it.
+    func give(_ h: PageBoard.Handoff, to agent: String) async -> Bool {
+        let id = h.id.hasPrefix("w") || h.id.hasPrefix("h") ? h.id : "h\(h.id)"
+        return await tell(agent, "Please take \(id), \"\(h.title)\". Claim it with dibs work claim \(id).")
+    }
+
+    func drop(_ h: PageBoard.Handoff) async -> Bool {
+        await post("/api/work/\(h.id)/drop")
+    }
+
+    // MARK: Decisions an agent made without the person (pinned in its conversation)
+
+    // Its open decisions: the engine's list, else the ones its thread shows from the last day,
+    // less those the person said were fine on this phone.
+    func decisions(_ to: String) async -> [OpenDecision] {
+        let path = "/api/decisions?agent=\(to.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? to)"
+        if !demo, let list = await read(DecisionList.self, path) { return list.decisions.filter { !$0.cleared } }
+        return localDecisions(to)
+    }
+
+    func localDecisions(_ to: String) -> [OpenDecision] {
+        guard let t = thread(to) else { return [] }
+        return Inbox.decisions([t], questions: questions?.questions ?? [], seen: [:]).filter { !$0.pending && !finedDecisions.contains($0.id) }
+            .map { OpenDecision(id: $0.id, text: $0.text, chose: $0.chose, why: $0.why, at: $0.at) }
+    }
+
+    private(set) var finedDecisions: Set<String> = Set(UserDefaults.standard.stringArray(forKey: "fined") ?? [])
+
+    // Fine: looked at. It changes nothing the agent does, so no Face ID.
+    func fine(_ d: OpenDecision) async {
+        finedDecisions.insert(d.id)
+        UserDefaults.standard.set(Array(finedDecisions), forKey: "fined")
+        guard !demo, level.canAct, let link else { return }
+        _ = try? await link.call("POST", "/api/decisions/\(d.id)/clear", body: .object([]))
+    }
+
+    // MARK: Seen
+
+    // Messages the person has had on screen a second with the app in front: the Mac marks them seen,
+    // which is what stops an agent sending the same thing again. Each id once.
+    private var sentSeen: Set<String> = []
+
+    func saw(_ to: String, ids: [String]) {
+        let fresh = ids.filter { !sentSeen.contains("\(to)|\($0)") }
+        guard !fresh.isEmpty else { return }
+        for i in fresh { sentSeen.insert("\(to)|\(i)") }
+        guard !demo, level.marksRead, let link else { return }
+        Task { _ = try? await link.call("POST", "/api/seen", body: .object([("to", .string(to)), ("ids", .string(fresh.joined(separator: "\n")))])) }
+    }
+
+    // The app icon's badge is the Inbox's count, as the tab's is.
+    private func badge() {
+        guard !demo else { return }
+        let n = needsCount
+        Task { try? await UNUserNotificationCenter.current().setBadgeCount(n) }
+    }
+
+    // MARK: Runs and files
+
+    func run(_ id: Int) async -> RunDetail? {
+        if let r = await read(RunDetail.self, "/api/runs/\(id)") { return r }
+        guard let r = board?.recent.first(where: { $0.id == id }) else { return nil }
+        let said = work?.agents.lazy.flatMap(\.results).first { $0.run == id }?.text
+        return RunDetail(recent: r, outcome: said ?? Outcome.sentence(r))
+    }
+
     // Opening a thread marks it read on this phone, and on the Mac too when this phone may
     // act: /api/read tells no agent anything, so it needs no Face ID.
     func opened(_ to: String) {
@@ -339,8 +461,9 @@ final class PhoneStore {
     }
 
     #if DEBUG
-    func showDemo(mac: PairedMac?, threads: ThreadList?, questions: QuestionList?, board: PageBoard?, connection: Connection) {
+    func showDemo(mac: PairedMac?, threads: ThreadList?, questions: QuestionList?, board: PageBoard?, work: WorkList? = nil, connection: Connection) {
         demo = true
+        self.work = work
         macs = mac.map { [$0] } ?? []
         current = mac
         self.threads = threads
@@ -416,6 +539,7 @@ final class PhoneStore {
         threads = nil
         questions = nil
         board = nil
+        work = nil
         connection = .connecting
         link = current.map { MacLink(mac: $0, session: session) }
         seen = current.flatMap { UserDefaults.standard.dictionary(forKey: "seen.\($0.id)") as? [String: Double] } ?? [:]

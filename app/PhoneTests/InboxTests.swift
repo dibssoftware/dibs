@@ -45,7 +45,7 @@ struct InboxTests {
     @Test func agentsNewestFirstWithTheirState() {
         let agents = Inbox.agents(threads.threads)
         #expect(agents.map(\.to) == ["web-app/tests", "web-app", "desk"])
-        #expect(agents.map(Inbox.state(of:)) == ["not running", "listening", "idle"])
+        #expect(agents.map(Inbox.state(of:)) == ["Ended", "Ready", "Idle"], "listening read as 'it hears me'; Ready says what it means")
         #expect(Inbox.name(of: agents[2], desk: "desk") == "dibs")
     }
 

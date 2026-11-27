@@ -19,7 +19,11 @@ struct TimelineTests {
             switch $0 {
             case .time: "|"
             case .text(let i, let first, let last): "\(i.id)\(first ? "<" : "")\(last ? ">" : "")"
-            case .post(let p): "p:\(p.text)"
+            case .log(let l): "l:" + l.steps.map(\.text).joined(separator: "+")
+            case .blocked(let p): "b:\(p.text)"
+            case .run(let r): "r:\(r.text)"
+            case .decided(let i): "d:\(i.id)"
+            case .between(let s, let out): "\(out ? ">" : "<"):\(s.text)"
             }
         }
     }
@@ -34,14 +38,14 @@ struct TimelineTests {
         #expect(shape(es) == ["|", "a<>", "|", "b<>"])
     }
 
-    @Test func progressPostsSitBetweenTheTextsWhenTheyWerePostedAndBreakTheRun() {
+    @Test func progressPostsFoldIntoOneWorkLineBetweenTheTextsAndBreakTheRun() {
         let es = Timeline.build([text("a", .note, at: 0), text("b", .note, at: 4)], posts: [post("tests pass", at: 2, state: "done"), post("long ago", at: -600)])
-        #expect(shape(es) == ["|", "a<>", "p:tests pass", "b<>"])
+        #expect(shape(es) == ["|", "a<>", "l:tests pass", "b<>"])
     }
 
-    @Test func withNoTextsYetTheLatestFewPostsShow() {
+    @Test func withNoTextsYetTheLatestFewPostsShowAsOneWorkLine() {
         let posts = (0 ..< 6).map { post("step \($0)", at: Double($0)) }
-        #expect(shape(Timeline.build([], posts: posts)) == ["|", "p:step 2", "p:step 3", "p:step 4", "p:step 5"])
+        #expect(shape(Timeline.build([], posts: posts)) == ["|", "l:step 2+step 3+step 4+step 5"])
     }
 
     @Test func aDividerSaysTodayYesterdayTheWeekdayOrTheDate() {

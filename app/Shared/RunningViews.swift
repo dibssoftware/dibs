@@ -64,17 +64,17 @@ struct RunningLock: View {
     }
 }
 
-// Time left when dibs knows when it ends; otherwise how long it's been running.
+// Time left when the agent's Now is a job dibs knows the end of; else its plan's "3 of 5".
 struct RunningClock: View {
     let state: RunningAttributes.ContentState
 
     var body: some View {
         if let end = state.endsAt, end > .now {
             Text(timerInterval: Date.now ... end, countsDown: true)
+        } else if let plan = state.plan {
+            Text(plan)
         } else if let start = state.started {
             Text(start, style: .timer)
-        } else {
-            Text("Running")
         }
     }
 }
@@ -93,11 +93,8 @@ struct RunningBarView: View {
 }
 
 enum RunningOthers {
-    // "2 more running, 1 waiting".
+    // "2 more working".
     static func line(_ s: RunningAttributes.ContentState) -> String? {
-        var parts: [String] = []
-        if s.more > 0 { parts.append("\(s.more) more running") }
-        if s.waiting > 0 { parts.append("\(s.waiting) waiting") }
-        return parts.isEmpty ? nil : parts.joined(separator: ", ")
+        s.more > 0 ? "\(s.more) more working" : nil
     }
 }

@@ -1,168 +1,96 @@
 import SwiftUI
 
-// What needs the person, the most urgent first: questions (an agent stopped on one at the
-// top), alerts that hold someone up, work nobody took, notes they haven't read. Then the
-// choices agents made without asking, to look over. When nothing needs them, a calm line.
-struct NeedsYouView: View {
-    @Environment(PhoneStore.self) private var store
+// MARK: Inbox (3.2)
 
-    private var needs: Inbox.Needs {
-        Inbox.needs(store.questions, threads: store.threads?.threads ?? [], seen: store.seen, board: store.board)
-    }
+// Only what the person has to press a button on, and nobody else will: questions (one an agent is
+// stopped on first), urgent alerts, work nobody took. One list on one surface, no section heads.
+// Its length is the only red number in the app.
+struct InboxView: View {
+    @Environment(PhoneStore.self) private var store
+    @Environment(Navigator.self) private var nav
+    // On an iPad the rows pick what the column beside them shows, instead of pushing it.
+    var split = false
 
     var body: some View {
-        let n = needs
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 14) {
-                if store.loaded { Hero(count: n.count) }
-                StatusBanners()
-                if store.loaded { Glance() }
-                if let c = store.catchUp { CatchUpCard(summary: c) }
-                if !n.questions.isEmpty {
-                    SectionHead(title: "Questions", count: n.questions.count, top: 0)
-                    if let limit = store.talkLine {
-                        Text(limit).font(Typeface.footnote).foregroundStyle(Palette.ink2).padding(.horizontal, 4)
-                    }
-                    ForEach(n.questions) { q in QuestionCard(q: q, compact: true) }
-                }
-                if !n.alerts.isEmpty {
-                    SectionHead(title: "Alerts", count: n.alerts.count, top: n.questions.isEmpty ? 0 : 8)
-                    ForEach(n.alerts) { a in UrgentAlertCard(alert: a) }
-                }
-                if let more = otherAlerts(n) {
-                    Button { openTab(.mac) } label: {
-                        HStack(spacing: 6) {
-                            Text(more).font(Typeface.footnote)
-                            Image(systemName: "chevron.right").font(Typeface.label)
-                        }
-                        .foregroundStyle(Palette.ink2)
-                        .padding(.horizontal, 4)
-                        .frame(minHeight: 32)
-                        .contentShape(.rect)
-                    }
-                    .buttonStyle(.plain)
-                }
-                if !n.handoffs.isEmpty {
-                    SectionHead(title: "Handed over, not taken", count: n.handoffs.count)
-                    ForEach(n.handoffs) { h in HandoffCard(h: h) }
-                }
-                if !n.notes.isEmpty {
-                    SectionHead(title: "Unread", count: n.notes.count)
-                    ForEach(n.notes) { note in
-                        NavigationLink(value: Route.thread(note.thread)) { NoteRow(note: note) }
-                            .buttonStyle(.plain)
-                            .contextMenu {
-                                Button("Mark as read", systemImage: "checkmark") { store.opened(note.thread) }
-                            }
+        let n = store.needs
+        List {
+            Section {
+                VStack(alignment: .leading, spacing: 10) {
+                    if store.loaded { Headline(count: n.count) }
+                    StatusBanners()
+                    if let c = store.catchUp { CatchUpBanner(summary: c) }
+                    if !n.questions.isEmpty, let line = store.talkLine {
+                        DoOnMac(text: line, command: store.level.limitCommand)
                     }
                 }
-                if n.count == 0 && store.loaded { Calm() }
-                if store.loaded { AtWork() }
-                if !n.decisions.isEmpty { decided(n.decisions) }
-                if !store.loaded && store.connectionLine == nil { ProgressView().frame(maxWidth: .infinity).padding(.top, 60) }
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 6, trailing: 4))
+                .listRowSeparator(.hidden)
             }
-            .padding(.horizontal, 16)
-            .padding(.bottom, 24)
+            if !n.isEmpty {
+                Section {
+                    ForEach(n.rows) { row in
+                        InboxRow(row: row, split: split)
+                            .listRowBackground(split && nav.inboxPick == row.id ? Palette.sunken : Palette.surface)
+                            .listRowInsets(EdgeInsets(top: 12, leading: 14, bottom: 12, trailing: 14))
+                    }
+                }
+            } else if store.loaded {
+                Section { Calm().listRowBackground(Color.clear).listRowSeparator(.hidden) }
+            }
+            if !store.loaded && store.connectionLine == nil {
+                ProgressView().frame(maxWidth: .infinity).padding(.top, 60).listRowBackground(Color.clear)
+            }
         }
+        .listStyle(.insetGrouped)
+        .listSectionSpacing(10)
+        .scrollContentBackground(.hidden)
         .backdrop()
         .refreshable { await store.refreshNow() }
         .navigationTitle("Inbox")
-        // The headline below is the title, as on the page; the bar keeps the tab's name small.
+        // The headline is the title, as on the page; the bar keeps the tab's name small.
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) { Mark() }
                 .sharedBackgroundVisibility(.hidden)
         }
-    }
-
-    @Environment(\.openTab) private var openTab
-
-    // Alerts that aren't urgent live on the Mac tab: say how many, so none goes unseen.
-    private func otherAlerts(_ n: Inbox.Needs) -> String? {
-        let rest = (store.board?.alertCount ?? 0) - n.alerts.count
-        guard rest > 0 else { return nil }
-        return "\(rest) more alert\(rest == 1 ? "" : "s") on the Mac tab"
-    }
-
-    private func decided(_ list: [Inbox.Decision]) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            SectionHead(title: "Decided without you", count: list.count, top: 12)
-            VStack(spacing: 0) {
-                ForEach(Array(list.enumerated()), id: \.element.id) { i, d in
-                    if i > 0 { Rectangle().fill(Palette.hairline).frame(height: 1).padding(.leading, 16) }
-                    NavigationLink(value: Route.thread(d.thread)) { DecisionRow(d: d) }.buttonStyle(.plain)
-                }
+        .onChange(of: nav.pressed) { _, p in
+            guard split, nav.tab == .inbox, let p else { return }
+            if p.key == .down || p.key == .up {
+                nav.inboxPick = Layout.move(nav.inboxPick, by: p.key == .down ? 1 : -1, in: n.rows.map(\.id))
             }
-            .card()
-            Text("Each is one it could undo. To change one, message the agent.")
-                .font(Typeface.footnote).foregroundStyle(Palette.ink3).padding(.horizontal, 4)
         }
     }
 }
 
-// While you were away: what got done, what broke, what was decided, who wrote. Each line
-// opens where its detail is; "Got it" puts it away until the next time away.
-private struct CatchUpCard: View {
-    @Environment(PhoneStore.self) private var store
-    @Environment(\.openTab) private var openTab
-    let summary: CatchUp.Summary
+// "2 need you" in red, or "Nothing needs you" in ink.
+private struct Headline: View {
+    let count: Int
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .firstTextBaseline) {
-                Text("While you were away").font(Typeface.headline).foregroundStyle(Palette.ink)
-                Spacer()
-                Text(Span.ago(Date.now.timeIntervalSince(summary.since)).replacingOccurrences(of: " ago", with: ""))
+        Text(count == 0 ? "Nothing needs you" : "\(count) need\(count == 1 ? "s" : "") you")
+            .font(Typeface.largeTitle).tracking(-1)
+            .foregroundStyle(count == 0 ? Palette.ink : Palette.accent)
+            .accessibilityAddTraits(.isHeader)
+            .padding(.top, 4)
+    }
+}
+
+// Nothing needs the person: one line on what goes here, and when it was last looked at.
+private struct Calm: View {
+    @Environment(PhoneStore.self) private var store
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("When an agent needs an answer, it shows up here.")
+                .font(Typeface.body).foregroundStyle(Palette.ink2)
+                .fixedSize(horizontal: false, vertical: true)
+            if let at = store.updated {
+                Text("Updated \(at.formatted(date: .omitted, time: .shortened))")
                     .font(Typeface.footnote).foregroundStyle(Palette.ink3)
             }
-            VStack(alignment: .leading, spacing: 10) {
-                ForEach(summary.lines, id: \.self) { line in
-                    Button { go(line.kind) } label: {
-                        HStack(alignment: .firstTextBaseline, spacing: 10) {
-                            Image(systemName: icon(line.kind)).font(Typeface.footnote.weight(.semibold))
-                                .foregroundStyle(tint(line.kind)).frame(width: 16).accessibilityHidden(true)
-                            Text(line.text).font(Typeface.callout).foregroundStyle(Palette.ink)
-                                .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
-                            Spacer(minLength: 0)
-                        }
-                        .contentShape(.rect)
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            Button("Got it") { withAnimation(.snappy) { store.caughtUp() } }
-                .buttonStyle(.dibs)
         }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .card()
-        .accessibilityElement(children: .contain)
-    }
-
-    private func icon(_ k: CatchUp.Line.Kind) -> String {
-        switch k {
-        case .done: "checkmark.circle.fill"
-        case .failed: "xmark.circle.fill"
-        case .ran: "gearshape.2.fill"
-        case .decided: "arrow.triangle.branch"
-        case .notes: "text.bubble.fill"
-        }
-    }
-
-    private func tint(_ k: CatchUp.Line.Kind) -> Color {
-        switch k {
-        case .done, .ran: Palette.working
-        case .failed: Palette.accent
-        case .decided, .notes: Palette.ink2
-        }
-    }
-
-    private func go(_ k: CatchUp.Line.Kind) {
-        switch k {
-        case .done: openTab(.activity)
-        case .failed, .ran: openTab(.jobs)
-        case .decided, .notes: openTab(.agents)
-        }
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -178,454 +106,605 @@ private struct Mark: View {
     }
 }
 
-// The page's headline (web/app.js now()): the day and the Mac over it, "4 things need you" in
-// red (or "Nothing needs you" in ink), and the Mac's memory, disk and load under it, red where short.
-private struct Hero: View {
+// While you were away (Things' dismissible banner): one line per agent, by what it's for. Each
+// opens that agent; OK puts it away until the next time away. Never counted.
+private struct CatchUpBanner: View {
     @Environment(PhoneStore.self) private var store
-    let count: Int
+    @Environment(Navigator.self) private var nav
+    let summary: CatchUp.Summary
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text([Date.now.formatted(.dateTime.weekday(.wide).hour().minute()), store.board?.name].compactMap { $0 }.joined(separator: " · "))
-                .font(Typeface.footnote).foregroundStyle(Palette.ink3)
-            Text(count == 0 ? "Nothing needs you" : "\(count) thing\(count == 1 ? "" : "s") need\(count == 1 ? "s" : "") you")
-                .font(Typeface.largeTitle).tracking(-1)
-                .foregroundStyle(count == 0 ? Palette.ink : Palette.accent)
-                .accessibilityAddTraits(.isHeader)
-            if let m = store.board?.machine { health(m).font(Typeface.footnote) }
-        }
-        .padding(.horizontal, 4).padding(.top, 4).padding(.bottom, 2)
-        .accessibilityElement(children: .combine)
-    }
-
-    // "Memory 46% free · Disk 4.9 GB free · Load 3.5 on 10 cores".
-    private func health(_ m: MacInfo.Reading) -> Text {
-        var parts: [Text] = []
-        if let f = m.memFree {
-            parts.append(Text("Memory ") + Text("\(Int(f.rounded()))% free").foregroundStyle(f < MacInfo.memFloor ? Palette.accent : Palette.ink2))
-        }
-        if let d = m.diskFree {
-            let short = d < MacInfo.diskFloor(store.board?.limits)
-            parts.append(Text("Disk ") + Text("\(Format.gb(d)) free").foregroundStyle(short ? Palette.accent : Palette.ink2).fontWeight(short ? .semibold : .regular))
-        }
-        if let l = m.load {
-            parts.append(Text("Load ") + Text(String(format: "%.1f", l) + (m.cores.map { " on \($0) cores" } ?? "")).foregroundStyle(Palette.ink2))
-        }
-        return parts.enumerated().reduce(Text("")) { all, p in all + (p.offset > 0 ? Text(" · ") : Text("")) + p.element }
-            .foregroundStyle(Palette.ink3)
-    }
-}
-
-// The state of things in one line, as Home opens with its rooms: agents at work, jobs running,
-// the Mac's alerts. Each opens its tab.
-private struct Glance: View {
-    @Environment(PhoneStore.self) private var store
-    @Environment(\.openTab) private var openTab
-
-    var body: some View {
-        let live = store.groups.flatMap { [$0.main].compactMap { $0 } + $0.subs }
-        let working = live.filter { $0.reach == .working }.count, listening = live.filter { $0.reach == .listening }.count
-        let running = Jobs.running(store.board).count, waiting = Jobs.waiting(store.board).count
-        let alerts = store.board?.alertCount ?? 0
-        let agents = working > 0 ? "\(working) working" : listening > 0 ? "\(listening) listening" : "None working"
-        ScrollView(.horizontal, showsIndicators: false) {
-            GlassEffectContainer(spacing: 8) {
-                HStack(spacing: 8) {
-                    chip(agents, "person.2.fill", working + listening > 0 ? Palette.working : Palette.ink3) { openTab(.agents) }
-                    chip(running + waiting == 0 ? "No jobs" : waiting > 0 ? "\(running) running, \(waiting) waiting" : "\(running) running",
-                         "gearshape.2.fill", running > 0 ? Palette.working : Palette.ink3) { openTab(.jobs) }
-                    chip(alerts == 0 ? "Mac OK" : "Mac: \(alerts) alert\(alerts == 1 ? "" : "s")", "desktopcomputer",
-                         alerts == 0 ? Palette.working : Palette.yellowInk) { openTab(.mac) }
-                }
-            }
-            .padding(.vertical, 2)
-        }
-        .scrollClipDisabled()
-    }
-
-    private func chip(_ text: String, _ icon: String, _ tint: Color, _ go: @escaping () -> Void) -> some View {
-        Button(action: go) {
-            Label { Text(text).foregroundStyle(Palette.ink) } icon: { Image(systemName: icon).foregroundStyle(tint) }
-                .font(Typeface.footnote.weight(.semibold))
-                .labelStyle(TightLabel())
-                .lineLimit(1)
-        }
-        .buttonStyle(.dibs)
-    }
-}
-
-// Who's busy this minute and on what, so the person can see the work move without opening
-// Agents: an agent at work or listening with a live task, newest first, four at most.
-private struct AtWork: View {
-    @Environment(PhoneStore.self) private var store
-    @Environment(\.openTab) private var openTab
-    static let shown = 4
-
-    var body: some View {
-        let busy = Inbox.atWork(store.groups)
-        if !busy.isEmpty {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(alignment: .firstTextBaseline) {
-                    SectionHead(title: "At work", count: busy.count, top: 12)
-                    Spacer()
-                    if busy.count > Self.shown {
-                        Button("All agents") { openTab(.agents) }.font(Typeface.footnote.weight(.semibold))
-                    }
-                }
-                VStack(spacing: 0) {
-                    ForEach(Array(busy.prefix(Self.shown).enumerated()), id: \.element.id) { i, t in
-                        if i > 0 { Rectangle().fill(Palette.hairline).frame(height: 1).padding(.leading, 36) }
-                        NavigationLink(value: Route.thread(t.to)) { WorkRow(thread: t) }.buttonStyle(.plain)
-                    }
-                }
-                .card()
-            }
-        }
-    }
-}
-
-private struct WorkRow: View {
-    @Environment(PhoneStore.self) private var store
-    let thread: AgentThread
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            Circle().fill(Palette.working).frame(width: 8, height: 8).padding(.top, 6).accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(alignment: .firstTextBaseline, spacing: 5) {
-                    Text(Describe.headline(thread) ?? store.who(thread.to).name)
-                        .font(Typeface.callout.weight(.semibold)).foregroundStyle(Palette.ink).lineLimit(1)
-                    if thread.isSub { SubMark() }
-                }
-                Text(Inbox.doing(thread, board: store.board))
-                    .font(Typeface.footnote).foregroundStyle(Palette.ink2).lineLimit(2)
-            }
-            Spacer(minLength: 0)
-            Image(systemName: "chevron.right").font(Typeface.footnote.weight(.semibold)).foregroundStyle(Palette.ink3)
-                .padding(.top, 3).accessibilityHidden(true)
-        }
-        .padding(.horizontal, 14).padding(.vertical, 11)
-        .contentShape(.rect)
-        .accessibilityElement(children: .combine)
-        .accessibilityHint("Opens the conversation")
-    }
-}
-
-// Nothing needs the person: say so first, then what's going on, so they can put the phone down.
-private struct Calm: View {
-    @Environment(PhoneStore.self) private var store
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(summary)
-                .font(Typeface.title)
-                .foregroundStyle(Palette.ink2)
-                .fixedSize(horizontal: false, vertical: true)
-            if let at = store.updated {
-                Text("Checked \(at.formatted(date: .omitted, time: .shortened))")
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("While you were away").font(Typeface.headline).foregroundStyle(Palette.ink)
+                Spacer()
+                Text(Span.ago(Date.now.timeIntervalSince(summary.since)).replacingOccurrences(of: " ago", with: ""))
                     .font(Typeface.footnote).foregroundStyle(Palette.ink3)
-                    .padding(.top, 4)
+            }
+            ForEach(summary.lines, id: \.self) { line in
+                Button { open(line.to) } label: {
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        Image(systemName: icon(line.kind)).font(Typeface.footnote.weight(.bold))
+                            .foregroundStyle(tint(line.kind)).frame(width: 14).accessibilityHidden(true)
+                        Text(line.text).font(Typeface.callout).foregroundStyle(Palette.ink)
+                            .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 0)
+                    }
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+            }
+            HStack {
+                Spacer()
+                Button("OK") { withAnimation(.snappy) { store.caughtUp() } }
+                    .font(Typeface.callout.weight(.semibold))
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Palette.ink)
+                    .frame(minWidth: 44, minHeight: 32)
             }
         }
-        .padding(.top, 8)
-        .padding(.horizontal, 4)
-        .accessibilityElement(children: .combine)
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .card()
+        .accessibilityElement(children: .contain)
     }
 
-    // The glance above already says what's running.
-    private var summary: String { "When an agent asks you something, it shows up here." }
+    private func icon(_ k: CatchUp.Line.Kind) -> String {
+        switch k {
+        case .ok: "checkmark"
+        case .failed: "xmark"
+        case .decided: "arrow.up.right"
+        }
+    }
+
+    private func tint(_ k: CatchUp.Line.Kind) -> Color {
+        switch k {
+        case .ok: Palette.working
+        case .failed: Palette.accent
+        case .decided: Palette.ink2
+        }
+    }
+
+    private func open(_ to: String) {
+        nav.tab = .agents
+        nav.agentsPath = [.thread(to)]
+        nav.agentPick = to
+    }
 }
 
-// The hold on new jobs and the connection, when there's something to say.
+// The connection, when there's something to say about it. The hold on new jobs lives on the Mac tab.
 struct StatusBanners: View {
     @Environment(PhoneStore.self) private var store
-    var hold = true
 
     var body: some View {
         if let line = store.connectionLine {
-            Banner(kind: .trouble, text: line.text, detail: line.detail, retry: line.retry ? { await store.refreshNow() } : nil)
+            VStack(alignment: .leading, spacing: 8) {
+                Banner(kind: .trouble, text: line.text, detail: line.detail, retry: line.retry ? { await store.refreshNow() } : nil)
+                if let c = line.command { DoOnMac(command: c) }
+            }
         }
-        if hold, let h = store.board?.halt { HoldBanner(halt: h) }
     }
 }
 
-private struct NoteRow: View {
-    let note: Inbox.Note
+// Anything only the Mac can do: a line saying so, and the command to copy. Never a command in a sentence.
+struct DoOnMac: View {
+    var text: String? = nil
+    let command: String?
+    @State private var copied = 0
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HeadLine {
-                AgentName(who: note.who)
-            } trail: {
-                Text(note.message.atDate, format: .relative(presentation: .named))
-                    .font(Typeface.footnote).foregroundStyle(Palette.ink3)
+            if let text { Text(text).font(Typeface.footnote).foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true) }
+            if let command {
+                HStack(spacing: 10) {
+                    Text("Do this on the Mac").font(Typeface.footnote.weight(.semibold)).foregroundStyle(Palette.ink2)
+                    Spacer(minLength: 8)
+                    Button(copied > 0 ? "Copied" : "Copy") {
+                        UIPasteboard.general.string = command
+                        copied += 1
+                    }
+                    .font(Typeface.footnote.weight(.semibold))
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Palette.ink)
+                    .accessibilityLabel("Copy the command for the Mac")
+                }
+                .padding(.horizontal, 12).padding(.vertical, 8)
+                .background(Palette.sunken, in: .rect(cornerRadius: 10, style: .continuous))
+                .sensoryFeedback(.success, trigger: copied)
             }
-            Text(note.message.text)
-                .font(Typeface.body).foregroundStyle(Palette.ink)
-                .lineLimit(4)
-                .multilineTextAlignment(.leading)
         }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .card()
-        .contentShape(.rect)
-        .accessibilityElement(children: .combine)
-        .accessibilityHint("Opens the conversation")
+        .padding(.horizontal, 4)
     }
 }
 
-// Every agent with a conversation: each session's main agent, its subagents under it on a
-// line that joins them, the session heard from last first. Sessions that have ended fold
-// under Earlier. At the top, what reaches every agent at once.
+// The square an agent's row and question lead with: the first letter of what it's for.
+struct Tile: View {
+    let text: String
+    var size: CGFloat = 30
+    var tint: Color = Palette.ink2
+
+    var body: some View {
+        Text(String(text.first.map { $0.uppercased() } ?? "?"))
+            .font(.custom(Typeface.family, size: size * 0.48, relativeTo: .footnote).weight(.semibold))
+            .foregroundStyle(tint)
+            .frame(width: size, height: size)
+            .background(Palette.sunken, in: .rect(cornerRadius: size * 0.3, style: .continuous))
+            .accessibilityHidden(true)
+    }
+}
+
+// One Inbox row. A question: who asks by what it's for, the question, and at most two answers on
+// the row (the recommended one filled), "More answers" past that. An alert: what's wrong and its
+// fix. A handoff: the work, with Give to agent and Drop it.
+struct InboxRow: View {
+    @Environment(PhoneStore.self) private var store
+    @Environment(Navigator.self) private var nav
+    let row: Inbox.Row
+    let split: Bool
+
+    var body: some View {
+        switch row {
+        case .question(let q): QuestionRow(q: q, open: { open(.question(q.id)) })
+        case .alert(let a): AlertRow(alert: a)
+                .swipeActions(edge: .trailing) { if store.level.canAct { Button("Dismiss") { Task { await dismiss(a) } } } }
+        case .handoff(let h): HandoffRow(h: h)
+                .swipeActions(edge: .trailing) { Button("Hide") { store.hide(h) }.tint(Palette.ink2) }
+        }
+    }
+
+    private func open(_ r: Route) {
+        if split { nav.inboxPick = row.id } else { nav.inboxPath.append(r) }
+    }
+
+    private func dismiss(_ a: DibsAlert) async {
+        _ = await store.post("/api/alerts/dismiss", [("id", .string(a.id))])
+    }
+}
+
+private struct QuestionRow: View {
+    @Environment(PhoneStore.self) private var store
+    @Environment(Navigator.self) private var nav
+    let q: Question
+    let open: () -> Void
+    @State private var sending: String?
+    @State private var done = 0
+    @State private var failed = 0
+
+    private var who: String { store.known(q.agent ?? q.who) }
+
+    var body: some View {
+        let (shown, more) = Inbox.inline(q)
+        HStack(alignment: .top, spacing: 12) {
+            Tile(text: who)
+            VStack(alignment: .leading, spacing: 6) {
+                Button(action: open) {
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack(alignment: .firstTextBaseline) {
+                            Text(who).font(Typeface.callout.weight(.semibold)).foregroundStyle(Palette.ink).lineLimit(1)
+                            Spacer(minLength: 8)
+                            Text(Span.ago(Date.now.timeIntervalSince(q.askedDate)).replacingOccurrences(of: " ago", with: ""))
+                                .font(Typeface.footnote).foregroundStyle(Palette.ink3)
+                        }
+                        if q.waiting {
+                            Text("Stopped until you answer").font(Typeface.footnote.weight(.semibold)).foregroundStyle(Palette.accent)
+                        }
+                        Text(q.text).font(Typeface.body).foregroundStyle(Palette.ink)
+                            .lineLimit(4).multilineTextAlignment(.leading)
+                        if let needs = q.needsYou, !needs.isEmpty {
+                            (Text("Only you can: ").fontWeight(.semibold) + Text(needs))
+                                .font(Typeface.callout).foregroundStyle(Palette.ink)
+                                .multilineTextAlignment(.leading)
+                        }
+                    }
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Opens the full question")
+                if store.canTalk && !shown.isEmpty {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 8) { buttons(shown) }
+                        VStack(alignment: .leading, spacing: 8) { buttons(shown) }
+                    }
+                    .padding(.top, 4)
+                    if more {
+                        Button("More answers", action: open)
+                            .font(Typeface.callout.weight(.semibold)).buttonStyle(.plain).foregroundStyle(Palette.ink2)
+                            .frame(minHeight: 32)
+                    }
+                } else if store.canTalk {
+                    Button("Write an answer", action: open)
+                        .font(Typeface.callout.weight(.semibold)).buttonStyle(.plain).foregroundStyle(Palette.ink)
+                        .frame(minHeight: 32)
+                }
+            }
+        }
+        .sensoryFeedback(.success, trigger: done)
+        .sensoryFeedback(.error, trigger: failed)
+        // ⌘Return on the picked question: its recommended answer (Face ID still asks).
+        .onChange(of: nav.pressed) { _, p in
+            guard p?.key == .send, nav.tab == .inbox, nav.inboxPick == "q-\(q.id)", let first = shown.first, sending == nil else { return }
+            Task { await answer(first) }
+        }
+    }
+
+    @ViewBuilder private func buttons(_ shown: [String]) -> some View {
+        ForEach(Array(shown.enumerated()), id: \.element) { i, o in
+            Button { Task { await answer(o) } } label: {
+                HStack(spacing: 6) {
+                    Text(o).lineLimit(2).multilineTextAlignment(.leading)
+                    if sending == o { ProgressView().controlSize(.small) }
+                }
+            }
+            .buttonStyle(i == 0 ? DibsButton(primary: true) : DibsButton())
+            .disabled(sending != nil)
+            .accessibilityLabel(o == q.recommend ? "\(o), recommended" : o)
+        }
+    }
+
+    private func answer(_ o: String) async {
+        sending = o
+        let ok = await store.answer(q, o)
+        sending = nil
+        if ok { done += 1 } else { failed += 1 }
+    }
+}
+
+private struct AlertRow: View {
+    @Environment(PhoneStore.self) private var store
+    let alert: DibsAlert
+    @State private var job: PageBoard.Job?
+    @State private var dismissing = false
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: "exclamationmark")
+                .font(.system(size: 14, weight: .bold))
+                .foregroundStyle(Palette.accent)
+                .frame(width: 30, height: 30)
+                .background(Palette.accentWash, in: .rect(cornerRadius: 9, style: .continuous))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(alert.title).font(Typeface.body).foregroundStyle(Palette.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 8)
+                    Text(Span.ago(Date.now.timeIntervalSince(alert.sinceDate)).replacingOccurrences(of: " ago", with: ""))
+                        .font(Typeface.footnote).foregroundStyle(Palette.ink3)
+                }
+                if let why = alert.why ?? alert.detail {
+                    Text(why).font(Typeface.callout).foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true)
+                }
+                Text(alert.fix).font(Typeface.callout).foregroundStyle(Palette.ink).fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 8) {
+                    if let j = alert.job.flatMap({ id in store.board?.jobs.first { $0.id == id } }) {
+                        Button("Open the job") { job = j }.buttonStyle(.dibs)
+                    }
+                    if store.level.canAct {
+                        Button(dismissing ? "Dismissing" : "Dismiss") {
+                            Task {
+                                dismissing = true
+                                _ = await store.post("/api/alerts/dismiss", [("id", .string(alert.id))])
+                                dismissing = false
+                            }
+                        }
+                        .buttonStyle(.dibs)
+                        .disabled(dismissing)
+                    }
+                }
+                .padding(.top, 2)
+            }
+        }
+        .sheet(item: $job) { j in JobSheet(id: j.id) }
+        .accessibilityElement(children: .contain)
+    }
+}
+
+// Work an agent handed over that no agent has taken.
+private struct HandoffRow: View {
+    @Environment(PhoneStore.self) private var store
+    let h: PageBoard.Handoff
+    @State private var giving = false
+    @State private var dropping = false
+    @State private var more = false
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: "arrow.right.arrow.left")
+                .font(.system(size: 12, weight: .bold))
+                .foregroundStyle(Palette.yellowInk)
+                .frame(width: 30, height: 30)
+                .background(Palette.yellowWash, in: .rect(cornerRadius: 9, style: .continuous))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(h.title).font(Typeface.body).foregroundStyle(Palette.ink).fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 8)
+                    if let at = h.at {
+                        Text(Span.ago(Date.now.timeIntervalSince(Date(ms: at))).replacingOccurrences(of: " ago", with: ""))
+                            .font(Typeface.footnote).foregroundStyle(Palette.ink3)
+                    }
+                }
+                if let c = h.context, !c.isEmpty {
+                    Text(c).font(Typeface.callout).foregroundStyle(Palette.ink2)
+                        .lineLimit(more ? nil : 3)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Text(h.to.map { "\(store.known($0)) hasn't taken this." } ?? "No agent has taken this.")
+                    .font(Typeface.footnote).foregroundStyle(Palette.ink3)
+                HStack(spacing: 8) {
+                    if store.canTalk { Button("Give to agent") { giving = true }.buttonStyle(.dibsPrimary) }
+                    if store.level.canAct {
+                        Button(dropping ? "Dropping" : "Drop it") {
+                            Task {
+                                dropping = true
+                                _ = await store.drop(h)
+                                dropping = false
+                            }
+                        }
+                        .buttonStyle(.dibs)
+                        .disabled(dropping)
+                    }
+                }
+                .padding(.top, 2)
+            }
+        }
+        .sheet(isPresented: $giving) { GiveSheet(handoff: h) }
+        .accessibilityElement(children: .contain)
+    }
+}
+
+// Who should take it: each live agent by what it's for.
+private struct GiveSheet: View {
+    @Environment(PhoneStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    let handoff: PageBoard.Handoff
+    @State private var sending: String?
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    Text(handoff.title).font(Typeface.headline).foregroundStyle(Palette.ink)
+                        .listRowBackground(Color.clear)
+                }
+                Section {
+                    ForEach(store.agents.now.filter { $0.state != .ended }) { a in
+                        Button { Task { await give(a.to) } } label: {
+                            HStack(spacing: 12) {
+                                Tile(text: a.forText, size: 28)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(a.forText).font(Typeface.body).foregroundStyle(Palette.ink).lineLimit(1)
+                                    Text(a.state.word).font(Typeface.footnote).foregroundStyle(Palette.ink3)
+                                }
+                                Spacer()
+                                if sending == a.to { ProgressView() }
+                            }
+                        }
+                        .disabled(sending != nil)
+                    }
+                } footer: {
+                    Text("It gets a message asking it to take this.").font(Typeface.footnote)
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .backdrop()
+            .navigationTitle("Give to agent")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    private func give(_ to: String) async {
+        sending = to
+        let ok = await store.give(handoff, to: to)
+        sending = nil
+        if ok { dismiss() }
+    }
+}
+
+// MARK: Agents (3.3)
+
+// One row per session, its work in plain words; each opens its conversation. Needs you first,
+// then the one that moved last; ended sessions fold under Earlier. Last, what agents said to
+// each other.
 struct AgentsView: View {
     @Environment(PhoneStore.self) private var store
-    @State private var show: Inbox.Show = .all
+    @Environment(Navigator.self) private var nav
+    var split = false
     @State private var search = ""
     @State private var earlierOpen = false
 
     var body: some View {
-        let (now, earlier) = Inbox.agentGroups(store.groups, show: show, search: search)
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 12) {
-                StatusBanners()
-                if store.loaded { AgentsControls() }
-                if !store.groups.isEmpty {
-                    PillPicker(selection: $show, options: Inbox.Show.allCases.map { ($0, $0.title) })
-                    .padding(.top, 4)
-                }
-                ForEach(now) { g in GroupCard(group: g) }
-                if !earlier.isEmpty { earlierList(earlier) }
-                if now.isEmpty && earlier.isEmpty && store.loaded { empty }
+        @Bindable var nav = nav
+        let all = store.agents
+        let now = all.now.filter { Picture.matches($0, search: search) }
+        let earlier = all.earlier.filter { Picture.matches($0, search: search) }
+        List {
+            if store.connectionLine != nil {
+                Section { StatusBanners().listRowBackground(Color.clear).listRowInsets(EdgeInsets()) }
             }
-            .padding(.horizontal, 16)
-            .padding(.bottom, 24)
+            if !now.isEmpty {
+                Section { ForEach(now) { a in row(a) } }
+            }
+            if !earlier.isEmpty {
+                Section {
+                    Button { withAnimation(.snappy) { earlierOpen.toggle() } } label: {
+                        HStack {
+                            Text("Earlier").font(Typeface.callout.weight(.semibold)).foregroundStyle(Palette.ink2)
+                            Text("\(earlier.count)").font(Typeface.callout.monospacedDigit()).foregroundStyle(Palette.ink3)
+                            Spacer()
+                            Image(systemName: "chevron.right").font(Typeface.footnote.weight(.semibold)).foregroundStyle(Palette.ink3)
+                                .rotationEffect(.degrees(earlierOpen || !search.isEmpty ? 90 : 0))
+                        }
+                        .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .listRowBackground(Palette.surface)
+                    if earlierOpen || !search.isEmpty { ForEach(earlier) { a in row(a) } }
+                }
+            }
+            if let line = BetweenView.newest(store.threads?.between ?? [], known: store.known) {
+                Section {
+                    link(.between, id: "between") {
+                        HStack(alignment: .top, spacing: 12) {
+                            Image(systemName: "arrow.left.arrow.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(Palette.ink2)
+                                .frame(width: 30, height: 30).background(Palette.sunken, in: .rect(cornerRadius: 9, style: .continuous))
+                            VStack(alignment: .leading, spacing: 3) {
+                                HStack {
+                                    Text("Between agents").font(Typeface.headline).foregroundStyle(Palette.ink)
+                                    Spacer()
+                                    Text("\(store.threads?.between.count ?? 0)").font(Typeface.footnote.monospacedDigit()).foregroundStyle(Palette.ink3)
+                                }
+                                Text(line).font(Typeface.callout).foregroundStyle(Palette.ink2).lineLimit(1)
+                            }
+                        }
+                    }
+                }
+            }
+            if now.isEmpty && earlier.isEmpty && store.loaded {
+                Text(search.isEmpty ? "No agent has written to you yet." : "No agent matches \"\(search)\".")
+                    .font(Typeface.body).foregroundStyle(Palette.ink2)
+                    .listRowBackground(Color.clear)
+            }
         }
+        .listStyle(.insetGrouped)
+        .listSectionSpacing(14)
+        .scrollContentBackground(.hidden)
         .backdrop()
         .refreshable { await store.refreshNow() }
         .navigationTitle("Agents")
-        .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Name, project or task")
+        .searchable(text: $search, isPresented: $nav.searching, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Agents and what they're on")
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { nav.composing = true } label: { Image(systemName: "square.and.pencil") }
+                    .accessibilityLabel("New message")
+                    .disabled(!store.canTalk)
+            }
+        }
+        .onChange(of: nav.pressed) { _, p in
+            guard split, nav.tab == .agents, let p else { return }
+            if p.key == .down || p.key == .up {
+                nav.agentPick = Layout.move(nav.agentPick, by: p.key == .down ? 1 : -1, in: now.map(\.to))
+            }
+        }
     }
 
-    // Folded unless the person opens it or is searching: ended sessions are history.
-    private func earlierList(_ list: [AgentGroup]) -> some View {
-        let open = earlierOpen || !search.isEmpty
-        return VStack(alignment: .leading, spacing: 12) {
-            Button { withAnimation(.snappy) { earlierOpen.toggle() } } label: {
-                HStack(spacing: 6) {
-                    Text("Earlier").font(Typeface.footnote.weight(.semibold)).foregroundStyle(Palette.ink2)
-                    Text("\(list.count)").font(Typeface.footnote.monospacedDigit()).foregroundStyle(Palette.ink3)
-                    Spacer()
-                    Image(systemName: "chevron.right").font(Typeface.footnote.weight(.semibold)).foregroundStyle(Palette.ink3)
-                        .rotationEffect(.degrees(open ? 90 : 0))
-                }
-                .padding(.horizontal, 4).padding(.top, 10)
-                .frame(minHeight: 36)
-                .contentShape(.rect)
+    private func row(_ a: Picture.Agent) -> some View {
+        link(.thread(a.to), id: a.to) { AgentRow(agent: a) }
+            .contextMenu {
+                if a.unread > 0 { Button("Mark as read", systemImage: "checkmark") { store.opened(a.to) } }
+                Button("Copy name", systemImage: "doc.on.doc") { UIPasteboard.general.string = a.to }
             }
+    }
+
+    // A row that pushes on a phone and picks on an iPad.
+    @ViewBuilder private func link<L: View>(_ r: Route, id: String, @ViewBuilder label: () -> L) -> some View {
+        if split {
+            Button {
+                if case .thread(let to) = r { nav.agentPick = to } else { nav.agentsPath = [r] }
+            } label: { label().contentShape(.rect) }
             .buttonStyle(.plain)
-            .accessibilityLabel("Earlier, \(list.count) ended session\(list.count == 1 ? "" : "s")")
-            .accessibilityValue(open ? "shown" : "hidden")
-            if open { ForEach(list) { g in GroupCard(group: g) } }
-        }
-    }
-
-    @ViewBuilder private var empty: some View {
-        let text = store.groups.isEmpty ? "No agent has written to you yet. When one does, its conversation is here."
-            : !search.isEmpty ? "No agent matches \"\(search)\"." : show == .ended ? "No agent has ended." : "No agent is \(show.title.lowercased()) right now."
-        Text(text).font(Typeface.body).foregroundStyle(Palette.ink2).padding(.top, 24).padding(.horizontal, 4)
-    }
-}
-
-// One session: its main agent, then its subagents, joined by a line down the left.
-private struct GroupCard: View {
-    @Environment(PhoneStore.self) private var store
-    let group: AgentGroup
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            if let main = group.main {
-                NavigationLink(value: Route.thread(main.to)) { AgentRow(thread: main, sub: false) }
-                    .buttonStyle(.plain)
-                    .contextMenu { AgentMenu(thread: main) }
-            } else {
-                // Only its subagents have written: the session's name heads them, with nothing to open.
-                HStack {
-                    Text(group.name).font(Typeface.headline).foregroundStyle(Palette.ink2)
-                    Spacer()
-                    Text("session").font(Typeface.footnote).foregroundStyle(Palette.ink3)
-                }
-                .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 4)
-                .accessibilityAddTraits(.isHeader)
-            }
-            ForEach(group.subs) { t in
-                NavigationLink(value: Route.thread(t.to)) { AgentRow(thread: t, sub: true) }
-                    .buttonStyle(.plain)
-                    .contextMenu { AgentMenu(thread: t) }
-            }
-        }
-        .padding(.bottom, group.subs.isEmpty ? 0 : 6)
-        .card()
-        .overlay(alignment: .topLeading) {
-            // The line from the session down its subagents.
-            if !group.subs.isEmpty {
-                Capsule().fill(Palette.hairline).frame(width: 2)
-                    .padding(.top, group.main == nil ? 40 : 34).padding(.bottom, 26).padding(.leading, 20)
-                    .accessibilityHidden(true)
-            }
+            .listRowBackground(nav.agentPick == id ? Palette.sunken : Palette.surface)
+        } else {
+            NavigationLink(value: r) { label() }
+                .listRowBackground(Palette.surface)
         }
     }
 }
 
-// Press and hold an agent: mark it read, or copy the name `dibs tell` takes.
-private struct AgentMenu: View {
-    @Environment(PhoneStore.self) private var store
-    let thread: AgentThread
-
-    var body: some View {
-        if thread.unread > 0 {
-            Button("Mark as read", systemImage: "checkmark") { store.opened(thread.to) }
-        }
-        Button("Copy name", systemImage: "doc.on.doc") { UIPasteboard.general.string = thread.to }
-    }
-}
-
-private struct AgentRow: View {
-    @Environment(PhoneStore.self) private var store
+// Three lines at most: what it's for (bold while unread), then Needs you, Blocked or Now with its
+// plan, then its newest result. The dot: filled green working, a green ring ready, gray idle.
+struct AgentRow: View {
     @Environment(\.dynamicTypeSize) private var size
-    let thread: AgentThread
-    let sub: Bool
-
-    // The last line of the conversation as the thread shows it: never a delivery receipt, a
-    // dibs notice, or another agent's message relayed in the person's name.
-    private var last: ChatItem? { store.conversation(thread.to).last { $0.kind != .decided } }
-    private var who: Inbox.Who { store.who(thread.to) }
-    private var big: Bool { size.isAccessibilitySize }
+    let agent: Picture.Agent
 
     var body: some View {
+        let two = Picture.line2(agent), three = Picture.line3(agent)
         HStack(alignment: .top, spacing: 12) {
-            Circle()
-                .fill(thread.reach.hears ? Palette.working : Palette.ink3.opacity(0.45))
-                .frame(width: sub ? 8 : 10, height: sub ? 8 : 10)
-                .padding(.top, 6)
-                .padding(.leading, sub ? 16 : 0)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 4) {
+            Dot(state: agent.state).padding(.top, 7)
+            VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    // What it's for leads; its session name ("alex-d5") is a detail under it.
-                    Text(Describe.headline(thread) ?? who.name)
-                        .font(sub ? Typeface.callout.weight(.semibold) : Typeface.headline)
-                        .foregroundStyle(thread.reach == .ended ? Palette.ink2 : Palette.ink)
-                        .lineLimit(big ? 4 : 2)
-                        .multilineTextAlignment(.leading)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    if thread.unread > 0 { unread }
+                    Text(agent.forText)
+                        .font(agent.unread > 0 ? Typeface.headline : Typeface.headline.weight(.medium))
+                        .foregroundStyle(agent.state == .ended ? Palette.ink2 : Palette.ink)
+                        .lineLimit(size.isAccessibilitySize ? 3 : 1)
+                    Spacer(minLength: 6)
+                    Text(Span.ago(Date.now.timeIntervalSince(Date(ms: agent.last))).replacingOccurrences(of: " ago", with: ""))
+                        .font(Typeface.footnote).foregroundStyle(Palette.ink3)
+                    if agent.unread > 0 { Unread(count: agent.unread) }
                 }
-                metaLine
-                if let now = Describe.now(thread) { nowLine(now) }
-                if let task = Describe.task(thread) { TaskBox(task: task) }
-                ForEach(Describe.jobs(thread, board: store.board), id: \.self) { j in
-                    Label(j, systemImage: "gearshape.2")
-                        .font(Typeface.footnote).foregroundStyle(Palette.ink2)
-                        .labelStyle(TightLabel())
-                }
-                if let last {
-                    Text(last.kind == .mine ? "You: \(last.text)" : last.text)
-                        .font(Typeface.callout).foregroundStyle(Palette.ink2)
-                        .lineLimit(big ? 3 : sub ? 1 : 2)
-                        .multilineTextAlignment(.leading)
-                        .padding(.top, 2)
-                }
+                if let two { LineText(line: two) }
+                if let three { LineText(line: three) }
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, sub ? 10 : 14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .contentShape(.rect)
+        .padding(.vertical, 2)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(label)
+        .accessibilityLabel([agent.forText, agent.state.word, two?.text, three?.text, agent.unread > 0 ? "\(agent.unread) unread" : nil]
+            .compactMap { $0 }.joined(separator: ". "))
         .accessibilityHint("Opens the conversation")
     }
+}
 
-    private var unread: some View {
-        Text("\(thread.unread)")
-            .font(Typeface.footnote.weight(.bold).monospacedDigit())
-            .foregroundStyle(.white)
-            .padding(.horizontal, 7)
-            .padding(.vertical, 2)
-            .background(Palette.accent, in: Capsule())
-    }
+// A row's second or third line in its tone: red for what needs the person, yellow ink for what
+// blocks the agent, a check or a cross for a result, gray when there's nothing new.
+struct LineText: View {
+    @Environment(\.dynamicTypeSize) private var size
+    let line: Picture.Line
 
-    // One line under the title: its state (green while it hears you), when it was last heard,
-    // and the name it goes by with where it works. "listening · 35m ago · alex-d5 · poker".
-    // The model and what kind of helper a subagent is are in its conversation's card.
-    private var metaLine: some View {
-        let ago = Span.ago(Date.now.timeIntervalSince(Date(ms: thread.last)))
-        let place = sub ? nil : thread.about?.place
-        // A subagent's name is worth a place only when it's its own ("nuts-sheet"), not its type.
-        let generic = sub && who.name == thread.about?.kind
-        let name = Describe.headline(thread) != nil && !generic ? who.name + (who.tag.map { " \($0)" } ?? "") : nil
-        let rest = [ago, name, place].compactMap { $0 }.joined(separator: " · ")
-        return HStack(alignment: .firstTextBaseline, spacing: 6) {
-            if sub { SubMark() }
-            (Text(Inbox.state(of: thread)).foregroundStyle(thread.reach.hears ? Palette.working : Palette.ink3)
-                + Text(" · \(rest)").foregroundStyle(Palette.ink3))
-                .font(Typeface.footnote)
-                .lineLimit(big ? 3 : 1)
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 5) {
+            if line.tone == .ok || line.tone == .failed {
+                Image(systemName: line.tone == .ok ? "checkmark" : "xmark")
+                    .font(Typeface.label.weight(.bold))
+                    .foregroundStyle(line.tone == .ok ? Palette.working : Palette.accent)
+                    .accessibilityHidden(true)
+            }
+            Text(line.text)
+                .font(Typeface.callout)
+                .foregroundStyle(color)
+                .lineLimit(size.isAccessibilitySize ? 3 : 1)
         }
     }
 
-    // What it's doing this minute, while it's at work.
-    private func nowLine(_ now: AgentAbout.Now) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Image(systemName: "waveform").font(Typeface.label).foregroundStyle(Palette.working)
-                .symbolEffect(.variableColor.iterative, options: .repeating)
-                .accessibilityHidden(true)
-            (Text(now.text).foregroundStyle(Palette.ink)
-                + Text(now.at.map { " · \(Span.ago(Date.now.timeIntervalSince(Date(ms: $0))))" } ?? "").foregroundStyle(Palette.ink3))
-                .font(Typeface.footnote)
-                .lineLimit(big ? 3 : 1)
+    private var color: Color {
+        switch line.tone {
+        case .needs: Palette.accent
+        case .blocked: Palette.yellowInk
+        case .plain, .ok, .failed: Palette.ink2
+        case .quiet: Palette.ink3
         }
-    }
-
-    private var label: String {
-        var parts = [who.spoken]
-        if !sub, let f = Describe.facts(thread) { parts.append(f.replacingOccurrences(of: " · ", with: ", ")) }
-        parts.append(Describe.now(thread).map { "Now: \($0.text)" } ?? Inbox.state(of: thread))
-        if let t = Describe.task(thread) { parts.append("Task \(t.name ?? ""): \(t.text)\(t.due.map { ", \($0)" } ?? "")") }
-        parts += Describe.jobs(thread, board: store.board)
-        if thread.unread > 0 { parts.append("\(thread.unread) unread") }
-        if let last { parts.append(last.kind == .mine ? "You said: \(last.text)" : last.text) }
-        return parts.joined(separator: ". ")
     }
 }
 
-// The progress task an agent said it's on: its name, its latest post, when it's due.
-struct TaskBox: View {
-    let task: Describe.Task
+struct Dot: View {
+    let state: Picture.State
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text((task.name ?? "task").uppercased())
-                    .font(Typeface.label).tracking(0.5)
-                    .foregroundStyle(Palette.ink2)
-                    .lineLimit(1)
-                Spacer(minLength: 4)
-                if let due = task.due {
-                    Text(due).font(Typeface.label)
-                        .foregroundStyle(task.late ? Palette.accent : task.done ? Palette.working : Palette.ink3)
-                        .lineLimit(1)
-                }
+        Group {
+            switch state {
+            case .working: Circle().fill(Palette.working)
+            case .ready: Circle().strokeBorder(Palette.working, lineWidth: 2)
+            case .idle: Circle().fill(Palette.ink3.opacity(0.5))
+            case .ended: Circle().fill(.clear)
             }
-            Text(task.text)
-                .font(Typeface.footnote).foregroundStyle(Palette.ink)
-                .lineLimit(3)
-                .multilineTextAlignment(.leading)
         }
-        .padding(.horizontal, 10).padding(.vertical, 8)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Palette.sunken, in: .rect(cornerRadius: 10, style: .continuous))
-        .padding(.top, 2)
+        .frame(width: 10, height: 10)
+        .accessibilityHidden(true)
+    }
+}
+
+// Unread messages, in ink: the Inbox's count is the only red number in the app.
+struct Unread: View {
+    let count: Int
+
+    var body: some View {
+        Text("\(count)")
+            .font(Typeface.footnote.weight(.bold).monospacedDigit())
+            .foregroundStyle(Palette.onInk)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 1)
+            .background(Palette.ink, in: Capsule())
     }
 }
 

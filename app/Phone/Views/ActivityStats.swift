@@ -7,9 +7,11 @@ struct StatsPart: View {
     @Environment(PhoneStore.self) private var store
     let data: ActivityData
     @Binding var window: Activity.Window
+    // Under History, one picker serves both.
+    var picker = true
 
     var body: some View {
-        WindowPicker(window: $window)
+        if picker { WindowPicker(window: $window) }
         if let s = data.stats[window] {
             if s.totals.jobs == 0 && (s.totals.posts ?? 0) == 0 {
                 ActivityQuiet(title: "Nothing ran through dibs in this window")

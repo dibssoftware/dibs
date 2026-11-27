@@ -56,7 +56,7 @@ enum Jobs {
     static func haltDetail(_ h: PageBoard.Halt, canLift: Bool = false) -> String {
         let who = h.by.map { $0.hasPrefix("the person") ? "you" : $0 } ?? "you"
         let why = h.reason.map { ": \($0)" } ?? ""
-        return "Set by \(who)\(why). Running jobs go on." + (canLift ? "" : " To lift it, run dibs halt off on your Mac.")
+        return "Set by \(who)\(why). Running jobs go on."
     }
 
     // How long a hold lasts, as the phone offers it: the span dibs halt --for takes, or nil
@@ -184,9 +184,9 @@ enum Jobs {
 
         var title: String {
             switch self {
-            case .first: "Let it go first"
-            case .normal: "Normal place"
-            case .last: "Let others go first"
+            case .first: "Move to the front"
+            case .normal: "Normal order"
+            case .last: "Move to the back"
             case .pause: "Pause"
             case .resume: "Resume"
             case .stop: "Stop"
@@ -250,12 +250,15 @@ enum Level: Equatable {
         }
     }
 
-    // What it can't do and how to change that, or nil when it can do everything.
+    // What it can't do, or nil when it can do everything. The fix is a command for the Mac,
+    // offered to copy (limitCommand), never written into the sentence.
     var limit: String? {
         switch self {
         case .talk: nil
-        case .act: "This phone can't answer or message agents. On your Mac, run dibs pair --remote --allow-talk and pair again."
-        case .look: "This phone can only look. To answer and message agents from it, run dibs pair --remote --allow-talk on your Mac and pair again."
+        case .act, .look: "This phone can read but not reply."
         }
     }
+
+    // What to run on the Mac to let this phone answer and message, then pair again.
+    var limitCommand: String? { self == .talk ? nil : "dibs pair --remote --allow-talk" }
 }

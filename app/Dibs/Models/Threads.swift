@@ -174,6 +174,36 @@ struct ThreadMessage: Decodable, Sendable, Identifiable, Hashable {
     // When and how dibs handed the person's message over (0.0.180): tool, stop, listen, say, command.
     var deliveredAt: Double?
     var via: String?
+    // What a message is beyond its words (all optional; an older dibs sends none). badge: doing, done,
+    // fyi or needs-you (dibs say --kind). summary over body: a long message's one line and its details.
+    var badge: String?
+    var summary: String?
+    var body: String?
+    // The person saw it (dibs threads read, the page, the phone).
+    var seen: Bool?
+    var seenAt: Double?
+    // What it carries: files and live links on the Mac, and a poll.
+    var attachments: [Attachment] = []
+    var poll: Poll?
+    // The person's message answering a question or a message's options: which, and the option picked.
+    var answers: Answers?
+    // A needs-you note the person cleared.
+    var cleared: Double?
+
+    struct Answers: Decodable, Sendable, Hashable {
+        var questionId: String?
+        var messageId: String?
+        var option: String?
+
+        enum CodingKeys: String, CodingKey { case questionId, messageId, option }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            if let n: Int = c.lenient(.questionId) { questionId = String(n) } else { questionId = c.lenient(.questionId) }
+            messageId = c.lenient(.messageId)
+            option = c.lenient(.option)
+        }
+    }
 
     var fromPerson: Bool { from == "person" }
     // 0.0.86: dibs's own notice to the agent about one of its jobs (stuck,
@@ -194,7 +224,10 @@ struct ThreadMessage: Decodable, Sendable, Identifiable, Hashable {
         self.about = about
     }
 
-    enum CodingKeys: String, CodingKey { case id, at, from, kind, text, options, questionId, state, about, answer, why, by, reply, deliveredAt, via }
+    enum CodingKeys: String, CodingKey {
+        case id, at, from, kind, text, options, questionId, state, about, answer, why, by, reply, deliveredAt, via
+        case badge, summary, body, seen, seenAt, attachments, poll, answers, cleared
+    }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -214,6 +247,17 @@ struct ThreadMessage: Decodable, Sendable, Identifiable, Hashable {
         reply = c.lenient(.reply) ?? false
         deliveredAt = c.lenient(.deliveredAt)
         via = c.lenient(.via)
+        // The spec's draft named the badge `kind`; the engine ships it as `badge`. Read either.
+        badge = c.lenient(.badge) ?? (["doing", "done", "fyi", "needs", "needs-you"].contains(kind) ? kind : nil)
+        if badge == "needs" { badge = "needs-you" }
+        summary = (c.lenient(.summary) as String?).flatMap { $0.isEmpty ? nil : $0 }
+        body = (c.lenient(.body) as String?).flatMap { $0.isEmpty ? nil : $0 }
+        seen = c.lenient(.seen)
+        seenAt = c.lenient(.seenAt)
+        attachments = (c.lenient(.attachments) as [Lenient<Attachment>]?)?.compactMap(\.value) ?? []
+        poll = c.lenient(.poll)
+        answers = c.lenient(.answers)
+        cleared = c.lenient(.cleared)
     }
 }
 

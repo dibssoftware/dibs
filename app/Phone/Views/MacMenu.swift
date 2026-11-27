@@ -33,7 +33,7 @@ struct MacMenu: ToolbarContent {
                     if let id = forgetting?.id { store.forget(id) }
                 }
             } message: {
-                Text("This phone stops reaching it. To take the phone off the Mac too, run dibs pair --revoke there.")
+                Text("This phone stops reaching it. The Mac still lists the phone until it's signed out there.")
             }
         }
     }

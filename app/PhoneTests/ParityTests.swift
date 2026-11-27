@@ -44,7 +44,7 @@ struct ParityTests {
         #expect(Inbox.decisions(threads, questions: qs, seen: ["web": 99900000], now: now).isEmpty)
     }
 
-    @Test func needsYouOrdersQuestionsThenUrgentAlertsThenUnclaimedWorkThenNotes() {
+    @Test func theInboxOrdersQuestionsThenUrgentAlertsThenUnclaimedWorkAndCountsNothingElse() {
         let b = board("""
         {"jobs": [], "handoffs": [
           {"id": "h1", "title": "Write the changelog", "from": "api", "state": "open", "at": 5},
@@ -59,8 +59,8 @@ struct ParityTests {
         #expect(n.questions.map(\.id) == ["5", "1"], "the one an agent is stopped on comes first")
         #expect(n.alerts.map(\.id) == ["memory"], "only open urgent alerts; the rest are on the Mac tab")
         #expect(n.handoffs.map(\.id) == ["h3", "h1"], "nobody took these, oldest first")
-        #expect(n.notes.map(\.message.text) == ["Deployed."])
-        #expect(n.count == 6, "decisions are there to look over, not counted")
+        #expect(n.count == 5, "unread notes and decisions need no button press, so they aren't counted")
+        #expect(n.rows.map(\.id) == ["q-5", "q-1", "a-memory", "h-h3", "h-h1"])
     }
 
     // MARK: Agents
@@ -77,28 +77,21 @@ struct ParityTests {
         """))
     }
 
-    @Test func endedSessionsFoldUnderEarlier() {
-        let (now, earlier) = Inbox.agentGroups(team, show: .all, search: "")
-        #expect(now.map(\.name) == ["web", "api"])
-        #expect(earlier.map(\.name) == ["docs"])
-        #expect(now[0].subs.count == 2, "a live session keeps its finished subagents")
+    @Test func endedSessionsFoldUnderEarlierAndHelpersFoldIntoTheirSession() {
+        let all = team.flatMap { ($0.main.map { [$0] } ?? []) + $0.subs }
+        let (now, earlier) = Picture.list(all)
+        #expect(now.map(\.to) == ["web", "api"])
+        #expect(earlier.map(\.to) == ["docs"])
+        #expect(now[0].helpers == ["web/tests#a1"], "a live helper counts; a finished one doesn't")
     }
 
-    @Test func filteringByStateKeepsTheSessionAndOnlyMatchingSubagents() {
-        let working = Inbox.agentGroups(team, show: .working, search: "").now
-        #expect(working.map(\.name) == ["web", "api"])
-        #expect(working[0].subs.map(\.to) == ["web/tests#a1"])
-        let ended = Inbox.agentGroups(team, show: .ended, search: "")
-        #expect(ended.now.map(\.name) == ["web", "docs"], "asking for ended ones shows them, not folded")
-        #expect(ended.earlier.isEmpty)
-        #expect(Inbox.agentGroups(team, show: .listening, search: "").now.map(\.name) == ["web"])
-    }
-
-    @Test func searchMatchesNameProjectAndTask() {
-        #expect(Inbox.agentGroups(team, show: .all, search: "shop").now.map(\.name) == ["web"])
-        #expect(Inbox.agentGroups(team, show: .all, search: "reindex").now.map(\.name) == ["api"])
-        #expect(Inbox.agentGroups(team, show: .all, search: "DOCS").earlier.map(\.name) == ["docs"])
-        #expect(Inbox.agentGroups(team, show: .all, search: "nothing like it").now.isEmpty)
+    @Test func searchMatchesWhatItsForItsNameAndItsFolder() {
+        let all = team.flatMap { ($0.main.map { [$0] } ?? []) + $0.subs }
+        let (now, earlier) = Picture.list(all)
+        #expect(now.filter { Picture.matches($0, search: "checkout") }.map(\.to) == ["web"])
+        #expect(now.filter { Picture.matches($0, search: "shop") }.map(\.to) == ["web"])
+        #expect(earlier.filter { Picture.matches($0, search: "DOCS") }.map(\.to) == ["docs"])
+        #expect(now.filter { Picture.matches($0, search: "nothing like it") }.isEmpty)
     }
 
     @Test func anAgentsOwnPostsAndJobsAreFoundBySessionOrLabel() {
@@ -174,7 +167,7 @@ struct ParityTests {
         #expect(Jobs.cancelPath(b.later[0]) == "/api/later/l9/cancel")
         let h = board(#"{"jobs": [], "halt": {"at": 1, "reason": "disk swap", "by": "the person"}}"#).halt!
         #expect(Jobs.haltDetail(h, canLift: true) == "Set by you: disk swap. Running jobs go on.")
-        #expect(Jobs.haltDetail(h).contains("dibs halt off"))
+        #expect(Jobs.haltDetail(h) == Jobs.haltDetail(h, canLift: true), "a phone can't run a command: the hold says who and why, never what to type")
         #expect(Jobs.holdSpans.last?.span == nil, "until lifted is offered, and needs a reason")
     }
 }
