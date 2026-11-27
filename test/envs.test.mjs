@@ -27,7 +27,7 @@ test('staging: the next agent to lease it hears what the last one left there, an
   // Said just after the run, the note fills in that run's entry.
   const note = sync(h, ['env', 'staging', 'left', 'deployed web@1a2b3c'], { agent: 'web', cwd: p });
   assert.equal(note.code, 0, note.err);
-  const second = sync(h, ['run', 'env:staging', '--', 'sh', '-c', 'exit 3'], { agent: 'api', cwd: p });
+  const second = sync(h, ['run', 'env:staging', '-m', 'deploy the web app to staging', '--', 'sh', '-c', 'exit 3'], { agent: 'api', cwd: p });
   assert.equal(second.code, 3);
   assert.match(flat(second.err), /env:staging has "deployed web@1a2b3c" by web, \d+s ago \(ran sh -c exit 0, exit 0, from main@[0-9a-f]+\)/);
   const e = envOf(h, p, 'staging');
@@ -44,9 +44,9 @@ test("one holder per project at a time: the same project's staging waits for the
   const gate = path.join(h, 'gate');
   const first = bg(t, h, ['run', 'env:staging', '-m', 'migrate', '--', 'sh', '-c', `while [ ! -f '${gate}' ]; do sleep 0.1; done`], { agent: 'one', cwd: p });
   await until(() => board(h).held.length === 1);
-  const same = bg(t, h, ['run', 'env:staging', '--', 'true'], { agent: 'two', cwd: p });
+  const same = bg(t, h, ['run', 'env:staging', '-m', 'deploy the web app to staging', '--', 'true'], { agent: 'two', cwd: p });
   await until(() => board(h).waiting.length === 1);
-  const elsewhere = sync(h, ['run', 'env:staging', '--', 'true'], { agent: 'three', cwd: other });
+  const elsewhere = sync(h, ['run', 'env:staging', '-m', 'deploy the web app to staging', '--', 'true'], { agent: 'three', cwd: other });
   assert.equal(elsewhere.code, 0, elsewhere.err);
   assert.equal(same.exitCode, null, 'the same project waits while the first holds it');
   assert.match(envOf(h, p, 'staging').using.map(l => l.who).join(), /^one$/);
@@ -58,12 +58,12 @@ test("one holder per project at a time: the same project's staging waits for the
 
 test('a note left during the lease is what it records; a run whose dibs dies before the exit is written down as lost', { skip: WIN }, async t => {
   const h = tmp(t), p = project(t);
-  const r = sync(h, ['run', 'env:staging', '--', 'sh', '-c', `"${process.execPath}" "${BIN}" env staging left "seeded test data"`], { agent: 'seed', cwd: p });
+  const r = sync(h, ['run', 'env:staging', '-m', 'deploy the web app to staging', '--', 'sh', '-c', `"${process.execPath}" "${BIN}" env staging left "seeded test data"`], { agent: 'seed', cwd: p });
   assert.equal(r.code, 0, r.err);
   assert.match(r.out, /env:staging will read "seeded test data" once your #\d+ ends/);
   assert.deepEqual(envOf(h, p, 'staging').log.map(x => [x.who, x.left]), [['seed', 'seeded test data']]);
 
-  const run = bg(t, h, ['run', 'env:staging', '--', 'sleep', '30'], { agent: 'gone', cwd: p });
+  const run = bg(t, h, ['run', 'env:staging', '-m', 'deploy the web app to staging', '--', 'sleep', '30'], { agent: 'gone', cwd: p });
   await until(() => board(h).held.length === 1);
   run.kill('SIGKILL');
   await run.done;
@@ -78,7 +78,7 @@ test('a note left during the lease is what it records; a run whose dibs dies bef
 test("prod: leasing it needs the person's yes; no means nothing ran, yes runs it", { skip: WIN }, async t => {
   const h = tmp(t), p = project(t);
   const done = path.join(h, 'shipped');
-  const bare = sync(h, ['run', 'env:prod', '--', 'touch', done], { cwd: p });
+  const bare = sync(h, ['run', 'env:prod', '-m', 'deploy the web app to prod', '--', 'touch', done], { cwd: p });
   assert.equal(bare.code, 2);
   assert.match(flat(bare.err), /env:prod needs the person's yes before anyone uses it, and they decide on your reason: add -m "why"/);
   const open = () => JSON.parse(sync(h, ['questions', '--json']).out).questions.filter(q => q.state === 'open');
@@ -106,19 +106,19 @@ test("prod: leasing it needs the person's yes; no means nothing ran, yes runs it
 
 test("a project that names its environments refuses any other name, with the closest one; a project that names none takes any", async t => {
   const h = tmp(t), p = project(t), loose = gitProject(t);
-  const typo = sync(h, ['run', 'env:stagin', '--', 'true'], { cwd: p });
+  const typo = sync(h, ['run', 'env:stagin', '-m', 'deploy the web app to stagin', '--', 'true'], { cwd: p });
   assert.equal(typo.code, 2);
   assert.match(flat(typo.err), /env:stagin isn't one of this project's environments \(env:prod, env:staging, named in \.dibs\.json or config\.json "envs"\)\. Did you mean env:staging\? Nothing ran\./);
-  const hold = sync(h, ['hold', 'account:asc'], { cwd: p });
+  const hold = sync(h, ['hold', 'account:asc', '-m', 'upload the build to App Store Connect'], { cwd: p });
   assert.equal(hold.code, 2);
   assert.equal(board(h).held.length, 0, 'nothing was leased');
-  const any = sync(h, ['run', 'env:stagin', '--', 'true'], { cwd: loose });
+  const any = sync(h, ['run', 'env:stagin', '-m', 'deploy the web app to stagin', '--', 'true'], { cwd: loose });
   assert.equal(any.code, 0, any.err);
 });
 
 test('an environment never goes with a job to another machine', async t => {
   const h = tmp(t), p = project(t);
-  const r = sync(h, ['run', 'env:staging', '--anywhere', '--', 'true'], { cwd: p });
+  const r = sync(h, ['run', 'env:staging', '-m', 'deploy the web app to staging', '--anywhere', '--', 'true'], { cwd: p });
   assert.equal(r.code, 2);
   assert.match(flat(r.err), /env:staging is leased on this machine, where its history is/);
 });

@@ -202,10 +202,10 @@ test('dibs run --disk 50M starts at 4.4 GB free after runs of the same command r
   const cmd = ['echo', 'ran'];
   fs.writeFileSync(path.join(h, 'history.jsonl'), ran(`test|${commandKey(cmd)}`, 136, 137, 136).map(x => JSON.stringify(x)).join('\n') + '\n');
   const env = { DIBS_FAKE_MACHINE: JSON.stringify({ ...MACHINE, diskFree: 4.4 * G, diskTotal: 500 * G }) };
-  const r = sync(h, ['run', 'test', '--disk', '50M', '--max-wait', '2s', '--', ...cmd], { env });
+  const r = sync(h, ['run', 'test', '-m', 'write a big file to the scratch folder', '--disk', '50M', '--max-wait', '2s', '--', ...cmd], { env });
   assert.equal(r.code, 0, r.err);
   assert.equal(r.out, 'ran\n');
-  const held = sync(h, ['run', 'test', '--max-wait', '2s', '--', ...cmd], { env });
+  const held = sync(h, ['run', 'test', '-m', 'write a big file to the scratch folder', '--max-wait', '2s', '--', ...cmd], { env });
   assert.equal(held.code, 74, 'without --disk its runs say it isn\'t small');
 });
 
@@ -221,10 +221,10 @@ test('a command that only frees (simctl shutdown, delete, erase, runtime delete)
   // simctl itself never runs in a test: this xcrun only says what it was asked.
   fs.writeFileSync(path.join(bin, 'xcrun'), '#!/bin/sh\necho "xcrun $*"\n', { mode: 0o755 });
   const env = { PATH: `${bin}:${process.env.PATH}`, DIBS_FAKE_MACHINE: JSON.stringify({ ...MACHINE, diskFree: 3.1 * G, diskTotal: 500 * G, swapUsed: 8.3 * G, swapGrowth: 1.5 * G, swapRecent: 1.5 * G, vmPressure: 1 }) };
-  const off = sync(h, ['run', 'heavy', '--max-wait', '2s', '--', 'xcrun', 'simctl', 'shutdown', 'ABCD'], { env });
+  const off = sync(h, ['run', 'heavy', '-m', 'shut down the test simulator', '--max-wait', '2s', '--', 'xcrun', 'simctl', 'shutdown', 'ABCD'], { env });
   assert.equal(off.code, 0, off.err);
   assert.equal(off.out, 'xcrun simctl shutdown ABCD\n');
-  const boot = sync(h, ['run', 'heavy', '--max-wait', '2s', '--', 'xcrun', 'simctl', 'boot', 'ABCD'], { env });
+  const boot = sync(h, ['run', 'heavy', '-m', 'boot the test simulator', '--max-wait', '2s', '--', 'xcrun', 'simctl', 'boot', 'ABCD'], { env });
   assert.equal(boot.code, 74, 'booting one still waits for room');
 });
 
