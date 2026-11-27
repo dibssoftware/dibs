@@ -363,7 +363,8 @@ async function ask(text, o, cantUndo, cfg) {
   const log = console.log;
   let answer = null;
   console.log = x => { answer = String(x); };
-  try { await question(args, cfg); } finally { console.log = log; }
+  // Only the person's own yes, asked each time: no past decision or standing rule stands in for it.
+  try { await question(args, cfg, { personOnly: true }); } finally { console.log = log; }
   // An agent may answer for the person (on the record, as its name): say so, never "the person".
   const q = asked().filter(x => x.text === text && x.answer === answer).at(-1);
   return { answer, by: q?.answeredBy ? `${q.answeredBy}, an agent,` : null };

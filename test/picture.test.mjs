@@ -47,8 +47,8 @@ const agentsOf = w => {
 test("a Claude Code agent: its title, its to-do list as plan and now, and what its runs meant from their output, the agent's words or its -m", t => {
   const w = world(t, { poker: 'sess-p' });
   const sess = { CLAUDE_CODE_SESSION_ID: 'sess-p' };
-  const pass = runAs(w, ['test', '-m', 'Full suite in this test', '--', 'true'], sess);
-  const fail = runAs(w, ['xcode-build', '-m', 'Archive build 214', '--', 'sh', '-c', 'exit 65'], sess);
+  const pass = runAs(w, ['test', '-m', 'Run the full suite', '--', 'true'], sess);
+  const fail = runAs(w, ['xcode-build', '-m', 'Archive the build 214', '--', 'sh', '-c', 'exit 65'], sess);
   const plain = runAs(w, ['deploy', '-m', 'Ship to staging', '--', 'sh', '-c', 'exit 3'], sess);
   assert.equal(fail.code, 65);
   const t0 = Date.now() - 20 * MIN;
@@ -60,10 +60,10 @@ test("a Claude Code agent: its title, its to-do list as plan and now, and what i
       { content: 'Parse PokerStars files', status: 'in_progress', activeForm: 'Parsing hand histories' },
       { content: 'Parse GG files', status: 'pending', activeForm: 'Parsing GG files' }] }, Date.now() - 4 * MIN),
     // Each run's tool call, its output (with dibs's last line naming the job) and what the agent said after.
-    tool('b1', 'Bash', { command: 'dibs run test -m "Full suite" -- npm test', description: 'Run the suite' }, t0 + MIN),
+    tool('b1', 'Bash', { command: 'dibs run test -m "Run the full suite" -- npm test', description: 'Run the suite' }, t0 + MIN),
     result('b1', `TAP version 13\nok 1 - parses a hand\n# tests 212\n# suites 9\n# pass 212\n# fail 0\n${pass.err}`, Date.now() - 3 * MIN),
     said('All 212 pass.', Date.now() - 3 * MIN),
-    tool('b2', 'Bash', { command: 'dibs run xcode-build -m "Archive build 214" -- xcodebuild archive' }, t0 + 2 * MIN),
+    tool('b2', 'Bash', { command: 'dibs run xcode-build -m "Archive the build 214" -- xcodebuild archive' }, t0 + 2 * MIN),
     result('b2', `Archiving...\n${fail.err}`, Date.now() - 2 * MIN),
     said('The archive failed: the signing certificate expired, so I renewed it.', Date.now() - 2 * MIN),
     tool('r1', 'Read', { file_path: '/work/poker/src/parser.ts' }, Date.now() - MIN),
@@ -118,7 +118,7 @@ test("a Codex agent: its plan, its run's outcome and its last message come from 
   const thread = '01a20517-6364-7163-991b-77a783d5cbb8';
   const codex = { agent: 'codex-api', env: { ...w.env, CODEX_THREAD_ID: thread } };
   assert.equal(sync(w.home, ['say', 'Porting the parser to Python.'], codex).code, 0);
-  const run = sync(w.home, ['run', 'test', '-m', 'pytest in this test', '--', 'sh', '-c', 'exit 1'], codex);
+  const run = sync(w.home, ['run', 'test', '-m', 'run the pytest suite', '--', 'sh', '-c', 'exit 1'], codex);
   assert.equal(run.code, 1);
   const at = Date.now() - 5 * MIN;
   const day = path.join(w.codex, '2026', '11', '26');
@@ -128,7 +128,7 @@ test("a Codex agent: its plan, its run's outcome and its last message come from 
     ev('session_meta', { id: thread, cwd: '/work/api', git: { branch: 'port' } }),
     ev('event_msg', { type: 'user_message', message: 'Port the hand parser to Python' }),
     ev('response_item', { type: 'function_call', name: 'update_plan', call_id: 'c1', arguments: JSON.stringify({ plan: [{ step: 'Port the parser', status: 'completed' }, { step: 'Run pytest', status: 'in_progress' }] }) }),
-    ev('response_item', { type: 'function_call', name: 'exec_command', call_id: 'c2', arguments: JSON.stringify({ cmd: 'dibs run test -m pytest -- pytest' }) }),
+    ev('response_item', { type: 'function_call', name: 'exec_command', call_id: 'c2', arguments: JSON.stringify({ cmd: 'dibs run test -m "run the pytest suite" -- pytest' }) }),
     ev('event_msg', { type: 'exec_command_end', call_id: 'c2', exit_code: 1,
       aggregated_output: `FAILED tests/test_parse.py::test_gg_hand - KeyError\nFAILED tests/test_parse.py::test_ante - KeyError\n==== 2 failed, 210 passed in 3.20s ====\n${run.err}` }, Date.now() - MIN),
     ev('event_msg', { type: 'task_complete', last_agent_message: 'Two GG tests still fail on antes. Everything else passes.' }, Date.now() - MIN),
@@ -190,7 +190,7 @@ test('an agent waiting in line is blocked in words, one that asked the person ne
 
 test('the page and phones read agents and one run\'s details over HTTP; a look-only phone may', async t => {
   const w = world(t, { poker: 'sess-p' });
-  const r = runAs(w, ['test', '-m', 'Full suite in this test', '--', 'sh', '-c', 'exit 2'], { CLAUDE_CODE_SESSION_ID: 'sess-p' });
+  const r = runAs(w, ['test', '-m', 'Run the full suite', '--', 'sh', '-c', 'exit 2'], { CLAUDE_CODE_SESSION_ID: 'sess-p' });
   const id = idOf(r);
   const p = await port();
   bg(t, w.home, ['web', '--port', String(p)], { env: { ...w.env, CLAUDECODE: '1' } });
@@ -203,11 +203,11 @@ test('the page and phones read agents and one run\'s details over HTTP; a look-o
   assert.equal(agents.status, 200);
   const a = agents.json.agents.find(x => x.to === 'poker');
   assert.deepEqual([a.for.text, a.results[0].text, a.results[0].run], ['poker', a.results[0].text, id]);
-  assert.match(a.results[0].text, /^Full suite: failed after/);
+  assert.match(a.results[0].text, /^Run the full suite: failed after/);
   const run = await get(`/api/runs/${id}`);
   assert.equal(run.status, 200);
-  assert.deepEqual([run.json.state, run.json.ok, run.json.code, run.json.purpose, run.json.res], ['ended', false, 2, 'Full suite', ['test']]);
-  assert.match(run.json.outcome, /^Full suite: failed after/);
+  assert.deepEqual([run.json.state, run.json.ok, run.json.code, run.json.purpose, run.json.res], ['ended', false, 2, 'Run the full suite', ['test']]);
+  assert.match(run.json.outcome, /^Run the full suite: failed after/);
   assert.equal(typeof run.json.waitedMs, 'number');
   assert.equal((await get('/api/runs/999999')).status, 404);
   const web = await import('../src/web.mjs');

@@ -120,15 +120,15 @@ test('the trail shows on the agent\'s thread for the phone, test runs by name in
   const w = setup(t);
   const as = { agent: 'web-app', env: { ...w.env, CLAUDE_CODE_SESSION_ID: 's1' } };
   assert.equal(sync(w.home, ['say', 'on the login page'], as).code, 0);
-  assert.equal(sync(w.home, ['run', 'test', '-m', 'login suite in this test', '--', 'node', '-e', 'process.exit(1)'], as).code, 1);
-  assert.equal(sync(w.home, ['run', 'test', '-m', 'login suite in this test', '--', 'node', '-e', '0'], as).code, 0);
+  assert.equal(sync(w.home, ['run', 'test', '-m', 'run the login suite', '--', 'node', '-e', 'process.exit(1)'], as).code, 1);
+  assert.equal(sync(w.home, ['run', 'test', '-m', 'run the login suite', '--', 'node', '-e', '0'], as).code, 0);
   const { tool } = w.hook('git commit -am "Fix the login button"');
   git(w.repo, 'commit', '-q', '--allow-empty', '-m', 'Fix the login button');
   w.result(tool, true);
   const r = sync(w.home, ['threads', '--json'], { agent: 'viewer', env: w.env });
   assert.equal(r.code, 0, r.err);
   const th = JSON.parse(r.out).threads.find(x => x.to === 'web-app');
-  assert.deepEqual(th.trail.map(x => x.text), ['tests passed: login suite (after 1 failed run)', 'committed "Fix the login button" to fix-login']);
+  assert.deepEqual(th.trail.map(x => x.text), ['tests passed: run the login suite (after 1 failed run)', 'committed "Fix the login button" to fix-login']);
   assert.ok(th.trail.every(x => x.auto));
 });
 

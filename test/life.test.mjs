@@ -128,8 +128,8 @@ test('every run ends with one sentence saying how it went and how long it took, 
   assert.equal(r.code, 4);
   assert.match(r.err, /dibs: "check how dibs handles this" failed \(exit 4\) after \d+s\. #\d+\n$/);
   assert.doesNotMatch(r.err, /sh exited with code/, 'one line, not two');
-  const ok = sync(h, ['run', 'xcode-build', '-m', 'Archive build 214', '--', 'true']);
-  assert.match(ok.err, /dibs: "Archive build 214" worked in \d+s\. #\d+\n$/);
+  const ok = sync(h, ['run', 'xcode-build', '-m', 'Archive the build 214', '--', 'true']);
+  assert.match(ok.err, /dibs: "Archive the build 214" worked in \d+s\. #\d+\n$/);
   // A command's code that looks like one of dibs's own says whose it is.
   assert.match(sync(h, ['run', 'deploy', '-m', 'deploy the web app', '--', 'sh', '-c', 'exit 75']).err, /dibs: "deploy the web app" failed \(exit 75, your command's code, not dibs's\) after \d+s\. #\d+\n$/);
 });

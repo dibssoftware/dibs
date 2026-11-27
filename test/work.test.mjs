@@ -66,7 +66,7 @@ test('done carries proof dibs checked: the agent\'s last passing run and a commi
   commit(repo, 'before the claim');
   ok(sync(home, ['work', 'add', 'make login pass'], person));
   ok(sync(home, ['work', 'claim', 'w1'], as('api', { cwd: repo })));
-  ok(sync(home, ['run', 'test', '-m', 'login suite in this test', '--', 'true'], as('api', { cwd: repo })));
+  ok(sync(home, ['run', 'test', '-m', 'run the login suite', '--', 'true'], as('api', { cwd: repo })));
   // Another agent's passing run proves nothing about api's work.
   ok(sync(home, ['run', 'heavy', '-m', 'not mine in this test', '--', 'true'], as('web', { cwd: repo })));
   const sha = commit(repo, 'fix login');
@@ -79,7 +79,7 @@ test('done carries proof dibs checked: the agent\'s last passing run and a commi
   const p = item(home, 'w1').proof;
   assert.equal(p.proved, true);
   assert.deepEqual(p.items.map(i => [i.kind, i.checked]), [['run', true], ['commit', true], ['build', false]]);
-  assert.equal(p.items[0].what, 'login suite');
+  assert.equal(p.items[0].what, 'run the login suite');
   assert.equal(p.items[1].sha, sha);
   assert.match(ok(sync(home, ['work', 'show', 'w1'], as('viewer'))).out, /Done, proved by: suite passed/);
   const recap = JSON.parse(ok(sync(home, ['recap', '--json', '--since', '1h'], as('viewer'))).out);

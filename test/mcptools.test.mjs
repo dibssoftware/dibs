@@ -117,7 +117,7 @@ test('hold and release take and give back a resource under the client\'s name; r
 test('acting on another session\'s job needs owner, and the job\'s agent is told the client stopped it', { skip: posixOnly("pausing needs SIGSTOP, which Windows doesn't have") }, async t => {
   const w = await server(t);
   const c = await connect(w, { act: true });
-  const run = bg(t, w.home, ['run', 'test', '-m', 'the agent\ in this test's own job', '--', 'sleep', '60'], { agent: 'worker', env: { AI_AGENT: '1' } });
+  const run = bg(t, w.home, ['run', 'test', '-m', 'the agent\'s own job', '--', 'sleep', '60'], { agent: 'worker', env: { AI_AGENT: '1' } });
   let id = null;
   await until(() => { try { id = JSON.parse(sync(w.home, ['--json']).out).held.find(l => l.purpose === 'the agent\'s own job')?.id; } catch {} return id; });
   const no = await c.call('pause_job', { id: String(id), reason: 'reviewing' });
