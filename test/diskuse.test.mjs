@@ -170,6 +170,24 @@ test("dibs disk add refuses what dibs must never delete, and needs an agent sess
   assert.equal(fs.existsSync(path.join(HOME, 'disposable.json')), false);
 });
 
+// A folder the session didn't make isn't its to give away: a folder of projects, each a repo, would
+// pass every other check, since the folder itself is no checkout.
+test("dibs disk add refuses a folder made before the agent's session started, such as one that holds other projects", async t => {
+  t.after(() => { fs.rmSync(path.join(HOME, 'disposable.json'), { force: true }); for (const f of fs.readdirSync(sessions)) fs.rmSync(path.join(sessions, f)); });
+  const projects = tmp(t, 'projects');
+  fs.mkdirSync(path.join(projects, 'app', '.git'), { recursive: true });
+  // ps gives a process's start to the second: the folder must be older than that by a clear margin.
+  await new Promise(r => setTimeout(r, 3100));
+  const a = standIn(t);
+  session('sess-old', a.pid, 'eager');
+  const r = sync(HOME, ['disk', 'add', projects], from('sess-old'));
+  assert.equal(r.code, 2, r.out);
+  assert.match(r.err, /was there before your session started, so it isn't yours to give away\. Nothing was added\./);
+  assert.equal(fs.existsSync(path.join(HOME, 'disposable.json')), false);
+  const mine = tmp(t, 'mine');
+  assert.equal(sync(HOME, ['disk', 'add', mine], from('sess-old')).code, 0, 'one it made since is fine');
+});
+
 // 2026-11-26: tests that write nothing read 136 MB "eaten" a run (others' writes, shared out
 // among the runs measured then), and their --disk 50M was overruled at 4.4 GB free.
 const T = Date.now();

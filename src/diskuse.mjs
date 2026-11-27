@@ -142,6 +142,7 @@ function add(args) {
     const why = p ? refusal(p) : `${path.resolve(d)} doesn't exist`;
     if (why) die(`${why}, so dibs won't delete it. Nothing was added.`);
     const st = fs.statSync(p);
+    if (olderThan(st, me.sstart)) die(`${tilde(p)} was there before your session started, so it isn't yours to give away. Nothing was added.`);
     found.push({ path: p, dev: st.dev, ino: st.ino });
   }
   locked(s => {
@@ -151,6 +152,15 @@ function add(args) {
     }
   });
   for (const f of found) console.log(`dibs deletes ${tilde(f.path)} ${END_GRACE / 6e4} minutes after your session ends. To keep it: dibs disk keep ${tilde(f.path)}`);
+}
+// A folder made before the session started isn't the session's (a folder of projects, each its
+// own repo, passes refusal()). ps gives the start to the second, rounded down, so a folder made
+// after it never reads older; the slack is for clocks. A file system that keeps no birth time
+// (birthtimeMs 0) can't tell, and the other checks stand alone there.
+const BORN_SLACK = 1000;
+function olderThan(st, sstart) {
+  const started = Date.parse(sstart || '');
+  return st.birthtimeMs > 0 && Number.isFinite(started) && st.birthtimeMs < started - BORN_SLACK;
 }
 const sameSession = (x, me) => (x.session && x.session === me.session) || (!x.session && x.spid === me.spid);
 
