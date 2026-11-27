@@ -169,7 +169,7 @@ test('under 1 GB free the watcher pauses the job writing the most, a deploy incl
   assert.equal(n[0].session, 'sess-ship');
   assert.match(n[0].text, /^your job #2 \("[^"]+, not described", \.\/ship\.sh\) is paused: free disk is down to 0\.8 GB, under the 1\.0 GB .* It resumes once there's 2\.0 GB/);
   const alerts = detect({ s: peek(), cfg, hist: [], m: { ...still, diskFree: 0.8 * G }, t: T, st: { seen: {}, open: {}, resolved: [], dismissed: {}, waits: {}, ended: [], svc: {}, restarts: [], hook: [] }, users: null });
-  assert.match(alerts.find(a => a.id === 'hardstop:#2')?.title || '', /Free disk fell under 1 GB, so dibs paused shipper's #2/);
+  assert.match(alerts.find(a => a.id === 'hardstop:#2')?.title || '', /Free disk fell under 1 GB, so dibs paused shipper's "Deploying, not described"/);
   diskOnce(cfg, track, { ...still, diskFree: 0.9 * G });
   assert.deepEqual(paused(), [2, 3], 'still under: the next one, one a pass');
   diskOnce(cfg, track, { ...still, diskFree: 0.9 * G });
