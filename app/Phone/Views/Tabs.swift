@@ -33,6 +33,7 @@ private struct InboxDetail: View {
         switch rows.first(where: { $0.id == nav.inboxPick }) {
         case .question(let q)?: ThreadView(to: q.agent ?? q.who)
         case .ask(let a)?: ThreadView(to: a.to)
+        case .pending(let p)?: ThreadView(to: p.who)
         case .alert(let a)?:
             ScrollView { UrgentAlertCard(alert: a).padding(20).frame(maxWidth: 600) }.backdrop()
         case .handoff(let h)?:

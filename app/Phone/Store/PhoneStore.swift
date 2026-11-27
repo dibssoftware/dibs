@@ -24,6 +24,8 @@ final class PhoneStore {
     // Each agent's work in plain words (GET /api/agents) and shared work items (GET /api/work);
     // nil from a dibs with neither.
     private(set) var work: WorkList?
+    // Polls and needs-you notes waiting on the person (GET /api/pending); nil from a dibs without it.
+    private(set) var pendingList: PendingList?
     private(set) var connection: Connection = .connecting
     private(set) var updated: Date?
     // When the person last opened each thread here, so notes they've seen stop counting.
@@ -56,7 +58,7 @@ final class PhoneStore {
     private var readThreads: [AgentThread] { (threads?.threads ?? []).map { $0.hidingRead(at: seen[$0.to]) } }
     // The Inbox: only what the person has to press a button on.
     var needs: Inbox.Needs {
-        var n = Inbox.needs(questions, threads: threads?.threads ?? [], seen: seen, board: board, work: work)
+        var n = Inbox.needs(questions, threads: threads?.threads ?? [], seen: seen, board: board, work: work, pending: pendingList)
         n.handoffs.removeAll { hidden.contains($0.id) }
         return n
     }
@@ -194,10 +196,12 @@ final class PhoneStore {
             updated = Date()
             // Each agent's work (/api/agents) and shared work items (/api/work). A dibs without them
             // answers 404 or refuses: the screens fall back to the threads and the board.
+            async let pe = try? link.call("GET", "/api/pending")
             async let ag = try? link.call("GET", "/api/agents")
             async let wi = try? link.call("GET", "/api/work")
-            let (a, w) = await (ag, wi)
+            let (a, w, p) = await (ag, wi, pe)
             if mac.id == current?.id {
+                pendingList = p.flatMap { $0.status == 200 ? try? JSONDecoder().decode(PendingList.self, from: $0.json) : nil }
                 var list = a.flatMap { $0.status == 200 ? try? JSONDecoder().decode(WorkList.self, from: $0.json) : nil } ?? WorkList()
                 if let w, w.status == 200, let items = try? JSONDecoder().decode(WorkList.self, from: w.json) { list.items = items.items }
                 work = a?.status == 200 || !list.items.isEmpty ? list : nil
@@ -354,6 +358,11 @@ final class PhoneStore {
     // options go as one string, a choice a line.
     func vote(_ poll: Poll, _ options: [String]) async -> Bool {
         await talk("/api/vote", [("poll", .string(poll.id)), ("options", .string(options.joined(separator: "\n")))])
+    }
+
+    // A needs-you note the person has dealt with. Clearing is a talk call, as an answer is.
+    func clear(_ item: PendingItem) async -> Bool {
+        await talk("/api/pending/clear", [("id", .string(item.id))])
     }
 
     // Work nobody took: hand it to an agent (a message saying take it), or drop it.

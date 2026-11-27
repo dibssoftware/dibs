@@ -159,16 +159,35 @@ enum Inbox {
         }
     }
 
+    // Polls the person hasn't voted on and needs-you notes they haven't cleared: the engine's
+    // /api/pending, else the same read from the threads (a dibs without it, and the demo).
+    // Questions are left out: they come from /api/questions and show once.
+    static func pending(_ list: PendingList?, threads: [AgentThread]) -> [PendingItem] {
+        if let list { return list.pending.filter { $0.type == "poll" || $0.type == "note" }.sorted { $0.at < $1.at } }
+        var out: [PendingItem] = []
+        for t in threads {
+            for m in t.messages where m.from == "agent" {
+                if let p = m.poll, !p.closed, p.mine.isEmpty {
+                    out.append(PendingItem(type: "poll", id: p.id, who: t.to, at: m.at, text: p.question ?? m.text, poll: p))
+                } else if m.badge == "needs-you", m.cleared == nil, m.poll == nil {
+                    out.append(PendingItem(type: "note", id: "m\(m.id.drop { !$0.isNumber })", who: t.to, at: m.at, text: m.summary ?? m.text, body: m.body))
+                }
+            }
+        }
+        return out.sorted { $0.at < $1.at }
+    }
+
     struct Needs {
         var questions: [Question] = []
         var asks: [Ask] = []
+        var pending: [PendingItem] = []
         var alerts: [DibsAlert] = []
         var handoffs: [PageBoard.Handoff] = []
         // Not counted, not listed in the Inbox: pinned in each conversation and in the catch-up.
         var decisions: [Decision] = []
-        var count: Int { questions.count + asks.count + alerts.count + handoffs.count }
+        var count: Int { questions.count + asks.count + pending.count + alerts.count + handoffs.count }
         var isEmpty: Bool { count == 0 }
-        var rows: [Row] { questions.map(Row.question) + asks.map(Row.ask) + alerts.map(Row.alert) + handoffs.map(Row.handoff) }
+        var rows: [Row] { questions.map(Row.question) + asks.map(Row.ask) + pending.map(Row.pending) + alerts.map(Row.alert) + handoffs.map(Row.handoff) }
     }
 
     // One Inbox row, in the order to deal with them: questions (one an agent is stopped on first),
@@ -176,6 +195,7 @@ enum Inbox {
     enum Row: Identifiable, Hashable {
         case question(Question)
         case ask(Ask)
+        case pending(PendingItem)
         case alert(DibsAlert)
         case handoff(PageBoard.Handoff)
 
@@ -183,15 +203,18 @@ enum Inbox {
             switch self {
             case let .question(q): "q-\(q.id)"
             case let .ask(a): "k-\(a.id)"
+            case let .pending(p): "p-\(p.id)"
             case let .alert(a): "a-\(a.id)"
             case let .handoff(h): "h-\(h.id)"
             }
         }
     }
 
-    static func needs(_ list: QuestionList?, threads: [AgentThread], seen: [String: Double], board: PageBoard?, work: WorkList? = nil, now: Date = .now) -> Needs {
+    static func needs(_ list: QuestionList?, threads: [AgentThread], seen: [String: Double], board: PageBoard?, work: WorkList? = nil,
+                      pending waiting: PendingList? = nil, now: Date = .now) -> Needs {
         let qs = questions(list)
-        return Needs(questions: qs.filter(\.waiting) + qs.filter { !$0.waiting }, asks: asks(work), alerts: urgentAlerts(board), handoffs: unclaimed(board, work: work),
+        return Needs(questions: qs.filter(\.waiting) + qs.filter { !$0.waiting }, asks: asks(work), pending: pending(waiting, threads: threads),
+                     alerts: urgentAlerts(board), handoffs: unclaimed(board, work: work),
                      decisions: decisions(threads, questions: list?.questions ?? [], seen: seen, now: now))
     }
 

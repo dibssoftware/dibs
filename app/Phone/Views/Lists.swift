@@ -247,6 +247,7 @@ struct InboxRow: View {
         switch row {
         case .question(let q): QuestionRow(q: q, open: { open(.question(q.id)) })
         case .ask(let a): AskRow(ask: a, open: { open(.thread(a.to)) })
+        case .pending(let p): PendingRow(item: p, open: { open(.thread(p.who)) })
         case .alert(let a): AlertRow(alert: a)
                 .swipeActions(edge: .trailing) { if store.level.canAct { Button("Dismiss") { Task { await dismiss(a) } } } }
         case .handoff(let h): HandoffRow(h: h)
@@ -348,6 +349,53 @@ private struct QuestionRow: View {
         let ok = await store.answer(q, o)
         sending = nil
         if ok { done += 1 } else { failed += 1 }
+    }
+}
+
+// A poll the person hasn't voted on (vote right here, Face ID), or a note an agent marked as
+// needing them, with Clear once they've dealt with it.
+private struct PendingRow: View {
+    @Environment(PhoneStore.self) private var store
+    let item: PendingItem
+    let open: () -> Void
+    @State private var clearing = false
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Tile(text: store.known(item.who))
+            VStack(alignment: .leading, spacing: 6) {
+                Button(action: open) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(alignment: .firstTextBaseline) {
+                            Text(store.known(item.who)).font(Typeface.callout.weight(.semibold)).foregroundStyle(Palette.ink).lineLimit(1)
+                            Spacer(minLength: 8)
+                            Text(Span.ago(Date.now.timeIntervalSince(Date(ms: item.at))).replacingOccurrences(of: " ago", with: ""))
+                                .font(Typeface.footnote).foregroundStyle(Palette.ink3)
+                        }
+                        if item.poll == nil {
+                            Text(item.text).font(Typeface.body).foregroundStyle(Palette.ink).lineLimit(4).multilineTextAlignment(.leading)
+                            if let b = item.body { Text(b).font(Typeface.callout).foregroundStyle(Palette.ink2).lineLimit(3).multilineTextAlignment(.leading) }
+                        }
+                    }
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Opens the agent")
+                if let poll = item.poll {
+                    PollCard(poll: poll, asker: item.who, fallbackQuestion: item.text)
+                } else if store.canTalk {
+                    Button(clearing ? "Clearing" : "Clear") {
+                        Task {
+                            clearing = true
+                            _ = await store.clear(item)
+                            clearing = false
+                        }
+                    }
+                    .buttonStyle(.dibs)
+                    .disabled(clearing)
+                }
+            }
+        }
     }
 }
 

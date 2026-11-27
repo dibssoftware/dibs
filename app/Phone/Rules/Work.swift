@@ -320,3 +320,47 @@ struct OpenDecision: Decodable, Sendable, Hashable, Identifiable {
         return base
     }
 }
+
+// What waits on the person besides questions (GET /api/pending): polls they haven't voted on and
+// notes an agent marked needs-you that they haven't cleared. Questions come from /api/questions.
+struct PendingList: Decodable, Sendable {
+    var pending: [PendingItem]
+
+    enum CodingKeys: String, CodingKey { case pending }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        pending = (c.lenient(.pending) as [Lenient<PendingItem>]?)?.compactMap(\.value) ?? []
+    }
+
+    init(pending: [PendingItem]) { self.pending = pending }
+}
+
+struct PendingItem: Decodable, Sendable, Hashable, Identifiable {
+    // question, poll or note.
+    var type: String
+    // q12, p3 or m40: what /api/pending/clear takes.
+    var id: String
+    var who: String
+    var at: Double
+    var text: String
+    var body: String?
+    var poll: Poll?
+
+    enum CodingKeys: String, CodingKey { case type, id, who, at, text, body, poll }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        type = c.lenient(.type) ?? "note"
+        id = try c.decode(String.self, forKey: .id)
+        who = c.lenient(.who) ?? "an agent"
+        at = c.lenient(.at) ?? 0
+        text = c.lenient(.text) ?? ""
+        body = c.lenient(.body)
+        poll = c.lenient(.poll)
+    }
+
+    init(type: String, id: String, who: String, at: Double, text: String, body: String? = nil, poll: Poll? = nil) {
+        (self.type, self.id, self.who, self.at, self.text, self.body, self.poll) = (type, id, who, at, text, body, poll)
+    }
+}

@@ -41,6 +41,26 @@ struct ClarityTests {
         #expect(Inbox.unclaimed(b, work: w).map(\.id) == ["h8", "w9"])
     }
 
+    @Test func unvotedPollsAndNeedsYouNotesAreInTheInboxAndCountButQuestionsShowOnce() {
+        let p = try! JSONDecoder().decode(PendingList.self, from: Data("""
+        {"pending": [{"type": "question", "id": "q4", "who": "a", "at": 1, "text": "Ship?"},
+                     {"type": "note", "id": "m40", "who": "web", "at": 3, "text": "Staging password expired"},
+                     {"type": "poll", "id": "p3", "who": "poker", "at": 2, "text": "Sort by?", "poll": {"id": "p3", "options": ["A", "B"], "votes": {}}}],
+         "count": 3}
+        """.utf8))
+        let n = Inbox.needs(questions(#"{"questions": []}"#), threads: [], seen: [:], board: nil, pending: p, now: now)
+        #expect(n.pending.map(\.id) == ["p3", "m40"], "oldest first; the question is left to /api/questions")
+        #expect(n.count == 2)
+        let ts = threads("""
+        {"agent": "web", "to": "web", "last": 9, "messages": [
+          {"id": "m40", "at": 3, "from": "agent", "kind": "note", "badge": "needs-you", "text": "Password expired"},
+          {"id": "m41", "at": 4, "from": "agent", "kind": "note", "badge": "needs-you", "text": "done", "cleared": 5},
+          {"id": "m42", "at": 5, "from": "agent", "kind": "poll", "text": "Which?", "poll": {"id": "p1", "options": ["A", "B"], "votes": {"A": ["person"]}}},
+          {"id": "m43", "at": 6, "from": "agent", "kind": "poll", "text": "Which?", "poll": {"id": "p2", "options": ["A", "B"], "votes": {}}}]}
+        """)
+        #expect(Inbox.pending(nil, threads: ts).map(\.id) == ["m40", "p2"], "without the engine: an uncleared note and a poll not voted on")
+    }
+
     @Test func aDesktopWrapUpAskIsInTheInboxReadOnlyAndCounts() {
         let w = work("""
         {"agents": [{"to": "desk-1", "needs": [{"kind": "ask", "text": "Keep 20%?", "options": ["Keep", "Drop"], "from": "wrapup"},
