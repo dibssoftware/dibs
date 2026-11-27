@@ -17,6 +17,7 @@ import { minutes, stuckFor } from './plain.mjs';
 import { stuckLeases } from './acquire.mjs';
 import { overAskLine } from './measure.mjs';
 import { now, callerPid, clock } from './util.mjs';
+import { sessionFiles } from './proc.mjs';
 import { read as readPosts, tasks, QUIET_AFTER, EXPIRE_AFTER } from './progress.mjs';
 import { quoted } from './style.mjs';
 
@@ -135,6 +136,45 @@ export function progressScan(t = now()) {
     // A lead's one word about a subagent's task is kept as long as the task can be: never twice.
     for (const [k, at] of Object.entries(nagged)) if (t - at >= (k.endsWith(':lead') ? DAY : NAG_EVERY)) delete nagged[k];
     if (JSON.stringify(nagged) !== before) fs.writeFileSync(NAGS, JSON.stringify(nagged));
+  } catch {}
+}
+
+// An agent at work this long on the person's newest prompt, with no progress post and no plan
+// since, hears once how to say what it's doing: the person's screens show its plan and posts,
+// and without them only "No update for 20 min" (src/picture.mjs). Never twice in UNSAID_AGAIN.
+export const UNSAID_AFTER = 20 * 6e4;
+const UNSAID_AGAIN = 36e5;
+// At work: a tool call this recent.
+const AT_WORK = 5 * 6e4;
+// [to, once, text, key] for each Claude Code session that should hear it. sessions: sessionFiles()
+// still running; workOf(sessionId): its transcript's work (src/about.mjs workFor); posts: the day's.
+export function unsaidNoticesIn(sessions, workOf, posts, t = now(), nagged = {}) {
+  const out = [];
+  for (const f of sessions) {
+    const w = workOf(f.sessionId);
+    const from = w?.prompt;
+    if (!from || !w.tool?.at || t - w.tool.at > AT_WORK || w.tool.at < from || t - from < UNSAID_AFTER) continue;
+    if (w.plan && (w.plan.at || 0) >= from) continue;
+    if (posts.some(p => p.session === f.sessionId && !p.agentId && p.at >= from)) continue;
+    const key = `unsaid:${f.sessionId}`;
+    if (t - (nagged[key] || 0) < UNSAID_AGAIN) continue;
+    out.push([{ sessionId: f.sessionId, who: f.name }, `${key}:${from}`, `you've been at work for ${minutes(t - from)} and the person can't see on what: `
+      + 'no progress post and no plan since their last message. Post what you\'re doing: dibs progress "..." --task <name> (now, then as it moves).', key]);
+  }
+  return out;
+}
+
+// From the throttle watcher, beside progressScan. Reads transcripts, so it's loaded only here.
+export async function unsaidScan(t = now()) {
+  try {
+    const { workFor } = await import('./about.mjs');
+    let nagged = {};
+    try { nagged = JSON.parse(fs.readFileSync(NAGS, 'utf8')); } catch {}
+    const alive = pid => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
+    const found = unsaidNoticesIn(sessionFiles().filter(f => alive(f.pid)), id => workFor(id, 'main'), readPosts({ since: t - DAY }), t, nagged);
+    if (!found.length) return;
+    for (const [to, once, text, key] of found) if (!sent.has(once) && notify(to, once, text)) { sent.add(once); nagged[key] = t; }
+    fs.writeFileSync(NAGS, JSON.stringify(nagged));
   } catch {}
 }
 

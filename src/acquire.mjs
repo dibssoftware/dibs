@@ -16,7 +16,7 @@ import { capWaiter, inversions, lift } from './override.mjs';
 import { verdict, forecast, expected, remaining, byRank, holdingOf, PRIORITY_SHIFT, PRIORITIES, NEEDS_REASON, used, overBy, STALL, neverFits, explicitAsk, capToMachine, quickPass, freesOnly } from './schedule.mjs';
 import { event } from './events.mjs';
 import { startLine } from './overlap.mjs';
-import { dur, clock, die, say, sleep, now, ms, gb, SIGNALS, signalExit, KEY_SPLIT, noSpace, OFF_LIMITS, callerPid, POLLED_EVERY, UNPOLLED, GHOST_AFTER } from './util.mjs';
+import { dur, clock, die, say, sleep, now, ms, gb, SIGNALS, signalExit, KEY_SPLIT, noSpace, OFF_LIMITS, callerPid, codexThread, POLLED_EVERY, UNPOLLED, GHOST_AFTER } from './util.mjs';
 import { plainBoard, startPhrase, askFirst, named, andList, lower, ordinal, moves, stuckFor, STUCK_AFTER } from './plain.mjs';
 import { quoted, wrap, width } from './style.mjs';
 import { noticeScan } from './notices.mjs';
@@ -390,7 +390,7 @@ function judge(s, w) {
   const lease = { id: me.id, res: me.res, ...info.size, kind: me.kind, who: me.who, agent: me.agent, label: me.label, spid: me.spid,
                   purpose: cur.purpose, cmd: me.cmd, key: me.key, est: info.est, prio: cur.prio, by: cur.by,
                   cwd: info.cwd, ppid: info.ppid, start: now(), waited: now() - cur.enq, agentId: info.agentId, sessionId: info.sessionId,
-                  owner: cur.owner, askedPrio: cur.askedPrio };
+                  owner: cur.owner, askedPrio: cur.askedPrio, ...((info.codex || cur.codex) && { codex: info.codex || cur.codex }) };
   if (cur.held) lease.held = Object.fromEntries(Object.entries(cur.held).map(([k, x]) => [k, Math.round(x)]));
   if (v.covered.length) lease.covered = v.covered;
   if (v.alongside) lease.alongside = v.alongside;
@@ -669,7 +669,7 @@ export async function acquire(o, kind, cfg) {
 
   const started = now();
   if (maxWait !== Infinity) setLockDeadline(started + maxWait);
-  const w = waiter({ started, maxWait, waitSet: o.maxWait != null, for: o.for, est: o.est, agentId: o.agentId, sessionId: process.env.CLAUDE_CODE_SESSION_ID,
+  const w = waiter({ started, maxWait, waitSet: o.maxWait != null, for: o.for, est: o.est, agentId: o.agentId, sessionId: process.env.CLAUDE_CODE_SESSION_ID, codex: codexThread(),
                      cwd: process.cwd(), ppid: callerPid(), sstart: id.sstart, size: { mem, cpu, asked, askedCpu, usual }, again: again(), path: o.thin?.fifo,
                      notify: o.notify ? path.resolve(o.notify) : undefined, follow: process.env.DIBS_REMOTE_JOB ? { pid: callerPid(), pstart: pstart(callerPid()) } : undefined }, cfg, hist, stderrOut);
   // A signal while getting in line is held until there's a place to give up,
@@ -692,7 +692,7 @@ export async function acquire(o, kind, cfg) {
     else {
       q = { id: ++s.seq, ticket, res, mem, cpu, disk, asked, askedCpu, usual, pid, pstart: myStart, enq: now(), polledAt: now(),
             who: id.who, agent: id.agent, label: id.label, spid: id.spid, purpose: o.purpose || '', cmd, key, kind,
-            agentId: o.agentId, sessionId: process.env.CLAUDE_CODE_SESSION_ID, cwd: process.cwd(), ppid: callerPid(),
+            agentId: o.agentId, sessionId: process.env.CLAUDE_CODE_SESSION_ID, ...(codexThread() && { codex: codexThread() }), cwd: process.cwd(), ppid: callerPid(),
             // Its project, for resources one at a time per project (deploys): a job sent from another machine
             // carries its sender's (DIBS_REPO, src/worker.mjs), since its copy here has no .git.
             repo: process.env.DIBS_REPO || projectKey(process.cwd()) };

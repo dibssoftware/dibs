@@ -10,7 +10,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { loadConfig, paths, profiled, isEnv } from '../src/config.mjs';
+import { loadConfig, paths, profiled } from '../src/config.mjs';
 import { identity } from '../src/proc.mjs';
 import { changelog, seenBy, markSeen, newer } from '../src/news.mjs';
 import { PRIORITY_SHIFT, PRIORITIES, priority } from '../src/schedule.mjs';
@@ -55,6 +55,7 @@ Other agents and their jobs
   dibs tell <agent> "..." --wait 5m          ...and wait for its answer, which it prints (exit 75: none in time)
   dibs tell --all "..."                      every agent running here
   dibs handoff "title" --to <agent> -m "context"   hand a task over (no --to: whichever agent takes it first)
+  dibs work next                             claim the next piece of shared work; dibs work done <id> closes it with proof
   dibs halt --for 7m -m "why"                no new dibs job starts until then; running ones go on (dibs halt off lifts it)
   dibs boost <id> high -m "why"              move a job up (urgent|high|normal|low|idle); --owner <its session> if not yours
 
@@ -95,16 +96,6 @@ get a turn
   dibs release [<res>]                     give back your holds
   dibs hold 'files:src/auth/**' -m "why"    keep other agents' edits off these paths (from the git root; * ** ?; quote it)
 
-environments and accounts (env:staging, env:prod, account:asc: one holder per project, and each remembers what's on it)
-  dibs run env:staging -m "why" -- ./deploy.sh   lease it like any resource; first you hear what the last holder left there
-  dibs env <name> left "deployed web@1a2b3c"     say what you left there: during your turn, or just after it
-  dibs env [<name>] [--all] [--json]       this project's environments (--all: every project's): who has each now, what's
-                                           on it, and its last turns. Without a note, a turn reads as its command and exit code
-  .dibs.json {"envs": {"staging": {"about": "https://staging.example.com"}, "prod": {"oneWay": "deploys reach users"}}}
-                                           names a project's environments (config.json "envs": every project's); once named, other
-                                           names are refused (exit 2, with the closest). oneWay: each
-                                           lease first asks the person (needs -m "why"); their no exits 78, and nothing ran
-
 ask without joining the queue
   dibs [--detail]                          the board: what each resource is doing and who's next (--detail: ids and numbers)
   dibs who <res>                           who holds it, until when, who's next
@@ -116,6 +107,8 @@ ask without joining the queue
   dibs history [--since 7d] [--json]       what happened: busy time, waits and who waited, by resource, agent and hour
   dibs recap [--since 2h|09:00] [--json]   what happened since your last look: tasks done and stuck, failed runs, decisions
                                            made without you, notes (an agent's look starts 12h back and moves nothing)
+  dibs agents [--json]                     each agent in plain words: what it's for, what it needs from you, what blocks it,
+                                           what it's doing, its plan and what its runs meant ("Tests pass, 212 of 212")
   dibs stats [--json]                      waits against run times, today and the last 7 days: median and 90% by resource
   dibs stats --me | --agent <name> [--since 30d] [--json]
                                            per agent and resource: run and wait time, failures by exit code, what held
@@ -135,6 +128,23 @@ work with other agents
   dibs handoff take|done|back|cancel <id>  take one (h3); finish it (done h3 "what you did"); give it back ("why"): open to
                                            any agent again; drop it. A taker whose session ends gives it back on its own
   dibs handoff list [--all] [--json]       open and taken handoffs (--all: closed ones too)
+
+shared work (one item per job, claimed by one agent at a time; handoffs are items too: h3 is w3)
+  dibs work [list] [--takeable] [--all] [--json]
+                                           what's in flight: who has what, what's blocked and why, what's done and
+                                           its proof. Progress tasks show here too
+  dibs work add "title" [--goal "done when..."] [-m "context"] [--after w2,w5] [--files 'src/auth/**'] [--to <agent>]
+                                           work any agent can claim (--to: that one). --after: it can't be claimed until
+                                           those are done. --files: dibs work next skips it while another agent edits them
+  dibs work next | claim <id>              claim the oldest item you can take, or that one (exit 1: none, or taken)
+  dibs work done <id> ["what you did"] [--commit <sha>] [--url <url>] [--build <n>]
+                                           close it. dibs attaches proof it checked: your last dibs run that passed since
+                                           you claimed it, and your commit (HEAD if made since, or --commit, which must
+                                           exist). --url and --build are kept as your word. Shown as "done, proved by: ..."
+                                           or "done, no proof"
+  dibs work block <id> "why" [--after w7] | unblock <id> | back <id> ["why"] | drop <id> ["why"] | show <id> [--json]
+  dibs progress "..." --task w3 [--done|--blocked]
+                                           posts under an item's id are its log; --done closes it, --blocked blocks it
   dibs halt [--for 7m|--until 14:30] -m "why"   no new dibs job starts on this machine until then (no time: until lifted);
                                            running ones go on. Every agent running here is told. dibs halt off lifts it;
                                            dibs halt says whether one is on
@@ -284,8 +294,7 @@ Your place in the queue is your arrival time, moved by priority, a near deadline
 lease (like high). dibs why says which moved you; dibs why --detail shows the math.
 
 Agents are listed by session name, the same name SendMessage uses.
-Resources: sim, sim-own, xcode-build, playwright, test, deploy, heavy, env:<name> and account:<name> (one per project),
-or any name you make up (use the same one as others).
+Resources: sim, sim-own, xcode-build, playwright, test, deploy, heavy, or any name you make up (use the same one as others).
 quota:<name> is a rate limit shared by every script here (config.json "quotas": {"asc": {"per": "1h", "limit": 300}}):
 a job waits until its bucket has --cost tokens, so scripts calling one API wait instead of getting 429s.
 Subagents: with dibs guard installed, at most agents.slots (default 8) run at once across every Claude Code
@@ -299,9 +308,8 @@ same command again within 2 minutes to keep your place; for dibs tell --wait and
 other jobs, or its wait limit ran out on disk (low disk otherwise just means you wait),
 76 lost the coordinator or the other machine before the job started (safe to send again),
 77 lost it after the job started on another machine (it may have run: check before running it again),
-78 refused, nothing ran (the person said no to a one-way environment such as env:prod: don't retry),
 127 command didn't start, 2 bad usage (also: you already have this exact command waiting or running),
-1 nothing matched (mine, release, a handoff already taken), 3 dibs listen heard nothing in time, 70 dibs itself crashed (a bug in dibs; report it: dibs ask "...").
+1 nothing matched (mine, release, a handoff or work item already taken, dibs work next with nothing free), 3 dibs listen heard nothing in time, 70 dibs itself crashed (a bug in dibs; report it: dibs ask "...").
 A job sent to another machine takes the git working copy (tracked files plus new ones git doesn't ignore;
 outside git, the folder minus build output). .env files, keys and certificates never leave this machine.
 Config: ${paths.config}`;
@@ -395,7 +403,7 @@ const ALIASES = { done: 'release', renew: 'hold', news: 'changes', cool: 'thrott
 const VERBS = new Set(['run', 'hold', 'release', 'when', 'why', 'mine', 'who', 'yield', 'ask', 'requests', 'port', 'throttle', 'changes', 'status', 'help',
   'machines', 'serve', 'join', 'leave', 'worker', 'service', 'invite', 'kick', 'limit', 'guard', 'sims', 'pace', 'setup', 'history', 'stats',
   'question', 'questions', 'answer', 'hours', 'say', 'tell', 'threads', 'listen', 'boost', 'pause', 'resume', 'stop', 'cap', 'later',
-  'progress', 'web', 'pair', 'relay', 'connect', 'alerts', 'init', 'halt', 'handoff', 'council', 'recap', 'env']);
+  'progress', 'web', 'pair', 'relay', 'connect', 'alerts', 'init', 'halt', 'handoff', 'council', 'recap', 'work', 'agents']);
 
 // A job sent from another machine ends when the worker that started it does,
 // even if the worker was killed outright and couldn't say so.
@@ -466,7 +474,7 @@ async function main() {
   // `dibs sim -- cmd` (no verb) means run; a bare `dibs` or `dibs --json` is the board.
   // `dibs -m why sim -- cmd` is a run too: anything with a command after -- is.
   if (!verb || (verb.startsWith('-') && verb !== '--' && !argv.includes('--'))) return status(parse(argv), cfg);
-  if (!VERBS.has(verb) && !argv.includes('--') && !cfg.resources[verb] && !isFiles(verb) && !isQuota(verb) && !isEnv(verb)) {
+  if (!VERBS.has(verb) && !argv.includes('--') && !cfg.resources[verb] && !isFiles(verb) && !isQuota(verb)) {
     // `dibs list`, `dibs stauts`: a command that doesn't exist, not a run missing its --.
     const near = nearest(verb, [...VERBS, ...Object.keys(ALIASES)]);
     die(`unknown command ${verb}.${near ? ` Did you mean dibs ${near}?` : ''} Commands: dibs help. To run something: dibs run <resource> -- <command>`);
@@ -478,7 +486,6 @@ async function main() {
       const o = profiled(parse(rest), cfg);
       if (o.bring.length && !o.anywhere && !o.on) die('--bring only means something with --anywhere or --on');
       if ((o.anywhere || o.on) && o.res.some(isFiles)) die("file leases cover this machine's files. Take them here (dibs hold files:...), then send the job without them");
-      if ((o.anywhere || o.on) && o.res.some(isEnv)) die(`${o.res.filter(isEnv).join(', ')} is leased on this machine, where its history is, so it can't go with a job to another. Run it here: dibs run ${o.res.join(',')} -- <command>`);
       if (o.after && (o.anywhere || o.on)) die('--after works for a run on this machine; for another, use dibs later --after');
       checkNames(o.res, cfg);
       const shards = await shardsFor(o, cfg);
@@ -534,9 +541,10 @@ async function main() {
     case 'tell': return tell(rest);
     case 'halt': return (await lazy('halt')).halt(rest);
     case 'handoff': return (await lazy('handoffs')).handoff(rest);
+    case 'work': return (await lazy('work')).work(rest);
     case 'council': return (await lazy('council')).council(rest);
     case 'recap': return (await lazy('recap')).recap(rest);
-    case 'env': return (await lazy('envs')).env(rest);
+    case 'agents': return (await lazy('picture')).agents(rest);
     case 'threads': return threads(rest);
     case 'listen': return listen(rest);
     case 'boost': return boost(rest, cfg);
@@ -561,13 +569,13 @@ async function readOne(argv) {
   if (verb === 'threads' && only('--json')) return threads(rest);
   if (verb === 'progress' && (only('--json') || only('--json', '-n', COUNT))) return (await lazy('progress')).post(rest);
   if (verb === 'later' && only('list', '--json')) return later(rest, cfg, parse);
+  if (verb === 'work' && (only('list', '--json') || only('list', '--all', '--json'))) return (await lazy('work')).work(rest);
   if (verb === 'recap' && (only('--json') || only('--json', '--since', /^\d+[mhd]$/))) return (await lazy('recap')).recap(rest);
   if (verb === 'history' && only('--json', '--since', /^\d+[mhd]$/)) return (await lazy('history')).history(parse(rest), cfg);
   if (verb === 'stats' && rest[0] === '--json' && (only('--json', '--since', /^\d+[mhd]$/) || only('--json', '--since', /^\d+[mhd]$/, '--agent', /^[^-]/)))
     return (await lazy('stats')).stats(rest, cfg);
   if (verb === 'guard' && only('status', '--json')) return (await lazy('guard')).guard(rest);
   if (verb === 'pace' && only('--json')) return pace(rest);
-  if (verb === 'env' && only('--all', '--json')) return (await lazy('envs')).env(rest);
   if (verb === 'pair' && only('--list')) return (await lazy('web')).pair(rest);
   if (verb === 'connect' && only('--accounts', '--json')) return (await lazy('connect')).connect(rest);
   if (verb === 'service' && rest[0] === 'status' && rest.slice(1).every(k => /^[a-z]+$/.test(k))) return (await lazy('service')).service(rest);

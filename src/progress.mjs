@@ -12,7 +12,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { HOME } from './config.mjs';
 import { identity, sessionFiles } from './proc.mjs';
-import { die, now, deadline, dur, clock } from './util.mjs';
+import { die, now, deadline, dur, clock, codexThread } from './util.mjs';
 import { bold, dim } from './style.mjs';
 
 export const FILE = path.join(HOME, 'progress.jsonl');
@@ -97,6 +97,7 @@ export async function post(args) {
   const p = {
     at: now(), who: id.who, ...((id.label || by?.agentType) && { label: id.label || by.agentType }), ...(session && { session }),
     ...(by?.agentId && by.agentId !== 'main' && { agentId: by.agentId }),
+    ...(codexThread() && { codex: codexThread() }),
     project: path.basename(where.root || process.cwd()), ...(where.branch && { branch: where.branch }),
     ...(o.task && { task: o.task }), state: o.state || 'doing', ...(eta && { eta }), text: o.text,
   };

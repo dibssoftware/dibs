@@ -42,8 +42,9 @@ import { boardJson, paceJson } from './commands.mjs';
 import { questionsJson, hours as hoursOf } from './questions.mjs';
 import { threadsJson } from './talk.mjs';
 import { recapNow, sinceOf } from './recap.mjs';
+import { agentsJson, runJson } from './picture.mjs';
+import { workJson } from './work.mjs';
 import { laterJson } from './later.mjs';
-import { envsJson } from './envs.mjs';
 import { guardJson } from './guard.mjs';
 import { servicesJson } from './service.mjs';
 import { poolJson } from './simpool.mjs';
@@ -315,6 +316,8 @@ export function snapshot(j, t = now()) {
     halt: j.halt ? { at: j.halt.at, until: j.halt.until ?? null, reason: j.halt.reason || null, by: j.halt.by || null } : null,
     // Tasks agents handed to each other (src/handoffs.mjs), open or taken: names only, never sessions.
     handoffs: (j.handoffs || []).map(x => ({ id: x.id, title: x.title, context: x.context, from: x.from, to: x.to, state: x.state, at: x.at, taker: x.taker, takenAt: x.takenAt })),
+    // Work items (src/work.mjs): in flight, and closed lately with their proof. Names only.
+    work: Array.isArray(j.work) ? j.work : [],
   };
 }
 
@@ -529,14 +532,16 @@ function historyOf(since, b, t = now()) {
 // go only from a phone paired with --allow-talk, each call signed after Face ID.
 // The paired devices list (/api/paired) is here so the dibs app can show who else can reach
 // this Mac; signing one out is a talk call.
-const REMOTE_READ = new Set(['/api/board', '/api/posts', '/api/questions', '/api/threads', '/api/later', '/api/recap', '/api/history', '/api/stats', '/api/settings', '/api/machines', '/api/paired', '/api/envs']);
+const REMOTE_READ = new Set(['/api/board', '/api/posts', '/api/questions', '/api/threads', '/api/later', '/api/recap', '/api/work', '/api/agents', '/api/history', '/api/stats', '/api/settings', '/api/machines', '/api/paired']);
+// One run's details (/api/runs/<id>): what it meant, its command (masked, as the board shows it) and its numbers.
+const REMOTE_READ_ONE = [/^\/api\/runs\/\d{1,12}$/];
 // Only for a device paired with --allow-actions. Marking a thread read (/api/read) is here, not
 // with the talk calls: it tells no agent anything, so a phone can do it on opening a thread
 // without asking for Face ID.
 // Dismissing an alert and setting the hours change what the person is shown and when, and
 // tell no agent anything.
 const REMOTE_ACT = [/^\/api\/jobs\/[^/]+\/(boost|pause|resume|stop)$/, /^\/api\/cap$/, /^\/api\/pace$/, /^\/api\/later\/[^/]+\/cancel$/, /^\/api\/read$/,
-  /^\/api\/alerts\/dismiss$/, /^\/api\/hours$/];
+  /^\/api\/alerts\/dismiss$/, /^\/api\/hours$/, /^\/api\/work\/[^/]+\/drop$/];
 // Any paired device, about itself only: the dibs app signing up for notifications (src/relay.mjs
 // registerPush, which handles it before api(), on the session's own device record).
 const REMOTE_SELF = new Set(['/api/push']);
@@ -548,7 +553,7 @@ export const talkRoute = (method, route) => method === 'POST' && REMOTE_TALK.som
 // null when a remote device may make this call, else 'look' (it needs --allow-actions), 'talk'
 // (it needs --allow-talk and a signed call: signed) or 'local' (never remotely).
 export function remoteAccess(method, route, canAct, signed = false) {
-  if (method === 'GET' && REMOTE_READ.has(route)) return null;
+  if (method === 'GET' && (REMOTE_READ.has(route) || REMOTE_READ_ONE.some(r => r.test(route)))) return null;
   if (method === 'POST' && REMOTE_SELF.has(route)) return null;
   if (method === 'POST' && REMOTE_ACT.some(r => r.test(route))) return canAct ? null : 'look';
   if (talkRoute(method, route)) return signed ? null : 'talk';
@@ -603,10 +608,14 @@ export async function api({ method = 'GET', path: where = '/', body = null, sess
         return ok(scrub({ ...j, threads: j.threads.map(th => ({ ...th, messages: th.messages.slice(-THREAD_SHOWN) })) }));
       }
       if (route === '/api/later') return ok(scrub(fresh('later', () => laterJson()).jobs));
-      // Every project's environments: what's on each, who has it now, and its last turns (src/envs.mjs).
-      if (route === '/api/envs') return ok(scrub(fresh('envs', () => ({ envs: envsJson({ st: peek() }) }))));
       // ?since=<ms>: the browser's own last look (the page keeps it), so each device catches up from its own.
       if (route === '/api/recap') return ok(scrub(recapNow(sinceOf(Number(q.get('since'))))));
+      // Every work item with its log and proof, and agents' progress tasks as items (src/work.mjs). ?all=1: closed ones too.
+      if (route === '/api/work') { const all = q.get('all') === '1'; return ok(scrub(fresh(`work ${all}`, () => workJson({ all })))); }
+      // Each agent in plain words (src/picture.mjs): for, needs you, blocked, now, plan, results, latest.
+      if (route === '/api/agents') return ok(scrub(fresh('agents', () => agentsJson())));
+      const run = route.match(/^\/api\/runs\/([^/]+)$/);
+      if (run) { const r = runJson(idOf(run[1])); return r ? ok(scrub(r)) : { status: 404, json: { error: `dibs has no record of run #${run[1]}. Runs are kept 30 days.` } }; }
       if (route === '/api/history') {
         const since = spanOf(q.get('since'));
         return ok(fresh(`history ${since}`, () => historyOf(since, board()), EVENTS_FRESH));
@@ -629,6 +638,14 @@ export async function api({ method = 'GET', path: where = '/', body = null, sess
       return { status: 404, json: { error: 'not here' } };
     }
     if (method !== 'POST') return { status: 405, json: { error: 'GET to read, POST to change' } };
+    // Dropping a work item, as dibs work drop: its maker and whoever claimed it are told, by name. The reason
+    // reaches them only from the Mac or a call signed after Face ID (a), like a job's stop.
+    const item = route.match(/^\/api\/work\/([^/]+)\/drop$/);
+    if (item) {
+      const id = /^[wh]?\d{1,9}$/i.test(item[1]) ? `w${item[1].replace(/^[wh]/i, '')}` : bad('a work item id looks like w3');
+      const why = a.reason == null || a.reason === '' ? [] : [words(textOf(a.reason, MAX_REASON, 'the reason').replace(/[\r\n]+/g, ' '))];
+      return act(['work', 'drop', id, ...why]);
+    }
     const job = route.match(/^\/api\/jobs\/([^/]+)\/(boost|pause|resume|stop)$/);
     if (job) {
       const id = idOf(job[1]), verb = job[2];
@@ -732,6 +749,7 @@ const TOOLS = [
   { name: 'agents', description: 'One entry per agent: its jobs, its tasks with their latest progress and expected finish time (from dibs progress posts), and when it last posted.', inputSchema: { type: 'object', properties: {} } },
   { name: 'progress', description: 'Progress posts agents wrote with dibs progress, newest last. Filter by agent name and by how far back to look.', inputSchema: { type: 'object', properties: { agent: { type: 'string', description: 'session name, as on the board' }, since_minutes: { type: 'number', description: 'only posts newer than this many minutes (default 180)' }, limit: { type: 'number', description: 'at most this many posts (default 100, max 400)' } } } },
   { name: 'agent', description: "One agent's whole picture: its jobs, its tasks and every progress post it wrote in the last day.", inputSchema: { type: 'object', properties: { name: { type: 'string', description: 'session name, as on the board' } }, required: ['name'] } },
+  { name: 'work', description: 'Shared work items (dibs work and dibs handoff) and agents\' progress tasks: who has each, what is blocked and why, what nobody has claimed, and what closed lately with its proof (the passing run and commit dibs checked, or no proof).', inputSchema: { type: 'object', properties: {} } },
   { name: 'questions', description: 'Questions agents asked the person that are still open: who asked, what, the options offered and the recommended one, how urgent, and how long it has waited.', inputSchema: { type: 'object', properties: {} } },
   { name: 'history', description: 'What happened on this machine: busy time per resource, waits and who waited, by agent and by hour.', inputSchema: { type: 'object', properties: { since: { type: 'string', enum: SPANS, description: 'how far back (default 7d)' } } } },
   { name: 'resource', description: 'One resource (test, sim, xcode-build, playwright, heavy, deploy, ...): who holds it and who waits (dibs who), and when a new job would get it if asked now (dibs when).', inputSchema: { type: 'object', properties: { res: { type: 'string', description: 'resource name, as on the board' } }, required: ['res'] } },
@@ -787,6 +805,12 @@ async function callTool(name, a = {}) {
     try { since = spanOf(a.since); agent = a.agent ? nameOf(a.agent) : null; } catch (e) { throw fail(400, e.message, { rpc: -32602 }); }
     const st = statsFor(since, agent, t);
     return { text: statsText(st).map(oneLine).join('\n'), data: st };
+  }
+  if (name === 'work') {
+    const items = workJson({ t }).items;
+    if (!items.length) return { text: 'No work items or open progress tasks.', data: [] };
+    return { text: items.map(i => `${i.id} "${oneLine(i.title)}": ${i.state}${i.owner ? `, ${oneLine(i.owner)} has it` : ''}`
+      + `${i.blocked ? `, blocked: ${oneLine(i.blocked)}` : ''}${i.proof ? `, ${i.proof.line}` : ''}.`).join('\n'), data: items };
   }
   if (name === 'questions') {
     const qs = scrub(await cliJson(['questions', '--json'])).questions.filter(q => q.state === 'open');

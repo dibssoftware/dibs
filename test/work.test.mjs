@@ -167,3 +167,20 @@ test('the page, paired phones and the board read work items, with each done one\
   assert.deepEqual(board(home).work.map(i => [i.id, i.state, i.proof.line]), [['w1', 'done', 'no proof']]);
   assert.match(ok(sync(home, [], as('viewer'))).out, /Work +w1 "on the board" +done by api [^,]+, no proof/);
 });
+
+test('the apps drop a work item as the person: it reads dropped, whoever claimed it is told, and a look-only phone may not', async t => {
+  const web = await import('../src/web.mjs');
+  t.after(() => fs.rmSync(path.join(HOME, 'handoffs.json'), { force: true }));
+  ok(sync(HOME, ['work', 'add', 'drop me'], person));
+  const id = items(HOME).find(i => i.title === 'drop me').id;
+  ok(sync(HOME, ['work', 'claim', id], as('api')));
+  const r = await web.api({ method: 'POST', path: `/api/work/${id}/drop`, body: { reason: 'not needed after the redesign' } });
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  const x = items(HOME).find(i => i.id === id);
+  assert.equal(x.state, 'dropped');
+  assert.match(sync(HOME, ['threads', '--json']).out, /dropped by the person: stop working on it/i);
+  assert.equal((await web.api({ method: 'POST', path: `/api/work/${id}/drop`, body: {} })).status, 404, 'dropped already');
+  assert.equal((await web.api({ method: 'POST', path: '/api/work/nope/drop', body: {} })).status, 400);
+  assert.equal(web.remoteAccess('POST', `/api/work/${id}/drop`, false), 'look');
+  assert.equal(web.remoteAccess('POST', `/api/work/${id}/drop`, true), null);
+});

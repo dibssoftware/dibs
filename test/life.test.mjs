@@ -122,11 +122,16 @@ fs.writeFileSync = function (f, ...a) {
   assert.equal(line.started, false);
 });
 
-test('every run ends with one line saying its number, wait, run time and exit code', t => {
+test('every run ends with one sentence saying how it went and how long it took, its number last', t => {
   const h = tmp(t);
   const r = sync(h, ['run', 'test', '--', 'sh', '-c', 'exit 4']);
   assert.equal(r.code, 4);
-  assert.match(r.err, /dibs: #\d+ test, waited \d+s, ran \d+s, exit 4\n$/);
+  assert.match(r.err, /dibs: tests failed \(exit 4\) after \d+s\. #\d+\n$/);
+  assert.doesNotMatch(r.err, /sh exited with code/, 'one line, not two');
+  const ok = sync(h, ['run', 'xcode-build', '-m', 'Archive build 214', '--', 'true']);
+  assert.match(ok.err, /dibs: "Archive build 214" worked in \d+s\. #\d+\n$/);
+  // A command's code that looks like one of dibs's own says whose it is.
+  assert.match(sync(h, ['run', 'deploy', '--', 'sh', '-c', 'exit 75']).err, /dibs: the deploy failed \(exit 75, your command's code, not dibs's\) after \d+s\. #\d+\n$/);
 });
 
 test('--after #id joins the line only once that job has ended', async t => {

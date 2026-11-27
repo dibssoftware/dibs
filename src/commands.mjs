@@ -5,7 +5,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { resCfg, machine, HOME, paths, PACES, PACE_OVERLAP, paced, paceKnobs, hardware, writePace, loadConfig } from './config.mjs';
-import { logChange } from './owner.mjs';
+import { logChange, actor } from './owner.mjs';
 import { identity, isMine, tag, makeAlive } from './proc.mjs';
 import { launch, stopTree, processes, descendants, which, starts, scoped, watchdog, OS } from './platform.mjs';
 import { withState, withStateIfRoom, history, record, peakOf, peek, pidsOf, KEEP_PLACE } from './state.mjs';
@@ -177,10 +177,9 @@ export async function run(o, cfg) {
     // Over the quick lane's limit: its next runs wait their turn until one comes in under (src/schedule.mjs quickPass).
     const under = cfg.quickUnder == null ? null : ms(cfg.quickUnder);
     if (took != null && under != null && took >= under) say(`this took ${dur(took)}, over the ${dur(under)} the quick lane is for, so its next runs wait their turn until one finishes in under ${dur(under)}.`);
-    // A failing command's code can look like one of dibs's own (75, 74, 127), so say whose it is.
-    if (code && code < 128) say(`${path.basename(o.cmd[0])} exited with code ${code}${DIBS_CODES.has(code) ? ". That's your command's code, not dibs's" : ''}.`);
-    // One line that says it all, for an agent that has lost the output above (a compacted context).
-    say(`#${lease.id} ${lease.res.map(r => short(r)).join(',')}, waited ${dur(lease.waited || 0)}, ${ran == null ? 'never started' : `ran ${dur(now() - ran)}`}, exit ${code}`);
+    // One line that says it all, for an agent that has lost the output above (a compacted context)
+    // and for the person glancing at its session. The id goes last, for agents that look for it.
+    say(endLine(lease, code, ran == null ? null : now() - ran));
     process.exit(code);
   };
   // Signals are handled from here on, before the slow steps below, so one that
@@ -225,6 +224,24 @@ export async function run(o, cfg) {
   // No last track(): once the child has exited, its process groups are found by the
   // reaping below (finish), and walking the process table here cost 30 ms of every return.
   child.on('exit', (code, sig) => finish(code ?? signalExit(sig)));
+}
+
+// What a run's end says on its own: "tests passed in 2m04s (waited 3s). #26565",
+// "the build failed (exit 65) after 41s. #26566". With -m, its words lead: "Full suite" failed (exit 1) after 3m00s.
+const SUBJECT = { test: ['tests', 'passed', 'failed'], playwright: ['browser tests', 'passed', 'failed'], 'xcode-build': ['the build', 'worked', 'failed'],
+  deploy: ['the deploy', 'worked', 'failed'], sim: ['the simulator run', 'worked', 'failed'], 'sim-own': ['the simulator run', 'worked', 'failed'] };
+export function endLine(lease, code, ranMs) {
+  const res = lease.res.map(r => short(r));
+  const [what, good, bad] = SUBJECT[res.find(r => SUBJECT[r])] || ['it', 'worked', 'failed'];
+  const subject = lease.purpose ? `"${String(lease.purpose).replace(/\s+/g, ' ').trim().slice(0, 80)}"` : what;
+  const waited = (lease.waited || 0) >= 1000 ? ` (waited ${dur(lease.waited)})` : '';
+  // A failing command's code can look like one of dibs's own (75, 74, 127), so say whose it is.
+  const exit = DIBS_CODES.has(code) ? `exit ${code}, your command's code, not dibs's` : `exit ${code}`;
+  const verdict = ranMs == null ? `never started (exit ${code})${waited}`
+    : code === 0 ? `${good} in ${dur(ranMs)}${waited}`
+    : code >= 128 ? `was stopped (exit ${code}) after ${dur(ranMs)}${waited}`
+    : `${bad} (${exit}) after ${dur(ranMs)}${waited}`;
+  return `${subject} ${verdict}. #${lease.id}`;
 }
 
 // A run the watcher stopped while it sat paused for low disk (src/preempt.mjs
@@ -754,7 +771,11 @@ export async function status(o, cfg) {
   if (o.json) return json(boardJson(s, cfg, { hist, m, t, rc, away }));
   stamp(o, 'status');
   const me = caller(o);
-  if (!o.detail) return console.log(plainStatus(s, cfg, hist, m, t, rc, away, broken, me).join('\n'));
+  // The person at the terminal reads agents first, in plain words; agents keep the board as it was, resources first,
+  // since they read it to plan (src/picture.mjs).
+  const person = !me.agent && !actor().agent;
+  const agentsFirst = person && !o.detail ? (await import('./picture.mjs')).agentLines(t) : null;
+  if (!o.detail) return console.log(plainStatus(s, cfg, hist, m, t, rc, away, broken, me, agentsFirst).join('\n'));
   const b = boardOf(s, cfg, hist, t, me);
   // With other machines to show, this one's section gets its name too.
   const others = (away?.machines || []).some(x => x.name !== rc.name);
@@ -791,12 +812,17 @@ export async function status(o, cfg) {
 
 // Plain `dibs`: the one thing that matters most, then what each line is doing,
 // for someone who's never seen dibs. `dibs --detail` is the full board, with ids and numbers.
-function plainStatus(s, cfg, hist, m, t, rc, away, broken, me) {
+// agentsFirst: the agents' lines the person's board opens with (null for an agent).
+function plainStatus(s, cfg, hist, m, t, rc, away, broken, me, agentsFirst = null) {
   const p = plainBoard(s, cfg, hist, t, m, me);
   const agent = !!me.agent;
-  const out = [bold(headline(p))];
-  // What's wrong comes before anything else, so it can't be missed.
-  const alerted = alertLines(scanAlerts({ s, cfg, hist, m, t }).filter(a => onBoard(a, t)), t);
+  const out = [...(agentsFirst?.length ? [...agentsFirst, ''] : []), bold(headline(p))];
+  // What's wrong comes before anything else, so it can't be missed. The person sees what has
+  // cleared up as one count, not a line each.
+  const listed = scanAlerts({ s, cfg, hist, m, t }).filter(a => onBoard(a, t));
+  const cleared = agentsFirst ? listed.filter(a => a.resolvedAt) : [];
+  if (cleared.length) out.push(dim(`${cleared.length} alert${cleared.length === 1 ? '' : 's'} cleared since ${clock(Math.min(...cleared.map(a => a.resolvedAt)))}.`));
+  const alerted = alertLines(listed.filter(a => !cleared.includes(a)), t);
   if (alerted.length) out.push('', ...alerted, '');
   // An agent reading the board wants its own place first.
   if (agent) {

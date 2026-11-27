@@ -17,7 +17,7 @@ dibs runs on this machine. Agents take turns through it on the simulator, Xcode 
 - Exit 75: it gave up waiting and your command never ran; run the same command again. Exit 74: it can't fit on this disk, or its wait limit ran out; low disk just means a wait.
 - Decide what you can undo yourself. Ask the person only before something you can't undo (`dibs question ... --one-way`). Lines starting "Message from the person:" are theirs: act on them.
 - Post progress as you work: `dibs progress "what you did or found" --task <name> --eta 30m`, then `--done`.
-- The rest (holding across tool calls, file leases, asking or handing work to other agents, other machines, every exit code, overriding jobs, questions) is in the dibs skill and in `dibs help`.
+- The rest (holding across tool calls, file leases, shared work (`dibs work next` claims it), asking other agents, other machines, every exit code, overriding jobs, questions) is in the dibs skill and in `dibs help`.
 ```
 <!-- dibs:rules:end -->
 
@@ -32,9 +32,6 @@ dibs hold sim --for 20m -m "screenshot pass"           # across several tool cal
 dibs release sim
 dibs hold 'files:src/auth/**' -m "auth refactor"       # other agents' edits there are turned away
 dibs run quota:asc --cost 3 -- ./upload.sh             # share an API's rate limit between scripts
-dibs run env:staging -m "ship" -- ./deploy.sh staging   # one holder per project; hear what the last one left there first
-dibs env staging left "deployed web@1a2b3c"             # say what you left there (during your turn, or just after)
-dibs env [staging] [--all] [--json]                     # who has each environment now, and what each turn left
 dibs when sim           # when you'd get it, without joining the line
 dibs who sim            # who holds it, until when, who's next
 dibs why                # where you are, when you start, what you're waiting for (--detail: the math)
@@ -55,14 +52,17 @@ dibs tell --all "no deploys until 15:00"       # every agent running here: Claud
 dibs tell api "which port is staging on?" --wait 5m   # wait for its answer (its dibs say --to you) and print only that; exit 75: none in time
 dibs handoff "fix the flaky login test" --to api -m "fails 1 in 5 on CI"   # hand work over; no --to: whichever agent takes it first
 dibs handoff take h3    # then: dibs handoff done h3 "what you did", or back h3 "why"; the sender hears each. dibs handoff list
+dibs work               # shared work: who has what, what's blocked and why, what's done and its proof (progress tasks too)
+dibs work add "fix the login test" --goal "passes 20 runs" --after w2 --files 'src/auth/**'   # any agent can claim it (--to <agent>: that one)
+dibs work next          # claim the oldest item you can take (exit 1: none); dibs work claim w3 for that one
+dibs work done w3 "what you did"   # closes it with proof dibs checked: your last passing dibs run since the claim, a commit made since (or --commit <sha>)
 dibs halt --for 7m -m "restarting the mini"   # no new dibs job starts until then; running ones go on; every agent is told. dibs halt off
 dibs alerts             # what's wrong and the one fix for each: long waits, memory holding work back (and what to close), stuck jobs, failed or lost jobs, dibs itself, a full disk
 dibs alerts dismiss <id>   # close one for a day; it comes back if its cause is still there
 dibs listen                                    # an agent waits for a message (run_in_background), as long as its session lives
 dibs history            # the last 7 days: busy time, waits and who waited, by resource, agent and hour
 dibs recap              # since your last look: tasks done and stuck, deadlines missed, decisions made without you, notes
-dibs disk               # who fills the disk: each session's scratch folder and marked folders, what grew, each one's share
-dibs disk add <dir>     # a worktree or build folder you made: dibs deletes it 30 minutes after your session ends (dibs disk keep <dir> undoes)
+dibs agents             # each agent in plain words: what it's for, what it needs from you, what blocks it, what it's doing, its plan, what its runs meant (--json: the page's /api/agents)
 dibs stats              # waits against run times, today and the last 7 days: the share of jobs that waited longer than they ran
 dibs stats --me         # your own: jobs, run and wait time, failures by exit code, what held you back, top commands, ETAs met (--agent <name>, --since 30d, --json)
 dibs later sim --at 02:00 -m "snapshot suite" -- ./snapshots.sh   # run it tonight; returns at once with its id
@@ -98,13 +98,14 @@ Open http://127.0.0.1:7421 and type the code. The rail on the left switches betw
 - **Messages**: one thread per agent. What you send reaches the agent with its next tool call.
 - **Stats**: run and wait time by agent and by resource, how often jobs waited longer than they ran, failures by exit code, what held jobs back, top commands, ETAs met, a daily trend, a day-by-hour heatmap, and the machine's load, memory and disk over time. Agents get the same numbers from `dibs stats --me`.
 - **Scheduled**: `dibs later` runs coming up and ended this week; cancel one.
+- **Work**: every work item and handoff in flight: who has it, what's blocked and why, what nobody has claimed, and what closed lately as `done, proved by: suite passed 12:04, commit 1a2b3c4` or `done, no proof` (in red). Proof is only what dibs checked itself: the agent's last passing `dibs run` since it claimed the item, and a commit git has. A URL or build number the agent names is shown as its word. `/api/work` has every item with its log and proof.
 - **While you were away**: back after 15 minutes or more, the page starts with what agents finished, what they're stuck on, what missed a deadline and what they decided without you. `dibs recap` says the same in a terminal, and your phone gets a notification when an agent finishes a task or says it's stuck.
 - **History**: `dibs history` for the past day, week or 30 days, and every override with who made it.
 - **Settings**: the speed (`dibs pace`), your hours, and the Claude Code hook.
 
 Every change on the page runs the same CLI command you would, as you, so `dibs history` and the board name you, and the CLI's own rules apply. Changes need the page's sign-in; nothing else can make them.
 
-The same server is an MCP server at `http://127.0.0.1:7421/mcp`, so your own Claude can answer "what are my agents doing?". Add it to Claude Code with `claude mcp add --transport http dibs http://127.0.0.1:7421/mcp`; the client opens a sign-in page in your browser, and you type a code from `dibs pair`. With a plain `dibs pair` code it gets read-only tools: `board`, `agents`, `agent`, `progress`, `stats`, `questions`, `history`, `resource`, `machines` and `messages`. A code from `dibs pair --allow-actions` adds tools that act: post progress, answer questions, message agents and you, hold and release, and boost, pause, resume and stop jobs. It acts as an agent named after the client (`mcp-<name>`), never as you, so agents treat its messages as a peer's. A model reads text agents wrote, and text can steer a model, so give actions only to a client you'd trust with them. A code from `dibs pair --allow-commands` also lets a client signed in here (never through mcp.dibs.cc) queue commands to run on this Mac with `queue_run`, the way `dibs later` does. `dibs pair --list` shows what's signed in and `dibs pair --revoke <id|all>` signs it out.
+The same server is an MCP server at `http://127.0.0.1:7421/mcp`, so your own Claude can answer "what are my agents doing?". Add it to Claude Code with `claude mcp add --transport http dibs http://127.0.0.1:7421/mcp`; the client opens a sign-in page in your browser, and you type a code from `dibs pair`. With a plain `dibs pair` code it gets read-only tools: `board`, `agents`, `agent`, `progress`, `stats`, `questions`, `history`, `resource`, `machines`, `messages` and `work`. A code from `dibs pair --allow-actions` adds tools that act: post progress, answer questions, message agents and you, hold and release, and boost, pause, resume and stop jobs. It acts as an agent named after the client (`mcp-<name>`), never as you, so agents treat its messages as a peer's. A model reads text agents wrote, and text can steer a model, so give actions only to a client you'd trust with them. A code from `dibs pair --allow-commands` also lets a client signed in here (never through mcp.dibs.cc) queue commands to run on this Mac with `queue_run`, the way `dibs later` does. `dibs pair --list` shows what's signed in and `dibs pair --revoke <id|all>` signs it out.
 
 It answers only on 127.0.0.1 unless you pass `--bind <address>` (your Tailscale address, say), and only to requests that name that address, so a web page can't reach it by DNS rebinding. Codes and tokens are stored hashed in `~/.dibs/web.json`. After 10 wrong codes in 10 minutes every try is refused until the window passes; open codes stay good. To let claude.ai or another Claude account read your board, `dibs relay mcp on` serves it at `https://mcp.dibs.cc/mcp` through the relay (docs/relay.md).
 
@@ -127,11 +128,10 @@ Agents branch on these, so they don't change.
 | 74 | this run can't fit on this disk even when it's empty of other jobs, or (outside Claude Code) its wait limit ran out while disk held it. Low disk otherwise just means you wait. Other sessions' `/private/tmp/claude-*` folders are off limits for making room |
 | 76 | lost the coordinator or the other machine before a remote job started. Nothing ran there: sending it again is safe |
 | 77 | lost the other machine after a remote job started. It may have run, or may still be running: check before running it again |
-| 78 | refused, nothing ran: the person said no to a one-way environment (`env:prod`). Don't run it again unless they say otherwise |
 | 127 | the command didn't start |
-| 2 | bad usage, a job asking more memory or cores than the machine ever hands out (it says the most it can ask), a resource name close to a real one (`simulator` for `sim`), an environment the project doesn't name in its `.dibs.json` (`env:stagin`: it says the closest), an agent's high or urgent boost without `-m`, `--on` on a machine that isn't in a group, or a `dibs run` you already have waiting or running (wait for that one) |
+| 2 | bad usage, a job asking more memory or cores than the machine ever hands out (it says the most it can ask), a resource name close to a real one (`simulator` for `sim`), an agent's high or urgent boost without `-m`, `--on` on a machine that isn't in a group, or a `dibs run` you already have waiting or running (wait for that one) |
 | 3 | `dibs listen --for <time>` heard nothing in that time (without `--for` it has no limit). Run it again to keep listening |
-| 1 | nothing matched: `mine` with nothing held (the clean result after a release), `release` with nothing to give back, `tell` or `handoff --to` an agent dibs doesn't know, `tell --all` with no agent running, a handoff already taken or closed, `halt off` with no halt on. |
+| 1 | nothing matched: `mine` with nothing held (the clean result after a release), `release` with nothing to give back, `tell` or `handoff --to` an agent dibs doesn't know, `tell --all` with no agent running, a handoff or work item already taken or closed, `dibs work next` with nothing free, `dibs work done --commit` naming a commit git doesn't have, `halt off` with no halt on |
 | 70 | dibs itself crashed: a bug in dibs, not your command. Report it with `dibs ask "..."`. If your command already ran, you get its code instead |
 
 Inside Claude Code, `dibs run` waits as long as it takes: when the tool call hits its timeout, Claude Code moves it to the background and tells the agent when it ends. Everywhere else (Codex, scripts, a terminal) dibs gives up after 8 minutes with exit 75, which fits a 10-minute tool call. `--wait` lifts the limit, `--max-wait 20m` sets your own.
@@ -150,7 +150,6 @@ Inside Claude Code, `dibs run` waits as long as it takes: when the tool call hit
 | any other name | 1 | 1G | 1 | | no |
 | `files:<path or glob>` | one holder per path | 0 | 0 | | no |
 | `quota:<name>` | a token bucket from config | 0 | 0 | | no |
-| `env:<name>`, `account:<name>` | 1 per project, any number of projects | 0 | 0 | | no |
 
 A name close to a real one (`simulator`, `tests`, `xcode`) is refused with exit 2 and the right name, since two agents slipping differently would both get the real thing at once. A name of your own that looks like none of them starts a queue of its own.
 
@@ -158,7 +157,7 @@ Running jobs share a budget of 8 GB and 6 cores while the machine is busy, so li
 
 ## The rest of docs/
 
-- [docs/scheduling.md](scheduling.md): how a turn is decided, what a lease guarantees, nested runs, measuring what jobs use, rate-limit quotas, pausing low-priority work, `dibs pace`, running jobs side by side, resetting a resource after each use, environments and accounts with what's on them, throttling
+- [docs/scheduling.md](scheduling.md): how a turn is decided, what a lease guarantees, nested runs, measuring what jobs use, rate-limit quotas, pausing low-priority work, `dibs pace`, running jobs side by side, resetting a resource after each use, throttling
 - [docs/files.md](files.md): file leases, and which edits the guard turns away
 - [docs/questions.md](questions.md): agents queuing questions for the person, `--wait`, working hours
 - [app/README.md](../app/README.md): the Mac app

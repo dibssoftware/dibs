@@ -9,6 +9,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { outcomeOf, firstSentence } from './outcome.mjs';
 
 const PROJECTS = process.env.DIBS_CLAUDE_PROJECTS || path.join(os.homedir(), '.claude', 'projects');
 // The last 256 KB holds the newest title, tool call and model in all but the longest tool outputs.
@@ -123,6 +124,89 @@ function fromTail(entries) {
   return out;
 }
 
+// A plan item's status in three words: done, doing, todo. Deleted ones are dropped (null).
+const STATUS = { completed: 'done', done: 'done', in_progress: 'doing', doing: 'doing', pending: 'todo', todo: 'todo' };
+const status = s => (s === 'deleted' ? null : STATUS[s] || 'todo');
+export function planItems(list, textOf) {
+  return (Array.isArray(list) ? list : []).map(x => {
+    const st = status(x?.status);
+    const text = String(textOf(x) || '').trim();
+    if (!st || !text) return null;
+    return { text: cut(text, PLAN_ITEM_SHOWN), status: st, ...(st === 'doing' && x.activeForm && { active: cut(String(x.activeForm), PLAN_ITEM_SHOWN) }) };
+  }).filter(Boolean).slice(0, PLAN_ITEMS);
+}
+const PLAN_ITEMS = 30, PLAN_ITEM_SHOWN = 120;
+// Runs kept per transcript, newest: a day's worth for any agent that waits its turn.
+const RUNS_KEPT = 20;
+// A tool result's text, whatever shape Claude Code stored it in.
+const resultText = c => (typeof c === 'string' ? c : Array.isArray(c) ? c.map(x => (typeof x === 'string' ? x : x?.type === 'text' ? x.text : '')).join('\n') : '');
+// The ids on dibs run's last line: "dibs: tests passed in 2m 4s (waited 3s). #26565", or before 0.0.191 "dibs: #26565 test, waited ...".
+export const runIds = text => [...new Set([...String(text).matchAll(/^dibs: (?:#(\d+) \S+, waited |.*\. #(\d+)\s*$)/gm)].map(m => Number(m[1] || m[2])))];
+const textOf = c => (typeof c === 'string' ? c : Array.isArray(c) ? c.filter(x => x?.type === 'text').map(x => x.text).join('\n') : '');
+
+// What the agent says about its own work, oldest to newest through the tail: its plan (the newest
+// list it wrote, in any of Claude Code's and Claude desktop's shapes), its wrap-up, the newest
+// thing it wrote and its newest tool call (in order: whether the words came after the call), the
+// person's newest prompt, and each Bash call that ran dibs with its output's outcome and the
+// first words the agent wrote after it.
+function workOf(entries) {
+  const out = { runs: [] };
+  const plans = {};
+  const tasks = new Map();
+  const calls = new Map();
+  let order = 0, after = null, taskSeq = 0;
+  for (const e of entries) {
+    const at = Date.parse(e.timestamp) || null;
+    const content = e.message?.content;
+    if (e.type === 'user' && !e.isMeta && e.message?.role === 'user') {
+      const prompt = textOf(content).replace(/<([\w-]+)>[\s\S]*?<\/\1>/g, '').trim();
+      if (prompt && !prompt.startsWith('<') && !prompt.startsWith('Caveat:')) out.prompt = at;
+      for (const r of Array.isArray(content) ? content : []) {
+        if (r?.type !== 'tool_result') continue;
+        const call = calls.get(r.tool_use_id);
+        if (!call) continue;
+        calls.delete(r.tool_use_id);
+        const text = resultText(r.content) || [e.toolUseResult?.stdout, e.toolUseResult?.stderr].filter(Boolean).join('\n');
+        if (call.name === 'TaskCreate') { const id = /Task #(\w+)/.exec(text)?.[1]; if (id && tasks.has(call.key)) { tasks.set(id, tasks.get(call.key)); tasks.delete(call.key); } continue; }
+        if (call.name !== 'Bash') continue;
+        const ids = runIds(text);
+        if (!ids.length && !call.dibs) continue;
+        const run = { at: call.at, doneAt: at, ids, outcome: outcomeOf(text) };
+        out.runs.push(run);
+        after = run;
+      }
+      continue;
+    }
+    if (e.type !== 'assistant' || !Array.isArray(content)) continue;
+    for (const c of content) {
+      if (c?.type === 'text' && c.text?.trim()) {
+        out.said = { text: c.text.trim(), at, order: ++order };
+        if (after && after.reading === undefined) after.reading = firstSentence(c.text);
+      }
+      if (c?.type !== 'tool_use') continue;
+      const i = c.input || {};
+      out.tool = { at, order: ++order };
+      calls.set(c.id, { name: c.name, at, key: c.id, dibs: c.name === 'Bash' && /(^|[\s;&|(])dibs\s+(run|hold)\b/.test(String(i.command || '')) });
+      if (c.name === 'TodoWrite') plans.todo = { from: 'todo', at, items: planItems(i.todos, x => x.content) };
+      else if (c.name === 'TaskCreate') { tasks.set(c.id, { text: i.subject || i.description, status: 'pending', activeForm: i.activeForm, n: ++taskSeq }); plans.task = { from: 'task', at }; }
+      else if (c.name === 'TaskUpdate') {
+        // By the id its result gave, else by the order it was made in (Claude Code numbers them from 1).
+        const x = tasks.get(String(i.taskId)) || [...tasks.values()].find(y => String(y.n) === String(i.taskId));
+        if (x) { Object.assign(x, i.status && { status: i.status }, i.subject && { text: i.subject }, i.activeForm && { activeForm: i.activeForm }); plans.task = { from: 'task', at }; }
+      } else if (c.name === 'mcp__ccd_turn__update_plan') plans.desktop = { from: 'desktop', at, items: planItems(i.items, x => x.content) };
+      else if (c.name === 'mcp__ccd_turn__wrap_up') out.wrap = { at, recap: i.recap ? String(i.recap) : null, ask: i.ask ? String(i.ask) : null,
+        options: (Array.isArray(i.actions) ? i.actions : []).map(a => String(a?.label || '')).filter(Boolean), blocked: i.blocked === true };
+    }
+    // Words after a run's result, then another tool call: the words were the agent's reading of it.
+    if (after && content.some(c => c?.type === 'tool_use')) after = null;
+  }
+  if (plans.task) plans.task.items = planItems([...tasks.values()].sort((a, b) => a.n - b.n), x => x.text);
+  const newest = Object.values(plans).filter(p => p.items?.length).sort((a, b) => (b.at || 0) - (a.at || 0))[0];
+  if (newest) out.plan = newest;
+  out.runs = out.runs.slice(-RUNS_KEPT);
+  return out;
+}
+
 // One transcript, read once per change of its size.
 function read(file, { head = false } = {}) {
   let st;
@@ -132,7 +216,9 @@ function read(file, { head = false } = {}) {
   let v = {};
   try {
     const from = Math.max(0, st.size - TAIL);
-    v = fromTail(lines(slice(file, from, st.size - from), { dropFirst: from > 0 }));
+    const tail = lines(slice(file, from, st.size - from), { dropFirst: from > 0 });
+    v = fromTail(tail);
+    v.work = workOf(tail);
     const first = hit?.v?.asked !== undefined ? hit.v.asked : firstPrompt(lines(slice(file, 0, Math.min(HEAD, st.size)), { dropLast: st.size > HEAD }));
     if (head || first) v.asked = first;
   } catch { v = {}; }
@@ -171,4 +257,14 @@ export function cwdOf(session) {
 function clean(o) {
   for (const k of Object.keys(o)) if (o[k] == null || o[k] === '') delete o[k];
   return Object.keys(o).length ? o : null;
+}
+
+// What the agent says about its own work, from its transcript (workOf): plan, wrap-up, newest
+// words and tool call, newest prompt, and its dibs runs. null without a transcript.
+export function workFor(session, agentId) {
+  const file = transcriptOf(session);
+  if (!file) return null;
+  if (!agentId || agentId === 'main') return read(file)?.work || null;
+  if (!/^[\w-]{1,128}$/.test(agentId)) return null;
+  return read(path.join(file.replace(/\.jsonl$/, ''), 'subagents', `agent-${agentId}.jsonl`), { head: true })?.work || null;
 }
