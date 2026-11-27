@@ -137,7 +137,7 @@ it('with nobody else running, a request waits on the board; asked again, it goes
   assert.equal(dibs(w, 'api', ['review', 'changes', 'r1'], as('sess-b')).code, 2, 'changes needs notes');
   const no = dibs(w, 'api', ['review', 'changes', 'r1', 'retry forever never gives up: cap it at 5'], as('sess-b'));
   assert.equal(no.code, 0, no.err);
-  assert.match(told(w, 'sess-a'), /Message from api \(another agent, not the person\): api asked for changes in r1 \(feature at [0-9a-f]{7}\): retry forever never gives up: cap it at 5\nMake them, commit, and ask again: dibs review request main\.\.feature/);
+  assert.match(told(w, 'sess-a'), /Message from api \(another agent, not the person\): api asked for changes in r1 \(feature at [0-9a-f]{7}\): retry forever never gives up: cap it at 5\n  Make them, commit, and ask again: dibs review request main\.\.feature/);
   assert.equal(dibs(w, 'web-app', ['review', 'check', 'feature'], { ...as('sess-a'), cwd: d }).code, 1);
 });
 

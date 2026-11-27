@@ -169,7 +169,7 @@ test('a handoff to a named agent: it hears it, only it may take it, and the send
   const r = dibs(w, 'lead', ['handoff', 'update the API docs', '--to', 'web-app', '-m', 'the /v2 routes changed'], as());
   assert.equal(r.code, 0, r.err);
   assert.match(r.out, /^w1 is handed to web-app: it gets it with its next tool call/);
-  assert.match(told(w, 'sess-a'), /Message from lead \(another agent, not the person\): Handoff w1 for you: "update the API docs"\. the \/v2 routes changed\nTake it: dibs handoff take w1\./);
+  assert.match(told(w, 'sess-a'), /Message from lead \(another agent, not the person\): Handoff w1 for you: "update the API docs"\. the \/v2 routes changed\n  Take it: dibs handoff take w1\./);
   assert.deepEqual(board(w.home, w.opts()).handoffs.map(x => [x.id, x.state, x.from, x.to]), [['w1', 'open', 'lead', 'web-app']]);
   assert.match(dibs(w, 'viewer', []).out, /Work +w1 "update the API docs" +for web-app, from lead/);
 
