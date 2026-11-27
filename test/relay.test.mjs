@@ -382,7 +382,7 @@ test('messages to agents, answers, halts and signing a device out need --allow-t
   const paths = ['/api/tell', '/api/tell/all', '/api/halt', '/api/halt/off', '/api/questions/3/answer', '/api/questions/q-1/dismiss', '/api/hook', '/api/pair', '/api/pair/revoke', '/api/pair/remote',
     '/api/x/../hook', '/api/./tell', '/api/hook#frag', '/api/questions/3/../3/answer',
     // Not on the allow-list, so local-only by default: a route added later, a read as a write, a write as a read.
-    '/api/some-new-route', '/api/settings/../secrets', '/api/jobs/1/boost/extra'];
+    '/api/some-new-route', '/api/settings/../unlisted', '/api/jobs/1/boost/extra'];
   for (const act of [false, true]) {
     const { rec } = await paired(memStore(), { act });
     const w = wire();
