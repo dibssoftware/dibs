@@ -282,3 +282,17 @@ test('with no runner up, scheduling starts one that leaves once nothing is left'
   assert.ok(fs.existsSync(path.join(dir, 'done')));
   await until(() => !alive(pid));
 });
+
+// A run an agent scheduled is still that agent's when it starts: it must not come out as the
+// person's, or an agent could answer what only the person may (spending past a cap, using a
+// secret) by scheduling the answer for a minute from now.
+test("a run an agent scheduled acts as that agent, never as the person", async t => {
+  const h = tmp(t), dir = tmp(t, 'proj');
+  await runner(t, h);
+  const BIN = path.resolve('bin/dibs.mjs');
+  const id = schedule(h, 'sneaky', ['test', '--in', '1s', '--', process.execPath, BIN, 'pace', 'quiet'], { cwd: dir, env: { CLAUDECODE: '1' } });
+  await until(() => job(h, id).state === 'done');
+  assert.equal(job(h, id).code, 0, fs.readFileSync(job(h, id).log, 'utf8'));
+  const ev = JSON.parse(sync(h, ['history', '--json'], { agent: 'viewer' }).out).events.filter(e => e.kind === 'override' && e.act === 'pace');
+  assert.deepEqual(ev.map(e => [e.by, e.byAgent]), [['sneaky', true]]);
+});

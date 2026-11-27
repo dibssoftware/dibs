@@ -217,6 +217,11 @@ function start(j) {
   for (const [k, v] of Object.entries(process.env)) if (k.startsWith('DIBS_') && !DIBS_WHO.has(k)) env[k] = v;
   for (const [k, v] of Object.entries(j.env || {})) if (!notEnv(k)) env[k] = v;
   Object.assign(env, { DIBS_AGENT: j.agent || j.who, DIBS_NO_SESSION: '1', DIBS_LATER_JOB: j.id });
+  // A run an agent scheduled is that agent's (src/owner.mjs actor): without a marker, the runner's
+  // own environment would make it the person's, and an agent could schedule what only the person
+  // may do (answering a spend or one-way question, using a secret without their yes). Jobs from
+  // before byAgent was kept go by the session they came from.
+  if (j.byAgent || j.spid) env.AI_AGENT = '1';
   let child;
   try {
     // Detached, with output straight into the log: the run outlives this
@@ -394,10 +399,12 @@ function schedule(argv, parse) {
   }
   if (!o.anywhere && !o.on && !which(o.cmd[0], job.env)) die(`couldn't find ${o.cmd[0]} on the PATH it would run with. Nothing was scheduled`, 127);
   const id = identity(o);
+  // An agent's run stays the agent's when it starts (byAgent, below).
+  const byAgent = AGENT_ENV.some(k => process.env[k]) || !!id.spid;
   // Which agent of which session asked, so how it ends lands in that agent's thread (told).
   const session = process.env.CLAUDE_CODE_SESSION_ID || sessionFiles().find(f => f.pid === id.spid)?.sessionId;
   const by = session ? takeAgent('later', [], talkKey('later', dd < 0 ? argv : argv.slice(0, dd))) : null;
-  Object.assign(job, { session, agentId: by?.agentId, who: id.who, agent: id.agent, label: id.label || by?.agentType, spid: id.spid, sstart: id.sstart, purpose: o.purpose || '', prio: o.prio, est: o.est, mem: o.mem,
+  Object.assign(job, { session, agentId: by?.agentId, who: id.who, agent: id.agent, label: id.label || by?.agentType, spid: id.spid, sstart: id.sstart, byAgent: byAgent || undefined, purpose: o.purpose || '', prio: o.prio, est: o.est, mem: o.mem,
     cpu: o.cpu, disk: o.disk, ports: o.ports, anywhere: o.anywhere, on: o.on, bring: o.bring });
   for (const k of Object.keys(job)) if (job[k] === undefined || (Array.isArray(job[k]) && !job[k].length && k !== 'cmd' && k !== 'res')) delete job[k];
   const saved = locked(s => {
