@@ -108,7 +108,8 @@ export function outcome(e) {
   const res = (e.res || []).map(r => short(r));
   const [what, good, bad] = SUBJECT[res.find(r => SUBJECT[r])] || ['The job', 'worked', 'failed'];
   const subject = e.purpose ? cut(e.purpose, 90) : what;
-  const took = minutes(Math.max(e.ms || 0, 1000));
+  // Under a minute in seconds: minutes() rounds up to 1 min, and every quick test run read "passed in 1 min".
+  const took = (e.ms || 0) < 59.5e3 ? `${Math.max(1, Math.round((e.ms || 0) / 1000))}s` : minutes(e.ms);
   const verdict = ok ? `${good} in ${took}` : e.code == null ? `ended after ${took}` : e.code >= 128 ? `was stopped after ${took}` : `${bad} after ${took}`;
   return { text: `${subject}${e.purpose ? ':' : ''} ${verdict}`, ok, from: 'plain' };
 }

@@ -77,7 +77,7 @@ test("a Claude Code agent: its title, its to-do list as plan and now, and what i
   const byRun = Object.fromEntries(a.results.filter(r => r.from === 'run').map(r => [r.run, r]));
   assert.deepEqual([byRun[idOf(pass)].text, byRun[idOf(pass)].ok, byRun[idOf(pass)].how], ['Tests pass, 212 of 212', true, 'output']);
   assert.deepEqual([byRun[idOf(fail)].text, byRun[idOf(fail)].ok, byRun[idOf(fail)].how], ['The archive failed: the signing certificate expired, so I renewed it.', false, 'said']);
-  assert.match(byRun[idOf(plain)].text, /^Ship to staging: failed after \d+ (sec|min)/, 'no transcript record: its -m and whether it worked');
+  assert.match(byRun[idOf(plain)].text, /^Ship to staging: failed after \d+s$/, 'no transcript record: its -m and whether it worked, a quick run in seconds, never "1 min"');
   assert.deepEqual(a.details.lastStep.text, 'Reading parser.ts', 'the last tool call is a detail, never the row');
   assert.doesNotMatch(JSON.stringify(a), /xcodebuild archive|npm test/, 'no command line in the picture');
 });
