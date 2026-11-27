@@ -429,7 +429,7 @@ other jobs, or its wait limit ran out on disk (low disk otherwise just means you
 76 lost the coordinator or the other machine before the job started (safe to send again),
 77 lost it after the job started on another machine (it may have run: check before running it again),
 78 refused, nothing ran: dibs secret run (a rule, or the person said no or an agent answered for them), dibs spend check
-(over a cap and the person didn't say yes: don't spend it), or a one-way environment such as env:prod the person said no to (don't retry),
+(over a cap and the person didn't say yes: don't spend it), a one-way environment such as env:prod the person said no to (don't retry), or dibs answer on a question only a person may answer,
 127 command didn't start, 2 bad usage (also: you already have this exact command waiting or running),
 1 nothing matched (mine, release, a handoff or work item already taken, dibs work next with nothing free, who knows, dibs review check with no approval), 3 dibs listen heard nothing in time, 70 dibs itself crashed (a bug in dibs; report it: dibs ask "...").
 A job sent to another machine takes the git working copy (tracked files plus new ones git doesn't ignore;

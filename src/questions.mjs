@@ -36,6 +36,9 @@ import { underLock, commit } from './lock.mjs';
 import { clock, die, dur, ms, now, say, sleep, fakeFull } from './util.mjs';
 import { bold, dim, amber, wrap } from './style.mjs';
 
+// Exit code for an answer turned away because only a person's word counts (as dibs secret's refusals).
+const REFUSED = 78;
+
 const FILE = path.join(HOME, 'questions.json');
 const LOCK = path.join(HOME, 'questions.lock');
 // Writes take milliseconds: a live holder past this is stuck on something else, and the caller hears so.
@@ -413,11 +416,11 @@ function close(idArg, verb, change) {
     if (q.onlyFor && (who.agent || who.person !== q.for)) {
       const you = who.agent ? `You're an agent (${who.name}): ask ${q.for} to answer it.` : who.person ? `You're ${who.person}.`
         : `dibs can't tell who you are: if you are ${q.for}, set DIBS_PERSON=${q.for} or dibs people set ${q.for} --user <your macOS user>.`;
-      return { no: [`question ${n} is for ${q.for}, and only ${q.for} may answer it (the agent asked with --for ${q.for}). ${you} Nothing was changed.`, 2] };
+      return { no: [`question ${n} is for ${q.for}, and only ${q.for} may answer it (the agent asked with --for ${q.for}). ${you} Nothing was changed (exit 78: refused).`, REFUSED] };
     }
     // Agents may answer what the person can, except where only the person's word counts.
     if (q.personOnly && who.agent && verb === 'answer')
-      return { no: [`only the person can answer question ${n} (${tag(q)} needs the person's own word: spending past a cap, or a one-way environment). You're an agent (${who.name}), so nothing was answered and it stays open for them.`, 2] };
+      return { no: [`only the person can answer question ${n} (${tag(q)} needs the person's own word: spending past a cap, or a one-way environment). You're an agent (${who.name}), so nothing was answered and it stays open for them (exit 78: refused).`, REFUSED] };
     const no = change(q);
     if (no) return { no: [no, 2] };
     q.answeredAt = now();

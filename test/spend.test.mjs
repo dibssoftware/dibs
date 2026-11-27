@@ -90,7 +90,7 @@ test('dibs spend check: within every cap it says ok at once; past one the person
   assert.match(q.purpose, /the holiday push is converting \(over: apple-ads this month would be \$230\.00, cap \$210\.00/);
   // Another agent can't approve spending past a cap: its answer is turned away and the check keeps waiting.
   const peer = sync(h, ['answer', String(q.id), 'yes'], { agent: 'helper', env: { AI_AGENT: '1' } });
-  assert.equal(peer.code, 2, peer.err);
+  assert.equal(peer.code, 78, peer.err);
   assert.match(peer.err, /only the person can answer question \d+ .*You're an agent \(helper\)/);
   assert.deepEqual([questions(h)[0].state, questions(h)[0].waiting, questions(h)[0].personOnly], ['open', true, true]);
   assert.equal(no.exitCode, null, 'the check is still waiting');

@@ -72,12 +72,12 @@ test('a question --for one person is theirs alone to answer: the other person an
   const q = questions(h)[0];
   assert.deepEqual(pick(q), { owner: 'jordan', for: 'sam', onlyFor: true, held: false });
   const no = sync(h, ['answer', String(q.id), 'yes']);
-  assert.equal(no.code, 2);
+  assert.equal(no.code, 78, 'refused, nothing changed');
   assert.match(no.err, /question \d+ is for sam, and only sam may answer it .* You're jordan\. Nothing was changed/);
   assert.equal(questions(h)[0].state, 'open');
   // Nor may an agent, though it may answer any other question.
   const bot = sync(h, ['answer', String(q.id), 'yes'], asAgent('helper'));
-  assert.equal(bot.code, 2);
+  assert.equal(bot.code, 78);
   assert.match(bot.err, /only sam may answer it .* You're an agent \(helper\): ask sam to answer it\. Nothing was changed/);
   assert.equal(questions(h)[0].state, 'open');
   ok(sync(h, ['answer', String(q.id), 'no'], SAM));
