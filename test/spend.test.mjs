@@ -105,6 +105,8 @@ test('dibs spend check: within every cap it says ok at once; past one the person
   assert.equal(await yes.done, 0, yes.err);
   assert.equal(yes.out, 'yes\n');
   assert.deepEqual(events(h).filter(e => e.kind === 'spend' && e.act !== 'spent').map(e => [e.act, e.amount]), [['refused', 5000], ['approved', 4000]]);
+  // A yes to one spend is no precedent: it isn't kept as a decision agents look up.
+  assert.deepEqual(JSON.parse(ok(sync(h, ['decisions', '--json'], person)).out).decisions.map(d => d.text), []);
 
   // No answer in time: nothing was decided, exit 75, as for any question.
   const late = sync(h, ['spend', 'check', '99', '--on', 'apple-ads', '--project', 'poker', '-m', 'a bigger push', '--timeout', '1s'], ads);

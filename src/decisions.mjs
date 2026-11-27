@@ -97,7 +97,11 @@ const UNKNOWN = 'unknown project';
 // What a closed question decided, kept as a decision: the person's answer (or an
 // agent's for them), or a two-way door the asker walked through. The asker's reason
 // stands as the why when the answer took their recommendation.
+// A yes to one action isn't a decision: spending past a cap and a one-way environment
+// (personOnly) ask every time, and a --needs-you question (approving one use of a secret, a
+// login) is a thing only the person can do now. Kept, they read as precedent in dibs decisions.
 export function rememberQuestion(q) {
+  if (q.personOnly || q.needsYou) return;
   try {
     const two = q.state === 'decided';
     remember({ kind: two ? 'two-way' : 'answered', text: q.text, answer: q.answer, why: q.answer === q.recommend ? q.purpose || null : null,
