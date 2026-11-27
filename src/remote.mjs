@@ -282,6 +282,16 @@ export async function remoteRun(o, cfg) {
     return run(o, cfg);
   }
   if (!o.cmd || !o.cmd.length) die('nothing to run. Use: dibs run <resource> --anywhere -- <command>');
+  // A credential never leaves this machine: not in the command's text, and not in the $NAME
+  // dibs secret run set for it (a job elsewhere runs without this process's environment).
+  const inCmd = (await import('./prints.mjs')).find(o.cmd.join(' '));
+  if (inCmd.length) die(`this command has the value of the secret ${inCmd[0].name} in it, and dibs won't send that to another machine. Nothing was sent.`);
+  if (process.env.DIBS_SECRET_NAMES) {
+    const msg = `it runs with the secret ${process.env.DIBS_SECRET_NAMES} (dibs secret run), which never leaves this machine`;
+    if (o.on && o.on !== rc.name) die(`${msg}, so it can't go to ${o.on}. Nothing was sent.`);
+    say(`${msg}; running here`);
+    return run(o, cfg);
+  }
   const res = [...new Set(o.res)];
   if (!res.length) die('name a resource, e.g. dibs run test --anywhere -- npm test');
   const id = identity(o);

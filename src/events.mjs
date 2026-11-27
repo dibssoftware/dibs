@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { HOME, paths } from './config.mjs';
 import { now } from './util.mjs';
+import { redact } from './prints.mjs';
 
 export const EVENTS = path.join(HOME, 'events.jsonl');
 export const OLDER = path.join(HOME, 'events.1.jsonl');
@@ -28,7 +29,8 @@ function complain(e) {
 // Append one event: { kind, res, who, ... }. `at` is set when missing.
 // Overrides go through here too: event({ kind: 'override', res, who, ... }).
 export function event(e) {
-  try { fs.appendFileSync(EVENTS, JSON.stringify({ at: now(), ...e }) + '\n'); } catch (err) { complain(err); }
+  // A stored secret's value never reaches the log, whatever field it turned up in (src/prints.mjs).
+  try { fs.appendFileSync(EVENTS, redact(JSON.stringify({ at: now(), ...e })) + '\n'); } catch (err) { complain(err); }
 }
 
 // Move the current file aside once it's past half of either limit. Called

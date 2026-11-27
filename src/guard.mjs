@@ -37,6 +37,8 @@ const REARM_MAX = 3;
 const LISTEN_CMD = /(^|[\s;&|(/'"])dibs(\.mjs)?['"]?\s+listen\b/;
 // The threads themselves, which the hook only searches for a subagent's id.
 const MESSAGES = path.join(DIBS_HOME, 'messages.json');
+// Fingerprints of stored secrets (src/prints.mjs). Absent when none is stored, and then the hook loads nothing more.
+const PRINTS = path.join(DIBS_HOME, 'prints.json');
 const SETTINGS = process.env.DIBS_CLAUDE_SETTINGS || path.join(os.homedir(), '.claude', 'settings.json');
 
 // What counts as heavy: the command's first words, once env, npx, time, cd and
@@ -537,6 +539,23 @@ export async function hook() {
   if (out) process.stdout.write(JSON.stringify(out) + '\n');
 }
 
+// A command or an edit that holds a stored secret's value would leave it in the transcript, the
+// shell history or a file. Turned away with the way to use it unseen (src/vault.mjs).
+const WRITES = { Bash: ti => [ti.command], Write: ti => [ti.content], Edit: ti => [ti.new_string], MultiEdit: ti => (ti.edits || []).map(e => e?.new_string),
+  NotebookEdit: ti => [ti.new_source] };
+async function secretGuard(input) {
+  const texts = WRITES[input?.tool_name];
+  if (!texts || !fs.existsSync(PRINTS)) return null;
+  const { find } = await import('./prints.mjs');
+  const names = [...new Set(texts(input.tool_input || {}).filter(t => typeof t === 'string').flatMap(t => find(t).map(h => h.name)))];
+  if (!names.length) return null;
+  const n = names[0];
+  const why = input.tool_name === 'Bash'
+    ? `this command has the value of the secret ${names.join(', ')} in it, so it would sit in your transcript and the shell's history. Use it without seeing it:\n  dibs secret run ${names.join(',')} -- <the command, reading $${n}>`
+    : `this edit writes the value of the secret ${names.join(', ')} into ${input.tool_input?.file_path || input.tool_input?.notebook_path || 'a file'}. Read it at run time instead (dibs secret run ${n} -- <command reading $${n}>), or ask the person where it belongs.`;
+  return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: `dibs guard: ${why}` } };
+}
+
 // What the hook answers for one event, or null to say nothing. The resident
 // guard (src/guardd.mjs) runs this too, in a fresh worker per call.
 export async function decide(input) {
@@ -548,7 +567,7 @@ export async function decide(input) {
   let out = null;
   try {
     if (AGENT_EVENT(input)) out = (await import('./agents.mjs')).agentHook(input, dibsConfig());
-    else if (!STOP_EVENT(input) && !START_EVENT(input)) out = respond(input, guardConfig(), dibsCommand());
+    else if (!STOP_EVENT(input) && !START_EVENT(input)) out = (await secretGuard(input)) || respond(input, guardConfig(), dibsCommand());
   } catch (e) { logError(e, input); }
   // What may be a milestone goes on the trail, unless the guard turned the command away: then it never runs.
   try {

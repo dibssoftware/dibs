@@ -128,7 +128,7 @@
     if (v === 'machines') return [['/api/machines', FRESH_MS], ...(T.remote ? [] : [['/api/machines/pairs', FRESH_MS]])];
     if (v === 'stats') return [[statsPath(), REPORT_MS]];
     if (v === 'history') return [[histPath(), REPORT_MS]];
-    if (v === 'settings') return [['/api/settings', FRESH_MS], ...(T.remote ? [] : [['/api/paired', FRESH_MS], ['/api/accounts', FRESH_MS]])];
+    if (v === 'settings') return [['/api/settings', FRESH_MS], ['/api/secrets', FRESH_MS], ...(T.remote ? [] : [['/api/paired', FRESH_MS], ['/api/accounts', FRESH_MS]])];
     return [];
   }
   // The open view's data, asked for when it's stale; drawn again once it lands.
@@ -154,6 +154,7 @@
     get history() { return kept(histPath()); },
     get settings() { return kept('/api/settings'); },
     get paired() { return kept('/api/paired'); },
+    get secrets() { return kept('/api/secrets'); },
     get accounts() { return kept('/api/accounts'); },
     get today() { return kept(TODAY); },
   };
@@ -2575,6 +2576,28 @@
 
   // ---- Settings --------------------------------------------------------------
 
+  // Credentials agents use unseen (dibs secret): names, who may use them, the last use. Never a
+  // value. Revoking only takes access away, so a phone that may act can do it too.
+  const listOf = rows => { const l = el('div', 'list'); l.append(...rows); return l; };
+  function secretRows() {
+    const j = side.secrets;
+    if (!j) return [loading('Loading secrets')];
+    if (!j.secrets.length) return [el('p', 'prose', 'None stored. With one stored, an agent runs a command with it (dibs secret run NAME -- ...) without ever seeing it, and the first use in a session asks you.')];
+    const rows = j.secrets.map(x => {
+      const r = el('div', 'row');
+      const last = x.last ? `last used ${ago(Date.now() - x.last.at)} by ${x.last.who}${x.last.ok ? '' : ' (refused)'}` : 'never used';
+      r.append(el('b', null, x.name), el('span', 'sec-note', ` ${x.rule}; ${last}`));
+      if (!remote() || data?.canAct) {
+        const b = button('link', 'Revoke', async () => {
+          if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = `Revoke ${x.name}? Click again`; return; }
+          await post('/api/secrets/revoke', { name: x.name }, `secret-${x.name}`);
+        });
+        r.append(' ', b);
+      }
+      return r;
+    });
+    return [el('p', 'prose', 'Only you approve a use and loosen a secret\'s rules. Change rules with dibs secret rules NAME.'), listOf(rows)];
+  }
   function settings() {
     const box = $('v-settings');
     const s = side.settings;
@@ -2625,6 +2648,7 @@
     }
     out.push(section('Claude Code hook', 'dibs guard install', hook, ...details.map(t => el('p', 'prose sub', t))));
 
+    out.push(section('Secrets', 'dibs secret set NAME', ...secretRows()));
     out.push(section('The dibs page', T.remote ? null : 'dibs pair', ...pairing()));
     out.push(section('Your dibs account', 'Sign in at app.dibs.cc/account and every browser you use opens this Mac, end to end encrypted. A new browser gets the account\'s key from here once you type the code it shows.', ...accounts()));
     box.replaceChildren(...out);
