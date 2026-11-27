@@ -34,16 +34,28 @@ import { readEvents, EVENTS } from './events.mjs';
 import { summarize, verdict, span } from './history.mjs';
 import { collect, readRuns, text as statsText } from './stats.mjs';
 import { AGENT_ENV, logChange } from './owner.mjs';
+import { readPeople, several, personOf, byDevice } from './people.mjs';
 import { PRIORITIES } from './schedule.mjs';
 import { die, now, log, dur, clock, masked, inProcess } from './util.mjs';
 import { peek } from './state.mjs';
 import { underLock, commit } from './lock.mjs';
 import { boardJson, paceJson } from './commands.mjs';
-import { questionsJson, hours as hoursOf } from './questions.mjs';
+import { questionsJson, hours as hoursOf, attention as attentionOf } from './questions.mjs';
+import { rulesJson, ABOUT } from './rules.mjs';
 import { threadsJson, pendingJson } from './talk.mjs';
 import { fileOf, linkOf, rangeOf, readRange, inline, RELAY_CHUNK } from './media.mjs';
+import { sweepSoon } from './carry.mjs';
 import { recapNow, sinceOf } from './recap.mjs';
+import { decisionsJson } from './decisions.mjs';
+import { trailNow } from './trail.mjs';
+import { agentsJson, runJson } from './picture.mjs';
+import { workJson } from './work.mjs';
+import { secretsJson } from './vault.mjs';
+import { spendJson } from './spend.mjs';
+import { reviewsNow } from './reviews.mjs';
 import { laterJson } from './later.mjs';
+import { envsJson } from './envs.mjs';
+import { described, declared } from './declare.mjs';
 import { guardJson } from './guard.mjs';
 import { servicesJson } from './service.mjs';
 import { poolJson } from './simpool.mjs';
@@ -208,8 +220,18 @@ export async function pair(args) {
   if (args[0] === '--machine' || args[0] === 'machine') return (await import('./admin.mjs')).pairMachine(args.slice(1));
   if (args[0] === '--remote' || args[0] === 'remote') {
     const rest = args.slice(1);
-    if (rest.some(x => x !== '--allow-actions' && x !== '--allow-talk')) die('dibs pair --remote [--allow-actions | --allow-talk]: --allow-actions lets that browser change things, not only look; --allow-talk also lets it message agents and answer them, with Face ID each time');
-    return (await import('./relay.mjs')).pairRemote({ act: rest.includes('--allow-actions'), talk: rest.includes('--allow-talk') });
+    // --for <person>: the phone is theirs once it pairs (dibs people).
+    const f = rest.indexOf('--for');
+    let person = null;
+    if (f >= 0) {
+      const { readPeople, find } = await import('./people.mjs');
+      const p = readPeople();
+      const name = rest[f + 1] ?? die('--for needs a person\'s name: dibs connect --phone --for sam');
+      person = find(p, name) || die(`nobody called ${name} here. ${Object.keys(p).length ? `People: ${Object.keys(p).join(', ')}.` : 'Add them first: dibs people add ' + name}`);
+      rest.splice(f, 2);
+    }
+    if (rest.some(x => x !== '--allow-actions' && x !== '--allow-talk')) die('dibs pair --remote [--allow-actions | --allow-talk] [--for <person>]: --allow-actions lets that browser change things, not only look; --allow-talk also lets it message agents and answer them, with Face ID each time');
+    return (await import('./relay.mjs')).pairRemote({ act: rest.includes('--allow-actions'), talk: rest.includes('--allow-talk'), person });
   }
   if (args[0] === '--list' || args[0] === 'list') {
     const w = load();
@@ -285,13 +307,13 @@ export function snapshot(j, t = now()) {
   const m = j.machine || {};
   const jobs = [
     ...(j.held || []).map(l => ({
-      id: l.id, state: l.plain?.paused ? 'paused' : 'running', who: l.agent || l.who, label: l.label || null, res: l.res, purpose: l.purpose || null,
+      id: l.id, state: l.plain?.paused ? 'paused' : 'running', who: l.agent || l.who, label: l.label || null, res: l.res, purpose: l.purpose || null, declared: l.declared ?? null,
       cmd: short(masked(l.cmd)), project: base(l.cwd), kind: l.kind, started: l.start || null, endsAt: l.remaining > 0 ? t + l.remaining : null,
       headline: l.plain?.headline || null, ends: l.plain?.endsText || null, paused: l.plain?.paused || null, mem: l.mem || null,
       prio: l.prio || 'normal', idleMs: l.kind === 'hold' ? null : l.idleMs || null,
     })),
     ...(j.waiting || []).map(q => ({
-      id: q.id, state: 'waiting', who: q.agent || q.who, label: q.label || null, res: q.res, purpose: q.purpose || null, cmd: short(masked(q.cmd)),
+      id: q.id, state: 'waiting', who: q.agent || q.who, label: q.label || null, res: q.res, purpose: q.purpose || null, declared: q.declared ?? null, cmd: short(masked(q.cmd)),
       project: base(q.cwd), place: q.place, queued: q.enq || null, startsAt: q.expectStart || null, blocked: q.blocked || null,
       headline: q.plain?.headline || null, est: q.est || null,
       // What the Mac app's Needs and Queues read: how urgent, what kind of wait, why this place.
@@ -315,7 +337,11 @@ export function snapshot(j, t = now()) {
     // dibs halt: no new job starts until it lifts (null when none is on).
     halt: j.halt ? { at: j.halt.at, until: j.halt.until ?? null, reason: j.halt.reason || null, by: j.halt.by || null } : null,
     // Tasks agents handed to each other (src/handoffs.mjs), open or taken: names only, never sessions.
-    handoffs: (j.handoffs || []).map(x => ({ id: x.id, title: x.title, context: x.context, from: x.from, to: x.to, state: x.state, at: x.at, taker: x.taker, takenAt: x.takenAt })),
+    // carry: work an agent left unfinished when its session ended (src/carry.mjs), for the person to give to an agent or drop.
+    handoffs: (j.handoffs || []).map(x => ({ id: x.id, title: x.title, context: x.context, from: x.from, to: x.to, state: x.state, at: x.at, taker: x.taker, takenAt: x.takenAt,
+      ...(x.carry && { carry: x.carry }) })),
+    // Work items (src/work.mjs): in flight, and closed lately with their proof. Names only.
+    work: Array.isArray(j.work) ? j.work : [],
   };
 }
 
@@ -325,21 +351,16 @@ export function snapshot(j, t = now()) {
 // is up to 20 MB and the phone asks every few seconds.
 const RECENT_SHOWN = 15;
 const RECENT_TAIL = 512 * 1024;
-// A run the guard wrapped is labelled with the command's first words (src/guard.mjs), which can
-// hold a simulator's id or a long path. The screens get the tool and its verb: "simctl ui", not
-// "guard: simctl ui F5A521E8-BB0F-44BC-882F-6E994151A", and auto marks a label nobody wrote.
 // The Mac's name as its owner set it ("Jordan's Mac mini"), for the screens' titles; the board's
 // name is the host name, which macOS makes from it by dropping what DNS can't carry ("Alexs-Mac-mini").
 let computer;
 const computerName = () => computer ??= process.platform !== 'darwin' ? Promise.resolve(null)
   : new Promise(done => execFile('scutil', ['--get', 'ComputerName'], { timeout: 2000 }, (e, out) => done(e ? null : String(out).trim() || null)));
 
-export function plainJob(j) {
-  if (typeof j?.purpose !== 'string' || !j.purpose.startsWith('guard: ')) return j;
-  const words = j.purpose.slice(7).split(/\s+/).filter(w => !/^[0-9a-f]{8}-[0-9a-f-]{4,}/i.test(w) && !/^[0-9a-f]{12,}$/i.test(w))
-    .map(w => w.includes('/') ? w.split('/').filter(Boolean).pop() || w : w);
-  return { ...j, purpose: words.join(' ') || null, auto: true };
-}
+// What a job was doing in words: its agent's, or made from its resources for one without
+// (before 0.0.191, a run the guard wrapped was labelled with its command's first words,
+// which can hold a simulator's id or a long path). declared false marks words nobody wrote.
+export const plainJob = j => ({ ...j, purpose: described(j), declared: declared(j) });
 
 function recentRuns(t = now()) {
   let text = '';
@@ -361,15 +382,33 @@ function recentRuns(t = now()) {
   return out;
 }
 
-function people(b, posts) {
+// What dibs saw each agent do in the last day (src/trail.mjs), newest last: commits, merges,
+// releases, uploads, test suites, deploys. Marked auto: dibs's record, not the agent's words.
+const TRAIL_SHOWN = 12;
+const trailDay = t => fresh('trail', () => trailNow({ since: t - DAY, t }), EVENTS_FRESH);
+
+// me: with two or more people, the person looking. Each agent then says whose it is (owners: agent
+// name -> person, from its threads; its posts say too), and the looker's own come first.
+function people(b, posts, trail = [], me = null, owners = new Map()) {
   const ts = taskList(posts);
-  const names = new Set([...b.jobs.map(x => x.who), ...b.later.map(x => x.who), ...ts.map(x => x.who), ...(b.listening || [])]);
+  const names = new Set([...b.jobs.map(x => x.who), ...b.later.map(x => x.who), ...ts.map(x => x.who), ...(b.listening || []), ...trail.map(x => x.who)]);
   const last = new Map();
   for (const p of posts) last.set(p.who, p);
+  const ownerOf = who => last.get(who)?.owner || owners.get(who) || null;
+  const others = a => (me && a.owner !== me ? 1 : 0);
   return [...names].map(who => ({
     who, jobs: b.jobs.filter(x => x.who === who), later: b.later.filter(x => x.who === who), tasks: ts.filter(x => x.who === who),
-    lastPost: last.get(who) || null, listening: (b.listening || []).includes(who),
-  })).sort((a, b2) => (b2.lastPost?.at || 0) - (a.lastPost?.at || 0) || b2.jobs.length - a.jobs.length);
+    lastPost: last.get(who) || null, listening: (b.listening || []).includes(who), trail: trail.filter(x => x.who === who).slice(-TRAIL_SHOWN),
+    ...(me && ownerOf(who) && { owner: ownerOf(who) }),
+  })).sort((a, b2) => others(a) - others(b2) || (b2.lastPost?.at || 0) - (a.lastPost?.at || 0) || b2.jobs.length - a.jobs.length);
+}
+
+// Which person is looking, with two or more people: a paired device's owner (dibs people set
+// <name> --device), or at the Mac itself, its macOS user's. null with one person, or when dibs can't tell.
+export function viewer(session, p = readPeople()) {
+  if (!several(p)) return null;
+  if (session?.kind === 'remote') return byDevice(p, session.device);
+  return personOf({ p })?.name || null;
 }
 
 // The CLI, run as the person. What makes dibs take a caller for an agent is
@@ -377,7 +416,8 @@ function people(b, posts) {
 // server was started as, and, with DIBS_NO_SESSION, the walk up the process
 // tree for a Claude Code session. Without that, a server an agent started
 // would sign the person's actions with the agent's name.
-const NOT_PERSON = ['DIBS_AGENT', 'DIBS_AS', 'DIBS_LEASE', 'DIBS_REMOTE_JOB', 'DIBS_LATER_JOB'];
+// DIBS_PERSON too: whoever started this server isn't whoever is on the paired phone (cli() sets it per call).
+const NOT_PERSON = ['DIBS_AGENT', 'DIBS_AS', 'DIBS_LEASE', 'DIBS_REMOTE_JOB', 'DIBS_LATER_JOB', 'DIBS_PERSON'];
 function personEnv() {
   const env = { ...process.env, DIBS_NO_SESSION: '1', NO_COLOR: '1' };
   for (const k of Object.keys(env)) if (AGENT_ENV.includes(k) || NOT_PERSON.includes(k) || /^(CLAUDE_CODE|CODEX_)/.test(k)) delete env[k];
@@ -406,8 +446,9 @@ function fresh(key, fn, life = BOARD_FRESH) {
   return v;
 }
 // An action: the CLI's own words back, or its refusal. Exit 1 is "nothing matched" (gone already).
-async function actAs(args, via) {
-  const r = await cli(args, via);
+// me: the person acting, with two or more people (viewer()), so the record and the agents name them.
+async function actAs(args, via, me = null) {
+  const r = await cli(args, via, me ? { DIBS_PERSON: me } : {});
   cached = null;
   reads.clear();
   if (r.code === 0) return { status: 200, json: { ok: true, said: r.out.trim() } };
@@ -518,7 +559,8 @@ function historyOf(since, b, t = now()) {
   return {
     since, from: h.since, until: h.until, lines: verdict(h, loadConfig()), resources: h.resources, agents: h.agents, hourly: h.hourly,
     changes: recent.filter(e => e.kind === 'override').reverse().slice(0, 60).map(scrub),
-    events: recent.filter(e => e.kind !== 'override').reverse().map(scrub),
+    // A run's start and end lead with what it was doing, in words, as the board does.
+    events: recent.filter(e => e.kind !== 'override').reverse().map(e => scrub(['start', 'end'].includes(e.kind) && Array.isArray(e.res) ? plainJob(e) : e)),
   };
 }
 
@@ -530,31 +572,37 @@ function historyOf(since, b, t = now()) {
 // go only from a phone paired with --allow-talk, each call signed after Face ID.
 // The paired devices list (/api/paired) is here so the dibs app can show who else can reach
 // this Mac; signing one out is a talk call.
-const REMOTE_READ = new Set(['/api/board', '/api/posts', '/api/questions', '/api/threads', '/api/later', '/api/recap', '/api/history', '/api/stats', '/api/settings', '/api/machines', '/api/paired', '/api/pending', '/api/decisions']);
+const REMOTE_READ = new Set(['/api/board', '/api/posts', '/api/questions', '/api/threads', '/api/later', '/api/recap', '/api/decisions', '/api/work', '/api/agents', '/api/secrets', '/api/spend', '/api/reviews', '/api/history', '/api/stats', '/api/settings', '/api/machines', '/api/paired', '/api/rules', '/api/envs', '/api/pending']);
+// One run's details (/api/runs/<id>): what it meant, its command (masked, as the board shows it) and its numbers.
+const REMOTE_READ_ONE = [/^\/api\/runs\/\d{1,12}$/];
 // What a message carries: a file sent with it, and a file or folder shared live with --link.
 // Agents chose to show these to the person, and nothing secret-looking is ever served (src/media.mjs).
 const REMOTE_READ_AT = [/^\/api\/file\/[^/]+$/, /^\/api\/link\/[^/]+$/];
 // Only for a device paired with --allow-actions. Marking a thread read (/api/read) is here, not
 // with the talk calls: it tells no agent anything, so a phone can do it on opening a thread
 // without asking for Face ID.
-// Dismissing an alert and setting the hours change what the person is shown and when, and
-// tell no agent anything.
+// Dismissing an alert and setting the hours or the attention budget change what the person is
+// shown and when, and tell no agent anything. Nor does revoking a decision: the next agent to ask
+// is just asked. Removing a standing rule only sends that kind of question back to the person.
+// Dropping a handoff tells no agent anything new: the one that took it hears it was cancelled, as with stopping its job.
 const REMOTE_ACT = [/^\/api\/jobs\/[^/]+\/(boost|pause|resume|stop)$/, /^\/api\/cap$/, /^\/api\/pace$/, /^\/api\/later\/[^/]+\/cancel$/, /^\/api\/read$/, /^\/api\/seen$/, /^\/api\/reveal$/,
-  /^\/api\/alerts\/dismiss$/, /^\/api\/hours$/];
+  /^\/api\/alerts\/dismiss$/, /^\/api\/hours$/, /^\/api\/attention$/, /^\/api\/decisions\/[^/]+\/revoke$/, /^\/api\/rules\/[^/]+\/remove$/, /^\/api\/secrets\/revoke$/, /^\/api\/handoffs\/[^/]+\/drop$/, /^\/api\/work\/[^/]+\/drop$/];
 // Any paired device, about itself only: the dibs app signing up for notifications (src/relay.mjs
 // registerPush, which handles it before api(), on the session's own device record).
 const REMOTE_SELF = new Set(['/api/push']);
 // Only for a phone paired with --allow-talk, and only with a signature src/relay.mjs checked (checkTalk).
 // A message to every agent and a halt reach agents in the person's words, so they're talk calls
-// too; so is signing a device out, which a stolen phone mustn't do without Face ID.
+// too; so is signing a device out, which a stolen phone mustn't do without Face ID. Adding a standing
+// rule answers questions in the person's place from then on, so it's a talk call like an answer.
+// Giving a handoff to an agent sends it work to do, so it's a talk call too.
 // A vote reaches the agent that asked as the person's choice, as an answer does; clearing what's
 // pending dismisses questions, which ends a waiting agent's wait.
-const REMOTE_TALK = [/^\/api\/vote$/, /^\/api\/(pending|decisions)\/clear$/, /^\/api\/questions\/[^/]+\/(answer|dismiss)$/, /^\/api\/tell$/, /^\/api\/tell\/all$/, /^\/api\/halt$/, /^\/api\/halt\/off$/, /^\/api\/pair\/revoke$/];
+const REMOTE_TALK = [/^\/api\/rules$/, /^\/api\/vote$/, /^\/api\/pending\/clear$/, /^\/api\/questions\/[^/]+\/(answer|dismiss)$/, /^\/api\/handoffs\/[^/]+\/give$/, /^\/api\/tell$/, /^\/api\/tell\/all$/, /^\/api\/halt$/, /^\/api\/halt\/off$/, /^\/api\/pair\/revoke$/];
 export const talkRoute = (method, route) => method === 'POST' && REMOTE_TALK.some(r => r.test(route));
 // null when a remote device may make this call, else 'look' (it needs --allow-actions), 'talk'
 // (it needs --allow-talk and a signed call: signed) or 'local' (never remotely).
 export function remoteAccess(method, route, canAct, signed = false) {
-  if (method === 'GET' && (REMOTE_READ.has(route) || REMOTE_READ_AT.some(r => r.test(route)))) return null;
+  if (method === 'GET' && (REMOTE_READ.has(route) || REMOTE_READ_ONE.some(r => r.test(route)) || REMOTE_READ_AT.some(r => r.test(route)))) return null;
   if (method === 'POST' && REMOTE_SELF.has(route)) return null;
   if (method === 'POST' && REMOTE_ACT.some(r => r.test(route))) return canAct ? null : 'look';
   if (talkRoute(method, route)) return signed ? null : 'talk';
@@ -582,7 +630,8 @@ export async function api({ method = 'GET', path: where = '/', body = null, sess
   // so only a label from the page's own fixed vocabulary goes in it; the free name stays in dibs pair --list.
   const label = BROWSER_LABEL.test(session?.name || '') ? session.name : 'a browser';
   const via = remote ? `${label} (remote ${String(session.device || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 8)})` : null;
-  const act = args => actAs(args, via);
+  const me = viewer(session);
+  const act = args => actAs(args, via, me);
   const given = body && typeof body === 'object' && !Array.isArray(body) ? body : {};
   // A reason travels to the job's agent as the person's words; from a paired browser the action runs, the words
   // don't, unless the call was signed after Face ID (a talk call: a halt's reason, say).
@@ -591,6 +640,8 @@ export async function api({ method = 'GET', path: where = '/', body = null, sess
   try {
     if (method === 'GET') {
       if (route === '/api/board') {
+        // The page is one of the looks that finds sessions ended mid-task; what it finds shows on the next.
+        sweepSoon();
         const b = await board();
         const t = now();
         const posts = readPosts({ since: t - DAY, limit: POSTS_SHOWN }).map(shown);
@@ -600,8 +651,11 @@ export async function api({ method = 'GET', path: where = '/', body = null, sess
         // the one view that lists them; the agents still carry each one's tasks and last post.
         // The page's first paint through the relay waits on a third of the bytes.
         const named = { computer: await computerName() };
-        if (q.get('posts') === '0') return ok({ ...b, ...named, jobs: b.jobs.map(plainJob), agents: people(b, posts), posts: [], postsApart: true, recent: fresh('recent', () => recentRuns(t), EVENTS_FRESH), now: t, ...caller });
-        return ok({ ...b, ...named, jobs: b.jobs.map(plainJob), agents: people(b, posts), posts, now: t, ...caller });
+        const owners = me ? new Map(fresh(`threads ${me}`, () => threadsJson(now(), null, { described: true, me })).threads.filter(th => th.owner).map(th => [th.agent, th.owner])) : undefined;
+        const agents = people(b, posts, trailDay(t), me, owners);
+        const you = me ? { you: me } : {};
+        if (q.get('posts') === '0') return ok({ ...b, ...named, jobs: b.jobs.map(plainJob), agents, posts: [], postsApart: true, recent: fresh('recent', () => recentRuns(t), EVENTS_FRESH), now: t, ...caller, ...you });
+        return ok({ ...b, ...named, jobs: b.jobs.map(plainJob), agents, posts, now: t, ...caller, ...you });
       }
       const fm = route.match(/^\/api\/file\/([^/]+)$/);
       if (fm) return bytesOf(fileOf(fm[1]), range ?? q.get('range'), remote);
@@ -611,18 +665,35 @@ export async function api({ method = 'GET', path: where = '/', body = null, sess
         if (r?.refused) return { status: 403, json: { error: r.refused } };
         return r?.dir ? ok(r.dir) : bytesOf(r, range ?? q.get('range'), remote);
       }
-      // Everything waiting on the person, oldest first (src/talk.mjs pendingJson).
-      // decisions: the apps' name for the same list.
-      if (route === '/api/pending' || route === '/api/decisions') return ok(scrub(fresh('pending', () => pendingJson())));
+      // Everything waiting on the person, oldest first (src/talk.mjs pendingJson). /api/decisions is the
+      // kept decisions (src/decisions.mjs), not this list.
+      if (route === '/api/pending') return ok(scrub(fresh('pending', () => pendingJson())));
       if (route === '/api/posts') return ok(readPosts({ since: now() - DAY, limit: POSTS_SHOWN }).map(shown));
-      if (route === '/api/questions') return ok(scrub(fresh('questions', () => questionsJson(loadConfig()))));
+      // With two or more people, each sees their own agents' questions and threads first (me), and everyone's after.
+      if (route === '/api/questions') return ok(scrub(fresh(`questions ${me}`, () => ({ ...questionsJson(loadConfig(), now(), null, me), ...(me && { you: me }) }))));
       if (route === '/api/threads') {
-        const j = fresh('threads', () => threadsJson(now(), null, { described: true }));
-        return ok(scrub({ ...j, threads: j.threads.map(th => ({ ...th, messages: th.messages.slice(-THREAD_SHOWN) })) }));
+        const j = fresh(`threads ${me}`, () => threadsJson(now(), null, { described: true, me }));
+        return ok(scrub({ ...j, ...(me && { you: me }), threads: j.threads.map(th => ({ ...th, messages: th.messages.slice(-THREAD_SHOWN) })) }));
       }
       if (route === '/api/later') return ok(scrub(fresh('later', () => laterJson()).jobs));
+      // Every project's environments: what's on each, who has it now, and its last turns (src/envs.mjs).
+      if (route === '/api/envs') return ok(scrub(fresh('envs', () => ({ envs: envsJson({ st: peek() }) }))));
       // ?since=<ms>: the browser's own last look (the page keeps it), so each device catches up from its own.
-      if (route === '/api/recap') return ok(scrub(recapNow(sinceOf(Number(q.get('since'))))));
+      if (route === '/api/recap') return ok(scrub(recapNow(sinceOf(Number(q.get('since'))), now(), me)));
+      // Every decision kept, newest first, revoked ones marked; ?about=words: the closest first.
+      if (route === '/api/decisions') return ok(fresh(`decisions ${q.get('about') || ''}`, () => decisionsJson({ about: String(q.get('about') || '').slice(0, 200) })));
+      // Every work item with its log and proof, and agents' progress tasks as items (src/work.mjs). ?all=1: closed ones too.
+      if (route === '/api/work') { const all = q.get('all') === '1'; return ok(scrub(fresh(`work ${all}`, () => workJson({ all })))); }
+      // Names, rules and the use log of stored credentials (src/vault.mjs). Never a value.
+      if (route === '/api/secrets') return ok(secretsJson());
+      // The spend ledger (src/spend.mjs): this month and today by project, agent and category, the caps, open holds.
+      if (route === '/api/spend') return ok(scrub(fresh('spend', () => spendJson())));
+      // Reviews agents asked of each other (src/reviews.mjs): open ones and the last day's answers, for the phone.
+      if (route === '/api/reviews') return ok(scrub({ reviews: reviewsNow() }));
+      // Each agent in plain words (src/picture.mjs): for, needs you, blocked, now, plan, results, latest.
+      if (route === '/api/agents') return ok(scrub(fresh('agents', () => agentsJson())));
+      const run = route.match(/^\/api\/runs\/([^/]+)$/);
+      if (run) { const r = runJson(idOf(run[1])); return r ? ok(scrub(r)) : { status: 404, json: { error: `dibs has no record of run #${run[1]}. Runs are kept 30 days.` } }; }
       if (route === '/api/history') {
         const since = spanOf(q.get('since'));
         return ok(fresh(`history ${since}`, () => historyOf(since, board()), EVENTS_FRESH));
@@ -639,12 +710,21 @@ export async function api({ method = 'GET', path: where = '/', body = null, sess
       if (route === '/api/accounts') return ok(await (await import('./connect.mjs')).accountsJson());
       // The coordinator's open machine codes and machines; { none } when this machine runs no coordinator. Local only.
       if (route === '/api/machines/pairs') return ok((await (await import('./admin.mjs')).machinePairs()) || { none: true });
+      if (route === '/api/rules') return ok(scrub(rulesJson()));
       if (route === '/api/settings') {
-        return ok(fresh('settings', () => ({ pace: paceJson(), hours: hoursOf(loadConfig()), hook: scrub(guardJson()) })));
+        return ok(fresh('settings', () => ({ pace: paceJson(), hours: hoursOf(loadConfig()), attention: attentionOf(loadConfig()), rules: scrub(rulesJson().rules), hook: scrub(guardJson()) })));
       }
       return { status: 404, json: { error: 'not here' } };
     }
     if (method !== 'POST') return { status: 405, json: { error: 'GET to read, POST to change' } };
+    // Dropping a work item, as dibs work drop: its maker and whoever claimed it are told, by name. The reason
+    // reaches them only from the Mac or a call signed after Face ID (a), like a job's stop.
+    const item = route.match(/^\/api\/work\/([^/]+)\/drop$/);
+    if (item) {
+      const id = /^[wh]?\d{1,9}$/i.test(item[1]) ? `w${item[1].replace(/^[wh]/i, '')}` : bad('a work item id looks like w3');
+      const why = a.reason == null || a.reason === '' ? [] : [words(textOf(a.reason, MAX_REASON, 'the reason').replace(/[\r\n]+/g, ' '))];
+      return act(['work', 'drop', id, ...why]);
+    }
     const job = route.match(/^\/api\/jobs\/([^/]+)\/(boost|pause|resume|stop)$/);
     if (job) {
       const id = idOf(job[1]), verb = job[2];
@@ -668,11 +748,22 @@ export async function api({ method = 'GET', path: where = '/', body = null, sess
       return act(['cap', who, prioOf(a.prio, ['off'])]);
     }
     // The CLI says so and exits 0 when nothing matched; the page shows that as not done.
+    // Revoking a credential only ever takes access away, so a phone that may act can do it.
+    if (route === '/api/secrets/revoke') return gone(await act(['secret', 'revoke', /^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(String(a.name)) ? String(a.name) : bad('revoke a secret by its name')]), /^no secret called/);
     if (route === '/api/alerts/dismiss') return gone(await act(['alerts', 'dismiss', /^[\w:#.-]{1,80}$/.test(String(a.id)) ? String(a.id) : bad('dismiss an alert by its id')]), /^No open alert matches/);
     const qa = route.match(/^\/api\/questions\/([^/]+)\/(answer|dismiss)$/);
     if (qa) return qa[2] === 'answer' ? act(['answer', qidOf(qa[1]), words(textOf(a.text, MAX_MESSAGE, 'the answer'))]) : act(['questions', 'dismiss', qidOf(qa[1])]);
+    // Taking a decision back tells no agent anything; the next one to ask just gets asked.
+    const dr = route.match(/^\/api\/decisions\/([^/]+)\/revoke$/);
+    if (dr) return act(['decisions', 'revoke', /^\d{1,9}$/.test(dr[1]) ? String(Number(dr[1])) : bad('a decision id is a number'), ...reasonOf(a.reason)]);
     // The relay connector signs a phone up for notifications itself; nothing else may.
     if (route === '/api/push') return { status: 403, json: { error: 'Only the dibs app on a paired phone signs up for notifications, and it does that itself.' } };
+    // A handoff (work an agent left unfinished, most often) given to an agent, or dropped.
+    const ho = route.match(/^\/api\/handoffs\/([^/]+)\/(give|drop)$/);
+    if (ho) {
+      const id = /^[hw]?\d{1,9}$/.test(ho[1]) ? ho[1] : bad('a handoff id is its w number');
+      return ho[2] === 'give' ? act(['handoff', 'give', id, nameOf(a.to)]) : act(['handoff', 'cancel', id]);
+    }
     // A vote on a poll, as dibs poll vote. Through the relay a signed body is flat strings, so
     // options may come as one string, a choice a line.
     if (route === '/api/vote') {
@@ -681,7 +772,7 @@ export async function api({ method = 'GET', path: where = '/', body = null, sess
       if (!list.length || list.length > 12 || !list.every(x => typeof x === 'string' && x.trim() && x.length <= 200)) bad('options is 1 to 12 of the poll\'s choices');
       return act(['poll', 'vote', id, ...list.map(x => words(x.trim()))]);
     }
-    if (route === '/api/pending/clear' || route === '/api/decisions/clear') return act(['pending', 'clear', /^[qpm]\d{1,12}$/.test(String(a.id)) ? String(a.id) : bad('clear an id from the pending list: q12, p3 or m40')]);
+    if (route === '/api/pending/clear') return act(['pending', 'clear', /^[qpm]\d{1,12}$/.test(String(a.id)) ? String(a.id) : bad('clear an id from the pending list: q12, p3 or m40')]);
     // answers: a reply typed under a question is that question's answer (dibs answer), so it reaches
     // the agent tied to the question, not as a bare line it has to guess about.
     if (route === '/api/tell' && a.answers != null && a.answers !== '') return act(['answer', qidOf(a.answers), words(textOf(a.text, MAX_MESSAGE, 'the answer'))]);
@@ -713,6 +804,18 @@ export async function api({ method = 'GET', path: where = '/', body = null, sess
     if (lc) return act(['later', 'cancel', laterOf(lc[1])]);
     if (route === '/api/pace') return act(['pace', a.pace === 'off' || Object.hasOwn(PACES, a.pace) ? a.pace : bad(`pace is one of ${Object.keys(PACES).join(', ')}, or off`)]);
     if (route === '/api/hours') return act(['hours', a.hours === 'off' || /^\d{1,2}:\d{2}-\d{1,2}:\d{2}$/.test(a.hours) ? a.hours : bad('hours look like 09:00-23:00, or off')]);
+    if (route === '/api/attention') return act(['attention', a.perHour === 'off' || a.perHour === null ? 'off' : Number.isInteger(a.perHour) && a.perHour >= 0 && a.perHour < 1000 ? String(a.perHour) : bad('perHour is how many notifications an hour (0 to 999), or off')]);
+    const rr = route.match(/^\/api\/rules\/([^/]+)\/remove$/);
+    if (rr) return act(['rules', 'remove', /^r\d{1,6}$/.test(rr[1]) ? rr[1] : bad('remove a rule by its id, like r3')]);
+    // A standing rule, as dibs rules add has it.
+    if (route === '/api/rules') {
+      const about = typeof a.about === 'string' && ABOUT.test(a.about) ? a.about : bad('about is the kind of question: lowercase letters, digits and dashes');
+      const list = (v, what) => (v == null ? [] : Array.isArray(v) && v.length <= 10 && v.every(w => typeof w === 'string' && w.trim() && w.length <= 60 && !w.includes(',')) ? v.map(w => w.trim()) : bad(`${what} is a list of up to 10 words`));
+      const span = a.between == null || a.between === '' ? null : /^\d{1,2}:\d{2}-\d{1,2}:\d{2}$/.test(a.between) ? a.between : bad('between looks like 18:00-08:00');
+      return act(['rules', 'add', '--about', about, '--answer', words(textOf(a.answer, 200, 'the answer')),
+        ...list(a.if, 'if').flatMap(w => ['--if', w]), ...list(a.unless, 'unless').flatMap(w => ['--unless', w]),
+        ...(span ? ['--between', span] : []), ...(a.why ? ['-m', words(textOf(a.why, MAX_MESSAGE, 'why'))] : [])]);
+    }
     if (route === '/api/hook') return act(['guard', 'install']);
     // A new one-time code, shown on the page as the Mac app shows it. Local only, as every pairing is.
     if (route === '/api/pair') {
@@ -804,9 +907,10 @@ function sendRaw(res, status, raw) {
 // MCP tools. Each answers in plain text a model reads well, plus the same as data.
 const TOOLS = [
   { name: 'board', description: 'What every agent on this machine is doing right now through dibs: running, paused and waiting jobs with their resource, purpose, start time and expected end or start, plus scheduled runs and what is holding new jobs back.', inputSchema: { type: 'object', properties: {} } },
-  { name: 'agents', description: 'One entry per agent: its jobs, its tasks with their latest progress and expected finish time (from dibs progress posts), and when it last posted.', inputSchema: { type: 'object', properties: {} } },
+  { name: 'agents', description: 'One entry per agent: its jobs, its tasks with their latest progress and expected finish time (from dibs progress posts), when it last posted, and what dibs saw it do itself: commits, merges, releases, uploads, test suites and deploys.', inputSchema: { type: 'object', properties: {} } },
   { name: 'progress', description: 'Progress posts agents wrote with dibs progress, newest last. Filter by agent name and by how far back to look.', inputSchema: { type: 'object', properties: { agent: { type: 'string', description: 'session name, as on the board' }, since_minutes: { type: 'number', description: 'only posts newer than this many minutes (default 180)' }, limit: { type: 'number', description: 'at most this many posts (default 100, max 400)' } } } },
   { name: 'agent', description: "One agent's whole picture: its jobs, its tasks and every progress post it wrote in the last day.", inputSchema: { type: 'object', properties: { name: { type: 'string', description: 'session name, as on the board' } }, required: ['name'] } },
+  { name: 'work', description: 'Shared work items (dibs work and dibs handoff) and agents\' progress tasks: who has each, what is blocked and why, what nobody has claimed, and what closed lately with its proof (the passing run and commit dibs checked, or no proof).', inputSchema: { type: 'object', properties: {} } },
   { name: 'questions', description: 'Questions agents asked the person that are still open: who asked, what, the options offered and the recommended one, how urgent, and how long it has waited.', inputSchema: { type: 'object', properties: {} } },
   { name: 'history', description: 'What happened on this machine: busy time per resource, waits and who waited, by agent and by hour.', inputSchema: { type: 'object', properties: { since: { type: 'string', enum: SPANS, description: 'how far back (default 7d)' } } } },
   { name: 'resource', description: 'One resource (test, sim, xcode-build, playwright, heavy, deploy, ...): who holds it and who waits (dibs who), and when a new job would get it if asked now (dibs when).', inputSchema: { type: 'object', properties: { res: { type: 'string', description: 'resource name, as on the board' } }, required: ['res'] } },
@@ -837,10 +941,11 @@ async function callTool(name, a = {}) {
     return { text: lines.join('\n'), data: b };
   }
   if (name === 'agents') {
-    const ps = people(b, readPosts({ since: t - DAY }));
+    const ps = people(b, readPosts({ since: t - DAY }), trailDay(t));
     if (!ps.length) return { text: 'No agent has a job or a progress post in the last day.', data: [] };
     return { text: ps.map(p => [`== ${oneLine(p.who)}${p.lastPost ? ` (last posted ${when(p.lastPost.at, t)})` : ''}`,
-      ...p.tasks.slice(0, 6).map(k => `task ${taskText(k, t)}`), ...p.jobs.map(x => `job ${jobText(x, t)}`)].join('\n')).join('\n\n'), data: ps.map(x => ({ ...x, lastPost: x.lastPost && shown(x.lastPost) })) };
+      ...p.tasks.slice(0, 6).map(k => `task ${taskText(k, t)}`), ...p.jobs.map(x => `job ${jobText(x, t)}`),
+      ...p.trail.slice(-4).map(x => `seen by dibs ${clock(x.at)}: ${oneLine(x.text)}`)].join('\n')).join('\n\n'), data: ps.map(x => ({ ...x, lastPost: x.lastPost && shown(x.lastPost) })) };
   }
   if (name === 'progress') {
     const mins = Number(a.since_minutes) > 0 ? Number(a.since_minutes) : 180;
@@ -851,10 +956,11 @@ async function callTool(name, a = {}) {
   }
   if (name === 'agent') {
     if (typeof a.name !== 'string' || !a.name) throw fail(400, 'name is required', { rpc: -32602 });
-    const p = people(b, readPosts({ since: t - DAY })).find(x => x.who === a.name);
+    const p = people(b, readPosts({ since: t - DAY }), trailDay(t)).find(x => x.who === a.name);
     if (!p) return { text: `No agent called ${a.name} has a job or a post in the last day. The agents tool lists who does.`, data: null };
     const posts = readPosts({ since: t - DAY, agent: a.name }).map(shown);
-    return { text: [`== ${oneLine(p.who)}`, ...p.tasks.map(k => `task ${taskText(k, t)}`), ...p.jobs.map(x => `job ${jobText(x, t)}`), '', 'Posts:',
+    return { text: [`== ${oneLine(p.who)}`, ...p.tasks.map(k => `task ${taskText(k, t)}`), ...p.jobs.map(x => `job ${jobText(x, t)}`),
+      ...(p.trail.length ? ['', 'Seen by dibs (not its words):', ...p.trail.map(x => `${clock(x.at)} ${oneLine(x.text)}`)] : []), '', 'Posts:',
       ...posts.map(x => `${clock(x.at)}${x.task ? ` [${oneLine(x.task)}]` : ''}: ${oneLine(x.text)}`)].join('\n'), data: { ...p, lastPost: p.lastPost && shown(p.lastPost), posts } };
   }
   if (name === 'stats') {
@@ -862,6 +968,12 @@ async function callTool(name, a = {}) {
     try { since = spanOf(a.since); agent = a.agent ? nameOf(a.agent) : null; } catch (e) { throw fail(400, e.message, { rpc: -32602 }); }
     const st = statsFor(since, agent, t);
     return { text: statsText(st).map(oneLine).join('\n'), data: st };
+  }
+  if (name === 'work') {
+    const items = workJson({ t }).items;
+    if (!items.length) return { text: 'No work items or open progress tasks.', data: [] };
+    return { text: items.map(i => `${i.id} "${oneLine(i.title)}": ${i.state}${i.owner ? `, ${oneLine(i.owner)} has it` : ''}`
+      + `${i.blocked ? `, blocked: ${oneLine(i.blocked)}` : ''}${i.proof ? `, ${i.proof.line}` : ''}.`).join('\n'), data: items };
   }
   if (name === 'questions') {
     const qs = scrub(await cliJson(['questions', '--json'])).questions.filter(q => q.state === 'open');
@@ -919,13 +1031,15 @@ const resOf = v => (typeof v === 'string' && RES.test(v) ? v : bad('a resource i
 // Acting on another session's job takes owner, as for any agent.
 const OWNER = { owner: { type: 'string', description: 'the session that owns the job (the name left of the # on the board); needed when it isn\'t this client\'s own' } };
 const REASON = { reason: { type: 'string', description: 'why, in a line; everyone sees it' } };
+// What a hold or a queued run is for: dibs refuses one without plain words (src/declare.mjs).
+const DECLARE = { reason: { type: 'string', description: 'what this is for and why, in plain words of 3 or more, not the command: "run the nightly tests after the schema change". The person reads it in place of the command' } };
 const JOB = { id: { type: 'string', description: 'the job\'s number on the board' } };
 const ACT_TOOLS = [
   { name: 'post_progress', description: 'Post a progress note under this client\'s name, as agents do with dibs progress: what was just done, found or decided. The person reads these live.', inputSchema: { type: 'object', properties: { text: { type: 'string' }, task: { type: 'string', description: 'a short task name, the same across posts' }, eta: { type: 'string', description: 'when it should be done: 30m, 2h or 17:30' }, state: { type: 'string', enum: ['doing', 'done', 'blocked'] } }, required: ['text'] } },
   { name: 'answer_question', description: 'Answer an open question an agent asked, with one of its options or any words. The asking agent gets the answer, from this client (not from the person).', inputSchema: { type: 'object', properties: { id: { type: 'string', description: 'the question\'s number (questions tool)' }, text: { type: 'string' } }, required: ['id', 'text'] } },
   { name: 'tell_agent', description: 'Send an agent a message. It arrives with its next tool call as a message from this client, another agent, not from the person.', inputSchema: { type: 'object', properties: { agent: { type: 'string', description: 'session name, as on the board' }, text: { type: 'string' } }, required: ['agent', 'text'] } },
   { name: 'say_to_person', description: 'Leave the person a note in this client\'s own thread (dibs say): progress, done, blocked on something.', inputSchema: { type: 'object', properties: { text: { type: 'string' } }, required: ['text'] } },
-  { name: 'hold', description: 'Hold a resource for a while under this client\'s name, so no job gets it (dibs hold). At most an hour; hold again to extend; release gives it back.', inputSchema: { type: 'object', properties: { res: { type: 'string' }, for: { type: 'string', description: 'how long: 10m, 1h (default 20m)' }, ...REASON }, required: ['res', 'reason'] } },
+  { name: 'hold', description: 'Hold a resource for a while under this client\'s name, so no job gets it (dibs hold). At most an hour; hold again to extend; release gives it back.', inputSchema: { type: 'object', properties: { res: { type: 'string' }, for: { type: 'string', description: 'how long: 10m, 1h (default 20m)' }, ...DECLARE }, required: ['res', 'reason'] } },
   { name: 'release', description: 'Give back this client\'s holds: one resource, or all of them.', inputSchema: { type: 'object', properties: { res: { type: 'string', description: 'leave out to release every hold this client has' } } } },
   { name: 'boost_job', description: 'Change a waiting or running job\'s priority (dibs boost). urgent and high need a reason.', inputSchema: { type: 'object', properties: { ...JOB, prio: { type: 'string', enum: PRIORITIES }, ...REASON, ...OWNER }, required: ['id', 'prio'] } },
   { name: 'pause_job', description: 'Freeze a running job where it stands (dibs pause); it keeps its lease. force pauses a job dibs would otherwise refuse to.', inputSchema: { type: 'object', properties: { ...JOB, force: { type: 'boolean' }, ...REASON, ...OWNER }, required: ['id'] } },
@@ -944,7 +1058,7 @@ const CMD_TOOLS = [
       cwd: { type: 'string', description: 'the folder to run it in: an absolute path that exists' },
       at: { type: 'string', description: 'when: 02:00 (within 7 days)' }, in: { type: 'string', description: 'or a while from now: 30m, 3h' },
       after: { type: 'string', description: 'or when something ends: #42, an agent name, or l3' }, after_ok: { type: 'boolean', description: 'with after: only if it succeeded' },
-      ...REASON }, required: ['res', 'command', 'cwd', 'reason'] } },
+      ...DECLARE }, required: ['res', 'command', 'cwd', 'reason'] } },
 ];
 const MAX_ARGV = 64, MAX_ARG = 4096;
 async function queueRun(a, grant) {
