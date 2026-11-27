@@ -22,7 +22,7 @@ struct Outbox: Codable, Equatable {
 
     @discardableResult
     mutating func add(to: String, text: String, at: Double, id: String = UUID().uuidString) -> Message {
-        let m = Message(id: id, to: to, text: text, at: at, state: .sending)
+        let m = Message(id: id, to: to, text: Self.words(text), at: at, state: .sending)
         messages.append(m)
         return m
     }
