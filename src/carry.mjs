@@ -143,7 +143,7 @@ async function handOn(c, files, t) {
   const offer = p.key ? bestListener(p, c.session, t) : null;
   const x = locked(s => {
     if (s.handoffs.some(y => y.carry?.session === c.session && y.carry.upTo >= c.quiet)) return null;
-    const carry = { session: c.session, who: p.name, stoppedAt: c.quiet, upTo: c.quiet, project: p.project, branch: p.branch, cwd: p.cwd,
+    const carry = { session: c.session, who: p.name, at: t, stoppedAt: c.quiet, upTo: c.quiet, project: p.project, branch: p.branch, cwd: p.cwd,
       git: p.git ? { changed: p.git.changed.length, unpushed: p.git.unpushed } : null, text: p.text,
       ...(offer && { offered: { name: offer.name, at: t } }) };
     // The item it had taken is what's handed on (the read that took this lock opened it again); else its task, as a new handoff.

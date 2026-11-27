@@ -12,8 +12,15 @@ import { tmp, env, sync, bg, until, board, gitProject, HOOK } from './helpers.mj
 
 const owner = { env: { DIBS_OWNER: '1' } };
 const line = x => `${JSON.stringify(x)}\n`;
-// A pid that was alive a moment ago and isn't now.
-const deadPid = () => Number(spawnSync(process.execPath, ['-e', 'console.log(process.pid)'], { encoding: 'utf8' }).stdout.trim());
+// A process standing for web-app's Claude Code session: a sleep no test process is the parent of,
+// so it's gone the moment it's killed (a child would linger as a zombie, and a zombie looks alive).
+function claudeProcess(t) {
+  const pid = Number(execFileSync('sh', ['-c', 'sleep 300 >/dev/null 2>&1 & echo $!'], { encoding: 'utf8' }).trim());
+  const kill = () => { try { process.kill(pid, 'SIGKILL'); } catch {} };
+  t.after(kill);
+  return { pid, kill };
+}
+const gone = pid => { try { process.kill(pid, 0); return false; } catch { return true; } };
 const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.email=t@example.com', '-c', 'user.name=t', ...args], { cwd, encoding: 'utf8' });
 
 // A repo with a worktree on branch login, where web-app (session sess-a) works with a.txt
@@ -28,10 +35,13 @@ function setup(t) {
   fs.writeFileSync(path.join(wt, 'a.txt'), 'changed\n');
   const sessions = path.join(home, 'sessions');
   fs.mkdirSync(sessions);
-  const session = (id, x) => fs.writeFileSync(path.join(sessions, `${id}.json`), JSON.stringify(x));
+  // Claude Code names each file for its process (<pid>.json); a fixed name per session here, so one can end and come back.
+  const session = (id, x) => fs.writeFileSync(path.join(sessions, `${{ a: 101, b: 102 }[id]}.json`), JSON.stringify(x));
   session('b', { pid: process.pid, sessionId: 'sess-b', name: 'helper', cwd: proj });
-  // web-app's session runs while it works.
-  session('a', { pid: process.pid, sessionId: 'sess-a', name: 'web-app', cwd: wt });
+  // web-app's session runs while it works, under its own process. Threads remember that process,
+  // so it has to end for the session to: a stand-in that outlived it kept a taken handoff taken.
+  const claude = claudeProcess(t);
+  session('a', { pid: claude.pid, sessionId: 'sess-a', name: 'web-app', cwd: wt });
   const transcript = path.join(home, 'claude-projects', '-work-web-app', 'sess-a.jsonl');
   fs.mkdirSync(path.dirname(transcript), { recursive: true });
   fs.writeFileSync(transcript, [
@@ -43,8 +53,9 @@ function setup(t) {
   const as = (agent, sid, cwd, more = {}) => opts({ agent, cwd, env: { AI_AGENT: '1', CLAUDE_CODE_SESSION_ID: sid, ...more } });
   const dibs = (args, o) => sync(home, args, o || opts({ agent: 'viewer' }));
   // Its session ends: no live process, and its transcript has been still since.
-  const ends = () => {
-    session('a', { pid: deadPid(), sessionId: 'sess-a', name: 'web-app', cwd: wt });
+  const ends = async () => {
+    claude.kill();
+    await until(() => gone(claude.pid));
     const old = new Date(Date.now() - 10 * 6e4);
     fs.utimesSync(transcript, old, old);
   };
@@ -70,7 +81,7 @@ test('a session that ends mid-task leaves a handoff of its work, offered first t
   await until(() => board(w.home, w.opts()).listening.includes('helper'));
 
   assert.deepEqual(w.look(), [], 'running: nothing to carry');
-  w.ends();
+  await w.ends();
   assert.deepEqual(JSON.parse(w.dibs(['handoff', 'list', '--json']).out).handoffs, [], 'not while its transcript may still move (a resume)');
 
   const [h] = w.look();
@@ -102,14 +113,16 @@ test('a session that ends mid-task leaves a handoff of its work, offered first t
   assert.equal(w.look().length, 1, 'carried once');
 });
 
-test('with nobody listening there, the person sees it and the phone says so; they give it to an agent, who hears it from dibs, or drop it', t => {
+test('with nobody listening there, the person sees it and the phone says so; they give it to an agent, who hears it from dibs, or drop it', async t => {
   const w = setup(t);
   w.dibs(['handoff', 'list']);
   assert.equal(w.dibs(['progress', 'half the form is wired', '--task', 'login page'], w.as('web-app', 'sess-a', w.wt)).code, 0);
-  w.ends();
+  await w.ends();
   const [h] = w.look();
   assert.deepEqual([h.id, h.title, h.carry.offered], ['h1', 'login page', null]);
   assert.match(board(w.home, w.opts()).handoffs.map(x => x.id).join(), /h1/, 'on the board');
+  const recap = JSON.parse(w.dibs(['recap', '--since', '1h', '--json']).out);
+  assert.deepEqual(recap.stopped.map(x => [x.who, x.task, x.state]), [['web-app', 'login page', 'open']]);
 
   const push = spawnSync(process.execPath, ['--input-type=module', '-e', `import('${new URL('../src/push.mjs', import.meta.url).href}').then(m => console.log(JSON.stringify(m.gather().map(x => [x.kind, x.who, x.text]))))`],
     { env: env(w.home, w.opts()), encoding: 'utf8' });
@@ -134,16 +147,16 @@ test('with nobody listening there, the person sees it and the phone says so; the
   assert.deepEqual(JSON.parse(w.dibs(['handoff', 'list', '--json']).out).handoffs, []);
 });
 
-test('a session that closed its task, or is still running, leaves nothing; one that comes back takes its work back', t => {
+test('a session that closed its task, or is still running, leaves nothing; one that comes back takes its work back', async t => {
   const w = setup(t);
   w.dibs(['handoff', 'list']);
   assert.equal(w.dibs(['progress', 'shipped the fix', '--task', 'login', '--done'], w.as('web-app', 'sess-a', w.wt)).code, 0);
   assert.equal(w.dibs(['progress', 'still going', '--task', 'docs'], w.as('helper', 'sess-b', w.proj)).code, 0);
-  w.ends();
+  await w.ends();
   assert.deepEqual(w.look(), [], 'its last word was --done, and helper still runs');
 
   assert.equal(w.dibs(['progress', 'one more thing: the redirect', '--task', 'redirect'], w.as('web-app', 'sess-a', w.wt)).code, 0);
-  w.ends();
+  await w.ends();
   assert.deepEqual(w.look().map(x => [x.title, x.state]), [['redirect', 'open']]);
   // Resumed: its process runs again.
   w.session('a', { pid: process.pid, sessionId: 'sess-a', name: 'web-app', cwd: w.wt });
@@ -151,13 +164,13 @@ test('a session that closed its task, or is still running, leaves nothing; one t
   assert.deepEqual(all.map(x => [x.title, x.state]), [['redirect', 'cancelled']]);
 });
 
-test('a handoff the session had taken is what gets handed on, with the package, not a second one', t => {
+test('a handoff the session had taken is what gets handed on, with the package, not a second one', async t => {
   const w = setup(t);
   w.dibs(['handoff', 'list']);
   assert.equal(w.dibs(['handoff', 'update the API docs', '-m', 'the /v2 routes changed'], w.as('lead', 'sess-b', w.proj)).code, 0);
   const take = w.dibs(['handoff', 'take', 'h1'], w.as('web-app', 'sess-a', w.wt));
   assert.equal(take.code, 0, take.err);
-  w.ends();
+  await w.ends();
   const all = w.look();
   assert.equal(all.length, 1);
   const [h] = all;

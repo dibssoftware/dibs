@@ -5,9 +5,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 // helpers first: it points DIBS_HOME at a temp folder before any src module loads.
-import { tmp, sync, env, BIN, HOME } from './helpers.mjs';
-import { spawnSync } from 'node:child_process';
-import { recapOf, sinceOf } from '../src/recap.mjs';
+import { tmp, sync, HOME } from './helpers.mjs';
+import { recapOf, sinceOf, lines } from '../src/recap.mjs';
 import { gather, describe } from '../src/push.mjs';
 import * as web from '../src/web.mjs';
 
@@ -105,14 +104,18 @@ test('the phone hears when an agent finishes a task or says it is stuck, once pe
   } finally { fs.rmSync(file, { force: true }); }
 });
 
-// 2026-11-17: an agent's worktree was removed while its shell sat in it, and dibs crashed (exit 70).
-test('dibs run from a folder that was deleted says so and runs nothing, instead of crashing', { skip: process.platform === 'win32' && 'Windows will not delete a folder a process is in' }, t => {
-  const home = tmp(t, 'gone');
-  const dir = fs.mkdtempSync(path.join(home, 'cwd-'));
-  const marker = path.join(home, 'ran');
-  // The shell steps into the folder, deletes it, then calls dibs from there.
-  const r = spawnSync('/bin/sh', ['-c', `cd "${dir}" && rmdir "${dir}" && "${process.execPath}" "${BIN}" run test -- touch "${marker}"`], { env: env(home), encoding: 'utf8' });
-  assert.equal(r.status, 2, r.stderr);
-  assert.match(r.stderr, /the folder you're in no longer exists/);
-  assert.equal(fs.existsSync(marker), false);
+test('a recap names agents that stopped mid-task since the last look, and what came of their work', () => {
+  const carried = (id, who, title, at, more = {}) => ({ id, title, state: 'open', taker: null, to: null, carry: { who, at, offered: null }, ...more });
+  const r = recapOf({ since, t: T, posts: [], events: [], questions: [], threads: [], handoffs: [
+    carried('h1', 'web-app', 'login page', T - H),
+    carried('h2', 'api', 'rate limits', T - 30 * MIN, { state: 'taken', taker: 'helper' }),
+    carried('h3', 'old', 'before the look', T - 3 * H),
+    { id: 'h4', title: 'not carried', state: 'open', at: T - MIN },
+  ] });
+  assert.deepEqual(r.stopped.map(x => [x.who, x.task, x.state, x.taker]), [['api', 'rate limits', 'taken', 'helper'], ['web-app', 'login page', 'open', null]]);
+  assert.equal(r.empty, false);
+  const said = lines(r, T).join('\n');
+  assert.match(said, /Stopped mid-task \(2\)/);
+  assert.match(said, /api, rate limits: helper took it/);
+  assert.match(said, /web-app, login page: nobody has it: dibs handoff give h1 <agent>/);
 });

@@ -252,7 +252,7 @@ const shown = x => ({ id: hid(x), title: x.title, context: x.context || null, fr
   taker: x.taker?.name || null, takenAt: x.takenAt || null, closedAt: x.closedAt || null, note: x.note || null,
   ...(x.carry && { carry: carryShown(x) }) });
 // Work a session left unfinished: what the screens say of it. Paths and names, never sessions.
-const carryShown = x => ({ who: x.carry.who || fromName(x), stoppedAt: x.carry.stoppedAt || x.at, project: x.carry.project || null, branch: x.carry.branch || null,
+const carryShown = x => ({ who: x.carry.who || fromName(x), at: x.carry.at || x.at, stoppedAt: x.carry.stoppedAt || x.at, project: x.carry.project || null, branch: x.carry.branch || null,
   changed: x.carry.git?.changed ?? null, unpushed: x.carry.git?.unpushed ?? null, offered: x.carry.offered?.name || null,
   offeredAt: x.carry.offered?.at || null, returned: (x.returns || []).some(r => r.at >= (x.carry.offered?.at || x.at)), text: x.carry.text });
 
@@ -262,6 +262,15 @@ export function handoffsNow(t = now()) {
   const s = load();
   reap(s, t);
   return s.handoffs.filter(x => x.state === OPEN || x.state === TAKEN).map(shown);
+}
+
+// Every handoff on record, closed ones too, as the screens see them: for the recap, which says what
+// came of work sessions left unfinished. Read without the lock; the reaping isn't saved.
+export function handoffsAll(t = now()) {
+  if (!fs.existsSync(FILE)) return [];
+  const s = load();
+  reap(s, t);
+  return s.handoffs.map(shown);
 }
 
 // One line for the board: what it is and where it stands.

@@ -864,6 +864,7 @@
     const mine = x => !chosen || x.who === chosen;
     const rows = r ? [
       ...r.stuck.filter(mine).map(x => ({ dot: 'blocked', head: `${x.who} is stuck`, text: `${x.task}: ${x.text}`, at: x.at, open: () => go('progress', x.who) })),
+      ...(r.stopped || []).filter(mine).map(x => ({ dot: 'blocked', head: `${x.who} stopped mid-task`, text: `${x.task}: ${x.state === 'taken' ? `${x.taker} took it` : x.state === 'open' ? (x.to ? `given to ${x.to}` : x.offered ? `offered to ${x.offered}` : 'nobody has it yet') : x.state === 'done' ? 'finished' : 'dropped'}.`, at: x.at, open: () => go('now', '') })),
       ...r.failed.filter(mine).map(x => ({ dot: 'running', head: `${x.who} missed a deadline`, text: `${x.what} failed (exit ${x.code}).`, at: x.at, open: () => go('history', '') })),
       ...r.done.filter(mine).map(x => ({ dot: 'busy', head: `${x.who} finished ${x.task}`, text: x.text, at: x.at, open: () => go('progress', x.who) })),
       ...r.decided.filter(mine).map(x => ({ dot: 'idle', head: `${x.who} decided without you`, text: `${x.text} ${x.answer}.`, at: x.at, open: () => go('questions', '') })),

@@ -105,8 +105,9 @@ ask without joining the queue
   dibs alerts [--json] [--all]             what's wrong, each with its fix: long waits, memory holding work back, stuck or failed
                                            jobs, dibs's services and hook, a full disk. dibs alerts dismiss <id|all> closes one for a day
   dibs history [--since 7d] [--json]       what happened: busy time, waits and who waited, by resource, agent and hour
-  dibs recap [--since 2h|09:00] [--json]   what happened since your last look: tasks done and stuck, failed runs, decisions
-                                           made without you, notes (an agent's look starts 12h back and moves nothing)
+  dibs recap [--since 2h|09:00] [--json]   what happened since your last look: tasks done and stuck, agents that stopped
+                                           mid-task, failed runs, decisions made without you, notes (an agent's look starts
+                                           12h back and moves nothing)
   dibs stats [--json]                      waits against run times, today and the last 7 days: median and 90% by resource
   dibs stats --me | --agent <name> [--since 30d] [--json]
                                            per agent and resource: run and wait time, failures by exit code, what held

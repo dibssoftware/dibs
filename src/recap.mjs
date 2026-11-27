@@ -1,6 +1,7 @@
 // dibs recap: what happened while the person was away, in one place. Tasks agents closed, tasks
 // they say are stuck, runs that failed and stayed failed, how many finished fine, what agents
-// decided without asking, who left the person notes, and what agents spent (src/spend.mjs). The page, the apps and the terminal all
+// decided without asking, who left the person notes, and agents that stopped mid-task (their session
+// ended with work open, src/carry.mjs) and what came of that work. The page, the apps and the terminal all
 // read this one summary (src/web.mjs serves it as /api/recap), so "while you were away" means the
 // same thing everywhere.
 //
@@ -15,8 +16,8 @@ import { readEvents } from './events.mjs';
 import { read as readPosts, tasks } from './progress.mjs';
 import { questionsJson } from './questions.mjs';
 import { threadsJson } from './talk.mjs';
+import { handoffsAll } from './handoffs.mjs';
 import { actor } from './owner.mjs';
-import { spentBetween, money, capName } from './spend.mjs';
 import { now, dur, clock, die, deadline } from './util.mjs';
 import { bold, dim, red } from './style.mjs';
 
@@ -29,8 +30,7 @@ const LONGEST = 3 * 864e5;
 const SHOWN = 6;
 
 // What happened between since and t. Pure over its inputs, so tests hand them in.
-// spend: what was spent meanwhile and the caps near or past ({ total, byProject, byAgent, near }), or none.
-export function recapOf({ since, t = now(), posts, events, questions, threads, spend = null }) {
+export function recapOf({ since, t = now(), posts, events, questions, threads, handoffs = [] }) {
   const ks = tasks(posts.filter(p => p.at <= t), t);
   const name = k => k.task || k.project || 'untitled';
   const done = ks.filter(k => k.state === 'done' && k.doneAt > since)
@@ -54,13 +54,14 @@ export function recapOf({ since, t = now(), posts, events, questions, threads, s
     const n = th.messages.filter(m => m.from === 'agent' && m.kind === 'note' && m.at > since && m.at <= t).length;
     if (n) notes.push({ who: th.to, n, at: th.last });
   }
+  // Work a session left unfinished, made into a handoff since the last look, and where it is now.
+  const stopped = handoffs.filter(x => x.carry && x.carry.at > since && x.carry.at <= t)
+    .map(x => ({ who: x.carry.who, task: x.title, id: x.id, at: x.carry.at, state: x.state, taker: x.taker || null, to: x.to || null, offered: x.carry.offered || null }));
   const newest = (a, b) => b.at - a.at;
-  // Caps near their limit come with what was spent meanwhile; on their own they are no news.
-  const spent = spend?.total ? spend : null;
   return {
     since, until: t, done: done.sort(newest), stuck: stuck.sort(newest), failed: failed.sort(newest), failing: failing.length, ran,
-    decided: decided.sort(newest), notes: notes.sort(newest), spent,
-    empty: !done.length && !stuck.length && !failing.length && !ran && !decided.length && !notes.length && !spent,
+    decided: decided.sort(newest), notes: notes.sort(newest), stopped: stopped.sort(newest),
+    empty: !done.length && !stuck.length && !failing.length && !ran && !decided.length && !notes.length && !stopped.length,
   };
 }
 
@@ -72,7 +73,7 @@ export function recapNow(since, t = now()) {
     events: readEvents(t).filter(e => e.at > since),
     questions: questionsJson(loadConfig(), t).questions,
     threads: threadsJson(t).threads,
-    spend: spentBetween(since, t),
+    handoffs: handoffsAll(t),
   });
 }
 
@@ -88,6 +89,10 @@ function saveLook(t) {
 }
 
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+// What came of work an agent left unfinished, as of now.
+export const fate = x => (x.state === 'taken' ? `${x.taker} took it` : x.state === 'done' ? `${x.taker || 'another agent'} finished it`
+  : x.state === 'cancelled' ? 'dropped' : x.state === 'expired' ? 'nobody took it' : x.to ? `given to ${x.to}, not taken yet`
+  : x.offered ? `offered to ${x.offered}, not taken yet` : `nobody has it: dibs handoff give ${x.id} <agent>`);
 const cut = (s, n = 110) => { const x = String(s ?? '').replace(/\s+/g, ' ').trim(); return x.length > n ? `${x.slice(0, n - 3)}...` : x; };
 
 export function lines(r, t = now()) {
@@ -100,14 +105,10 @@ export function lines(r, t = now()) {
     if (list.length > SHOWN) out.push(dim(`    and ${list.length - SHOWN} more (dibs recap --json)`));
   };
   section(red(`Stuck (${r.stuck.length})`), r.stuck, x => `${x.who}, ${x.task}: ${cut(x.text)}`);
+  section(red(`Stopped mid-task (${r.stopped.length})`), r.stopped, x => `${x.who}, ${cut(x.task, 70)}: ${fate(x)}`);
   section(red(`Missed a deadline (${r.failed.length})`), r.failed, x => `${x.who}: ${cut(x.what, 80)} (exit ${x.code}, ${clock(x.at)})`);
   section(bold(`Done (${r.done.length})`), r.done, x => `${x.who}, ${x.task}: ${cut(x.text)}`);
   section(`Decided without you (${r.decided.length})`, r.decided, x => `#${x.id} ${x.who}: ${cut(x.text, 70)} -> ${x.answer}`);
-  if (r.spent) {
-    const by = list => list.slice(0, 3).map(x => `${x.name ?? '(no project)'} ${money(x.amount)}`).join(', ');
-    out.push('', `  ${bold(`Spent ${money(r.spent.total)}`)}${r.spent.total ? `: ${by(r.spent.byProject)}; by ${by(r.spent.byAgent)}` : ''}`);
-    for (const c of r.spent.near) out.push(red(`    ${capName(c)} ${c.per === 'day' ? 'today' : 'this month'}: ${money(c.used)} of its ${money(c.limit)} cap (${Math.round(c.pct * 100)}%)`));
-  }
   if (r.ran || r.failing || r.notes.length) out.push('');
   if (r.ran) out.push(`  ${plural(r.ran, 'run')} finished fine.`);
   if (r.failing) out.push(`  ${plural(r.failing, 'run')} failed and ${r.failing === 1 ? "hasn't" : "haven't"} passed since.`);
