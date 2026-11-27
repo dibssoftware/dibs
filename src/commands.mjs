@@ -36,7 +36,7 @@ import { door, briefing, gitHead, isEnv } from './envs.mjs';
 
 const REQUESTS = path.join(HOME, 'requests.jsonl');
 // Exit codes dibs gives its own meaning (AGENTS.md).
-const DIBS_CODES = new Set([1, 2, 3, 70, 74, 75, 76, 77, 127]);
+const DIBS_CODES = new Set([1, 2, 3, 70, 74, 75, 76, 77, 78, 127]);
 const json = x => console.log(JSON.stringify(x, null, 1));
 
 export function freePort() {

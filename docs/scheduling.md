@@ -167,7 +167,7 @@ Staging, production, a test database, a logged-in browser profile, the App Store
 - **One holder per project.** `dibs run env:staging -- ./deploy.sh` waits while another agent of the same project has it, by the project's origin URL (as deploys go), and given back when the command ends. Another project's `env:staging` is a different one. Holding one costs no memory or cores; the command run under it is measured like any other. It's never paused or run on top of, and never goes to another machine (`--anywhere`, `--on` and on-demand VMs), since its lease and history live here.
 - **What's on it.** Every lease end is written down in `~/.dibs/envs.json`, however it ended: who, when, the command and its exit code, the commit it started from (`main@1a2b3c4`), and the holder's own words if it left any (`dibs env staging left "migrated to schema 42"`, during the turn or within 30 minutes after it). A run whose dibs was killed reads as lost: it may have stopped half way. A hold whose runs were each written down adds nothing more, unless its holder left a note.
 - **The next holder hears it first.** Before its command starts: `env:staging has "deployed web@1a2b3c" by web-agent, 2h ago (ran ./deploy.sh staging, exit 0, from main@1a2b3c4)`. `dibs env staging` shows who has it now and its last 10 turns; `dibs env` lists the project's; `--all` every project's. The page's Environments view and `/api/envs` (which a look-only paired phone may read) show the same, without an origin URL's credentials.
-- **Naming them.** Any `env:<name>` or `account:<name>` works. A project names its own in `.dibs.json` at its root; config.json's `envs` names ones every project has, and the project's file wins:
+- **Naming them.** A project names its own in `.dibs.json` at its root; config.json's `envs` names ones every project has, and the project's file wins. Once any are named, only those can be leased: another name is refused with exit 2 and the closest named one (`Did you mean env:staging?`), since `env:stagin` would be a lease of its own beside the real one. Where none are named, any `env:<name>` or `account:<name>` works:
 
 ```json
 { "envs": { "staging": { "about": "https://staging.example.com" },
@@ -175,7 +175,7 @@ Staging, production, a test database, a logged-in browser profile, the App Store
             "account:asc": { "about": "the App Store Connect key" } } }
 ```
 
-- **One-way environments.** `oneWay` (a sentence on what can't be undone, or `true`) makes every lease ask the person first, through `dibs question --one-way`, before it joins the line. The lease needs `-m "why"`, which is what they decide on. Yes: it joins the line. No: exit 1, and nothing ran. An answer from another agent doesn't count. A run under your own hold on it doesn't ask again. Standing rules (`dibs rules`) will answer these where one covers the kind `env-prod`.
+- **One-way environments.** `oneWay` (a sentence on what can't be undone, or `true`) makes every lease ask the person first, through `dibs question --one-way`, before it joins the line. The lease needs `-m "why"`, which is what they decide on. Yes: it joins the line. No: exit 78 (refused), and nothing ran. An answer from another agent doesn't count: exit 75, and running it again asks the person. A run under your own hold on it doesn't ask again. Standing rules (`dibs rules`) will answer these where one covers the kind `env-prod`.
 
 ## Throttling
 

@@ -91,7 +91,7 @@ test("prod: leasing it needs the person's yes; no means nothing ran, yes runs it
   assert.equal(q.cantUndo, 'deploys reach paying users (env:prod is marked one-way)');
   assert.equal(board(h).waiting.length, 0, 'nothing joins the line before the yes');
   assert.equal(sync(h, ['answer', String(q.id), 'no'], PERSON).code, 0);
-  assert.equal(await no.done, 1);
+  assert.equal(await no.done, 78);
   assert.match(flat(no.err), /the person answered "no" to using env:prod, so nothing ran/);
   assert.equal(fs.existsSync(done), false);
 
@@ -104,6 +104,18 @@ test("prod: leasing it needs the person's yes; no means nothing ran, yes runs it
   assert.equal(envOf(h, p, 'prod').log[0].who, 'shipper');
 });
 
+test("a project that names its environments refuses any other name, with the closest one; a project that names none takes any", async t => {
+  const h = tmp(t), p = project(t), loose = gitProject(t);
+  const typo = sync(h, ['run', 'env:stagin', '--', 'true'], { cwd: p });
+  assert.equal(typo.code, 2);
+  assert.match(flat(typo.err), /env:stagin isn't one of this project's environments \(env:prod, env:staging, named in \.dibs\.json or config\.json "envs"\)\. Did you mean env:staging\? Nothing ran\./);
+  const hold = sync(h, ['hold', 'account:asc'], { cwd: p });
+  assert.equal(hold.code, 2);
+  assert.equal(board(h).held.length, 0, 'nothing was leased');
+  const any = sync(h, ['run', 'env:stagin', '--', 'true'], { cwd: loose });
+  assert.equal(any.code, 0, any.err);
+});
+
 test('an environment never goes with a job to another machine', async t => {
   const h = tmp(t), p = project(t);
   const r = sync(h, ['run', 'env:staging', '--anywhere', '--', 'true'], { cwd: p });
@@ -112,7 +124,7 @@ test('an environment never goes with a job to another machine', async t => {
 });
 
 test("the page and a look-only phone read every project's environments, without an origin's token", async t => {
-  const p = project(t);
+  const p = project(t, { envs: { ...ENVS.envs, 'account:asc': {} } });
   execFileSync('git', ['remote', 'add', 'origin', 'https://bot:s3cret@github.com/me/shop.git'], { cwd: p });
   assert.equal(sync(HOME, ['run', 'account:asc', '-m', 'upload build', '--', 'true'], { agent: 'ios', cwd: p }).code, 0);
   assert.equal(web.remoteAccess('GET', '/api/envs', false), null, 'a look-only phone may read it');

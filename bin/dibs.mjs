@@ -101,8 +101,9 @@ environments and accounts (env:staging, env:prod, account:asc: one holder per pr
   dibs env [<name>] [--all] [--json]       this project's environments (--all: every project's): who has each now, what's
                                            on it, and its last turns. Without a note, a turn reads as its command and exit code
   .dibs.json {"envs": {"staging": {"about": "https://staging.example.com"}, "prod": {"oneWay": "deploys reach users"}}}
-                                           names a project's environments (config.json "envs": every project's). oneWay: each
-                                           lease first asks the person (needs -m "why"); their no exits 1, and nothing ran
+                                           names a project's environments (config.json "envs": every project's); once named, other
+                                           names are refused (exit 2, with the closest). oneWay: each
+                                           lease first asks the person (needs -m "why"); their no exits 78, and nothing ran
 
 ask without joining the queue
   dibs [--detail]                          the board: what each resource is doing and who's next (--detail: ids and numbers)
@@ -298,6 +299,7 @@ same command again within 2 minutes to keep your place; for dibs tell --wait and
 other jobs, or its wait limit ran out on disk (low disk otherwise just means you wait),
 76 lost the coordinator or the other machine before the job started (safe to send again),
 77 lost it after the job started on another machine (it may have run: check before running it again),
+78 refused, nothing ran (the person said no to a one-way environment such as env:prod: don't retry),
 127 command didn't start, 2 bad usage (also: you already have this exact command waiting or running),
 1 nothing matched (mine, release, a handoff already taken), 3 dibs listen heard nothing in time, 70 dibs itself crashed (a bug in dibs; report it: dibs ask "...").
 A job sent to another machine takes the git working copy (tracked files plus new ones git doesn't ignore;

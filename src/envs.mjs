@@ -44,6 +44,8 @@ const AMEND_FOR = 30 * 6e4;
 // without this file hearing of it (a disk that was full then) is dropped after this.
 const PENDING_FOR = 24 * 36e5;
 const GIT_WAIT = 2000;
+// The person said no: refused, nothing ran (DIBS_CODES in src/commands.mjs).
+const REFUSED = 78;
 
 export { isEnv };
 // staging -> env:staging; env:staging and account:asc stay as they are.
@@ -305,11 +307,15 @@ export const ruleAnswer = (kind, ask) => null;
 
 // Before a run or hold joins the line: every one-way environment it leases needs a yes.
 // A lease covered by the caller's own hold on it already had one. Dies when the answer
-// isn't yes, or none came (exit 75, as an unanswered question's wait does).
+// isn't yes (exit 78), or none came from the person (exit 75, as an unanswered question's wait does).
 export async function door(o, cfg) {
   const res = [...new Set(o.res)].filter(isEnv);
   if (!res.length) return;
   const conf = declared();
+  // A project that names its environments has only those: env:stagin would be a lease of its own, beside the real one.
+  const known = Object.keys(conf);
+  const stray = known.length && res.find(r => !conf[r]);
+  if (stray) die(`${stray} isn't one of this project's environments (${known.sort().join(', ')}, named in .dibs.json or config.json "envs"). Did you mean ${closest(stray, known)}? Nothing ran.`);
   const doors = res.filter(r => conf[r]?.oneWay);
   if (!doors.length) return;
   const repo = projectOf();
@@ -327,12 +333,26 @@ export async function door(o, cfg) {
     const cantUndo = conf[r].oneWay === true ? `what's done on ${r} can't be taken back` : `${conf[r].oneWay} (${r} is marked one-way)`;
     const { answer, by } = ruled != null ? { answer: ruled, by: 'a standing rule' } : await ask(text, o, cantUndo, cfg);
     // Another agent's answer isn't the person's yes: on a one-way door it counts for nothing.
-    if (by && ruled == null) die(`question about ${r} was answered by ${by} not the person, and ${r} needs the person's own yes. Nothing ran and nothing joined the line. Run the same command again to ask the person.`, 1);
+    if (by && ruled == null) die(`question about ${r} was answered by ${by} not the person, and ${r} needs the person's own yes. Nothing ran and nothing joined the line (exit 75). Run the same command again to ask the person.`, 75);
     const who = by || 'the person';
     if (String(answer).trim().toLowerCase() !== 'yes')
-      die(`${who} answered "${answer}" to using ${r}, so nothing ran and nothing joined the line. Don't run it again unless they say otherwise; see what's there: dibs env ${n}`, 1);
+      die(`${who} answered "${answer}" to using ${r}, so nothing ran and nothing joined the line. Don't run it again unless they say otherwise (exit ${REFUSED}: refused, nothing ran); see what's there: dibs env ${n}`, REFUSED);
     say(`${who} said yes to ${r}; joining the line for it.`);
   }
+}
+
+// The declared name fewest edits away from r.
+function closest(r, names) {
+  const edits = (a, b) => {
+    let row = Array.from({ length: b.length + 1 }, (_, j) => j);
+    for (let i = 1; i <= a.length; i++) {
+      const next = [i];
+      for (let j = 1; j <= b.length; j++) next[j] = Math.min(row[j] + 1, next[j - 1] + 1, row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      row = next;
+    }
+    return row[b.length];
+  };
+  return names.reduce((best, n) => (edits(r, n) < edits(r, best) ? n : best));
 }
 
 // dibs question --one-way --wait, with its answer kept off stdout, which is the command's.
