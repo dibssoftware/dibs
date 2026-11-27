@@ -346,3 +346,12 @@ test('the learned size is the middle of the last five measured runs, not the big
   const runs = [6.3, 7.3, 15, 11.7, 7.3].map((m, i) => ({ key: 'playwright|npx playwright test', dur: 1000, at: i, fit: true, mem: m * G, cpu: 2 }));
   assert.equal(learned(runs, 'playwright|npx playwright test').mem, 7.3 * G);
 });
+
+// 2026-11-27: an incremental Xcode rebuild whose runs peaked at 0.9 to 9.4 cores was planned at 9 of 10
+// and waited 42 minutes with 2.6 cores in use.
+test('a command is planned at the middle of its runs\' busiest cores, not the busiest run', () => {
+  const runs = [9.1, 9.4, 0.9, 2, 4.1].map(cpu => ({ key: 'xcode-build|xcodebuild / build', dur: 60e3, fit: true, mem: 3 * G, cpu }));
+  assert.equal(learned(runs, 'xcode-build|xcodebuild / build', 10).cpu, 4.1);
+  const cfg = { budget: '11G', cores: 10 };
+  assert.equal(sized({ mem: 4 * G, cpu: 4, disk: 0 }, runs, 'xcode-build|xcodebuild / build', cfg).cpu, 5);
+});

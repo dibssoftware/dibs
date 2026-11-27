@@ -238,7 +238,12 @@ export function learned(hist, key, cores = hardware().cores) {
   // A run that outgrows its plan books what it uses anyway (memOf).
   const mems = runs.map(h => h.mem).sort((a, b) => a - b);
   const mem = mems[Math.floor(mems.length / 2)];
-  return { mem: Math.min(mem, hardware().mem), cpu: Math.min(Math.max(...runs.map(h => h.cpu || 0)), cores) };
+  // Cores the same way. A run's cpu is its busiest 10-second sample, and the biggest of
+  // those planned an incremental Xcode rebuild at 9 of 10 cores on 2026-11-27: its runs
+  // peaked at 0.9 to 9.4, it needed nearly every core free, and waited 42 minutes on
+  // 2.6 cores in use. A running job books the cores it uses (coresOf), not its peak.
+  const cpus = runs.map(h => h.cpu || 0).sort((a, b) => a - b);
+  return { mem: Math.min(mem, hardware().mem), cpu: Math.min(cpus[Math.floor(cpus.length / 2)], cores) };
 }
 
 // A job's size as dibs plans it: what it asked for, raised to what its
