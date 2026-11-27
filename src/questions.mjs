@@ -230,9 +230,9 @@ export async function question(args, cfg, { print = true, personOnly = false } =
   const id = identity(o);
   // Only the person's yes counts for a personOnly question (spending past a cap): no past decision
   // or standing rule answers it.
-  if (!o.again && !personOnly && cited(o, id)) return;
+  if (!o.again && !personOnly && cited(o, id, owner)) return;
   // Asked anyway (--again): its answer replaces the decision that would have been cited, which is revoked then.
-  const supersedes = o.again && !personOnly ? pastDecision(o, id)?.id ?? null : null;
+  const supersedes = o.again && !personOnly ? pastDecision(o, id, owner)?.id ?? null : null;
   // The person's standing rules, read before the lock: a rule that covers this question answers it.
   // Not a --for question: only the person it names may answer that one.
   const ruled = o.for != null || personOnly ? {} : ruleFor({ ...o, cantUndo: o.oneWay });
@@ -335,13 +335,13 @@ export async function question(args, cfg, { print = true, personOnly = false } =
 // (only that person may answer it).
 // Not this asker's own question in the same words that the lookup above would pick
 // up: running it again with --wait collects that one, as it always did.
-function pastDecision(o, id) {
+function pastDecision(o, id, owner = null) {
   if (o.needsYou != null || o.for != null) return null;
   const skip = load().questions.filter(x => x.text === o.text && isMine(x, id) && (x.state === OPEN || x.state === DECIDED || (!x.collected && x.state !== 'expired'))).map(x => x.id);
-  return precedent(o.text, projectHere(), { oneWay: o.oneWay != null, options: !!o.options, skip });
+  return precedent(o.text, projectHere(), { oneWay: o.oneWay != null, options: !!o.options, skip, owner });
 }
-function cited(o, id) {
-  const d = pastDecision(o, id);
+function cited(o, id, owner) {
+  const d = pastDecision(o, id, owner);
   if (!d) return false;
   say(`${cite(d)}. Nobody was asked; act on that. If things have changed since, ask anyway: the same command plus --again.`);
   console.log(verdict(d));

@@ -100,14 +100,17 @@ const UNKNOWN = 'unknown project';
 // A yes to one action isn't a decision: spending past a cap and a one-way environment
 // (personOnly) ask every time, and a --needs-you question (approving one use of a secret, a
 // login) is a thing only the person can do now. Kept, they read as precedent in dibs decisions.
+// With several people, the one who answered is named, and a one-way door is cited only to
+// agents of the same owner (precedent): jordan's yes doesn't stand in for sam's.
 export function rememberQuestion(q) {
   if (q.personOnly || q.needsYou) return;
   try {
     const two = q.state === 'decided';
+    const person = q.answeredPerson || 'the person';
     remember({ kind: two ? 'two-way' : 'answered', text: q.text, answer: q.answer, why: q.answer === q.recommend ? q.purpose || null : null,
-      by: two ? q.decidedBy : q.answeredBy || (q.answeredVia ? `the person via ${q.answeredVia}` : 'the person'),
+      by: two ? q.decidedBy : q.answeredBy || (q.answeredVia ? `${person} via ${q.answeredVia}` : person),
       byAgent: two || !!q.answeredBy, project: q.project || UNKNOWN, question: q.id, ...(q.freeText && { freeText: true }),
-      ...(q.supersedes && { supersedes: q.supersedes }) });
+      ...(q.owner && { owner: q.owner }), ...(q.supersedes && { supersedes: q.supersedes }) });
   } catch (e) {
     // The answer itself went through; only its copy in the log didn't.
     say(`the answer was given, but couldn't be kept as a decision (${e.message}).`);
@@ -135,8 +138,8 @@ const inProject = (d, key) => d.project == null || d.project === key;
 // are often "not yet, ask me Monday". skip: question ids this asker already has,
 // which it's collecting. options: the question offers options, so only a decision born
 // from a question (an answer or a two-way door) stands in: a dibs decide sentence isn't one of them.
-export function precedent(text, key, { oneWay = false, options = false, skip = [] } = {}) {
-  return load().decisions.filter(d => live(d) && !d.freeText && inProject(d, key) && !(oneWay && d.byAgent) && !(options && d.question == null)
+export function precedent(text, key, { oneWay = false, options = false, skip = [], owner = null } = {}) {
+  return load().decisions.filter(d => live(d) && !d.freeText && inProject(d, key) && !(oneWay && d.byAgent) && !(oneWay && (d.owner || null) !== owner) && !(options && d.question == null)
     && !skip.includes(d.question) && same(text, d.text)).pop() || null;
 }
 

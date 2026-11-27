@@ -183,3 +183,21 @@ test('a new session hears that several people share the machine only when they d
     assert.match(primerText(), /2 people share this machine: jordan, sam\. .*dibs people me/);
   } finally { fs.writeFileSync(cfg, before); }
 });
+
+// jordan's yes to a one-way door was cited to sam's agent as "decided by the person".
+test("one person's answer to a one-way door is kept under their name and never answers another person's agent", async t => {
+  const h = tmp(t);
+  two(h);
+  const text = 'Delete the old staging bucket now?';
+  const w = bg(t, h, ['question', text, '--options', 'yes,no', ...ONE_WAY, '--wait'], asAgent('jordan-bot'));
+  await until(() => questions(h).length === 1);
+  ok(sync(h, ['answer', String(questions(h)[0].id), 'yes']));
+  assert.equal(await w.done, 0);
+  const [d] = JSON.parse(ok(sync(h, ['decisions', '--json'])).out).decisions;
+  assert.equal(d.by, 'jordan');
+  // The same words from jordan's agents are cited; from sam's they go to sam.
+  assert.match(ok(sync(h, ['question', text, '--options', 'yes,no', ...ONE_WAY], asAgent('jordan-bot2'))).err, /decided on .* by jordan: yes/);
+  const r = ok(sync(h, ['question', text, '--options', 'yes,no', ...ONE_WAY], asAgent('sam-bot', SAM)));
+  assert.doesNotMatch(r.err, /decided on/);
+  assert.equal(questions(h).filter(q => q.state === 'open').length, 1, "sam's agent's question waits for sam");
+});
