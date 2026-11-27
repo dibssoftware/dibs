@@ -9,7 +9,7 @@ struct DibsWidgets: WidgetBundle {
     var body: some Widget { RunningLive() }
 }
 
-// What's running on the Mac, on the Lock Screen and in the Dynamic Island.
+// Which agent is at work and on what, on the Lock Screen and in the Dynamic Island.
 struct RunningLive: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: RunningAttributes.self) { context in
@@ -48,9 +48,9 @@ struct RunningLive: Widget {
 
 #if DEBUG
 private extension RunningAttributes.ContentState {
-    static let known = Self(title: "Archive build 214 for TestFlight", who: "Ship build 214 to the App Store",
-                            started: .now.addingTimeInterval(-300), endsAt: .now.addingTimeInterval(240), more: 2, waiting: 1, checked: .now)
-    static let open = Self(title: "Tests: npm test", who: "Safari login fix", started: .now.addingTimeInterval(-95), endsAt: nil, more: 0, waiting: 0, checked: .now)
+    static let known = Self(title: "Ship build 214 to the App Store", who: "Archive build 214 for TestFlight",
+                            started: .now.addingTimeInterval(-300), endsAt: .now.addingTimeInterval(240), more: 2, waiting: 0, checked: .now)
+    static let open = Self(title: "Poker hand tracker", who: "Parsing GG Poker hand histories", started: nil, endsAt: nil, more: 0, waiting: 0, checked: .now, plan: "3 of 5")
 }
 
 #Preview("Lock Screen", as: .content, using: RunningAttributes(mac: "Jordan's Mac mini")) {

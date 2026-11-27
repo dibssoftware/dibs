@@ -1,17 +1,17 @@
 #if DEBUG
 import SwiftUI
 
-// DIBS_DEMO_OPEN=live: the running-jobs Live Activity as the Lock Screen and the Dynamic Island
+// DIBS_DEMO_OPEN=live: the agents' Live Activity as the Lock Screen and the Dynamic Island
 // show it, drawn in the app so a screenshot can check it (the simulator's Lock Screen can't be shot).
 struct LivePreview: View {
     private let known = RunningAttributes.ContentState(
-        title: "Archive build 214 for TestFlight", who: "Ship build 214 to the App Store",
-        started: .now.addingTimeInterval(-300), endsAt: .now.addingTimeInterval(232), more: 2, waiting: 1, checked: .now)
+        title: "Ship build 214 to the App Store", who: "Archive build 214 for TestFlight",
+        started: .now.addingTimeInterval(-300), endsAt: .now.addingTimeInterval(232), more: 2, waiting: 0, checked: .now)
     private let open = RunningAttributes.ContentState(
-        title: "Tests: npm test", who: "Safari login fix", started: .now.addingTimeInterval(-95), endsAt: nil, more: 0, waiting: 0, checked: .now)
+        title: "Poker hand tracker", who: "Parsing GG Poker hand histories", started: nil, endsAt: nil, more: 0, waiting: 0, checked: .now, plan: "3 of 5")
     private let stale = RunningAttributes.ContentState(
-        title: "Screenshots for the checkout redesign", who: "Split the sessions table for v3",
-        started: .now.addingTimeInterval(-1500), endsAt: .now.addingTimeInterval(-60), more: 0, waiting: 2, checked: .now.addingTimeInterval(-900))
+        title: "Split the sessions table for v3", who: "Copying the last 90 days of sessions",
+        started: nil, endsAt: nil, more: 1, waiting: 0, checked: .now.addingTimeInterval(-900), plan: "2 of 4")
 
     var body: some View {
         ScrollView {

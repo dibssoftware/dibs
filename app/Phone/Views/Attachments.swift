@@ -425,7 +425,8 @@ struct ReaderView: View {
             .frame(maxWidth: .infinity)
         }
         .backdrop()
-        .navigationTitle(attachment.title ?? text.flatMap(Markdown.title) ?? attachment.name)
+        // A report that opens with its own heading doesn't need it again in the bar.
+        .navigationTitle(text.flatMap(Markdown.title) != nil ? "Report" : attachment.title ?? attachment.name)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if let url { ToolbarItem(placement: .topBarTrailing) { ShareLink(item: url) } }

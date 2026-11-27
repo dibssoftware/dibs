@@ -640,7 +640,7 @@ struct AgentRow: View {
         }
         .padding(.vertical, 2)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel([agent.forText, agent.state.word, two?.text, three?.text, agent.unread > 0 ? "\(agent.unread) unread" : nil]
+        .accessibilityLabel([agent.forText, agent.state.word, two?.full, three?.full, agent.unread > 0 ? "\(agent.unread) unread" : nil]
             .compactMap { $0 }.joined(separator: ". "))
         .accessibilityHint("Opens the conversation")
     }
@@ -664,6 +664,10 @@ struct LineText: View {
                 .font(Typeface.callout)
                 .foregroundStyle(color)
                 .lineLimit(size.isAccessibilitySize ? 3 : 1)
+            // The plan's count and the helpers stay whole when the words before them are cut.
+            if let trail = line.trail {
+                Text("· \(trail)").font(Typeface.callout).foregroundStyle(Palette.ink3).lineLimit(1).fixedSize()
+            }
         }
     }
 

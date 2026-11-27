@@ -93,6 +93,7 @@ struct ThreadView: View {
             if let picture {
                 WorkStrip(agent: picture, jobs: thread.map { Describe.myJobs($0, board: store.board) } ?? [])
                 if !picture.helpers.isEmpty || !decisions.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         if !picture.helpers.isEmpty {
                             NavigationLink(value: Route.helpers(to)) {
@@ -106,9 +107,9 @@ struct ThreadView: View {
                             }
                             .buttonStyle(.plain)
                         }
-                        Spacer(minLength: 0)
                     }
                     .padding(.horizontal, 12)
+                    }
                 }
             }
         }
@@ -240,8 +241,12 @@ private struct Pill: View {
             Text(text).font(Typeface.footnote.weight(.semibold)).foregroundStyle(Palette.ink)
             Image(systemName: "chevron.right").font(Typeface.label).foregroundStyle(Palette.ink3)
         }
+        .lineLimit(1)
+        .fixedSize()
         .padding(.horizontal, 12).padding(.vertical, 7)
-        .glassEffect(.regular.tint(Palette.canvas.opacity(0.6)), in: Capsule())
+        // Solid, as the title bar is: glass over the conversation read as a blur of whatever passed under.
+        .background(Palette.surface, in: Capsule())
+        .overlay(Capsule().strokeBorder(Palette.hairline))
     }
 }
 
@@ -321,7 +326,9 @@ private struct WorkStrip: View {
                 .padding(.vertical, 9)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(.rect)
-                .glassEffect(.regular.tint(Palette.canvas.opacity(0.7)), in: .rect(cornerRadius: 18))
+                .background(Palette.surface, in: .rect(cornerRadius: 18, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Palette.hairline))
+                .shadow(color: .black.opacity(0.05), radius: 6, y: 3)
             }
             .buttonStyle(.plain)
             .padding(.horizontal, 12)

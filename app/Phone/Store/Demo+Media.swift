@@ -106,6 +106,9 @@ extension Demo {
         })
     }
 
+    private static let titles = ["asc-sign-in": "Sign in to App Store Connect", "hand-view": "Hand 240118034", "checkout-flow": "Checkout",
+                                 "release-notes": "Release notes, build 214", "checkout-before": "Checkout, before", "checkout-after": "Checkout, after"]
+
     // A made-up app screen: a bar, a title, a few cards, in a color that tells them apart.
     static func image(_ name: String, size: CGSize) -> UIImage {
         let hues: [UInt32] = [0x2F5BFF, 0x00A85A, 0xE0761A, 0x8A4DFF, 0x00B8F5, 0xD93025]
@@ -115,7 +118,8 @@ extension Demo {
             ctx.fill(CGRect(origin: .zero, size: size))
             tint.setFill()
             ctx.fill(CGRect(x: 0, y: 0, width: size.width, height: size.height * 0.16))
-            let title = (name as NSString).deletingPathExtension.replacingOccurrences(of: "-", with: " ").capitalized
+            let base = (name as NSString).deletingPathExtension.replacingOccurrences(of: "-wide", with: "")
+            let title = titles[base] ?? (base.hasPrefix("iphone") || base.hasPrefix("ipad") || base.hasPrefix("home") ? "Shop" : base.replacingOccurrences(of: "-", with: " ").capitalized)
             (title as NSString).draw(at: CGPoint(x: size.width * 0.06, y: size.height * 0.2),
                                      withAttributes: [.font: UIFont.systemFont(ofSize: size.width * 0.07, weight: .bold), .foregroundColor: UIColor(white: 0.1, alpha: 1)])
             for i in 0 ..< 4 {

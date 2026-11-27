@@ -204,8 +204,9 @@ struct RootView: View {
             Tab("Mac", systemImage: "desktopcomputer", value: Navigator.Tab.mac) { MacTab() }
                 .badge(store.board?.alertCount ?? 0)
             // The iPad's sidebar lists each live session by what it's for; picking one opens its conversation.
+            // Only on an iPad: a phone's tab bar would show them as more tabs.
             TabSection("Agents") {
-                ForEach(all.now) { a in
+                ForEach(UIDevice.current.userInterfaceIdiom == .pad ? all.now : []) { a in
                     Tab(value: Navigator.Tab.agent(a.to)) {
                         NavigationStack { ThreadView(to: a.to).routes() }
                     } label: {

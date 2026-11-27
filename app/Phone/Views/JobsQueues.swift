@@ -49,8 +49,7 @@ struct QueueCard: View {
 }
 
 // One job in a queue: a stub with its place in line ("1" over "next") or how long it's run
-// ("6m" over "running"), then what it's for, whose it is by what that agent is for, and the
-// resource as a small dot and a word.
+// ("6m" over "running"), then what it's for and whose it is, by what that agent is for.
 struct JobRow: View {
     @Environment(PhoneStore.self) private var store
     let job: PageBoard.Job
@@ -62,11 +61,8 @@ struct JobRow: View {
                 Text(job.title)
                     .font(Typeface.callout.weight(.semibold)).foregroundStyle(Palette.ink)
                     .lineLimit(2).multilineTextAlignment(.leading)
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(store.known(job.who)).font(Typeface.footnote).foregroundStyle(Palette.ink2).lineLimit(1)
-                    Circle().fill(ResTint.of(job.res.first ?? "")).frame(width: 6, height: 6).accessibilityHidden(true)
-                    Text(Jobs.resources(job.res)).font(Typeface.footnote).foregroundStyle(Palette.ink3).lineLimit(1)
-                }
+                // The card above names the resource; the row names whose job it is.
+                Text(store.known(job.who)).font(Typeface.footnote).foregroundStyle(Palette.ink2).lineLimit(1)
                 if let detail {
                     Text(detail).font(Typeface.footnote).foregroundStyle(job.isPaused ? Palette.yellowInk : Palette.ink2)
                         .lineLimit(2).multilineTextAlignment(.leading)

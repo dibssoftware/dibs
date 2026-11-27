@@ -83,7 +83,8 @@ struct ClarityTests {
         a.needs = nil
         #expect(Picture.line2(a) == Picture.Line(text: "Waiting for the simulator, 2nd in line", tone: .blocked))
         a.blocked = nil
-        #expect(Picture.line2(a) == Picture.Line(text: "Parsing hand histories · 3 of 5", tone: .plain))
+        #expect(Picture.line2(a) == Picture.Line(text: "Parsing hand histories", tone: .plain, trail: "3 of 5"))
+        #expect(Picture.line2(a)?.full == "Parsing hand histories · 3 of 5")
         #expect(a.plan?.items.map(\.status) == ["done", "done", "done", "doing", "todo"], "every tool's words map to done, doing and todo")
     }
 
@@ -118,6 +119,14 @@ struct ClarityTests {
         let a = Picture.of(t, work: nil, board: b, now: now)
         #expect(a.now == "Archive build 214 for TestFlight")
         #expect(a.nowJob == 7, "the bar's countdown belongs to this job")
+    }
+
+    @Test func theEnginesNullIsFinalTheAppDoesntGuessOverIt() {
+        let w = work(#"{"agents": [{"to": "api", "state": "ready", "blocked": null, "now": null}]}"#)
+        let t = thread(#"{"agent": "api", "to": "api", "reach": "listening", "last": 1, "messages": []}"#)
+        let b = board(#"{"jobs": [{"id": 4, "state": "paused", "who": "api", "res": ["heavy"], "purpose": "Reindex", "paused": "paused for ios"}]}"#)
+        #expect(Picture.of(t, work: w.agent("api"), board: b, now: now).blocked == nil)
+        #expect(Picture.of(t, work: nil, board: b, now: now).blocked == "Paused for ios", "without the engine, its paused job blocks it")
     }
 
     @Test func withoutTheEngineItsOwnJobWaitingInLineBlocksIt() {
@@ -175,7 +184,7 @@ struct ClarityTests {
         var quiet = list[0]
         quiet.needs = nil
         quiet.now = "Splitting the table"
-        #expect(Picture.line2(quiet)?.text == "Splitting the table · 2 helpers")
+        #expect(Picture.line2(quiet)?.full == "Splitting the table · 2 helpers")
     }
 
     @Test func theBarNamesTheWorkingAgentThatMovedLast() {

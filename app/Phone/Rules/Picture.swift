@@ -92,6 +92,9 @@ enum Picture {
     struct Line: Hashable, Sendable {
         var text: String
         var tone: Tone
+        // What stays whole after the text when the line is cut: "3 of 5 · 2 helpers".
+        var trail: String? = nil
+        var full: String { [text, trail].compactMap { $0 }.joined(separator: " · ") }
     }
 
     // MARK: Building one
@@ -122,11 +125,15 @@ enum Picture {
         }
 
         let jobs = Describe.myJobs(t, board: board)
-        a.blocked = work?.blocked.map(\.text).flatMap(nonEmpty) ?? fallbackBlocked(t, jobs: jobs)
-        if let n = work?.now, !n.text.isEmpty, n.at.map({ ms - $0 < nowFresh * 1000 }) ?? true {
-            a.now = n.text
-            if n.from == "job" || n.from == "run" { a.nowJob = jobs.first { !$0.waiting && $0.purpose == n.text }?.id }
-        } else if work?.now == nil {
+        // The engine's word is final when it sent one: its null means nothing to say, not "guess".
+        if let work {
+            a.blocked = work.blocked.map(\.text).flatMap(nonEmpty)
+            if let n = work.now, !n.text.isEmpty, n.from == "job" || n.at.map({ ms - $0 < nowFresh * 1000 }) ?? true {
+                a.now = n.text
+                if n.from == "job" { a.nowJob = jobs.first { !$0.waiting && $0.purpose == n.text }?.id }
+            }
+        } else {
+            a.blocked = fallbackBlocked(t, jobs: jobs)
             (a.now, a.nowJob) = fallbackNow(t, jobs: jobs, now: now)
         }
         if state == .ended || state == .idle { (a.now, a.nowJob) = (nil, nil) }
@@ -228,20 +235,21 @@ enum Picture {
     // Line 2: Needs you, else Blocked, else Now with its plan; else a poll, the quiet line, or for an
     // agent with nothing on, its newest line. " · 2 helpers" at the end while helpers run.
     static func line2(_ a: Agent) -> Line? {
-        let helpers = a.helpers.isEmpty ? "" : " · \(a.helpers.count) helper\(a.helpers.count == 1 ? "" : "s")"
+        let helpers = a.helpers.isEmpty ? nil : "\(a.helpers.count) helper\(a.helpers.count == 1 ? "" : "s")"
+        func trail(_ parts: String?...) -> String? { parts.compactMap { $0 }.joined(separator: " · ").nilIfBlank }
         if let n = a.needs { return Line(text: "Needs you: \(lower(n))", tone: .needs) }
-        if let b = a.blocked { return Line(text: b + helpers, tone: .blocked) }
-        if let n = a.now { return Line(text: n + (a.plan.map { " · \(progress($0))" } ?? "") + helpers, tone: .plain) }
-        if let p = a.poll { return Line(text: p + helpers, tone: .plain) }
-        if let q = a.quietFor { return Line(text: "No update for \(Span.of(q))" + helpers, tone: .quiet) }
-        if let p = a.plan, a.state == .working { return Line(text: progress(p) + helpers, tone: .plain) }
-        if let l = a.latest { return Line(text: (l.mine ? "You: " : "") + l.text + helpers, tone: .quiet) }
-        return helpers.isEmpty ? nil : Line(text: String(helpers.dropFirst(3)), tone: .quiet)
+        if let b = a.blocked { return Line(text: b, tone: .blocked, trail: helpers) }
+        if let n = a.now { return Line(text: n, tone: .plain, trail: trail(a.plan.map(progress), helpers)) }
+        if let p = a.poll { return Line(text: p, tone: .plain, trail: helpers) }
+        if let q = a.quietFor { return Line(text: "No update for \(Span.of(q))", tone: .quiet, trail: helpers) }
+        if let p = a.plan, a.state == .working { return Line(text: progress(p), tone: .plain, trail: helpers) }
+        if let l = a.latest { return Line(text: (l.mine ? "You: " : "") + l.text, tone: .quiet, trail: helpers) }
+        return helpers.map { Line(text: $0, tone: .quiet) }
     }
 
     // Line 3: its newest result, else its newest line. Hidden when it would say line 2 again.
     static func line3(_ a: Agent) -> Line? {
-        let two = line2(a)?.text
+        let two = line2(a)
         var three: Line?
         if let r = a.results.first {
             three = Line(text: r.text, tone: r.ok == false ? .failed : .ok)
@@ -249,7 +257,7 @@ enum Picture {
             three = Line(text: (l.mine ? "You: " : "") + l.text, tone: .quiet)
         }
         guard let three else { return nil }
-        if let two, two.hasPrefix(three.text) || three.text.hasPrefix(two) { return nil }
+        if let two = two?.text, two.hasPrefix(three.text) || three.text.hasPrefix(two) { return nil }
         return three
     }
 
@@ -358,3 +366,7 @@ extension Picture {
 }
 
 private func nonEmpty(_ s: String) -> String? { s.isEmpty ? nil : s }
+
+private extension String {
+    var nilIfBlank: String? { isEmpty ? nil : self }
+}
