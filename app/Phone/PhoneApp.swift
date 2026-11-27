@@ -204,9 +204,11 @@ struct RootView: View {
             Tab("Mac", systemImage: "desktopcomputer", value: Navigator.Tab.mac) { MacTab() }
                 .badge(store.board?.alertCount ?? 0)
             // The iPad's sidebar lists each live session by what it's for; picking one opens its conversation.
-            // Only on an iPad: a phone's tab bar would show them as more tabs.
+            // Only on an iPad: on a phone the section (even empty) and the sidebar style lost the
+            // tab bar altogether (build 11, "Where my tabs at").
+            if Self.pad {
             TabSection("Agents") {
-                ForEach(UIDevice.current.userInterfaceIdiom == .pad ? all.now : []) { a in
+                ForEach(all.now) { a in
                     Tab(value: Navigator.Tab.agent(a.to)) {
                         NavigationStack { ThreadView(to: a.to).routes() }
                     } label: {
@@ -216,9 +218,9 @@ struct RootView: View {
                     .tabPlacement(.sidebarOnly)
                 }
             }
+            }
         }
-        .tabViewStyle(.sidebarAdaptable)
-        .tabViewSidebarBottomBar { SidebarWorking() }
+        .modifier(PadSidebar(pad: Self.pad))
         .modifier(AgentBar(hidden: width == .regular || hidesBar))
         .task(id: LiveKey(agent: lead?.agent.to, now: lead?.agent.now, plan: lead?.agent.plan.map(Picture.progress), others: lead?.others ?? 0,
                           mac: store.current?.id, on: liveOn, tick: Int((store.updated?.timeIntervalSince1970 ?? 0) / 120))) {
@@ -232,6 +234,8 @@ struct RootView: View {
             Text(store.notice ?? "")
         }
     }
+
+    private static var pad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
 
     // On a conversation or a question the composer and the answer buttons need the room, and so
     // does an Inbox with something to answer: its buttons would sit under the bar.
@@ -270,11 +274,33 @@ struct RootView: View {
                 nav.agentsPath = [route]
             }
         case "compose": nav.tab = .agents; nav.composing = true
+        // A conversation opened and left, as a person would, for checking the tab bar comes back:
+        // back:<to> goes back to the list, switch:<to> goes to the Inbox with it still open.
+        case "back", "switch":
+            nav.tab = .agents; nav.agentsPath = [.thread(arg)]
+            Task {
+                try? await Task.sleep(for: .seconds(3))
+                if parts[0] == "back" { nav.agentsPath = [] } else { nav.tab = .inbox }
+            }
         case "live": demoLive = true
         default: break
         }
     }
     #endif
+}
+
+// The iPad's tabs turn into a sidebar with who's working at its foot; a phone keeps the plain
+// tab bar, which the sidebar style hid entirely on an iPhone in build 11.
+private struct PadSidebar: ViewModifier {
+    let pad: Bool
+
+    func body(content: Content) -> some View {
+        if pad {
+            content.tabViewStyle(.sidebarAdaptable).tabViewSidebarBottomBar { SidebarWorking() }
+        } else {
+            content.tabViewStyle(.tabBarOnly)
+        }
+    }
 }
 
 // While agents work, a bar above the tabs names one and what it's doing (iOS 26.1's tab
