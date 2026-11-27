@@ -68,7 +68,7 @@ test('the watcher\'s notes become alerts: restart for stuck cores, the orphan by
   assert.ok(cores.after >= 6e4, 'a passing spike is no alert');
   const o = list.find(a => a.id === 'orphan:52035');
   assert.match(o.title, /node 52035 has run 23 hours outside dibs, using 17 CPU-hours, and its script \/tmp\/x\/testfast.mjs is gone/);
-  assert.match(o.fix, /kill 52035/);
+  assert.equal(o.run, 'kill 52035');
 
   fs.writeFileSync(CPU_FILE, JSON.stringify({ at: now, stuckSince: now - 6e5, load: 400, idle: 40, cores: 10, swapping: true, orphans: [] }));
   assert.deepEqual(machineAlerts(now), [], 'a swapping machine reads the same way, and a restart is not its fix');

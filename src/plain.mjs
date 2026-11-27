@@ -240,6 +240,9 @@ function waitingFor(s, q, v, cfg, hist, t, m, f) {
   }
 }
 
+// What a waiter is waiting for, as the person reads it (src/alerts.mjs).
+export const waitingText = (s, q, v, cfg, hist, t = now(), m = machine()) => waitingFor(s, q, v, cfg, hist, t, m, null);
+
 // Behind others in its line, a waiter waits for them too, not only for the job running now.
 const NAMED_AHEAD = 2;
 function inTurn(ahead, v, why) {

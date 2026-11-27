@@ -24,8 +24,9 @@ test('a job waiting past 10 minutes and three times its usual wait is an alert n
   const a = find(detect({ s, cfg, hist: [], m: MACHINE, t: T, st: blank() }), 'wait:#2');
   assert.ok(a, 'waited 15 min, usually nothing');
   assert.equal(a.level, 'warn', 'nobody is waiting on it in person');
-  assert.match(a.title, /^api's #2 \(Running tests, not described\) has waited 15 min/);
-  assert.match(a.fix, /web-app's #1 \(unit tests\) has held test for 50 min\. If api's job can't wait, dibs boost 2 urgent/);
+  assert.match(a.title, /^api's "Running tests, not described" has waited 15 min/);
+  assert.match(a.fix, /web-app's "unit tests" has had test for 50 min\. If api's work can't wait, moving it up puts it first in line/);
+  assert.equal(a.run, 'dibs boost 2 urgent -m "why"', 'the command is for agents, apart from the words');
   const usual = { ...blank(), waits: { test: [6 * MIN, 6 * MIN, 6 * MIN] } };
   assert.ok(!find(detect({ s, cfg, hist: [], m: MACHINE, t: T, st: usual }), 'wait:#2'), 'test usually takes 6 min, so 15 is under three times that');
   const due = { leases: [lease(1)], queue: [waiter(2, { prio: 'high' })] };
@@ -35,13 +36,14 @@ test('a job waiting past 10 minutes and three times its usual wait is an alert n
 test("with a deploy per project, the fix names the deploy of this job's own project", () => {
   const s = { leases: [lease(1, { res: ['deploy'], repo: 'web', who: 'web-app' }), lease(3, { res: ['deploy'], repo: 'ios', who: 'ios', purpose: 'ship 142' })],
     queue: [waiter(2, { res: ['deploy'], repo: 'ios' })] };
-  assert.match(find(detect({ s, cfg, hist: [], m: MACHINE, t: T, st: blank() }), 'wait:#2').fix, /^ios's #3 \(ship 142\) has held deploy/);
+  assert.match(find(detect({ s, cfg, hist: [], m: MACHINE, t: T, st: blank() }), 'wait:#2').fix, /^ios's "ship 142" has had deploy/);
 });
 
 test("a job behind one that's done nothing for 20 minutes gets the stop command, and the idle job its own alert", () => {
   const s = { leases: [lease(1, { idleSince: T - 40 * MIN })], queue: [waiter(2, { prio: 'urgent' })] };
   const found = detect({ s, cfg, hist: [], m: MACHINE, t: T, st: blank() });
-  assert.match(find(found, 'wait:#2').fix, /dibs stop 1 --owner web-app/);
+  assert.match(find(found, 'wait:#2').fix, /web-app's "unit tests" holds test and has done nothing for 40 min: stopping it lets this one start/);
+  assert.equal(find(found, 'wait:#2').run, 'dibs stop 1 --owner web-app');
   const idle = find(found, 'idle:#1');
   assert.equal(idle.level, 'urgent', 'an urgent job waits behind it');
   assert.match(idle.title, /held test for 50 min and used no CPU for 40 min, while 1 job waits/);
@@ -60,7 +62,8 @@ test('memory holding jobs back for 10 minutes names the top memory users, apps d
   assert.ok(a, 'the waiter is held by memory');
   assert.equal(a.after, 10 * MIN, 'only once it has lasted ten minutes');
   assert.match(a.detail, /Safari and other web pages \(3\.2 GB, 14 pages\), dibs job #9 \(ios\) \(2\.0 GB\), Google Chrome \(1\.5 GB\)/);
-  assert.match(a.fix, /^Close what you can of Safari and other web pages \(3\.2 GB, 14 pages\) and Google Chrome \(1\.5 GB\)\. dibs won't close apps it didn't start\. Or stop a dibs job: dibs stop 9\./);
+  assert.match(a.fix, /^Close what you can of Safari and other web pages \(3\.2 GB, 14 pages\) and Google Chrome \(1\.5 GB\)\. dibs won't close apps it didn't start\. Or stop dibs job #9 \(ios\)\./);
+  assert.equal(a.run, 'dibs stop 9');
   const st = blank();
   merge(st, [a], T);
   assert.deepEqual(Object.keys(st.open), [], 'not yet: it has only just started');
@@ -81,7 +84,7 @@ test('memory users are grouped the way a person closes them: an app with its hel
   const use = new Map([[1, G], [2, 2 * G], [3, G], [4, 0.5 * G], [5, 4 * G], [6, 0.25 * G], [7, 0.75 * G]]);
   const s = { leases: [lease(9, { pgid: 5, who: 'ios' })] };
   assert.deepEqual(memoryUsers(s, procs, use).map(g => [g.name, g.bytes / G, g.n]),
-    [['dibs job #9 (ios)', 4, 1], ['Google Chrome', 3, 2], ['Safari and other web pages', 1.5, 2], ['node playwright-mcp', 0.75, 1], ['the iOS Simulator', 0.25, 1]],
+    [[`ios's "unit tests"`, 4, 1], ['Google Chrome', 3, 2], ['Safari and other web pages', 1.5, 2], ['node playwright-mcp', 0.75, 1], ['the iOS Simulator', 0.25, 1]],
     "a simulator runtime's processes are the Simulator's, and node is named by its script");
 });
 
@@ -129,7 +132,8 @@ test('disk under the floor and a service that is down are urgent, each with what
   const svc = find(found, 'service:throttle');
   assert.equal(svc.level, 'urgent');
   assert.match(svc.title, /throttle service isn't running \(it last exited with code 78\)/);
-  assert.equal(svc.fix, 'Start it again: dibs service install throttle. Why it stopped is in ~/.dibs/throttle.log.');
+  assert.equal(svc.fix, 'Start it again. Why it stopped is in ~/.dibs/throttle.log.');
+  assert.equal(svc.run, 'dibs service install throttle');
 });
 
 test("only failures the person cares about are loud: a deploy, a job they wait on, 3 in a row, a lost job; a pass closes them", t => {
@@ -151,13 +155,13 @@ test("only failures the person cares about are loud: a deploy, a job they wait o
   const list = JSON.parse(sync(home, ['alerts', '--json']).out);
   const titles = list.map(a => a.title).join('\n');
   assert.match(titles, /web-app's run "unit tests for the app" failed 3 times in a row, last at .* \(exit 1\)/);
-  assert.match(titles, /ios's #6 \(Deploying, not described\) failed at /, 'a deploy, once');
-  assert.match(titles, /api's #9 \(end-to-end tests\) failed at .*, and it was high/);
+  assert.match(titles, /ios's "Deploying, not described" failed at /, 'a deploy, once');
+  assert.match(titles, /api's "end-to-end tests" failed at .*, and it was high/);
   assert.doesNotMatch(titles, /npm |ship\.sh/, 'the person reads what jobs were for, never their commands');
   assert.ok(!/lint before|dev server|was stopped/.test(titles), "twice in a row, and jobs stopped on purpose, aren't the person's business");
   const all = JSON.parse(sync(home, ['alerts', '--all', '--json']).out).map(a => a.title).join('\n');
   assert.match(all, /web-app's run "lint before the merge" failed 2 times in a row/);
-  assert.match(all, /dev server for a look\) was stopped at .* \(exit 130\)/);
+  assert.match(all, /dev server for a look" was stopped at .* \(exit 130\)/);
   assert.match(sync(home, ['alerts']).out, /3 more not worth your attention .*: dibs alerts --all/);
   const lost = list.find(a => a.id.startsWith('lost:'));
   assert.equal(lost.level, 'urgent');
@@ -199,7 +203,7 @@ test("a job over dibs's own memory budget is told which jobs hold it, not to fre
   const s = { leases: [lease(1, { res: ['deploy'], mem: 7 * G, purpose: 'ship' })], queue: [waiter(2, { mem: 4 * G })] };
   const w = find(detect({ s, cfg, hist: [], m: MACHINE, t: T, st: blank() }), 'wait:#2');
   assert.ok(w, 'it waits on the budget');
-  assert.match(w.fix, /^dibs's memory budget is handed out to running jobs, the biggest web-app's #1 \(ship\) with 7\.0 GB\. It starts as they end/);
+  assert.match(w.fix, /^dibs's memory is handed out to running jobs, the biggest web-app's "ship" with 7\.0 GB\. It starts as they end/);
 });
 
 test("a crash of dibs itself and a job lost on its way to another machine go in the event log", t => {
@@ -258,12 +262,26 @@ test("a failure is on the plain board for 30 minutes after its last time, a stop
     { at: now - 3 * MIN, kind: 'override', act: 'stop', id: 7, by: 'the person' }, end(7, 3, { key: 'k7', cmd: './ship.sh 7', purpose: 'ship build 7', code: 143 })]
     .map(e => JSON.stringify(e)).join('\n') + '\n');
   const board = sync(home, []).out;
-  assert.match(board, /ios's #2 \(ship build 2\) failed/);
+  assert.match(board, /ios's "ship build 2" failed/);
   assert.doesNotMatch(board, /#1 \(ship build 1\)/, 'forty minutes old: off the board');
   assert.match(board, /web's run "lint before merging" failed 4 times in a row/, 'a repeat stays while it keeps failing: its last was 5 minutes ago');
   assert.doesNotMatch(board, /stopped/, 'a stop is never on the plain board, even by the person');
   const alerts = sync(home, ['alerts']).out;
-  assert.match(alerts, /ios's #1 \(ship build 1\) failed/, 'still an alert for the person');
+  assert.match(alerts, /ios's "ship build 1" failed/, 'still an alert for the person');
   assert.doesNotMatch(alerts, /was stopped/, 'stopped on purpose: not an alert');
-  assert.match(sync(home, ['alerts', '--all']).out, /ios's #7 \(ship build 7\) was stopped by the person/, 'on record in --all');
+  assert.match(sync(home, ['alerts', '--all']).out, /ios's "ship build 7" was stopped by the person/, 'on record in --all');
+});
+
+// 2026-11-27: the phone's Inbox read "alex-d5's #26745 (...) has waited 50 min ... CPU budget:
+// 2.6 of 10 cores in use, you need 9. The machine is busy. If a person waits on this: dibs boost 26745 high".
+test('a job held by the cores reads, for the person, as the agent and its work, with no command or job number', () => {
+  const busy = { ...MACHINE, memFree: 20, load: 9, cores: 10 };
+  const s = { leases: [lease(1, { res: ['deploy'], cpu: 1, use: { cpu: 2.6, mem: G, at: T } })],
+    queue: [waiter(2, { res: ['test'], who: 'alex-d5', purpose: 'hand-first rebuild: option 2 Paste label', cpu: 9, prio: 'high' })] };
+  const a = find(detect({ s, cfg: { ...cfg, cores: 10, roomyMemFree: 101 }, hist: [], m: busy, t: T, st: blank() }), 'wait:#2');
+  assert.ok(a, 'it has waited 15 min');
+  assert.match(a.title, /^alex-d5's "hand-first rebuild: option 2 Paste label" has waited 15 min, and it's high$/);
+  assert.match(a.why, /^Waiting for free processor cores/);
+  for (const text of [a.title, a.why, a.fix]) assert.doesNotMatch(text, /dibs (boost|stop|ask)|#2|budget/, text);
+  assert.equal(a.run, 'dibs boost 2 high -m "why"');
 });
