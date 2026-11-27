@@ -200,8 +200,10 @@ struct ThreadView: View {
         var urls: [URL] = []
         var start = 0
         for item in list {
-            guard let url = try? await store.fetch(item) else {
-                if item == a { store.notice = PhoneStore.FileError.gone.errorDescription }
+            let url: URL
+            do { url = try await store.fetch(item) } catch {
+                // Say what really went wrong: a dropped connection isn't a file moved on the Mac.
+                if item == a { store.notice = error.localizedDescription }
                 continue
             }
             if item == a { start = urls.count }

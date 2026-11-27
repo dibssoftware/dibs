@@ -331,3 +331,10 @@ struct VectorTests {
         #expect(toHex(digest) == "e11efca4add6fadc2124f625f992313fc9f0e1a051e2bce05580bd6c713aa856")
     }
 }
+
+// A file read through the relay comes in pieces of up to 2 MB padded into the top bucket. The
+// socket must take that whole frame: iOS's default 1 MB cap dropped every PDF over about 750 KB.
+@Test func theSocketTakesTheBiggestFrameTheMacSends() {
+    #expect(Wire.maxFrame >= Wire.buckets.last! + 9 + 16)
+    #expect(Wire.maxFrame > 1_048_576)
+}

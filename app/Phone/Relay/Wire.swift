@@ -9,6 +9,10 @@ enum Wire {
     static let browserToMac: UInt8 = 1, macToBrowser: UInt8 = 2
     static let buckets = [1024, 4096, 16384, 65536, 262_144, 1_048_576, 4_194_304]
     static let maxRequest = 65536
+    // The biggest frame the Mac sends: the top bucket plus its 9-byte head and 16-byte tag. A file
+    // read through the relay arrives in pieces of up to 2 MB, padded into that bucket, so a socket
+    // with iOS's default 1 MB cap drops the connection on any file over about 750 KB.
+    static let maxFrame = buckets.last! + 9 + 16
     // Device names are padded to this many bytes before they're sealed (src/relay.mjs NAME_PAD).
     static let namePad = 64
 

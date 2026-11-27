@@ -434,11 +434,12 @@ struct ReaderView: View {
         }
         .task {
             if attachment.isText { text = attachment.excerpt; return }
-            if let u = try? await store.fetch(attachment) {
+            do {
+                let u = try await store.fetch(attachment)
                 url = u
                 text = (try? String(contentsOf: u, encoding: .utf8)) ?? ""
-            } else {
-                text = "Moved or deleted on the Mac."
+            } catch {
+                text = error.localizedDescription
             }
         }
     }

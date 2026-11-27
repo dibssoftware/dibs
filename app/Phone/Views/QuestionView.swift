@@ -240,7 +240,9 @@ struct QuestionView: View {
         .sensoryFeedback(.success, trigger: sent)
         .sheet(item: $look) { l in QuickLook(urls: l.urls, start: l.start).ignoresSafeArea() }
         .environment(\.openAttachment) { a in
-            Task { if let url = try? await store.fetch(a) { look = Preview(urls: [url], start: 0) } }
+            Task {
+                do { look = Preview(urls: [try await store.fetch(a)], start: 0) } catch { store.notice = error.localizedDescription }
+            }
         }
     }
 

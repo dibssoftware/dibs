@@ -25,6 +25,7 @@ actor RelaySocket: Chan {
         // The relay admits tabs only from the page's own origin; the app speaks for it.
         req.setValue(Self.origin, forHTTPHeaderField: "Origin")
         task = session.webSocketTask(with: req)
+        task.maximumMessageSize = Wire.maxFrame
         task.resume()
         let task = task
         Task { try? await task.send(.string(first.text)) }

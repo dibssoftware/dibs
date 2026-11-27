@@ -40,7 +40,10 @@ extension PhoneStore {
         var range: String? = nil
         repeat {
             let path = range.map { base + (base.contains("?") ? "&" : "?") + "range=\($0)" } ?? base
-            let r = try await link.call("GET", path)
+            let r: Session.Answer
+            do { r = try await link.call("GET", path) } catch {
+                throw FileError.failed("Lost the connection to your Mac partway, so nothing was opened. Try again.")
+            }
             if r.status == 404 { throw FileError.gone }
             if r.status == 403 { throw FileError.refused }
             guard r.status == 200 || r.status == 206, let p = try? JSONDecoder().decode(Piece.self, from: r.json) else {
