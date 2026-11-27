@@ -290,7 +290,7 @@ test('under twice the disk floor, the pool\'s idle simulators are shut down and 
   await ctl.boot(idle); await ctl.boot(busy);
   withState(s => {
     s.leases.push({ id: 9031, kind: 'run', res: ['sim-own'], who: 'bob', pid: process.pid, start: Date.now() });
-    s.pool = [{ name: `${PREFIX}31`, udid: idle, res: 'sim-own', lease: null, lastWho: 'ann', booted: false },
+    s.pool = [{ name: `${PREFIX}31`, udid: idle, res: 'sim-own', lease: null, lastWho: 'ann', lastUsed: Date.now() - 3600e3, booted: false },
       { name: `${PREFIX}32`, udid: busy, res: 'sim-own', lease: 9031, who: 'bob', booted: true }];
   });
   const r = await clean();

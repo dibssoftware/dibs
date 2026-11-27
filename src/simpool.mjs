@@ -113,12 +113,16 @@ export function shutNamed(s, lease, ctl = null) {
 }
 
 // Under twice the disk floor (src/diskwarn.mjs clean): shut down and erase the
-// pool's free devices no live lease names. The next lease erases one anyway when
-// it goes to another agent, and boots it either way. Returns the bytes freed.
-export function eraseIdle(ctl = simctl()) {
+// pool's free devices no live lease names, idle at least ERASE_IDLE. The next lease
+// erases one anyway when it goes to another agent, and boots it either way. Not
+// while anyone holds sim: a hold has no command to say which simulator it uses.
+// Returns the bytes freed.
+const ERASE_IDLE = 10 * 6e4;   // an agent between two runs on its device gets it back as it was
+export function eraseIdle(ctl = simctl(), t = now()) {
   const idle = withState(s => {
+    if ((s.leases || []).some(l => l.kind === 'hold' && l.res.includes('sim'))) return [];
     const live = (s.leases || []).map(cmdText);
-    return (s.pool || []).filter(d => !d.lease && d.udid && ours(d.name) && !live.some(o => names(o, d))).map(d => ({ ...d }));
+    return (s.pool || []).filter(d => !d.lease && d.udid && ours(d.name) && t - (d.lastUsed || 0) >= ERASE_IDLE && !live.some(o => names(o, d))).map(d => ({ ...d }));
   });
   if (!idle.length) return 0;
   const sizeOf = () => new Map(ctl.devices().map(d => [d.udid, d.size || 0]));
