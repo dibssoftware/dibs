@@ -109,7 +109,7 @@ test('dibs spend check: within every cap it says ok at once; past one the person
   // No answer in time: nothing was decided, exit 75, as for any question.
   const late = sync(h, ['spend', 'check', '99', '--on', 'apple-ads', '--project', 'poker', '-m', 'a bigger push', '--timeout', '1s'], ads);
   assert.equal(late.code, 75, late.err);
-  assert.match(sync(h, ['help', 'all']).out, /78 dibs spend check: over a cap and the person didn't say yes/);
+  assert.match(sync(h, ['help', 'all']).out, /78 refused, nothing ran: .*dibs spend check\s+\(over a cap and the person didn't say yes/);
 });
 
 test('the page, paired phones and the recap see spend by project and agent; the phone hears once a cap passes 80%', async () => {

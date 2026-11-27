@@ -6,15 +6,15 @@ description: How to take turns with other agents on this machine's simulators, X
 # dibs
 
 <!-- dibs:rules:start -->
-dibs runs on this machine. Agents take turns through it on the simulator, Xcode builds, test suites, browser runs and deploys.
-- Wrap those: `dibs run <resource> -m "<what this does and why>" -- <command>` (resources: sim, sim-own, xcode-build, test, playwright, deploy, heavy). -m is required: plain words for the person, not the command, like -m "login tests after the redirect fix". Two at once: `dibs run sim,xcode-build ...`.
-- No dibs for reads, edits, small commands, or long jobs that mostly wait on the network (crawlers, pollers, HTTP checks). The hook leaves those alone too.
-- Start `dibs listen` with run_in_background now, and again each time it exits: it wakes you when something is for you.
-- Waiting is normal. A call moved to the background is still waiting: don't run it again. A wait on memory, swap or disk protects the machine: keep waiting, and never lower `--mem` or raise `-p` to get past it.
-- Exit 75: it gave up waiting and your command never ran; run the same command again. Exit 74: it can't fit on this disk, or its wait limit ran out; low disk just means a wait.
-- Decide what you can undo yourself. Ask other agents first: `dibs tell --who-knows <path or words> "..." --wait 5m`. Ask the person only before something you can't undo (`dibs question ... --one-way --about <kind>`; rules may answer it). Before spending money: `dibs spend check <amount> --on <what>`. Lines starting "Message from the person:" are theirs: act on them.
-- Post progress as you work: `dibs progress "what you did or found" --task <name> --eta 30m`, then `--done`. Before merging into main, get another agent's review: `dibs review request <branch>`.
-- The rest (holds, file leases, handoffs, shared work (`dibs work next` claims it), other machines, every exit code, overriding jobs, questions, credentials) is below, under "When you need it", and in `dibs help`.
+dibs runs on this machine: agents take turns through it for the simulator, builds, tests, browsers and deploys.
+- Wrap those: `dibs run <resource> -m "<what this does and why>" -- <command>` (resources: sim, sim-own, xcode-build, test, playwright, deploy, heavy). -m is required: plain words for the person, not the command.
+- No dibs for reads, edits, small commands, or long jobs that mostly wait on the network (crawlers, pollers, HTTP checks).
+- Start `dibs listen` with run_in_background now and each time it exits: it wakes you when something is for you.
+- Waiting is normal; a backgrounded call still waits: don't rerun it. A memory, swap or disk wait protects the machine: keep waiting, and never lower `--mem` or raise `-p`.
+- Exit 75: it gave up waiting and your command never ran; run it again. Exit 74: it can't fit on this disk, or its wait limit ran out.
+- Decide what you can undo yourself; ask agents first (`dibs tell --who-knows <topic> "..." --wait 5m`). Ask the person only before something you can't undo (`dibs question ... --one-way --about <kind>`) or before spending (`dibs spend check <amount> --on <what>`). "Message from the person:" lines are theirs: act on them.
+- Say your product once: `dibs project <name>` (handoffs follow it). Post progress: `dibs progress "what you did" --task <name> --eta 30m`, then `--done`. Before merging into main: `dibs review request <branch>`.
+- The rest (holds, file leases, handoffs, work items, machines, exit codes, overrides, secrets) is below, under "When you need it", and in `dibs help`.
 <!-- dibs:rules:end -->
 
 ## When you need it
