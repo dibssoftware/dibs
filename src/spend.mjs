@@ -285,7 +285,8 @@ function capCmd(args) {
 }
 
 // dibs spend check <amount> --on <category> -m "why": exit 0 within every cap that covers it.
-// Over one, a one-way door for the person, waited for like dibs question --wait: yes is exit 0,
+// Over one, a one-way door only the person may answer (an agent's dibs answer is turned away),
+// waited for like dibs question --wait: yes is exit 0,
 // anything else is printed and exits OVER; no answer in time is 75, as for any question.
 async function check(args) {
   const o = parse(args);
@@ -315,7 +316,7 @@ async function check(args) {
     '--one-way', `money spent on ${o.on} can't be taken back`, ...(o.prio ? ['-p', o.prio] : []), ...(o.timeout ? ['--timeout', o.timeout] : []), ...(o.noWait ? [] : ['--wait'])];
   const { question } = await import('./questions.mjs');
   const { loadConfig } = await import('./config.mjs');
-  const answer = await question(q, loadConfig(), { print: false });
+  const answer = await question(q, loadConfig(), { print: false, personOnly: true });
   if (o.noWait) die(`over the cap, so the person decides: asked them (dibs questions). Nothing is approved yet: run the same check again to wait for their answer.`, 75);
   const yes = String(answer).trim().toLowerCase() === 'yes';
   event({ kind: 'spend', act: yes ? 'approved' : 'refused', amount, on: o.on, project, who: identity(o).who, answer: String(answer).slice(0, 200) });

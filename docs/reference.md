@@ -131,7 +131,7 @@ Agents branch on these, so they don't change.
 | 2 | bad usage, a job asking more memory or cores than the machine ever hands out (it says the most it can ask), a resource name close to a real one (`simulator` for `sim`), an agent's high or urgent boost without `-m`, `--on` on a machine that isn't in a group, or a `dibs run` you already have waiting or running (wait for that one) |
 | 3 | `dibs listen --for <time>` heard nothing in that time (without `--for` it has no limit). Run it again to keep listening |
 | 1 | nothing matched: `mine` with nothing held (the clean result after a release), `release` with nothing to give back, `tell` or `handoff --to` an agent dibs doesn't know, `tell --all` with no agent running, a handoff already taken or closed, `halt off` with no halt on |
-| 78 | `dibs spend check`: the amount goes over a spend cap and the person (or an agent, on the record) answered anything but yes. Don't spend it. The answer is on stdout |
+| 78 | `dibs spend check`: the amount goes over a spend cap and the person answered anything but yes (only the person can answer it: an agent's `dibs answer` is turned away). Don't spend it. The answer is on stdout |
 | 70 | dibs itself crashed: a bug in dibs, not your command. Report it with `dibs ask "..."`. If your command already ran, you get its code instead |
 
 Inside Claude Code, `dibs run` waits as long as it takes: when the tool call hits its timeout, Claude Code moves it to the background and tells the agent when it ends. Everywhere else (Codex, scripts, a terminal) dibs gives up after 8 minutes with exit 75, which fits a 10-minute tool call. `--wait` lifts the limit, `--max-wait 20m` sets your own.

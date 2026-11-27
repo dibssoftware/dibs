@@ -130,6 +130,7 @@ const shown = (q, cfg, t) => ({
   id: q.id, who: q.who, agent: q.agent, session: q.session, text: q.text, options: q.options, prio: q.prio, purpose: q.purpose,
   asked: q.asked, due: q.due, state: q.state, answer: q.answer, answeredAt: q.answeredAt, answeredBy: q.answeredBy, waiting: !!q.pid, held: held(q, cfg, t),
   recommend: q.recommend ?? null, why: q.purpose || null, oneWay: !!q.oneWay, cantUndo: q.cantUndo ?? null, needsYou: q.needsYou ?? null, freeText: !!q.freeText,
+  ...(q.personOnly && { personOnly: true }),
 });
 
 // What `dibs questions --json` prints. dibs web reads it without the lock, as forYou does.
@@ -195,7 +196,9 @@ function junk(o) {
 
 // dibs question "text" --recommend <option> -m why [--one-way "what can't be undone" | --needs-you "what only the person can do"] [--options a,b] [-p prio] [--wait] [--timeout 2h]
 // Returns the answer, when there is one. print: false keeps stdout for the caller (dibs spend check).
-export async function question(args, cfg, { print = true } = {}) {
+// personOnly: only the person's answer counts (spending past a cap): an agent's dibs answer is
+// turned away and the asker keeps waiting.
+export async function question(args, cfg, { print = true, personOnly = false } = {}) {
   const out = x => { if (print) console.log(x); };
   const o = parseAsk(args);
   const bad = junk(o);
@@ -217,7 +220,8 @@ export async function question(args, cfg, { print = true } = {}) {
             agentId: by?.agentId || null,
             spid: id.spid, sstart: id.sstart, text: o.text, options: o.options || null, prio: o.prio || 'normal', purpose: o.purpose || '',
             asked: t, due, state: OPEN, answer: null, answeredAt: null, waits: !!o.wait, recommend: o.recommend,
-            oneWay: o.oneWay != null || o.needsYou != null, cantUndo: o.oneWay ?? null, ...(o.needsYou != null && { needsYou: o.needsYou }) };
+            oneWay: o.oneWay != null || o.needsYou != null, cantUndo: o.oneWay ?? null, ...(o.needsYou != null && { needsYou: o.needsYou }),
+            ...(personOnly && { personOnly: true }) };
       // A two-way door: nobody is asked. The recommendation is the answer, now.
       if (!q.oneWay) Object.assign(q, { state: DECIDED, answer: o.recommend, answeredAt: t, decidedBy: id.agent || id.who, collected: true });
       s.questions.push(q);
@@ -322,6 +326,9 @@ function close(idArg, verb, change) {
     const q = s.questions.find(x => x.id === n);
     if (!q) return { no: [`no question ${n}. See them: dibs questions`, 1] };
     if (q.state !== OPEN) return { no: [`question ${n} is already ${q.state}${q.answer != null ? ` ("${q.answer}")` : ''}`, 1] };
+    // Agents may answer what the person can, except where only the person's word counts.
+    if (q.personOnly && who.agent && verb === 'answer')
+      return { no: [`only the person can answer question ${n} (${tag(q)} is asking to spend past a cap). You're an agent (${who.name}), so nothing was answered and it stays open for them.`, 2] };
     const no = change(q);
     if (no) return { no: [no, 2] };
     q.answeredAt = now();

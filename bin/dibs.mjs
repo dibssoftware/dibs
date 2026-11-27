@@ -150,7 +150,7 @@ ask the person (one-way doors only)
 money (the ledger is what agents and dibs record; dibs reads no bills)
   dibs spend check <amount> --on <category> -m "why" [--project p] [--recommend yes|no] [--timeout 10m] [--no-wait]
                                            before committing money: exit 0 within every cap that covers it. Over one, the
-                                           person decides (a one-way door, waited for like question --wait): yes is exit 0,
+                                           person decides (a one-way door only they can answer, waited for like question --wait): yes is exit 0,
                                            anything else is printed and exits 78; no answer in time is 75
   dibs spend <amount> --on <category> -m "what" [--project p] [--against s3]
                                            record money as you commit it (the project is the repo's unless --project).

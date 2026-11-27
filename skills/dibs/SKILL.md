@@ -162,7 +162,7 @@ dibs spend                                                           # caps, thi
 ```
 
 - `--on` is the category (`apple-ads`, `gcp`, `openai`, `domains`): use the name others already use (`dibs spend` lists them). The project is your repo's name unless `--project` says.
-- Past a cap, `check` asks the person a one-way door and waits like `dibs question --wait`: `yes` is exit 0, anything else is printed and exits 78 (don't spend it), and no answer in time (`--timeout`) is 75: nothing was approved.
+- Past a cap, `check` asks the person a one-way door and waits like `dibs question --wait`. Only the person can answer it; another agent's `dibs answer` is turned away: `yes` is exit 0, anything else is printed and exits 78 (don't spend it), and no answer in time (`--timeout`) is 75: nothing was approved.
 - Caps: `dibs spend cap 210 --on apple-ads --per month` (or `--per day`, `--project`, none of them for all spend; `off` lifts one). Setting one is on the record. Past 80%, the person's phone hears.
 - dibs reads no bills: the ledger is what agents record. On-demand VMs record their own time.
 

@@ -88,6 +88,12 @@ test('dibs spend check: within every cap it says ok at once; past one the person
   assert.deepEqual([q.oneWay, q.options, q.recommend, q.who], [true, ['yes', 'no'], 'yes', 'ads-agent']);
   assert.match(q.cantUndo, /money spent on apple-ads can't be taken back/);
   assert.match(q.purpose, /the holiday push is converting \(over: apple-ads this month would be \$230\.00, cap \$210\.00/);
+  // Another agent can't approve spending past a cap: its answer is turned away and the check keeps waiting.
+  const peer = sync(h, ['answer', String(q.id), 'yes'], { agent: 'helper', env: { AI_AGENT: '1' } });
+  assert.equal(peer.code, 2, peer.err);
+  assert.match(peer.err, /only the person can answer question \d+ .*You're an agent \(helper\)/);
+  assert.deepEqual([questions(h)[0].state, questions(h)[0].waiting, questions(h)[0].personOnly], ['open', true, true]);
+  assert.equal(no.exitCode, null, 'the check is still waiting');
   ok(sync(h, ['answer', String(q.id), 'no'], person));
   assert.equal(await no.done, 78, no.err);
   assert.equal(no.out, 'no\n');
