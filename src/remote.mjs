@@ -19,7 +19,7 @@ import { rulesAbove, readRules, ruleAllows, isRuleFile, isCode, normCode, codeKe
 import { projectKey } from './files.mjs';
 import { jobSize } from './simpool.mjs';
 import { defaultMaxWait } from './acquire.mjs';
-import { logChange } from './owner.mjs';
+import { logChange, AGENT_ENV } from './owner.mjs';
 import { ondemandOf } from './ondemand.mjs';
 import { described } from './declare.mjs';
 
@@ -342,6 +342,7 @@ export async function remoteRun(o, cfg) {
   const job = await call(rc, 'POST', '/jobs', {
     ...need, machine: place.machine, cmd: o.cmd, cwdRel: wc.cwdRel, files: wc.files, bring,
     who: id.who, agent: id.agent, label: id.label, purpose: o.purpose || '', prio: o.prio, by: o.by, est: o.est,
+    ...((AGENT_ENV.some(k => process.env[k]) || id.spid) && { byAgent: true }),   // the worker runs it as an agent's, never the person's
     disk: o.disk, ports: o.ports, repo: projectKey(process.cwd()),   // its project, which one-per-project resources go by there
     // Decided here: the worker isn't in a Claude Code session, but this end, which waits for it, may be.
     ...((o.maxWait ?? defaultMaxWait()) === Infinity ? { wait: true } : { maxWait: o.maxWait }),

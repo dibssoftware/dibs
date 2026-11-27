@@ -311,6 +311,9 @@ function start(rc, job, running, cfg, name) {
     const argv = OS === 'windows' ? [process.execPath, ...LEAN, BIN] : ['/bin/sh', BIN];
     const env = { ...process.env, DIBS_AGENT: `${job.agent || job.who}@${job.from}`, DIBS_NO_SESSION: '1', DIBS_REMOTE_JOB: String(job.id), ...(typeof job.repo === 'string' && job.repo && { DIBS_REPO: job.repo }) };
     delete env.DIBS_AS;
+    // An agent's job is that agent's here too (src/owner.mjs actor): with the worker's own environment
+    // it would be the person's, who alone may answer a spend question or approve a secret's use.
+    if (job.byAgent === true) env.AI_AGENT = '1';
     child = spawn(argv[0], [...argv.slice(1), ...runArgs(job)], { cwd, env, stdio: ['ignore', 'pipe', 'pipe'], detached: OS !== 'windows', windowsHide: true });
     child.stdout.on('data', d => pending.push([1, d]));
     child.stderr.on('data', d => pending.push([2, d]));

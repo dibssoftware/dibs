@@ -83,6 +83,16 @@ describe('a job sent to another machine', () => {
     assert.match(r.err, /^err$/m);
   });
 
+  // An agent's job is the agent's on the machine that runs it too: there, the worker's own
+  // environment would make it the person's, who alone may answer a spend question or approve a secret.
+  test("a job an agent sent acts there as that agent, never as the person", () => {
+    const bin = path.resolve('bin/dibs.mjs');
+    const r = send(['--on', 'alpha', '--', process.execPath, bin, 'pace', 'quiet'], { env: { CLAUDECODE: '1' } });
+    assert.equal(r.code, 0, r.err);
+    const ev = JSON.parse(sync(g.ha, ['history', '--json'], { agent: 'viewer' }).out).events.filter(e => e.kind === 'override' && e.act === 'pace');
+    assert.deepEqual(ev.map(e => e.byAgent), [true]);
+  });
+
   test('--notify records how a sent job ended, with started unknown', t => {
     const file = path.join(tmp(t, 'notify'), 'done.jsonl');
     assert.equal(send(['--on', 'alpha', '--notify', file, '--', 'sh', '-c', 'exit 4']).code, 4);
