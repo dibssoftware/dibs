@@ -143,7 +143,7 @@ export function env(home, opts = {}) {
   const e = { ...process.env, CLAUDECODE: undefined, CLAUDE_CODE_CHILD_SESSION: undefined, CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: undefined,
     CLAUDE_CODE_SIMPLE: undefined, CLAUDE_CODE_SESSION_ID: undefined, CLAUDE_CODE_ENTRYPOINT: undefined, AI_AGENT: undefined,
     CODEX_SANDBOX: undefined, CODEX_THREAD_ID: undefined, CURSOR_AGENT: undefined, GEMINI_CLI: undefined, OPENCODE: undefined,
-    DIBS_MAX_WAIT: undefined, FORCE_COLOR: undefined, NO_COLOR: undefined,
+    DIBS_MAX_WAIT: undefined, FORCE_COLOR: undefined, NO_COLOR: undefined, DIBS_PERSON: undefined,
     // Nor what a suite run as a dibs job carries: on another machine, DIBS_REMOTE_JOB made every
     // dibs a test started follow its parent and act as a shipped job (4 failures on boat-1, 2026-10-19).
     DIBS_LEASE: undefined, DIBS_REMOTE_JOB: undefined, DIBS_LATER_JOB: undefined,

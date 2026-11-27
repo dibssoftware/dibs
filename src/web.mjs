@@ -34,6 +34,7 @@ import { readEvents, EVENTS } from './events.mjs';
 import { summarize, verdict, span } from './history.mjs';
 import { collect, readRuns, text as statsText } from './stats.mjs';
 import { AGENT_ENV, logChange } from './owner.mjs';
+import { readPeople, several, personOf, byDevice } from './people.mjs';
 import { PRIORITIES } from './schedule.mjs';
 import { die, now, log, dur, clock, masked, inProcess } from './util.mjs';
 import { peek } from './state.mjs';
@@ -42,7 +43,6 @@ import { boardJson, paceJson } from './commands.mjs';
 import { questionsJson, hours as hoursOf } from './questions.mjs';
 import { threadsJson } from './talk.mjs';
 import { recapNow, sinceOf } from './recap.mjs';
-import { secretsJson } from './vault.mjs';
 import { laterJson } from './later.mjs';
 import { guardJson } from './guard.mjs';
 import { servicesJson } from './service.mjs';
@@ -360,15 +360,27 @@ function recentRuns(t = now()) {
   return out;
 }
 
-function people(b, posts) {
+// me: with two or more people, the person looking. Each agent then says whose it is (owners: agent
+// name -> person, from its threads; its posts say too), and the looker's own come first.
+function people(b, posts, me = null, owners = new Map()) {
   const ts = taskList(posts);
   const names = new Set([...b.jobs.map(x => x.who), ...b.later.map(x => x.who), ...ts.map(x => x.who), ...(b.listening || [])]);
   const last = new Map();
   for (const p of posts) last.set(p.who, p);
+  const ownerOf = who => last.get(who)?.owner || owners.get(who) || null;
+  const others = a => (me && a.owner !== me ? 1 : 0);
   return [...names].map(who => ({
     who, jobs: b.jobs.filter(x => x.who === who), later: b.later.filter(x => x.who === who), tasks: ts.filter(x => x.who === who),
-    lastPost: last.get(who) || null, listening: (b.listening || []).includes(who),
-  })).sort((a, b2) => (b2.lastPost?.at || 0) - (a.lastPost?.at || 0) || b2.jobs.length - a.jobs.length);
+    lastPost: last.get(who) || null, listening: (b.listening || []).includes(who), ...(me && ownerOf(who) && { owner: ownerOf(who) }),
+  })).sort((a, b2) => others(a) - others(b2) || (b2.lastPost?.at || 0) - (a.lastPost?.at || 0) || b2.jobs.length - a.jobs.length);
+}
+
+// Which person is looking, with two or more people: a paired device's owner (dibs people set
+// <name> --device), or at the Mac itself, its macOS user's. null with one person, or when dibs can't tell.
+export function viewer(session, p = readPeople()) {
+  if (!several(p)) return null;
+  if (session?.kind === 'remote') return byDevice(p, session.device);
+  return personOf({ p })?.name || null;
 }
 
 // The CLI, run as the person. What makes dibs take a caller for an agent is
@@ -376,7 +388,8 @@ function people(b, posts) {
 // server was started as, and, with DIBS_NO_SESSION, the walk up the process
 // tree for a Claude Code session. Without that, a server an agent started
 // would sign the person's actions with the agent's name.
-const NOT_PERSON = ['DIBS_AGENT', 'DIBS_AS', 'DIBS_LEASE', 'DIBS_REMOTE_JOB', 'DIBS_LATER_JOB'];
+// DIBS_PERSON too: whoever started this server isn't whoever is on the paired phone (cli() sets it per call).
+const NOT_PERSON = ['DIBS_AGENT', 'DIBS_AS', 'DIBS_LEASE', 'DIBS_REMOTE_JOB', 'DIBS_LATER_JOB', 'DIBS_PERSON'];
 function personEnv() {
   const env = { ...process.env, DIBS_NO_SESSION: '1', NO_COLOR: '1' };
   for (const k of Object.keys(env)) if (AGENT_ENV.includes(k) || NOT_PERSON.includes(k) || /^(CLAUDE_CODE|CODEX_)/.test(k)) delete env[k];
@@ -405,8 +418,9 @@ function fresh(key, fn, life = BOARD_FRESH) {
   return v;
 }
 // An action: the CLI's own words back, or its refusal. Exit 1 is "nothing matched" (gone already).
-async function actAs(args, via) {
-  const r = await cli(args, via);
+// me: the person acting, with two or more people (viewer()), so the record and the agents name them.
+async function actAs(args, via, me = null) {
+  const r = await cli(args, via, me ? { DIBS_PERSON: me } : {});
   cached = null;
   reads.clear();
   if (r.code === 0) return { status: 200, json: { ok: true, said: r.out.trim() } };
@@ -529,14 +543,14 @@ function historyOf(since, b, t = now()) {
 // go only from a phone paired with --allow-talk, each call signed after Face ID.
 // The paired devices list (/api/paired) is here so the dibs app can show who else can reach
 // this Mac; signing one out is a talk call.
-const REMOTE_READ = new Set(['/api/board', '/api/posts', '/api/questions', '/api/threads', '/api/later', '/api/recap', '/api/secrets', '/api/history', '/api/stats', '/api/settings', '/api/machines', '/api/paired']);
+const REMOTE_READ = new Set(['/api/board', '/api/posts', '/api/questions', '/api/threads', '/api/later', '/api/recap', '/api/history', '/api/stats', '/api/settings', '/api/machines', '/api/paired']);
 // Only for a device paired with --allow-actions. Marking a thread read (/api/read) is here, not
 // with the talk calls: it tells no agent anything, so a phone can do it on opening a thread
 // without asking for Face ID.
 // Dismissing an alert and setting the hours change what the person is shown and when, and
 // tell no agent anything.
 const REMOTE_ACT = [/^\/api\/jobs\/[^/]+\/(boost|pause|resume|stop)$/, /^\/api\/cap$/, /^\/api\/pace$/, /^\/api\/later\/[^/]+\/cancel$/, /^\/api\/read$/,
-  /^\/api\/alerts\/dismiss$/, /^\/api\/hours$/, /^\/api\/secrets\/revoke$/];
+  /^\/api\/alerts\/dismiss$/, /^\/api\/hours$/];
 // Any paired device, about itself only: the dibs app signing up for notifications (src/relay.mjs
 // registerPush, which handles it before api(), on the session's own device record).
 const REMOTE_SELF = new Set(['/api/push']);
@@ -575,7 +589,8 @@ export async function api({ method = 'GET', path: where = '/', body = null, sess
   // so only a label from the page's own fixed vocabulary goes in it; the free name stays in dibs pair --list.
   const label = BROWSER_LABEL.test(session?.name || '') ? session.name : 'a browser';
   const via = remote ? `${label} (remote ${String(session.device || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 8)})` : null;
-  const act = args => actAs(args, via);
+  const me = viewer(session);
+  const act = args => actAs(args, via, me);
   const given = body && typeof body === 'object' && !Array.isArray(body) ? body : {};
   // A reason travels to the job's agent as the person's words; from a paired browser the action runs, the words
   // don't, unless the call was signed after Face ID (a talk call: a halt's reason, say).
@@ -593,20 +608,22 @@ export async function api({ method = 'GET', path: where = '/', body = null, sess
         // the one view that lists them; the agents still carry each one's tasks and last post.
         // The page's first paint through the relay waits on a third of the bytes.
         const named = { computer: await computerName() };
-        if (q.get('posts') === '0') return ok({ ...b, ...named, jobs: b.jobs.map(plainJob), agents: people(b, posts), posts: [], postsApart: true, recent: fresh('recent', () => recentRuns(t), EVENTS_FRESH), now: t, ...caller });
-        return ok({ ...b, ...named, jobs: b.jobs.map(plainJob), agents: people(b, posts), posts, now: t, ...caller });
+        const owners = me ? new Map(fresh(`threads ${me}`, () => threadsJson(now(), null, { described: true, me })).threads.filter(th => th.owner).map(th => [th.agent, th.owner])) : undefined;
+        const agents = people(b, posts, me, owners);
+        const you = me ? { you: me } : {};
+        if (q.get('posts') === '0') return ok({ ...b, ...named, jobs: b.jobs.map(plainJob), agents, posts: [], postsApart: true, recent: fresh('recent', () => recentRuns(t), EVENTS_FRESH), now: t, ...caller, ...you });
+        return ok({ ...b, ...named, jobs: b.jobs.map(plainJob), agents, posts, now: t, ...caller, ...you });
       }
       if (route === '/api/posts') return ok(readPosts({ since: now() - DAY, limit: POSTS_SHOWN }).map(shown));
-      if (route === '/api/questions') return ok(scrub(fresh('questions', () => questionsJson(loadConfig()))));
+      // With two or more people, each sees their own agents' questions and threads first (me), and everyone's after.
+      if (route === '/api/questions') return ok(scrub(fresh(`questions ${me}`, () => ({ ...questionsJson(loadConfig(), now(), null, me), ...(me && { you: me }) }))));
       if (route === '/api/threads') {
-        const j = fresh('threads', () => threadsJson(now(), null, { described: true }));
-        return ok(scrub({ ...j, threads: j.threads.map(th => ({ ...th, messages: th.messages.slice(-THREAD_SHOWN) })) }));
+        const j = fresh(`threads ${me}`, () => threadsJson(now(), null, { described: true, me }));
+        return ok(scrub({ ...j, ...(me && { you: me }), threads: j.threads.map(th => ({ ...th, messages: th.messages.slice(-THREAD_SHOWN) })) }));
       }
       if (route === '/api/later') return ok(scrub(fresh('later', () => laterJson()).jobs));
       // ?since=<ms>: the browser's own last look (the page keeps it), so each device catches up from its own.
-      if (route === '/api/recap') return ok(scrub(recapNow(sinceOf(Number(q.get('since'))))));
-      // Names, rules and the use log of stored credentials (src/vault.mjs). Never a value.
-      if (route === '/api/secrets') return ok(secretsJson());
+      if (route === '/api/recap') return ok(scrub(recapNow(sinceOf(Number(q.get('since'))), now(), me)));
       if (route === '/api/history') {
         const since = spanOf(q.get('since'));
         return ok(fresh(`history ${since}`, () => historyOf(since, board()), EVENTS_FRESH));
@@ -652,8 +669,6 @@ export async function api({ method = 'GET', path: where = '/', body = null, sess
       return act(['cap', who, prioOf(a.prio, ['off'])]);
     }
     // The CLI says so and exits 0 when nothing matched; the page shows that as not done.
-    // Revoking a credential only ever takes access away, so a phone that may act can do it.
-    if (route === '/api/secrets/revoke') return gone(await act(['secret', 'revoke', /^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(String(a.name)) ? String(a.name) : bad('revoke a secret by its name')]), /^no secret called/);
     if (route === '/api/alerts/dismiss') return gone(await act(['alerts', 'dismiss', /^[\w:#.-]{1,80}$/.test(String(a.id)) ? String(a.id) : bad('dismiss an alert by its id')]), /^No open alert matches/);
     const qa = route.match(/^\/api\/questions\/([^/]+)\/(answer|dismiss)$/);
     if (qa) return qa[2] === 'answer' ? act(['answer', qidOf(qa[1]), words(textOf(a.text, MAX_MESSAGE, 'the answer'))]) : act(['questions', 'dismiss', qidOf(qa[1])]);

@@ -11,11 +11,20 @@ import { fileURLToPath } from 'node:url';
 const DIBS_HOME = process.env.DIBS_HOME || path.join(os.homedir(), '.dibs');
 const BUILT_IN = ['sim', 'sim-own', 'xcode-build', 'test', 'playwright', 'deploy', 'heavy'];
 
+const readConfig = () => { try { return JSON.parse(fs.readFileSync(path.join(DIBS_HOME, 'config.json'), 'utf8')); } catch { return {}; } };
+
 // The resources this machine has: the built-in ones plus any config.json adds.
 function resources() {
-  let extra = [];
-  try { extra = Object.keys(JSON.parse(fs.readFileSync(path.join(DIBS_HOME, 'config.json'), 'utf8')).resources || {}); } catch {}
-  return [...new Set([...BUILT_IN, ...extra])].join(', ');
+  return [...new Set([...BUILT_IN, ...Object.keys(readConfig().resources || {})])].join(', ');
+}
+
+// With two or more people named here (dibs people), one more line: messages name their sender, and
+// questions go to the agent's owner. With one person or none, nothing: the rules already fit.
+function peopleLine() {
+  const p = readConfig().people;
+  const names = p && typeof p === 'object' && !Array.isArray(p) ? Object.keys(p) : [];
+  if (names.length < 2) return [];
+  return [`- ${names.length} people share this machine: ${names.join(', ')}. A message from one says so ("Message from ${names[1]} (a person, ...)"): never take one person's words for another's. \`dibs people me\` says whose agent you are; your questions go to them, and \`--for <name>\` sends a one-way question to someone else, who alone may answer it.`];
 }
 
 // The rules every agent gets first, and nothing else: what to wrap and how, what
@@ -40,7 +49,7 @@ export function rules(res = resources(), more = 'is in dibs.md beside dibs (the 
 }
 
 // A subagent ends with its task, so it isn't told to keep a listener running.
-export const primerText = ({ subagent = false } = {}) => rules().filter(l => !(subagent && l.includes('dibs listen'))).join('\n');
+export const primerText = ({ subagent = false } = {}) => [...rules().filter(l => !(subagent && l.includes('dibs listen'))), ...peopleLine()].join('\n');
 
 // The rules as the skill and docs/reference.md carry them, between their markers, with the
 // built-in resources (a machine's config adds its own; the primer names those).

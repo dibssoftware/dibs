@@ -12,9 +12,6 @@
 // person can do" (a login, a captcha, a code on their phone) reaches them too: no
 // agent can walk through that door, whether or not it can be undone.
 //
-// A question asked with --about <kind> may be answered by one of the person's standing rules
-// (src/rules.mjs) instead: at once, door or not, and on the record as that rule's answer.
-//
 // Questions keep their own file and lock, not state.json's: the Mac app polls
 // them often, and they never decide who runs next, so there's no reason to
 // queue behind every waiter's lock.
@@ -23,13 +20,13 @@ import path from 'node:path';
 import { HOME, paths, loadConfig } from './config.mjs';
 import { identity, isMine, makeAlive, pstart, tag } from './proc.mjs';
 import { actor, logChange } from './owner.mjs';
+import { readPeople, several, find, ownerOf, hoursCfg } from './people.mjs';
 import { KEEP_PLACE } from './state.mjs';
 import { PRIORITY_SHIFT, PRIORITIES, priority } from './schedule.mjs';
 import { defaultMaxWait } from './acquire.mjs';
 import { event } from './events.mjs';
 import { takeAgent, talkKey } from './files.mjs';
 import { messageAsker } from './talk.mjs';
-import { ruleFor, noteHit, describeRule, ABOUT } from './rules.mjs';
 import { underLock, commit } from './lock.mjs';
 import { clock, die, dur, ms, now, say, sleep, fakeFull } from './util.mjs';
 import { bold, dim, amber, wrap } from './style.mjs';
@@ -118,13 +115,16 @@ export function offHours(cfg, t = now()) {
   const a = minutes(h.start), b = minutes(h.end);
   return a <= b ? at < a || at >= b : at < a && at >= b;
 }
-const held = (q, cfg, t) => q.state === OPEN && q.prio !== 'urgent' && offHours(cfg, t);
+// A question for one person waits for that person's hours, when they set their own.
+const held = (q, cfg, t) => q.state === OPEN && q.prio !== 'urgent' && offHours(q.for ? hoursCfg(cfg, q.for) : cfg, t);
 
 // The same idea as the queue's rank: arrival time, moved by priority.
 const rank = q => q.asked - (PRIORITY_SHIFT[q.prio] || 0);
 // Open ones first, the ones for now before the held ones, then the closed ones newest first.
-function ordered(list, cfg, t) {
-  const open = list.filter(q => q.state === OPEN).sort((a, b) => held(a, cfg, t) - held(b, cfg, t) || rank(a) - rank(b) || a.id - b.id);
+// me: with two or more people, the person looking, whose questions come before everyone else's.
+function ordered(list, cfg, t, me = null) {
+  const others = q => (me && q.for && q.for !== me ? 1 : 0);
+  const open = list.filter(q => q.state === OPEN).sort((a, b) => others(a) - others(b) || held(a, cfg, t) - held(b, cfg, t) || rank(a) - rank(b) || a.id - b.id);
   const closed = list.filter(q => q.state !== OPEN).sort((a, b) => (b.answeredAt || 0) - (a.answeredAt || 0));
   return [...open, ...closed];
 }
@@ -134,11 +134,14 @@ const shown = (q, cfg, t) => ({
   id: q.id, who: q.who, agent: q.agent, session: q.session, text: q.text, options: q.options, prio: q.prio, purpose: q.purpose,
   asked: q.asked, due: q.due, state: q.state, answer: q.answer, answeredAt: q.answeredAt, answeredBy: q.answeredBy, waiting: !!q.pid, held: held(q, cfg, t),
   recommend: q.recommend ?? null, why: q.purpose || null, oneWay: !!q.oneWay, cantUndo: q.cantUndo ?? null, needsYou: q.needsYou ?? null, freeText: !!q.freeText,
-  about: q.about ?? null, rule: q.rule ?? null, ruleSays: q.ruleSays ?? null, ruleBy: q.ruleBy ?? null, ruleClash: q.ruleClash ?? null,
+  // Only with two or more people: who it's for, whether only they may answer, and who did.
+  ...(q.owner && { owner: q.owner }), ...(q.for && { for: q.for, onlyFor: !!q.onlyFor }), ...(q.answeredPerson != null && { answeredPerson: q.answeredPerson }),
 });
 
 // What `dibs questions --json` prints. dibs web reads it without the lock, as forYou does.
-export function questionsJson(cfg, t = now(), list = ordered(asked(t).map(q => ({ ...q })), cfg, t)) {
+// me: the person looking (two or more people), whose questions come first.
+export function questionsJson(cfg, t = now(), list = null, me = null) {
+  list ??= ordered(asked(t).map(q => ({ ...q })), cfg, t, me);
   return { questions: list.map(q => shown(q, cfg, t)), hours: hours(cfg), open: list.filter(q => q.state === OPEN).length };
 }
 
@@ -155,7 +158,7 @@ export function asked(t = now()) {
   return s.questions;
 }
 
-export function parseAsk(args) {
+function parseAsk(args) {
   const o = { words: [] };
   for (let i = 0; i < args.length; i++) {
     const a = args[i], next = () => args[++i] ?? die(`${a} needs a value`);
@@ -168,7 +171,7 @@ export function parseAsk(args) {
     else if (a === '--timeout') o.timeout = ms(next());
     else if (a === '--wait') o.wait = true;
     else if (a === '--as') o.as = next();
-    else if (a === '--about') { o.about = next().trim().toLowerCase(); if (!ABOUT.test(o.about)) die(`--about is the kind of question, in lowercase letters, digits and dashes (testflight, deploy, simulators), not "${o.about}". Nothing was asked.`); }
+    else if (a === '--for') o.for = next();
     else if (a.startsWith('-') && a.length > 1) die(`unknown flag ${a}. Every flag: dibs help all`);
     else o.words.push(a);
   }
@@ -196,6 +199,7 @@ function junk(o) {
   if (o.needsYou != null && !realWords(o.needsYou)) return `--needs-you says what only the person can do, in a short sentence ("sign in to GitHub in the bison tab"), not "${o.needsYou}". Nothing was asked.`;
   if (o.oneWay != null && o.needsYou != null) return 'a question is --one-way or --needs-you, not both. Nothing was asked.';
   if (o.oneWay != null && !realWords(o.oneWay)) return `--one-way says what can't be undone, in a short sentence ("deleting the branch loses 3 unmerged commits"), not "${o.oneWay}". Nothing was asked.`;
+  if (o.for != null && o.oneWay == null && o.needsYou == null) return `--for ${o.for} names who must answer, and only a --one-way or --needs-you question reaches anyone. Nothing was asked.`;
   return null;
 }
 
@@ -205,11 +209,12 @@ export async function question(args, cfg) {
   const bad = junk(o);
   if (bad) die(bad);
   if (o.options) o.recommend = o.options.find(x => x.toLowerCase() === o.recommend.toLowerCase());
+  // Who it's for: the person --for names (only they may answer), else, with two or more people, the asker's owner.
+  const people = readPeople();
+  if (o.for != null && !find(people, o.for)) die(`nobody called ${o.for} here. ${Object.keys(people).length ? `People: ${Object.keys(people).join(', ')}.` : 'Nobody is named on this machine (dibs people).'} Nothing was asked.`);
+  const owner = several(people) ? ownerOf({ p: people })?.name || null : null;
+  const forWho = o.for != null ? find(people, o.for) : owner;
   const id = identity(o);
-  // The person's standing rules, read before the lock: a rule that covers this question answers it.
-  const ruled = ruleFor({ ...o, cantUndo: o.oneWay });
-  const byRule = ruled.rule && { state: DECIDED, answer: ruled.answer, rule: ruled.rule.id, ruleSays: describeRule(ruled.rule), ruleBy: ruled.rule.by,
-    ...(ruled.rule.byAgent && { ruleByAgent: true }), decidedBy: `rule ${ruled.rule.id}`, collected: true };
   const limit = o.wait ? o.timeout ?? defaultMaxWait() : o.timeout ?? Infinity;
   const t = now();
   const due = limit === Infinity ? null : t + limit;
@@ -226,19 +231,15 @@ export async function question(args, cfg) {
             spid: id.spid, sstart: id.sstart, text: o.text, options: o.options || null, prio: o.prio || 'normal', purpose: o.purpose || '',
             asked: t, due, state: OPEN, answer: null, answeredAt: null, waits: !!o.wait, recommend: o.recommend,
             oneWay: o.oneWay != null || o.needsYou != null, cantUndo: o.oneWay ?? null, ...(o.needsYou != null && { needsYou: o.needsYou }),
-            ...(o.about && { about: o.about }), ...(ruled.clash && { ruleClash: ruled.clash.map(r => r.id) }) };
-      // A rule covers it: nobody is asked, and the rule's answer is the answer, now.
-      if (byRule) Object.assign(q, byRule, { answeredAt: t });
+            ...(owner && { owner }), ...(forWho && { for: forWho }), ...(o.for != null && { onlyFor: true }) };
       // A two-way door: nobody is asked. The recommendation is the answer, now.
-      else if (!q.oneWay) Object.assign(q, { state: DECIDED, answer: o.recommend, answeredAt: t, decidedBy: id.agent || id.who, collected: true });
+      if (!q.oneWay) Object.assign(q, { state: DECIDED, answer: o.recommend, answeredAt: t, decidedBy: id.agent || id.who, collected: true });
       s.questions.push(q);
-    } else if (q.state === OPEN && byRule) {
-      // A rule the person set after it was asked answers it when its agent comes back for it.
-      Object.assign(q, byRule, { answeredAt: t, pid: null });
     } else if (q.state === OPEN) {
       if (o.prio) q.prio = o.prio;
       if (o.options) q.options = o.options;
       if (o.purpose) q.purpose = o.purpose;
+      if (o.for != null) Object.assign(q, { for: forWho, onlyFor: true });
       // A session's question keeps its own --timeout; a later wait's limit is only the wait's.
       // (It once took the wait's --timeout as its own, so asking, then collecting with --wait
       // --timeout 1m, expired the question the moment that wait gave up.)
@@ -247,17 +248,6 @@ export async function question(args, cfg) {
     if (o.wait && q.state === OPEN) Object.assign(q, { pid: process.pid, pstart: pstart(process.pid), keepUntil: null });
     return { ...q };
   });
-  if (q.state === DECIDED && q.rule) {
-    if (q.answeredAt === t) {
-      event({ kind: 'override', act: 'decided', question: q.id, who: tag(q), answer: q.answer, rule: q.rule, says: q.ruleSays, by: `rule ${q.rule} (set by ${q.ruleBy})`, byAgent: !!q.ruleByAgent });
-      noteHit(q.rule, q.id, t);
-    }
-    say(`answered by the person's standing rule ${q.rule} (${q.ruleSays}), set by ${q.ruleBy}${q.ruleByAgent ? ', an agent, not the person' : ''}: nobody was asked. Go ahead with ${q.answer}.`
-      + ` It's logged, and the person sees which rule answered.`);
-    console.log(q.answer);
-    return;
-  }
-  if (ruled.clash && q.asked === t) say(`rules ${ruled.clash.map(r => `${r.id} (${r.answer})`).join(' and ')} both cover this question and disagree, so neither answered it. It goes the usual way.`);
   if (q.state === DECIDED) {
     if (q.asked === t) event({ kind: 'override', act: 'decided', question: q.id, who: tag(q), answer: q.answer, why: q.purpose, by: q.decidedBy, byAgent: true });
     say(`decided by ${q.decidedBy}: two-way door, so nobody was asked. Go ahead with ${q.answer}. It's logged, and the person sees it as done; they'll message you if they want it otherwise.`
@@ -268,18 +258,18 @@ export async function question(args, cfg) {
   if (!o.wait) {
     console.log(q.id);
     if (q.state === OPEN)
-      say(`question ${q.id} is queued for the person${heldNote(q, cfg)}. Keep working; to get the answer, run the same command with --wait.`);
+      say(`question ${q.id} is queued for ${forName(q)}${heldNote(q, cfg)}. Keep working; to get the answer, run the same command with --wait.`);
     else say(`question ${q.id} was already ${q.state}${q.answer != null ? `: ${q.answer}` : ''}. Run the same command with --wait to read the answer.`);
     return;
   }
-  say(`waiting for the person to answer question ${q.id}${heldNote(q, cfg)}. ${waitTerms(o, limit, t)}`);
+  say(`waiting for ${forName(q)} to answer question ${q.id}${heldNote(q, cfg)}. ${waitTerms(o, limit, t)}`);
   for (;;) {
     const cur = load().questions.find(x => x.id === q.id);
-    if (cur?.state === 'answered' || cur?.rule) {
+    if (cur?.state === 'answered') {
       locked(s => { const x = s.questions.find(x => x.id === q.id); if (x) x.collected = true; });
       // stdout stays the bare answer; who gave it goes beside it.
-      if (cur.answeredBy) say(`answered by ${cur.answeredBy}, an agent, not the person.`);
-      if (cur.rule) say(`answered by the person's standing rule ${cur.rule} (${cur.ruleSays}), set by ${cur.ruleBy}${cur.ruleByAgent ? ', an agent, not the person' : ''}.`);
+      if (cur.answeredBy) say(`answered by ${cur.answeredBy}, an agent, not ${cur.for || 'the person'}.`);
+      else if (cur.answeredPerson != null && cur.answeredPerson !== cur.for) say(`answered by ${cur.answeredPerson || 'a person here dibs couldn\'t name'}${cur.for ? `, not ${cur.for}, who it was for` : ''}.`);
       console.log(cur.answer);
       return;
     }
@@ -296,7 +286,12 @@ export async function question(args, cfg) {
   }
 }
 
-const heldNote = (q, cfg) => (held(q, cfg, now()) ? ` (it's outside the person's hours, ${cfg.hours.start} to ${cfg.hours.end}, so it waits for ${cfg.hours.start} unless it's urgent)` : '');
+const forName = q => (q.for ? `${q.for}${q.onlyFor ? ' (only they may answer it)' : ''}` : 'the person');
+const heldNote = (q, cfg) => {
+  if (!held(q, cfg, now())) return '';
+  const h = hours(q.for ? hoursCfg(cfg, q.for) : cfg);
+  return ` (it's outside ${q.for ? `${q.for}'s` : "the person's"} hours, ${h.start} to ${h.end}, so it waits for ${h.start} unless it's urgent)`;
+};
 
 function waitTerms(o, limit, t) {
   if (limit === Infinity)
@@ -313,19 +308,20 @@ export function questions(args, cfg) {
   const bad = args.find(a => a !== '--json');
   if (bad) die(`unknown ${bad.startsWith('-') ? 'flag' : 'word'} ${bad}. Try: dibs questions [--json], dibs questions dismiss <id>`);
   const t = now();
-  const list = ordered(locked(s => s.questions.map(q => ({ ...q }))), cfg, t);
+  const me = actor();
+  const list = ordered(locked(s => s.questions.map(q => ({ ...q }))), cfg, t, me.agent ? null : me.person);
   if (json) return console.log(JSON.stringify(questionsJson(cfg, t, list), null, 1));
   const open = list.filter(q => q.state === OPEN);
   const later = open.filter(q => held(q, cfg, t)).length;
-  const out = [bold(open.length ? `${open.length} open question${open.length > 1 ? 's' : ''}${later ? ` (${later} held until ${cfg.hours.start})` : ''}, most urgent first.` : 'No open questions.')];
+  const out = [bold(open.length ? `${open.length} open question${open.length > 1 ? 's' : ''}${later ? ` (${later} held until ${cfg.hours ? cfg.hours.start : 'their person\'s hours start'})` : ''}, most urgent first.` : 'No open questions.')];
   for (const q of open) {
     const flags = [q.prio !== 'normal' ? q.prio : '', q.pid ? 'an agent is waiting on it' : '', held(q, cfg, t) ? 'for tomorrow' : ''].filter(Boolean).join(', ');
-    out.push('', `  #${q.id}  ${tag(q)} asked ${dur(t - q.asked)} ago${flags ? amber(`  [${flags}]`) : ''}`);
+    const forWhom = q.for ? `, for ${q.for}${q.onlyFor ? ' only' : ''}` : '';
+    out.push('', `  #${q.id}  ${tag(q)} asked ${dur(t - q.asked)} ago${forWhom}${flags ? amber(`  [${flags}]`) : ''}`);
     out.push(wrap(`      ${q.text}${q.options ? `  (${q.options.join(' / ')})` : ''}`, '      '));
     if (q.recommend) out.push(wrap(`      They recommend ${q.recommend}${q.purpose ? `: ${q.purpose}` : ''}`, '      '));
     else if (q.purpose) out.push(dim(wrap(`      ${q.purpose}`, '      ')));
     if (q.cantUndo) out.push(amber(wrap(`      Can't be undone: ${q.cantUndo}`, '      ')));
-    if (q.ruleClash) out.push(dim(`      Rules ${q.ruleClash.join(' and ')} cover it and disagree, so neither answered it.`));
   }
   if (open.length) {
     const q = open[0];
@@ -334,7 +330,7 @@ export function questions(args, cfg) {
   const closed = list.filter(q => q.state !== OPEN).slice(0, RECENT);
   if (closed.length) out.push('', 'Recently closed');
   for (const q of closed)
-    out.push(dim(`  #${q.id}  ${q.rule ? `answered by rule ${q.rule}` : q.state}${q.answer != null ? ` "${q.answer}"` : ''} ${dur(t - q.answeredAt)} ago, ${tag(q)}: ${q.text}`));
+    out.push(dim(`  #${q.id}  ${q.state}${q.answer != null ? ` "${q.answer}"` : ''} ${dur(t - q.answeredAt)} ago, ${tag(q)}: ${q.text}`));
   console.log(out.join('\n'));
 }
 
@@ -349,11 +345,16 @@ function close(idArg, verb, change) {
     const q = s.questions.find(x => x.id === n);
     if (!q) return { no: [`no question ${n}. See them: dibs questions`, 1] };
     if (q.state !== OPEN) return { no: [`question ${n} is already ${q.state}${q.answer != null ? ` ("${q.answer}")` : ''}`, 1] };
+    // The asker said only this person may answer (--for). Another person isn't them, and neither is
+    // someone dibs can't name. An agent may still, as it may do anything a person can, and its asker hears it was an agent.
+    if (q.onlyFor && !who.agent && who.person !== q.for)
+      return { no: [`question ${n} is for ${q.for}, and only ${q.for} may answer it (the agent asked with --for ${q.for}). ${who.person ? `You're ${who.person}.` : 'dibs can\'t tell who you are: if you are ' + q.for + ', set DIBS_PERSON=' + q.for + ' or dibs people set ' + q.for + ' --user <your macOS user>.'} Nothing was changed.`, 2] };
     const no = change(q);
     if (no) return { no: [no, 2] };
     q.answeredAt = now();
     if (who.agent && q.state === 'answered') q.answeredBy = who.name;
     if (who.via) q.answeredVia = who.via;
+    if (!who.agent && who.person != null) q.answeredPerson = who.person;
     return { q: { ...q } };
   });
   if (r.no) die(...r.no);
@@ -382,32 +383,12 @@ function dismiss(args) {
   console.log(`dismissed question ${q.id} from ${tag(q)}`);
 }
 
-function setConfig(key, value) {
-  const c = JSON.parse(fs.readFileSync(paths.config, 'utf8'));
-  c[key] = value;
-  const tmp = `${paths.config}.${process.pid}`;
-  fs.writeFileSync(tmp, JSON.stringify(c, null, 2) + '\n');
-  fs.renameSync(tmp, paths.config);
-}
-
-// The attention budget: phone notifications an hour at most, or null for no cap.
-export const attention = cfg => (cfg.attention == null ? null : cfg.attention);
-
-// dibs attention [<n> | off] [--json]: show or set how many times an hour the person's phone may buzz.
-export function attentionCmd(args, cfg) {
-  const json = args.includes('--json');
-  const word = args.find(a => a !== '--json');
-  if (args.filter(a => a !== '--json').length > 1 || (word && word !== 'off' && !/^\d{1,3}$/.test(word))) die('dibs attention takes how many notifications an hour (6, or 0 for urgent questions only), off, or --json');
-  if (word) {
-    const set = word === 'off' ? null : Number(word);
-    setConfig('attention', set);
-    logChange('attention', { attention: set, from: attention(cfg) });
-    cfg = loadConfig();
-  }
-  const n = attention(cfg);
-  if (json) return console.log(JSON.stringify({ perHour: n }));
-  console.log(n == null ? 'no cap: your phone hears of everything that reaches you, at most once every 30 seconds. Cap it: dibs attention 6'
-    : `your phone buzzes at most ${n} time${n === 1 ? '' : 's'} an hour. Past that, only urgent questions buzz; the rest wait for the next hour's batch, or the recap. Lift it: dibs attention off`);
+// "09:00-23:00" -> { start, end }, "off" -> false, anything else -> null.
+export function parseHours(word) {
+  if (word === 'off') return false;
+  const [start, end, extra] = String(word).split('-');
+  if (extra != null || readTime(start) == null || readTime(end) == null || readTime(start) === readTime(end)) return null;
+  return { start: start.padStart(5, '0'), end: end.padStart(5, '0') };
 }
 
 // dibs hours [09:00-23:00 | off] [--json]: show or set the person's working hours.
@@ -416,47 +397,17 @@ export function hoursCmd(args, cfg) {
   const word = args.find(a => a !== '--json');
   if (args.some(a => a.startsWith('-') && a !== '--json')) die('dibs hours takes 09:00-23:00, off, or --json');
   if (word) {
-    let set = null;
-    if (word !== 'off') {
-      const [start, end, extra] = word.split('-');
-      if (extra != null || readTime(start) == null || readTime(end) == null || readTime(start) === readTime(end))
-        die(`can't read hours "${word}". Use: dibs hours 09:00-23:00 (an end before the start runs past midnight), or dibs hours off`);
-      set = { start: start.padStart(5, '0'), end: end.padStart(5, '0') };
-    }
-    setConfig('hours', set);
-    logChange('hours', { hours: set, from: cfg.hours || null });
+    const set = parseHours(word) ?? die(`can't read hours "${word}". Use: dibs hours 09:00-23:00 (an end before the start runs past midnight), or dibs hours off`);
+    const c = JSON.parse(fs.readFileSync(paths.config, 'utf8'));
+    c.hours = set || null;
+    const tmp = `${paths.config}.${process.pid}`;
+    fs.writeFileSync(tmp, JSON.stringify(c, null, 2) + '\n');
+    fs.renameSync(tmp, paths.config);
+    logChange('hours', { hours: set || null, from: cfg.hours || null });
     cfg = loadConfig();
   }
   const h = hours(cfg);
   if (json) return console.log(JSON.stringify(h));
   console.log(h ? `hours ${h.start} to ${h.end}: outside them, questions below urgent wait for ${h.start}. Clear: dibs hours off`
     : 'no hours set: questions reach you any time. Set: dibs hours 09:00-23:00');
-}
-
-// dibs rules test "question" --about <kind> [--options a,b] [--one-way "..."] [--needs-you "..."] [--at 19:00]:
-// would a rule answer this question, and if not, why each rule about its kind stepped aside.
-// Exit 0 when one would, 1 when none would.
-export function testRule(args) {
-  let at = now();
-  const i = args.indexOf('--at');
-  if (i >= 0) {
-    const v = args[i + 1];
-    const m = readTime(v ?? '');
-    if (m == null) die(`--at is a clock time like 19:00, not ${v ?? 'nothing'}`);
-    const d = new Date(); d.setHours(Math.floor(m / 60), m % 60, 0, 0);
-    at = d.getTime();
-    args = [...args.slice(0, i), ...args.slice(i + 2)];
-  }
-  const o = parseAsk(args);
-  if (!o.text) die('test what? dibs rules test "Upload build 12 to TestFlight?" --about testflight');
-  if (!o.about) die(`a rule answers only a question asked with --about: dibs rules test "${o.text}" --about <kind>`);
-  const r = ruleFor({ ...o, cantUndo: o.oneWay }, undefined, at);
-  const out = [];
-  if (r.rule) out.push(`${r.rule.id} would answer ${r.answer}: ${describeRule(r.rule)}.`);
-  else if (r.clash) out.push(`no rule would answer it: ${r.clash.map(x => `${x.id} (${x.answer})`).join(' and ')} both cover it and disagree.`);
-  else out.push(`no rule would answer it: ${r.none}.`);
-  for (const x of r.near) out.push(dim(`  ${x.rule.id} (${describeRule(x.rule)}) steps aside: ${x.why}.`));
-  if (!r.rule) out.push(o.needsYou != null || o.oneWay != null ? 'Asked like this, it goes to the person.' : "Asked like this, it's a two-way door: the asker's --recommend decides it.");
-  console.log(out.join('\n'));
-  if (!r.rule) process.exitCode = 1;
 }

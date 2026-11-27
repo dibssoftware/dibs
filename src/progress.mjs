@@ -100,6 +100,10 @@ export async function post(args) {
     project: path.basename(where.root || process.cwd()), ...(where.branch && { branch: where.branch }),
     ...(o.task && { task: o.task }), state: o.state || 'doing', ...(eta && { eta }), text: o.text,
   };
+  // With two or more people, whose agent posted: their phone hears when it's done or stuck.
+  const { readPeople, several, ownerOf } = await import('./people.mjs');
+  const people = readPeople();
+  if (several(people)) { const owner = ownerOf({ p: people })?.name; if (owner) p.owner = owner; }
   fs.mkdirSync(HOME, { recursive: true });
   fs.appendFileSync(FILE, `${JSON.stringify(p)}\n`);
   rotate();
@@ -143,6 +147,7 @@ export function tasks(posts, at = now()) {
     let t = by.get(key);
     if (!t) by.set(key, t = { who: p.who, label: p.label || null, ...(p.agentId && { agentId: p.agentId }), task: p.task || null, project: p.project || null, branch: p.branch || null, started: p.at, posts: 0 });
     Object.assign(t, { last: p.at, state: p.state, text: p.text, branch: p.branch || t.branch, project: p.project || t.project, session: p.session || t.session || null });
+    if (p.owner) t.owner = p.owner;
     if (p.eta) t.eta = p.eta;
     if (p.state === 'doing' && t.state === 'doing' && t.doneAt) delete t.doneAt;
     if (p.state === 'done') t.doneAt = p.at;

@@ -4,21 +4,27 @@
 // event log and on the board, so the person can see which agent did what.
 import { identity } from './proc.mjs';
 import { event } from './events.mjs';
+import { readPeople, several, personOf } from './people.mjs';
 
 // Set in the environment of an agent's tool calls: Claude Code, Codex, Cursor,
 // Gemini CLI, opencode, and the AI_AGENT convention several of them share.
 export const AGENT_ENV = ['CLAUDECODE', 'CLAUDE_CODE_CHILD_SESSION', 'CLAUDE_CODE_SESSION_ID', 'CLAUDE_CODE_ENTRYPOINT', 'AI_AGENT',
   'CODEX_SANDBOX', 'CODEX_THREAD_ID', 'CURSOR_AGENT', 'GEMINI_CLI', 'OPENCODE'];
 
-// The caller: { name, agent, via }. An agent goes by its session name (the one the
+// The caller: { name, agent, via, person }. An agent goes by its session name (the one the
 // board and SendMessage use); anyone else is the person. DIBS_VIA names the paired
 // browser a page action came through (src/web.mjs sets it for relay calls), so the
 // record says "the person via Safari on iPhone (remote ...)". An agent can't borrow it.
+// With two or more people (src/people.mjs), a person goes by their name ("sam via ..."), and
+// person is that name, or '' when dibs can't tell which of them is typing.
 export function actor(env = process.env) {
   const id = identity();
   const agent = AGENT_ENV.some(k => env[k]) || !!id.spid;
   const via = !agent && typeof env.DIBS_VIA === 'string' && env.DIBS_VIA ? env.DIBS_VIA : null;
-  return { agent, name: agent ? id.agent || id.who : via ? `the person via ${via}` : 'the person', ...(via && { via }) };
+  const p = agent ? {} : readPeople();
+  const person = several(p) ? personOf({ env, p })?.name || '' : null;
+  const as = person ? person : person === '' ? 'a person here' : 'the person';
+  return { agent, name: agent ? id.agent || id.who : via ? `${as} via ${via}` : as, ...(via && { via }), ...(person != null && { person }) };
 }
 
 // One line in the event log for a change to the person's settings or the

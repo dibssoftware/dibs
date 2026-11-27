@@ -104,8 +104,6 @@ ask without joining the queue
   dibs alerts [--json] [--all]             what's wrong, each with its fix: long waits, memory holding work back, stuck or failed
                                            jobs, dibs's services and hook, a full disk. dibs alerts dismiss <id|all> closes one for a day
   dibs history [--since 7d] [--json]       what happened: busy time, waits and who waited, by resource, agent and hour
-  dibs secret set|run|rules|list|log|revoke   credentials agents use without seeing them: dibs secret run NAME -- <cmd> sets $NAME
-                                           for that command alone (dibs secret help)
   dibs recap [--since 2h|09:00] [--json]   what happened since your last look: tasks done and stuck, failed runs, decisions
                                            made without you, notes (an agent's look starts 12h back and moves nothing)
   dibs stats [--json]                      waits against run times, today and the last 7 days: median and 90% by resource
@@ -133,7 +131,7 @@ work with other agents
   dibs ask "..."                           send a request or bug report to whoever maintains dibs
 
 ask the person (one-way doors only)
-  dibs question "..." --recommend <option> -m why [--options a,b] [--one-way "what can't be undone"] [--wait]
+  dibs question "..." --recommend <option> -m why [--options a,b] [--one-way "what can't be undone"] [--for <person>] [--wait]
   dibs question "..." --needs-you "sign in to GitHub in the bison tab" --options done,cant --recommend done -m why --wait
                                            what only the person can do (a login, a captcha, a code on their phone) reaches them too
                                            without --one-way: decided at once with your recommendation (printed on
@@ -144,6 +142,10 @@ ask the person (one-way doors only)
   dibs answer <id> <text>                  answer one with an option or any words (words reach the asker as a message too)
   dibs questions dismiss <id>              dismiss one; its waiting agent gets exit 75
   dibs hours [09:00-23:00|off] [--json]    the person's hours: outside them, questions below urgent wait for morning
+  dibs people [--json]                     who's here. With two or more, dibs says who asked, answered and sent each message
+  dibs people add|set <name> [--user <macOS user>] [--device <id>] [--hours 09:00-18:00|off] [--notify all|asks|off]
+                                           an agent's owner: DIBS_PERSON, else its project's .dibs.json ("owner": "sam"),
+                                           else the macOS user running it. dibs people remove <name>; dibs people me: whose you are
   dibs say "..." [--as label] [--to person] an FYI to the person in your thread: progress, done, blocked on X.
                                            --to person: a reply to what they said (the desk's answers); --to <agent>: a message to that agent,
                                            the same as dibs tell
@@ -290,7 +292,6 @@ same command again within 2 minutes to keep your place; for dibs tell --wait and
 other jobs, or its wait limit ran out on disk (low disk otherwise just means you wait),
 76 lost the coordinator or the other machine before the job started (safe to send again),
 77 lost it after the job started on another machine (it may have run: check before running it again),
-78 dibs secret run refused (a rule, or the person said no or an agent answered for them): nothing ran,
 127 command didn't start, 2 bad usage (also: you already have this exact command waiting or running),
 1 nothing matched (mine, release, a handoff already taken), 3 dibs listen heard nothing in time, 70 dibs itself crashed (a bug in dibs; report it: dibs ask "...").
 A job sent to another machine takes the git working copy (tracked files plus new ones git doesn't ignore;
@@ -386,7 +387,7 @@ const ALIASES = { done: 'release', renew: 'hold', news: 'changes', cool: 'thrott
 const VERBS = new Set(['run', 'hold', 'release', 'when', 'why', 'mine', 'who', 'yield', 'ask', 'requests', 'port', 'throttle', 'changes', 'status', 'help',
   'machines', 'serve', 'join', 'leave', 'worker', 'service', 'invite', 'kick', 'limit', 'guard', 'sims', 'pace', 'setup', 'history', 'stats',
   'question', 'questions', 'answer', 'hours', 'say', 'tell', 'threads', 'listen', 'boost', 'pause', 'resume', 'stop', 'cap', 'later',
-  'progress', 'web', 'pair', 'relay', 'connect', 'alerts', 'init', 'halt', 'handoff', 'council', 'recap', 'secret']);
+  'progress', 'web', 'pair', 'relay', 'connect', 'alerts', 'init', 'halt', 'handoff', 'council', 'recap', 'people']);
 
 // A job sent from another machine ends when the worker that started it does,
 // even if the worker was killed outright and couldn't say so.
@@ -514,6 +515,7 @@ async function main() {
     case 'questions': return questions(rest, cfg);
     case 'answer': return answer(rest);
     case 'hours': return hoursCmd(rest, cfg);
+    case 'people': return (await lazy('people')).peopleCmd(rest);
     case 'say': return say(rest);
     case 'progress': return (await lazy('progress')).post(rest);
     case 'web': return (await lazy('web')).web(rest);
@@ -526,7 +528,6 @@ async function main() {
     case 'handoff': return (await lazy('handoffs')).handoff(rest);
     case 'council': return (await lazy('council')).council(rest);
     case 'recap': return (await lazy('recap')).recap(rest);
-    case 'secret': return (await lazy('vault')).secret(rest);
     case 'threads': return threads(rest);
     case 'listen': return listen(rest);
     case 'boost': return boost(rest, cfg);

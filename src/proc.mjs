@@ -111,7 +111,7 @@ export function sessionFiles() {
   for (const n of names) {
     try {
       const x = sessionFile(path.join(SESSIONS, n));
-      if (x.pid && x.sessionId) out.push({ pid: x.pid, sessionId: x.sessionId, name: x.name || null, status: typeof x.status === 'string' ? x.status : null, started: typeof x.startedAt === 'number' ? x.startedAt : null, updated: x.statusUpdatedAt || x.updatedAt || 0 });
+      if (x.pid && x.sessionId) out.push({ pid: x.pid, sessionId: x.sessionId, name: x.name || null, status: typeof x.status === 'string' ? x.status : null, cwd: typeof x.cwd === 'string' ? x.cwd : null, started: typeof x.startedAt === 'number' ? x.startedAt : null, updated: x.statusUpdatedAt || x.updatedAt || 0 });
     } catch {}
   }
   return out;

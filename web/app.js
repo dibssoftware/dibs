@@ -372,7 +372,7 @@
       const b = el('button', 'rail-row');
       b.dataset.agent = a.who;
       b.setAttribute('aria-current', String(a.who === chosen));
-      b.append(el('span', `dot ${stateOf(a, now)}`), el('span', 'rail-name', a.who));
+      b.append(el('span', `dot ${stateOf(a, now)}`), el('span', 'rail-name', ownedName(a.who, a.owner)));
       const n = a.jobs.length;
       // Listening: a message to it wakes it now (dibs listen), so it reads first when there's no job.
       b.append(el('span', 'rail-meta', n ? `${n} job${n > 1 ? 's' : ''}` : a.listening ? 'listening' : a.lastPost ? ago(now - a.lastPost.at) : ''));
@@ -1691,14 +1691,14 @@
         const reach = reachOf(x);
         const last = talkOf(x).at(-1);
         const top = el('span', 'thread-top');
-        const name = el('b', null, sub(x) ? subName(x) : nameOfThread(x.to));
+        const name = el('b', null, ownedName(sub(x) ? subName(x) : nameOfThread(x.to), x.owner));
         top.append(x.to === DESK ? el('span', 'desk-dot', 'd') : el('span', `dot ${reach === 'listening' || reach === 'working' ? 'busy' : 'idle'}`),
           name, el('span', x.unread ? 'rail-meta count-pill hot' : 'rail-meta', x.unread ? String(x.unread) : ago(data.now - x.last)));
         if (sub(x)) {
           top.insertBefore(subMark(), name.nextSibling);
           b.setAttribute('aria-label', `${subName(x)}, subagent of ${x.agent}`);
         }
-        b.append(top, ...aboutLines(x), el('span', 'thread-last', last ? `${last.from === 'person' ? 'You: ' : ''}${last.text}` : REACH_SHORT[reach]));
+        b.append(top, ...aboutLines(x), el('span', 'thread-last', last ? `${last.from === 'person' ? `${personName(last)}: ` : ''}${last.text}` : REACH_SHORT[reach]));
         b.addEventListener('click', pick(x.to));
         box.append(b);
       }
@@ -1933,10 +1933,16 @@
       .finally(() => { reading.delete(th.to); pull('/api/threads', 0).catch(() => {}); });
   }
 
+  // With two or more people (dibs people), the server says who is looking (you) and whose each agent
+  // is (owner): another person's agent says whose it is, and another person's words carry their name.
+  function youAre() { return side.threads?.you || data?.you || null; }
+  function ownedName(name, owner) { return owner && youAre() && owner !== youAre() ? `${name} (${owner}'s)` : name; }
+  function personName(m) { return m.person == null || m.person === youAre() ? 'You' : m.person || 'Someone here'; }
+
   function message(m, th, reach, receipt) {
     const mine = m.from === 'person';
     const li = el('li', `msg ${mine ? 'me' : 'them'}${m.kind === 'decided' ? ' sys' : ''}`);
-    const meta = el('span', 'msg-meta', `${mine ? 'You' : nameOfThread(th.to)}, ${ago(data.now - m.at)}`);
+    const meta = el('span', 'msg-meta', `${mine ? personName(m) : nameOfThread(th.to)}, ${ago(data.now - m.at)}`);
     let text = m.text;
     if (m.kind === 'question') text = `Asked: ${m.text}`;
     if (m.kind === 'decided') text = `Decided it themselves: ${m.text} ${m.answer ? `Chose ${m.answer}.` : ''}`;

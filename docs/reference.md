@@ -45,6 +45,7 @@ dibs question "Ship 123 now?" --options yes,no --recommend yes -m "tests pass" -
 dibs question "Sign in to GitHub?" --needs-you "sign in to GitHub in the bison tab" --options done,cant --recommend done -m "the push needs a login" --wait   # what only the person can do also reaches them
 dibs questions          # what agents are asking you, with what they recommend; dibs answer <id> <option, or your own words>
 dibs hours 09:00-23:00  # outside your hours, questions below urgent wait for the morning
+dibs people add sam --user sam   # two or more people: questions go to each agent's owner, messages name who sent them (docs/questions.md)
 dibs threads            # one thread per agent: its notes and questions, your messages; dibs threads read <agent>
 dibs tell web-app "use the staging database"   # reaches the agent on its next tool call, or as it finishes its turn
 dibs tell desk "why is my build waiting?"      # the agent config.json names as "desk" answers you with dibs say --to person

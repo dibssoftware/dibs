@@ -34,7 +34,7 @@ export function halt(args) {
   const who = actor();
   // Every agent here stops for it, so they hear why. The person may skip it.
   if (who.agent && !o.reason) die(`say why with -m, which every agent sees: ${USAGE}`);
-  const h = { at: now(), until: o.until ?? null, ...(o.reason && { reason: o.reason }), ...((who.agent || who.via) && { by: who.name }) };
+  const h = { at: now(), until: o.until ?? null, ...(o.reason && { reason: o.reason }), ...((who.agent || who.via || who.person != null) && { by: who.name }), ...(who.person != null && { byPerson: true }) };
   withState(s => { s.halt = h; });
   logChange('halt', { until: h.until, ...(h.reason && { reason: h.reason }) });
   const told = tellAll(heldText(h), 'halt', args);

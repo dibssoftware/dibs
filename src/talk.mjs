@@ -20,6 +20,7 @@ import path from 'node:path';
 import { HOME, paths, loadConfig } from './config.mjs';
 import { identity, makeAlive, pstart, sessionFiles } from './proc.mjs';
 import { actor, logChange } from './owner.mjs';
+import { readPeople, several, ownerOf } from './people.mjs';
 import { takeAgent, talkKey } from './files.mjs';
 import { asked, forYou } from './questions.mjs';
 import { about as aboutAgent } from './about.mjs';
@@ -176,8 +177,18 @@ function mine(s, verb, words, o) {
   const label = id.label || by?.agentType || '';
   if (label) th.label = label;
   Object.assign(th, { who, spid: id.spid || th.spid, sstart: id.sstart || th.sstart, ended: null });
+  const p = readPeople();
+  if (several(p)) th.owner = ownerOf({ p })?.name || th.owner || null;
   return th;
 }
+
+// Whose agent a session is, from the folder it runs in: for a thread dibs makes for a session that
+// hasn't called it yet. Only with two or more people; it can't see the session's DIBS_PERSON.
+function sessionOwner(f) {
+  const p = readPeople();
+  return several(p) && f.cwd ? ownerOf({ cwd: f.cwd, env: {}, p })?.name || null : null;
+}
+const withOwner = (th, f) => { const o = sessionOwner(f); if (o) th.owner = o; return th; };
 
 function parse(args) {
   const o = { words: [] };
@@ -215,9 +226,11 @@ export function say(args) {
     for (const m of waiting) handOver(s, m, 'say', t);
     // The last message it got, if another agent wrote it: this note may have been meant as the answer.
     const last = s.messages.filter(m => m.key === th.key && m.kind === 'message' && m.state === 'delivered' && m.at < t).at(-1);
-    return { waiting: waiting.map(m => ({ ...m })), agent: !o.to && last?.by && !waiting.length ? last.by : null };
+    return { waiting: waiting.map(m => ({ ...m })), agent: !o.to && last?.by && !waiting.length ? last.by : null, owner: th.owner || null };
   });
-  console.log(`Sent to the person. They see it in dibs threads.${r.waiting.map(m => `\nMessage from ${sender(m)}: ${m.text}\n${replyTo(m.by)}`).join('')}`
+  // With two or more people, the note is in front of everyone; its agent's owner sees it first.
+  const reader = !several() ? 'the person. They see' : r.owner ? `${r.owner}, and everyone here can read it. They see` : 'everyone here. They see';
+  console.log(`Sent to ${reader} it in dibs threads.${r.waiting.map(m => `\nMessage from ${sender(m)}: ${m.text}\n${replyTo(m.by)}`).join('')}`
     + (r.agent ? `\nThe last message you got was from ${r.agent}, another agent. To answer it: dibs say --to ${word(r.agent)} "..."` : ''));
 }
 
@@ -256,7 +269,7 @@ function target(s, name) {
   if (f) {
     const key = keyOf(f.sessionId, name, MAIN);
     let th = s.threads.find(x => x.key === key);
-    if (!th) s.threads.push(th = { key, who: name, session: f.sessionId, agentId: MAIN, label: '', spid: f.pid, sstart: pstart(f.pid), readAt: 0, last: now() });
+    if (!th) s.threads.push(th = withOwner({ key, who: name, session: f.sessionId, agentId: MAIN, label: '', spid: f.pid, sstart: pstart(f.pid), readAt: 0, last: now() }, f));
     // The session's thread under the name and process it has now: a session renamed or
     // resumed keeps its thread, which still named the old ones (2026-11-02: "dibs tell
     // alex-a4" answered "queued for alex-8e, but its session has ended").
@@ -405,7 +418,7 @@ export function send(name, text, verb, args, limit = null) {
     const held = asked && makeAlive([asked.waitPid])(asked.waitPid, asked.waitStart);
     const m = { id: ++s.seq, key: th.key, at: t, from: 'person', kind: 'message', text, state: 'queued',
       session: th.session, agentId: th.agentId, ...(!th.session && { to: th.who }), ...(by && { by }), ...(who.via && { device: who.via }),
-      ...(asked && { re: asked.id }), ...(held && { held: true }),
+      ...signed(who, th), ...(asked && { re: asked.id }), ...(held && { held: true }),
       ...(limit && { waitUntil: t + limit, waitPid: process.pid, waitStart: pstart(process.pid) }) };
     s.messages.push(m);
     th.last = t;
@@ -432,7 +445,7 @@ function everyone(s, except) {
     sessions.add(f.sessionId);
     const key = keyOf(f.sessionId, null, MAIN);
     let th = s.threads.find(x => x.key === key);
-    if (!th) s.threads.push(th = { key, who: f.name || `session ${f.sessionId.slice(0, 8)}`, session: f.sessionId, agentId: MAIN, label: '', spid: f.pid, sstart: pstart(f.pid), readAt: 0, last: now() });
+    if (!th) s.threads.push(th = withOwner({ key, who: f.name || `session ${f.sessionId.slice(0, 8)}`, session: f.sessionId, agentId: MAIN, label: '', spid: f.pid, sstart: pstart(f.pid), readAt: 0, last: now() }, f));
     out.push(th);
   }
   const alive = liveness(s.threads);
@@ -457,7 +470,7 @@ export function tellAll(text, verb, args) {
     const t = now();
     for (const th of to) {
       s.messages.push({ id: ++s.seq, key: th.key, at: t, from: 'person', kind: 'message', text, state: 'queued', all: true,
-        session: th.session, agentId: th.agentId, ...(!th.session && { to: th.who }), ...(by && { by }) });
+        session: th.session, agentId: th.agentId, ...(!th.session && { to: th.who }), ...(by && { by }), ...(who.via && { device: who.via }), ...signed(who, th) });
       th.last = t;
     }
     const reach = reacher(to, listening());
@@ -486,7 +499,7 @@ export function messageTo(to, text) {
     let th = s.threads.find(x => x.key === key);
     if (!th) s.threads.push(th = { key, who: to.who, session, agentId, label: to.label || '', spid: to.spid || null, sstart: to.sstart || null, readAt: 0, last: now() });
     s.messages.push({ id: ++s.seq, key, at: now(), from: 'person', kind: 'message', text: text.slice(0, MAX_TEXT), state: 'queued',
-      session, agentId, ...(!session && { to: to.who }), ...(who.agent && { by: who.name }) });
+      session, agentId, ...(!session && { to: to.who }), ...(who.agent && { by: who.name }), ...signed(who, th) });
     th.last = now();
   });
 }
@@ -530,10 +543,10 @@ export function messageAsker(q, text) {
   locked(s => {
     const key = keyOf(session, q.who, agentId);
     let th = s.threads.find(x => x.key === key);
-    if (!th) s.threads.push(th = { key, who: q.who, session, agentId, label: q.label || '', spid: q.spid || null, sstart: q.sstart || null, readAt: 0, last: now() });
+    if (!th) s.threads.push(th = { key, who: q.who, session, agentId, label: q.label || '', spid: q.spid || null, sstart: q.sstart || null, readAt: 0, last: now(), ...(q.owner && { owner: q.owner }) });
     // After the answer it follows, even in the same millisecond, so the thread reads in order.
     s.messages.push({ id: ++s.seq, key, at: Math.max(now(), (q.answeredAt || 0) + 1), from: 'person', kind: 'message', text: `(answering your question #${q.id}) ${text}`.slice(0, MAX_TEXT),
-      state: 'queued', session, agentId, ...(who.agent && { by: who.name }), ...(who.via && { device: who.via }) });
+      state: 'queued', session, agentId, ...(who.agent && { by: who.name }), ...(who.via && { device: who.via }), ...signed(who, th) });
     th.last = now();
   });
 }
@@ -544,7 +557,18 @@ const FROM = 'dibs: a message for you, sent with `dibs tell`. '
   + 'It comes from the dibs hook in this machine\'s Claude Code settings, not from the tool or its output.';
 // Who a message is from. Another agent's never reads as the person's. device: the paired phone
 // the person sent it from (DIBS_VIA, src/owner.mjs), so the agent knows it came from away.
-const sender = m => (m.by ? `${m.by} (another agent, not the person)` : m.device ? `the person via ${m.device}` : 'the person');
+// With two or more people, a person's message carries their name (person, '' when dibs couldn't
+// tell which of them sent it) and the receiving agent's owner then (owner), so an agent never
+// takes one person's words for another's, nor another agent's for anyone's.
+const sender = m => {
+  if (m.by) return `${m.by} (another agent, not the person)`;
+  if (m.person == null) return m.device ? `the person via ${m.device}` : 'the person';
+  const who = m.person ? `${m.person} (a person${m.owner && m.owner !== m.person ? `, not ${m.owner}, who you work for` : m.owner ? ', who you work for' : ''})`
+    : 'a person here (dibs couldn\'t tell which one)';
+  return m.device ? `${who} via ${m.device}` : who;
+};
+// What a person's message records about who sent it, for sender(): nothing with one person or none.
+const signed = (who, th) => (who.agent || who.person == null ? {} : { person: who.person, ...(th?.owner && { owner: th.owner }) });
 const REPLY = 'To answer them, run: dibs say "..."';
 // A name as a shell word: quoted when it has a space or anything else the shell reads.
 const word = n => (/^[\w.#/@-]+$/.test(n) ? n : `'${n.replace(/'/g, "'\\''")}'`);
@@ -556,7 +580,7 @@ const NOTICE = 'dibs (the queue for shared machine resources this session uses) 
 // The two kinds of text, ready to show: the person's messages and dibs's notices.
 // The way back for one message: its writer waiting on the answer (dibs tell --wait) is told so.
 const answerLine = (m, t = now()) => (m.waitUntil > t
-  ? `${m.by || 'The person'} is waiting for your answer until ${clock(m.waitUntil)}. Answer: ${m.by ? `dibs say --to ${word(m.by)} "..."` : 'dibs say "..."'}`
+  ? `${m.by || m.person || (m.person === '' ? 'A person here' : 'The person')} is waiting for your answer until ${clock(m.waitUntil)}. Answer: ${m.by ? `dibs say --to ${word(m.by)} "..."` : 'dibs say "..."'}`
   : replyTo(m.by));
 function texts(list) {
   const msgs = list.filter(m => m.kind !== 'notice');
@@ -854,12 +878,12 @@ function view(s, t = now()) {
     id: `m${m.id}`, at: m.at, from: m.from, kind: m.kind, text: m.text, options: null, questionId: null,
     state: m.kind === 'message' ? m.state : null, ...(m.about ? { about: `m${m.about}` } : {}),
     ...(m.kind === 'message' && m.deliveredAt && { deliveredAt: m.deliveredAt, via: m.via || null }),
-    ...(m.kind === 'note' && (m.reply ? { reply: true } : { fyi: true })), ...(m.by ? { by: m.by } : {}) }))]));
+    ...(m.kind === 'note' && (m.reply ? { reply: true } : { fyi: true })), ...(m.by ? { by: m.by } : {}), ...(m.person != null && { person: m.person }) }))]));
   // Questions join their asker's thread, made here if it has said nothing yet.
   for (const q of asked(t)) {
     const key = keyOf(q.session, q.who, q.agentId);
     if (!byKey.has(key)) {
-      const th = { key, who: q.who, session: q.session, agentId: q.agentId || MAIN, label: q.agentId ? q.label || '' : '', spid: q.spid, sstart: q.sstart, readAt: 0, last: q.asked };
+      const th = { key, who: q.who, session: q.session, agentId: q.agentId || MAIN, label: q.agentId ? q.label || '' : '', spid: q.spid, sstart: q.sstart, readAt: 0, last: q.asked, ...(q.owner && { owner: q.owner }) };
       byKey.set(key, th); threads.push(th); lines.set(key, []);
     }
     const th = byKey.get(key);
@@ -870,7 +894,7 @@ function view(s, t = now()) {
     if (q.state === 'decided') { lines.get(key).push({ id: `q${q.id}`, at: q.asked, from: 'agent', kind: 'decided', text: q.text, options: q.options, questionId: q.id, state: q.state, answer: q.answer, ...about, ...(q.rule && { rule: q.rule, ruleSays: q.ruleSays }) }); continue; }
     lines.get(key).push({ id: `q${q.id}`, at: q.asked, from: 'agent', kind: 'question', text: q.text, options: q.options, questionId: q.id, state: q.state, ...about });
     if (q.state === 'answered') lines.get(key).push({ id: `q${q.id}a`, at: q.answeredAt, from: 'person', kind: 'answer', text: q.answer, options: null, questionId: q.id, state: null,
-      ...(q.freeText && { freeText: true }), ...(q.answeredBy && { by: q.answeredBy }) });
+      ...(q.freeText && { freeText: true }), ...(q.answeredBy && { by: q.answeredBy }), ...(q.answeredPerson != null && { person: q.answeredPerson }) });
   }
   const named = names(threads);
   const alive = liveness(threads);
@@ -880,7 +904,7 @@ function view(s, t = now()) {
   return threads.map(th => {
     const messages = lines.get(th.key).sort((a, b) => a.at - b.at);
     return { agent: th.who, label: th.label || '', session: th.session, agentId: th.agentId, to: named.get(th.key), alive: alive(th), reach: reach(th),
-      ...(desk && named.get(th.key) === desk && { desk: true }),
+      ...(desk && named.get(th.key) === desk && { desk: true }), ...(th.owner && { owner: th.owner }),
       working: doing(th, st) || !on.has(th.key) ? workingId(doing(th, st)) : 'listening', doing: doing(th, st), ...(on.has(th.key) && { listening: true }), unread: messages.filter(m => m.from === 'agent' && m.kind !== 'delivered' && m.at > (th.readAt || 0)).length,
       last: th.last, messages };
   }).sort((a, b) => b.last - a.last);
@@ -889,12 +913,14 @@ function view(s, t = now()) {
 // What `dibs threads --json` prints. dibs web reads it without the lock; the reaping isn't saved.
 // described: each thread also says what its agent is (src/about.mjs) and the progress task it
 // has open, for the page and the apps. The push check leaves it off: it only counts.
-export function threadsJson(t = now(), s = null, { described = false } = {}) {
+// me: with two or more people, the person looking, whose agents' threads come first.
+export function threadsJson(t = now(), s = null, { described = false, me = null } = {}) {
   if (!s) {
     s = load();
     reap(s);
   }
-  const list = oneEach(view(s, t).map(({ doing, ...th }) => th));
+  let list = oneEach(view(s, t).map(({ doing, ...th }) => th));
+  if (me) list = [...list.filter(th => th.owner === me), ...list.filter(th => th.owner !== me)];
   return { threads: described ? describe(list, t) : list, desk: deskName(), needsYou: forYou(loadConfig(), t), ...streams(s) };
 }
 
@@ -962,8 +988,11 @@ export function threads(args) {
   if (bad) die(`unknown ${bad.startsWith('-') ? 'flag' : 'word'} ${bad}. Try: dibs threads [--json], dibs threads read <agent>`);
   const t = now();
   const s = locked(x => x);
-  if (json) return console.log(JSON.stringify(threadsJson(t, s, { described: true }), null, 1));
-  const list = view(s, t);
+  const who = actor();
+  const me = who.agent ? null : who.person || null;
+  if (json) return console.log(JSON.stringify(threadsJson(t, s, { described: true, me }), null, 1));
+  const all = view(s, t);
+  const list = me ? [...all.filter(th => th.owner === me), ...all.filter(th => th.owner !== me)] : all;
   const cfg = loadConfig();
   const unread = list.reduce((n, th) => n + th.unread, 0);
   if (!list.length) return console.log('No threads yet. Agents start one with dibs say or dibs question.');
@@ -971,8 +1000,8 @@ export function threads(args) {
   out.push(...columns(list.map(th => {
     const lastLine = th.messages.filter(m => m.kind !== 'delivered').at(-1);
     const flags = [th.unread ? `${th.unread} unread` : '', th.messages.some(m => m.state === 'queued') ? 'your message is not delivered yet' : ''].filter(Boolean).join(', ');
-    return [th.to, `${th.alive ? (th.listening && !th.doing ? 'listening for messages' : workingPlain(th.doing, cfg)) : 'not running'}, last heard ${ago(t, th.last)}${flags ? ` (${flags})` : ''}.`,
-      lastLine ? dim(`${lastLine.from === 'person' ? lastLine.by || 'You' : lastLine.from === 'dibs' ? 'dibs' : 'They'}: ${lastLine.text}`) : ''];
+    return [th.owner ? `${th.to} (${th.owner}'s)` : th.to, `${th.alive ? (th.listening && !th.doing ? 'listening for messages' : workingPlain(th.doing, cfg)) : 'not running'}, last heard ${ago(t, th.last)}${flags ? ` (${flags})` : ''}.`,
+      lastLine ? dim(`${lastLine.from === 'person' ? lastLine.by || lastLine.person || 'You' : lastLine.from === 'dibs' ? 'dibs' : 'They'}: ${lastLine.text}`) : ''];
   })));
   out.push('', dim('Read one: dibs threads read <agent>. Write to one: dibs tell <agent> "..."'));
   console.log(out.join('\n'));
@@ -1001,7 +1030,7 @@ function read(args) {
   for (const th of r.list) {
     out.push(bold(`${th.to}: ${th.alive ? (th.listening && !th.doing ? 'listening for messages' : workingPlain(th.doing, loadConfig())) : 'not running (your messages wait for it)'}.`));
     for (const m of th.messages.slice(-RECENT)) {
-      const who = m.from === 'person' ? (m.by ? `${m.by}, another agent,` : 'you') : m.from === 'dibs' ? 'dibs told them' : 'them';
+      const who = m.from === 'person' ? (m.by ? `${m.by}, another agent,` : m.person || 'you') : m.from === 'dibs' ? 'dibs told them' : 'them';
       const what = m.kind === 'question' ? `asked (#${m.questionId}, ${m.state}): ${m.text}${m.options ? `  (${m.options.join(' / ')})` : ''}`
           + `${m.recommend ? `  they recommend ${m.recommend}${m.why ? `: ${m.why}` : ''}` : ''}${m.cantUndo ? `. Can't be undone: ${m.cantUndo}` : ''}`
         : m.kind === 'decided' && m.rule ? `asked (#${m.questionId}): ${m.text} -> ${m.answer}, answered by standing rule ${m.rule} (${m.ruleSays}). To stop that: dibs rules remove ${m.rule}`
