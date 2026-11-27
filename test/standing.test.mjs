@@ -104,12 +104,16 @@ test('a rule added while a question waits answers it when its agent comes back f
 
 test('a rule an agent set answers only two-way doors, and says so; a one-way door of its kind still goes to the person', t => {
   const h = tmp(t);
-  assert.equal(sync(h, ['rules', 'add', '--about', 'testflight', '--answer', 'yes'], { agent: 'eager', env: AGENT.env }).code, 0);
+  const add = sync(h, ['rules', 'add', '--about', 'testflight', '--answer', 'yes'], { agent: 'eager', env: AGENT.env });
+  assert.equal(add.code, 0);
+  assert.match(flat(add.err), /two-way doors only: one-way doors still go to the person/);
+  assert.doesNotMatch(flat(add.err), /one-way doors too/);
   assert.equal(rules(h)[0].byAgent, true);
   assert.match(sync(h, ['rules'], { agent: 'viewer' }).out, /set by an agent, not the person/);
   const r = asks(h, ['Upload build 30 to TestFlight now?', '--about', 'testflight', '--options', 'yes,no', '--recommend', 'no', '-m', 'not sure the notes are done']);
   assert.equal(r.out, 'yes\n');
-  assert.match(flat(r.err), /set by eager, an agent, not the person/);
+  assert.match(flat(r.err), /answered by standing rule r\d+ .*set by eager, an agent, not the person/);
+  assert.doesNotMatch(flat(r.err), /the person's standing rule/, "an agent's rule isn't the person's");
   const one = asks(h, ['Upload build 31 to TestFlight now?', '--about', 'testflight', ...DOOR]);
   assert.equal(one.code, 0, one.err);
   assert.match(flat(one.err), /queued for the person/);

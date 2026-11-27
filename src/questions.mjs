@@ -287,7 +287,7 @@ export async function question(args, cfg, { print = true, personOnly = false } =
       event({ kind: 'override', act: 'decided', question: q.id, who: tag(q), answer: q.answer, rule: q.rule, says: q.ruleSays, by: `rule ${q.rule} (set by ${q.ruleBy})`, byAgent: !!q.ruleByAgent });
       noteHit(q.rule, q.id, t);
     }
-    say(`answered by the person's standing rule ${q.rule} (${q.ruleSays}), set by ${q.ruleBy}${q.ruleByAgent ? ', an agent, not the person' : ''}: nobody was asked. Go ahead with ${q.answer}.`
+    say(`answered by ${q.ruleByAgent ? 'standing rule' : "the person's standing rule"} ${q.rule} (${q.ruleSays}), set by ${q.ruleBy}${q.ruleByAgent ? ', an agent, not the person' : ''}: nobody was asked. Go ahead with ${q.answer}.`
       + ` It's logged, and the person sees which rule answered.`);
     out(q.answer);
     return q.answer;
@@ -316,7 +316,7 @@ export async function question(args, cfg, { print = true, personOnly = false } =
       // stdout stays the bare answer; who gave it goes beside it.
       if (cur.answeredBy) say(`answered by ${cur.answeredBy}, an agent, not ${cur.for || 'the person'}.`);
       else if (cur.answeredPerson != null && cur.answeredPerson !== cur.for) say(`answered by ${cur.answeredPerson || 'a person here dibs couldn\'t name'}${cur.for ? `, not ${cur.for}, who it was for` : ''}.`);
-      if (cur.rule) say(`answered by the person's standing rule ${cur.rule} (${cur.ruleSays}), set by ${cur.ruleBy}${cur.ruleByAgent ? ', an agent, not the person' : ''}.`);
+      if (cur.rule) say(`answered by ${cur.ruleByAgent ? 'standing rule' : "the person's standing rule"} ${cur.rule} (${cur.ruleSays}), set by ${cur.ruleBy}${cur.ruleByAgent ? ', an agent, not the person' : ''}.`);
       out(cur.answer);
       return cur.answer;
     }

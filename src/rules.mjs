@@ -197,7 +197,8 @@ function add(args) {
   if (r.again) return console.log(`${r.rule.id} already says that: ${describeRule(r.rule)}. Nothing changed.`);
   logChange('rule', { rule: r.rule.id, says: describeRule(r.rule), ...(r.replaced && { replaced: r.replaced.id }) });
   console.log(`${r.rule.id}: ${describeRule(r.rule)}.${r.replaced ? ` It replaces ${r.replaced.id}, which answered ${r.replaced.answer} to the same questions.` : ''}`);
-  say(`questions asked with --about ${r.rule.about} that it covers get ${r.rule.answer} at once, one-way doors too, and the person sees which rule answered.`
+  // An agent's rule answers two-way doors only (src/questions.mjs ruleFor): a one-way door of its kind still goes to the person.
+  say(`questions asked with --about ${r.rule.about} that it covers get ${r.rule.answer} at once, ${r.rule.byAgent ? "two-way doors only: one-way doors still go to the person, since an agent set it" : 'one-way doors too'}, and the person sees which rule answered.`
     + ` Check one: dibs rules test "..." --about ${r.rule.about}. Remove it: dibs rules remove ${r.rule.id}`);
 }
 
