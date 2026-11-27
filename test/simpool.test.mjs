@@ -269,3 +269,37 @@ test("a fresh dibs never takes over another dibs's pool device of the same name"
   assert.ok(!w.read().log.some(l => l.includes('OTHER-1')), 'the other dibs\'s device was never touched');
   assert.equal(w.read().devices.find(d => d.udid === 'OTHER-1').state, 'Booted');
 });
+
+// On 2026-11-27 an agent ran xcodebuild test -destination name=dibs-pool-1 under sim, not
+// sim-own: xcodebuild booted the pool's device, and nothing shut it down after.
+test('a pool simulator a sim run names is shut down when the run ends', t => {
+  const w = world(t);
+  assert.equal(sync(w, 'ann', ['run', '-m', 'check how dibs handles this', 'sim-own', '--', 'true']).code, 0);
+  // Boots the device it names, as xcodebuild does with -destination name=dibs-pool-1.
+  const boot = `const fs=require('fs');const w=JSON.parse(fs.readFileSync(process.argv[1]));w.devices.find(d=>d.name===process.argv[2]).state='Booted';fs.writeFileSync(process.argv[1],JSON.stringify(w))`;
+  const r = sync(w, 'bob', ['run', '-m', 'run the app tests on the pool simulator', 'sim', '--', process.execPath, '-e', boot, w.file, `${PREFIX}1`]);
+  assert.equal(r.code, 0, r.err);
+  assert.equal(w.read().devices.find(d => d.name === `${PREFIX}1`).state, 'Shutdown');
+  assert.equal(w.read().devices.find(d => d.udid === THEIRS.udid).state, 'Booted', 'a simulator dibs did not make stays booted');
+});
+
+test('under twice the disk floor, the pool\'s idle simulators are shut down and erased; one in use is not', async () => {
+  const { clean } = await import('../src/diskwarn.mjs');
+  const ctl = simctl();
+  const idle = ctl.create(`${PREFIX}31`, 'T', 'R'), busy = ctl.create(`${PREFIX}32`, 'T', 'R');
+  await ctl.boot(idle); await ctl.boot(busy);
+  withState(s => {
+    s.leases.push({ id: 9031, kind: 'run', res: ['sim-own'], who: 'bob', pid: process.pid, start: Date.now() });
+    s.pool = [{ name: `${PREFIX}31`, udid: idle, res: 'sim-own', lease: null, lastWho: 'ann', booted: false },
+      { name: `${PREFIX}32`, udid: busy, res: 'sim-own', lease: 9031, who: 'bob', booted: true }];
+  });
+  const r = await clean();
+  const dev = u => ctl.devices().find(d => d.udid === u);
+  assert.equal(dev(idle).state, 'Shutdown');
+  assert.equal(dev(idle).size, 1024 ** 2, 'erased');
+  assert.equal(dev(busy).state, 'Booted');
+  assert.ok(r.steps.find(x => x.label === 'idle pool simulators').freed >= G);
+  const s = withState(s => s);
+  assert.equal(s.pool.find(d => d.udid === idle).lastWho, null, 'nobody\'s data is left on it, so the next lease needn\'t erase it');
+  withState(s => { s.leases = s.leases.filter(l => l.id !== 9031); s.pool = []; });
+});

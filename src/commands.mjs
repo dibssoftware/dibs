@@ -12,7 +12,7 @@ import { withState, withStateIfRoom, history, record, peakOf, peek, pidsOf, KEEP
 import { acquire, markIdle, tableFirst, idleFor, describeLease, commandKey, holdUntil, outerLease, defaultMaxWait, HOLD_CAP } from './acquire.mjs';
 import { rank, rankParts, byRank, forecast, verdict, remaining, used, sum, lent, pausedFor, overLoad, loadWhy, loadAhead, holdingOf, swapping, swapWhy, diskSqueeze, BACKGROUND, roomFor, halted, haltUntil, haltBy } from './schedule.mjs';
 import { noticeHandler } from './preempt.mjs';
-import { checkout, checkin, jobSize } from './simpool.mjs';
+import { checkout, checkin, jobSize, shutNamed } from './simpool.mjs';
 import { bytes, dur, gb, clock, die, say, now, ms, sleep, SIGNALS, signalExit, noSpace, inClaudeCode, OFF_LIMITS } from './util.mjs';
 import { boardOf, boardLines, handedOut, elsewhere, elsewhereLines, elsewherePlain, waitReason, limitsLine } from './board.mjs';
 import { plainBoard, lineParts, headline, startPhrase, whyLines, askFirst, named, andList, minutes, lower, usingText, nextText, ends, freeText, machineHold } from './plain.mjs';
@@ -149,6 +149,7 @@ export async function run(o, cfg) {
       withState(s => {
         const l = s.leases.find(x => x.id === lease.id);
         if (l?.requeue) { again = requeue(s, l, cfg); return; }
+        if (l && !sim) shutNamed(s, l);
         // Groups stopped by a pause that this process never tracked would stay stopped forever.
         if (OS !== 'windows') for (const g of l?.stopped || []) stopTree(g, 'SIGKILL');
         if (l) l.code = code;   // for the end event in the history (src/events.mjs)

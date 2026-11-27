@@ -93,6 +93,47 @@ export function reapPool(s, ctl = null) {
   }
 }
 
+// Free pool devices a lease's command names outright (xcodebuild -destination
+// name=dibs-pool-1, simctl boot <udid>) that no other live lease's command names.
+// A pool device used that way, under sim instead of its pool's own resource,
+// is booted by the command and never by a pool lease, so nothing knew to shut
+// it down: on 2026-11-27 dibs-pool-1 sat booted and idle after an agent's
+// xcodebuild test, holding 3 GB while the disk was under the floor.
+const cmdText = l => (Array.isArray(l?.cmd) ? l.cmd.join(' ') : String(l?.cmd || ''));
+const names = (text, d) => (d.udid && text.includes(d.udid)) || new RegExp(`${d.name}(?!\\d)`).test(text);
+export function namedFree(s, lease) {
+  const text = cmdText(lease);
+  if (!text.includes(PREFIX) && !(s.pool || []).some(d => d.udid && text.includes(d.udid))) return [];
+  const others = (s.leases || []).filter(l => l.id !== lease.id).map(cmdText);
+  return (s.pool || []).filter(d => !d.lease && d.udid && names(text, d) && !others.some(o => names(o, d)));
+}
+// When such a run ends: shut down the pool devices it named. Called inside withState, so it only starts the shutdowns.
+export function shutNamed(s, lease, ctl = null) {
+  for (const d of namedFree(s, lease)) { (ctl ||= simctl()).shutdownLater(d.udid); d.booted = false; }
+}
+
+// Under twice the disk floor (src/diskwarn.mjs clean): shut down and erase the
+// pool's free devices no live lease names. The next lease erases one anyway when
+// it goes to another agent, and boots it either way. Returns the bytes freed.
+export function eraseIdle(ctl = simctl()) {
+  const idle = withState(s => {
+    const live = (s.leases || []).map(cmdText);
+    return (s.pool || []).filter(d => !d.lease && d.udid && ours(d.name) && !live.some(o => names(o, d))).map(d => ({ ...d }));
+  });
+  if (!idle.length) return 0;
+  const sizeOf = () => new Map(ctl.devices().map(d => [d.udid, d.size || 0]));
+  const before = sizeOf();
+  const done = [];
+  for (const d of idle) {
+    if (!before.has(d.udid)) continue;
+    try { ctl.shutdown(d.udid); ctl.erase(d.udid); done.push(d.name); } catch {}
+  }
+  // Erased, a device has nobody's data: the next lease takes it without erasing it again.
+  withState(s => { for (const d of s.pool || []) if (done.includes(d.name) && !d.lease) Object.assign(d, { booted: false, lastWho: null }); });
+  const after = sizeOf();
+  return idle.reduce((a, d) => a + Math.max(0, (before.get(d.udid) || 0) - (after.get(d.udid) || 0)), 0);
+}
+
 // Memory one more simulator needs, and how many fit now. Devices still
 // booting haven't taken their memory yet, so they're counted here.
 export function poolRoom(s, cfg, r, m = machine()) {
