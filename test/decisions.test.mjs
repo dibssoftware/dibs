@@ -111,6 +111,28 @@ test('a revoked decision is never cited again; dibs decisions hides it unless --
   assert.ok(JSON.stringify(hist).includes('revoke decision') || fs.readFileSync(path.join(h, 'events.jsonl'), 'utf8').includes('revoke decision'), 'on the record');
 });
 
+test('a question with options is answered only from past questions, never from a dibs decide sentence that is none of them', t => {
+  const h = tmp(t), app = gitProject(t);
+  sync(h, ['decide', 'use Postgres 16 for staging', '-m', 'it matches production'], { ...PERSON, cwd: app });
+  const ask = ['question', 'Should staging use Postgres 16?', '--options', 'yes,no', '--recommend', 'yes', '-m', 'it matches production'];
+  const first = sync(h, ask, { agent: 'a1', cwd: app });
+  assert.equal(first.out.trim(), 'yes', 'its own two-way call, not the decide sentence');
+  assert.doesNotMatch(first.err, /decided on/);
+  const second = sync(h, ask, { agent: 'a2', cwd: app });
+  assert.equal(second.out.trim(), 'yes');
+  assert.match(flat(second.err), /decided on \d\d-\d\d by a1: yes/, 'a decision born from a question is cited');
+});
+
+test('a question asked again and answered takes back the decision it would have been answered from', t => {
+  const h = tmp(t), app = gitProject(t);
+  sync(h, ['answer', sync(h, ['question', ...ONE_WAY], { agent: 'a1', cwd: app }).out.trim(), 'no'], PERSON);
+  const id = sync(h, ['question', ...ONE_WAY, '--again'], { agent: 'a2', cwd: app }).out.trim();
+  assert.equal(sync(h, ['answer', id, 'yes'], PERSON).code, 0);
+  assert.deepEqual(kept(h).map(d => [d.id, d.answer]), [[2, 'yes']], 'only the newer answer stands');
+  assert.match(kept(h, '--all').find(d => d.id === 1).revoked.why, /answered again: decision 2/);
+  assert.equal(sync(h, ['question', ...ONE_WAY], { agent: 'a3', cwd: app }).out.trim(), 'yes');
+});
+
 test('decide refuses a decision without a sentence or a reason', t => {
   const h = tmp(t);
   assert.equal(sync(h, ['decide', 'pg16'], {}).code, 2);

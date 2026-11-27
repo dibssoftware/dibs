@@ -29,6 +29,7 @@ The person's standing rule: walk through two-way doors (anything you can undo) a
 3. Exit 75 means no answer: the person dismissed it, or your wait's `--timeout` (a duration: `30s`, `1m`, `2h`) passed. Nothing was decided. Don't take silence as a yes; carry on without that step and say so in your report. A question you asked in step 1 stays open for the person after a wait gives up: run the same command with `--wait` again later to collect it. One asked only with `--wait` stays open 2 minutes after its wait gives up, so the same command picks it back up.
 
 - The person may answer in their own words instead of an option. Those words are the answer (on stdout with `--wait`), and they also reach you through the hook as `Message from the person: (answering your question #N) ...`.
+- `--about <kind>` (lowercase: `testflight`, `deploy`, `simulators`) names the kind of question, so one of the person's standing rules can answer it at once (below). Use the same kind for the same thing every time.
 - `-p urgent|high|normal|low|idle` places it like a job in line: urgent goes 2 hours ahead, high 1 hour, low 10 minutes back. Use urgent only when something is broken or the person is waiting on you right now.
 - Asking the same text again from the same session is the same question, not a new one (a two-way one gives the same decision), until it's answered and read, dismissed or expired. After that the same text is a new question with a new id.
 - Inside a Claude Code tool call, `--wait` has no time limit, as with `dibs run`: if the call reaches its timeout, Claude Code moves it to the background and tells you when the answer comes.
@@ -52,10 +53,65 @@ dibs hours 09:00-23:00     # dibs hours off clears them; dibs hours [--json] sho
 
 (or `"hours": { "start": "09:00", "end": "23:00" }` in `~/.dibs/config.json`) keeps questions below urgent out of your way at night. They stay in the list, marked "for tomorrow", and the board doesn't count them until `start`. An end before the start runs past midnight. Agents asking off hours are told their question waits for the morning unless it's urgent.
 
-`dibs answer`, `dibs questions dismiss` and `dibs hours` work for the person and for agents alike; `dibs history` names who did each.
+## Standing rules: answer a kind of question once
+
+If you'd answer every TestFlight upload question with yes, say so once:
+
+```bash
+dibs rules add --about testflight --answer yes -m "TestFlight is for testers"
+dibs rules add --about deploy --if production --after 18:00 --answer no
+dibs rules add --about simulators --if delete --unless dibs-pool --answer no
+dibs rules                                         # each rule, who set it, how often it answered and when last
+dibs rules test "Deploy the api to production?" --about deploy --at 19:00   # would one answer it? exit 1: no
+dibs rules remove r2                               # that kind of question comes to you again
+```
+
+A rule answers a question only when all of these hold, and otherwise stays out of the way:
+
+- The agent asked with `--about` and the same kind (`dibs question "..." --about testflight`). No model reads the question: an agent that doesn't name a kind never gets a rule's answer.
+- Every `--if` word or phrase is in the question itself (or its `--one-way` line), as a whole word: `delete` isn't in "deletes".
+- No `--unless` word is anywhere in it, the agent's `-m` reasons and options included, even inside another word.
+- The clock is inside `--between 18:00-08:00` (`--after 18:00` runs to midnight, `--before 09:00` from it), if the rule has one.
+- With `--options`, the rule's answer is one of them.
+- It isn't a `--needs-you` question: no rule signs in for you.
+- No other rule that covers it gives a different answer. Two that disagree answer neither, and the agent hears so.
+
+A rule answers one-way doors too: that's what it's for. The agent gets the rule's answer on stdout at once, `--wait` or not, with `answered by the person's standing rule r1 (about testflight: yes)` on stderr. It shows in `dibs questions` as `answered by rule r1`, in the agent's thread, in `dibs recap` as `(your rule r1)`, and in `dibs history` as a `decided` event with the rule's id. A rule added while a question of its kind is open answers it when its agent asks again with `--wait`.
+
+Agents may add rules too, as they may answer questions. A rule an agent set says so in `dibs rules`, to every agent it answers ("set by <agent>, an agent, not the person"), and on your phone the moment it's set.
+
+The page's Settings list the rules with a Remove button. A paired phone can read them; removing one needs a pairing with `--allow-actions`, and adding one (`POST /api/rules`) is a talk call, Face ID each time, since from then on it answers in your place. Rules live in `~/.dibs/rules.json`.
+
+## The attention budget
+
+```bash
+dibs attention 6      # the default: your phone buzzes at most 6 times an hour
+dibs attention 0      # only urgent questions
+dibs attention off    # no cap (still at most once every 30 seconds, batched)
+```
+
+(or `"attention": 6` in `~/.dibs/config.json`). Each notification already gathers everything that came in a burst. Past the cap, urgent questions still go at once; everything else waits and goes as one notification when the past hour has room again. What you dealt with on the Mac in the meantime (a question answered, a note read) never buzzes; `dibs recap` has the rest.
+
+`dibs answer`, `dibs questions dismiss`, `dibs hours`, `dibs rules` and `dibs attention` work for the person and for agents alike; `dibs history` names who did each.
 
 Closed questions stay in `dibs questions --json` for 7 days (at most 200), in `~/.dibs/questions.json`.
 
+## Decisions: asked once, kept
+
+What a question settled outlives the question. Every answer to a question (the person's, or an agent's for them), every two-way door an agent walked through, and every decision kept with `dibs decide` goes into `~/.dibs/decisions.json` for good, with what was decided, why, who decided, when and the project it belongs to: the repo's origin, the same in every clone and worktree, or the folder outside git.
+
+```bash
+dibs decide "use Postgres 16 for staging" -m "matches production" --tags db   # this project (--everywhere: every project)
+dibs decisions --project --about "postgres staging"   # this project's, the closest first (plain word overlap, no model)
+dibs decisions --all --json                           # every project's, revoked ones too
+dibs decisions revoke 4 -m "moved to 17"              # never cited again
+```
+
+Before `dibs question` asks anyone, it looks for a past decision in the same project that clearly says the same thing, and if there is one it answers with that instead: the answer on stdout as usual, and on stderr `decided on 11-20 by the person: no, because ... Nobody was asked`. Add `--again` to ask anyway when things have changed since. Its answer takes the older decision back (revoked, "answered again: decision N"), so only the newer one is cited.
+
+"Clearly" is strict on purpose, since citing the wrong decision is worse than asking twice. The two texts must share most of their words (stop words aside), the same numbers (build 123 is not build 124), and both or neither say "not". For a one-way door only the person's own decisions count, never an agent's two-way call or its `dibs decide`. A question with `--options` is answered only from an earlier question's answer, never from a `dibs decide` sentence, which isn't one of its options. A `--needs-you` question is never answered from the past: a login is needed every time. Nor is an answer the person gave in their own words rather than an option ("not yet, ask me Monday"): it's listed, never cited.
+
+A new session in a project with decisions hears one line about them, with the latest one. The page lists them under Questions, with Revoke; a paired phone reads them at `GET /api/decisions` (`?about=words` for the closest first) and, paired with `--allow-actions`, revokes one with `POST /api/decisions/<id>/revoke`. Revoking is on the record in `dibs history` like any other change. The log keeps the newest 2000; past that the oldest agents' and revoked ones go first.
 ## More than one person
 
 Two people's agents on one shared Mac mini (or one group of machines) need dibs to know whose is whose. Name each person:

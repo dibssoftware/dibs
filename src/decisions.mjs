@@ -78,6 +78,10 @@ export function remember(d) {
   return locked(s => {
     const x = { id: ++s.seq, at: now(), tags: [], answer: null, why: null, question: null, ...d };
     s.decisions.push(x);
+    // A question asked again (--again) and answered: the decision it would have been answered
+    // from is taken back, so the newer answer is the only one cited.
+    const old = d.supersedes && s.decisions.find(y => y.id === d.supersedes && !y.revoked);
+    if (old) old.revoked = { at: x.at, by: x.by, why: `answered again: decision ${x.id}` };
     while (s.decisions.length > KEEP) {
       const i = s.decisions.findIndex(y => y.byAgent || y.revoked);
       s.decisions.splice(i < 0 ? 0 : i, 1);
@@ -98,7 +102,8 @@ export function rememberQuestion(q) {
     const two = q.state === 'decided';
     remember({ kind: two ? 'two-way' : 'answered', text: q.text, answer: q.answer, why: q.answer === q.recommend ? q.purpose || null : null,
       by: two ? q.decidedBy : q.answeredBy || (q.answeredVia ? `the person via ${q.answeredVia}` : 'the person'),
-      byAgent: two || !!q.answeredBy, project: q.project || UNKNOWN, question: q.id, ...(q.freeText && { freeText: true }) });
+      byAgent: two || !!q.answeredBy, project: q.project || UNKNOWN, question: q.id, ...(q.freeText && { freeText: true }),
+      ...(q.supersedes && { supersedes: q.supersedes }) });
   } catch (e) {
     // The answer itself went through; only its copy in the log didn't.
     say(`the answer was given, but couldn't be kept as a decision (${e.message}).`);
@@ -124,9 +129,11 @@ const inProject = (d, key) => d.project == null || d.project === key;
 // A one-way door is for the person, so only what the person decided stands in for
 // asking them. An answer in the person's own words is listed, never cited: those
 // are often "not yet, ask me Monday". skip: question ids this asker already has,
-// which it's collecting.
-export function precedent(text, key, { oneWay = false, skip = [] } = {}) {
-  return load().decisions.filter(d => live(d) && !d.freeText && inProject(d, key) && !(oneWay && d.byAgent) && !skip.includes(d.question) && same(text, d.text)).pop() || null;
+// which it's collecting. options: the question offers options, so only a decision born
+// from a question (an answer or a two-way door) stands in: a dibs decide sentence isn't one of them.
+export function precedent(text, key, { oneWay = false, options = false, skip = [] } = {}) {
+  return load().decisions.filter(d => live(d) && !d.freeText && inProject(d, key) && !(oneWay && d.byAgent) && !(options && d.question == null)
+    && !skip.includes(d.question) && same(text, d.text)).pop() || null;
 }
 
 const day = t => { const d = new Date(t); return `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
