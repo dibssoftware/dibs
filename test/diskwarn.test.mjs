@@ -133,3 +133,22 @@ test("what a clearing freed is its folder's shrink, not whatever else freed disk
   const freed = got.steps[0].freed;
   assert.ok(freed >= 3.5 * 1024 ** 2 && freed < 8 * 1024 ** 2, `freed ${freed} bytes: the 4 MB in the cache, not the 64 MB elsewhere`);
 });
+
+// 2026-11-27: a clean every 30 minutes all night freed 0.0 GB each time, yet marked every
+// running job's run as hidden by it, so no test run ever counted toward being small.
+test('a clean that frees nothing leaves running jobs\' disk readings alone; one that frees a lot marks them', async t => {
+  t.after(clear);
+  const { clean } = await import('../src/diskwarn.mjs');
+  const dir = tmp(t, 'cache');
+  const lease = { id: 1, res: ['test'], kind: 'run', who: 'builder', pid: process.pid, start: Date.now(), purpose: 'suite', cmd: 'npm test' };
+  fs.writeFileSync(path.join(HOME, 'state.json'), JSON.stringify({ seq: 1, leases: [lease], queue: [] }));
+  const marked = () => JSON.parse(fs.readFileSync(path.join(HOME, 'state.json'), 'utf8')).leases[0].cleaned;
+  process.env.DIBS_CLEAN = JSON.stringify({ 'npm cache': { argv: ['true'], dir } });
+  t.after(() => { delete process.env.DIBS_CLEAN; });
+  await clean();
+  assert.equal(marked(), undefined, 'nothing freed, nothing hidden');
+  fs.writeFileSync(path.join(dir, 'big'), Buffer.alloc(200 * 1024 ** 2, 1));
+  process.env.DIBS_CLEAN = JSON.stringify({ 'npm cache': { argv: ['rm', '-f', path.join(dir, 'big')], dir } });
+  await clean();
+  assert.equal(marked(), true, '200 MB freed hides what the job wrote meanwhile');
+});

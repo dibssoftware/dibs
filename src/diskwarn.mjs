@@ -95,8 +95,11 @@ export async function clean(t = now(), where = HOME) {
   try { if (poolIdle()) done.push({ label: 'idle pool simulators', freed: eraseIdle() }); } catch {}
   const freed = done.reduce((a, d) => a + d.freed, 0);
   // The room this freed hides what running jobs wrote meanwhile, so their runs don't count
-  // toward being small (src/schedule.mjs tinyDisk).
-  try { withState(s => { for (const l of s.leases) if (l.kind === 'run') l.cleaned = true; }); } catch {}
+  // toward being small (src/schedule.mjs tinyDisk). A clean that freed next to nothing hides
+  // nothing: on 2026-11-27 one ran every 30 minutes all night, freeing 0.0 GB each time, and
+  // marked every test run it overlapped, so no run ever counted, no test was ever small, and
+  // test runs that write nothing waited an hour or more under the floor.
+  if (freed >= SAY_FREED) try { withState(s => { for (const l of s.leases) if (l.kind === 'run') l.cleaned = true; }); } catch {}
   try {
     fs.appendFileSync(LOG, `${new Date(t).toISOString()} disk low: dibs cleared ${done.map(d => d.label).join(', ')}, freeing ${GB(freed)}\n`);
     event({ kind: 'clean', freed, steps: done });
