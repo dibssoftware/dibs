@@ -281,7 +281,7 @@ async function answer(args, verdict) {
     x.history.push({ state: verdict, by: name, ...(note && { note }), at: now() });
     return { ...x };
   }));
-  logChange(`review ${verdict}`, { id: rid(x) });
+  logChange(verdict === APPROVED ? 'review approve' : 'review changes', { id: rid(x) });
   // The branch may have moved on since the request: the answer covers the commit that was asked about.
   const tip = x.branch ? git(x.root, ['rev-parse', '--verify', '--quiet', `refs/heads/${x.branch}`]) : null;
   const moved = tip && tip !== x.head ? ` ${x.branch} has moved to ${short(tip).slice(0, 7)} since, so this answer covers ${short(x.head).slice(0, 7)} only.` : '';
