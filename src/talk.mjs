@@ -1162,8 +1162,8 @@ function vote(args) {
     if (th) {
       const t = now();
       s.messages.push({ id: ++s.seq, key: th.key, at: t, from: 'person', kind: 'message', vote: id,
-        text: `(a vote on your poll ${id}, "${m.poll.question}") ${voter === 'person' ? 'The person' : voter} chose ${chosen.join(' and ')}. Counts now: ${pollCounts(m.poll)}.`.slice(0, MAX_TEXT),
-        state: 'queued', session: th.session, agentId: th.agentId, ...(!th.session && { to: th.who }), ...(me && { by: voter }), ...(who.via && { device: who.via }) });
+        text: `(a vote on your poll ${id}, "${m.poll.question}") ${voter === 'person' ? who.person || 'The person' : voter} chose ${chosen.join(' and ')}. Counts now: ${pollCounts(m.poll)}.`.slice(0, MAX_TEXT),
+        state: 'queued', session: th.session, agentId: th.agentId, ...(!th.session && { to: th.who }), ...(me && { by: voter }), ...(who.via && { device: who.via }), ...signed(who, th) });
       th.last = t;
     }
     return { counts: pollCounts(m.poll), told: !!th };

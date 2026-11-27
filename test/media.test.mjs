@@ -4,6 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 // helpers first: it points DIBS_HOME at a temp folder before any src module loads.
 import { tmp, sync, bg, port, answers, until, posixOnly } from './helpers.mjs';
@@ -306,4 +307,16 @@ test('the apps\' names: /api/decisions lists and clears what /api/pending does, 
   assert.match(sync(home, ['why'], agent('alice')).err, /\(answering your question #1\) no\n\(That answers your question #1: "Drop the old staging tables now\?"; they picked no\.\)/);
   assert.equal((await post('/api/decisions/clear', { id: 'm1' })).status, 200);
   assert.deepEqual((await (await fetch(`${base}/api/decisions`, { headers: auth })).json()).pending, []);
+});
+
+// With two people named, jordan's vote reached the asker as "Message from the person: ... The person chose red".
+test('with several people, a vote reaches the asker under the name of the person who voted', t => {
+  const home = tmp(t, 'media');
+  assert.equal(sync(home, ['people', 'add', 'jordan', '--user', os.userInfo().username]).code, 0);
+  assert.equal(sync(home, ['people', 'add', 'sam', '--user', 'not-a-mac-user-here']).code, 0);
+  assert.equal(sync(home, ['poll', 'which color?', '--options', 'red,blue'], agent('alice')).code, 0);
+  const v = sync(home, ['poll', 'vote', 'p1', 'red']);
+  assert.equal(v.code, 0, v.err);
+  const heard = sync(home, ['why'], agent('alice')).err;
+  assert.match(heard, /Message from jordan \(a person[^)]*\): \(a vote on your poll p1, "which color\?"\) jordan chose red\./);
 });
