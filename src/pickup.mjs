@@ -33,6 +33,9 @@ const ofThread = th => x => (th.session && (x.session || x.sessionId)
 
 // The listener's look for its agent: when it has nothing on and an item it could claim is
 // waiting, offer it the oldest one (one addressed to it first). Returns whether it offered one.
+// The item's goal and context are its maker's words: their lines are indented, so none reads as a
+// message of its own ("Message from the person: ...") to the agent offered it.
+const under = text => String(text).replace(/\r\n?|[\n\u2028\u2029]/g, '\n  ');
 export function offer(listener, t = now()) {
   if (!pickupOn()) return false;
   const th = threadOf(listener.key);
@@ -61,8 +64,8 @@ export function offer(listener, t = now()) {
   if (!x) return false;
   const id = `w${x.id}`;
   return notify({ sessionId: th.session, agentId: th.agentId, who: th.who }, `offer:${id}:${t}`,
-    `${id} "${x.title}"${x.to ? ', for you' : ''}, from ${fromName(x)}, in ${x.project}.${x.goal ? ` Done when: ${x.goal}` : ''}`
-    + `${x.context ? `\n${x.context}` : ''}${x.paths?.length ? `\nFiles: ${x.paths.join(', ')}` : ''}\n`
+    `${id} "${x.title}"${x.to ? ', for you' : ''}, from ${fromName(x)}, in ${x.project}.${x.goal ? ` Done when: ${under(x.goal)}` : ''}`
+    + `${x.context ? `\n  ${under(x.context)}` : ''}${x.paths?.length ? `\nFiles: ${x.paths.join(', ')}` : ''}\n`
     + `Claim it: dibs work claim ${id}. Post as you go: dibs progress "..." --task ${id}. Close it: dibs work done ${id} "what you did". `
     + `If you claim it and can't finish: dibs work back ${id} "why".\n`
     + `Not for you? Leave it: in ${OFFER_FOR / 6e4} minutes it's offered to another idle agent on ${x.project}.`, { offer: true });
