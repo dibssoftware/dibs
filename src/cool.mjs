@@ -115,7 +115,7 @@ export function pressureOnce(cfg, track, read = memPressure) {
       event({ kind: 'requeue', id: l.id, res: l.res, who: l.who, agent: l.agent, prio: l.prio || 'normal', why: 'memory', mem: used, booked: l.mem });
       notify(l, `requeue:#${l.id}`, `your job #${l.id} (${l.purpose ? `"${l.purpose}", ` : ''}${l.cmd.slice(0, 60)}) was paused for memory pressure, and pausing frees no memory`
         + ` (a stopped job's memory goes to swap), so with the pressure still critical dibs stopped it. Its dibs run put it back at the front of its line and runs it again`
-        + ` from the start once there's room. Don't run it again yourself, and don't end it: the same tool call carries on.`);
+        + ` from the start once there's room. Don't run it again yourself, and don't end it: the same tool call carries on.`, { quiet: true });
       return { act: 'requeue', leases: [l] };
     }
   }
@@ -149,7 +149,7 @@ export function diskOnce(cfg, track, m = machine()) {
           + ` Its dibs run put it back at the front of its line booked at what it really used, and runs it again from the start once that much memory is really free.`
         : `${job} was paused for low disk, and while it sat paused its memory was going to swap and filling the disk it was waiting for, so dibs stopped it.`
           + ` Its dibs run put it back at the front of its line and runs it again from the start when there's room.`)
-        + ` Don't run it again yourself, and don't end it: the same tool call carries on.`);
+        + ` Don't run it again yourself, and don't end it: the same tool call carries on.`, { quiet: true });
       return { act: 'requeue', leases: [l] };
     }
   }
@@ -174,7 +174,7 @@ function hardOnce(m) {
   for (const l of r.resumed) {
     fs.appendFileSync(LOG, `${new Date().toISOString()} disk back to ${free}: resumed ${l.who} ${l.res.join(',')} (${l.prio || 'normal'}): ${l.cmd.slice(0, 60)}\n`);
     event({ kind: 'resume', id: l.id, res: l.res, who: l.who, why: 'hard stop over', diskFree: m.diskFree });
-    notify(l, `hardresume:#${l.id}:${now()}`, `your job #${l.id} (${l.cmd.slice(0, 60)}) is running again: free disk is back to ${free}.`);
+    notify(l, `hardresume:#${l.id}:${now()}`, `your job #${l.id} (${l.cmd.slice(0, 60)}) is running again: free disk is back to ${free}.`, { quiet: true });
   }
   const l = r.paused;
   if (l) {

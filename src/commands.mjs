@@ -20,7 +20,7 @@ import { bold, dim, amber, columns, wrap, quoted } from './style.mjs';
 import { quotasNow, isQuota } from './quota.mjs';
 import { agentsNow } from './agents.mjs';
 import { forYou } from './questions.mjs';
-import { notesForYou, listeners, listenerPids } from './talk.mjs';
+import { notesForYou, listeners, listenerPids, projectsNow } from './talk.mjs';
 import { handoffsNow } from './handoffs.mjs';
 import { workNow, workLine } from './work.mjs';
 import { remoteConf, shortHost } from './remote.mjs';
@@ -705,6 +705,8 @@ export function boardJson(s, cfg, { hist = history(), m = machine(), t = now(), 
     notes: notesForYou(),
     // Agents waiting on dibs listen for a message: dibs tell reaches them within seconds.
     listening: listeners(),
+    // Which product each agent said it works on (dibs project): work for anyone goes by it.
+    projects: projectsNow(),
     caps: s.caps || {},
     // dibs halt: no new job starts until it lifts (src/halt.mjs). null when none is on.
     halt: halted(s, t),
@@ -803,6 +805,9 @@ function plainStatus(s, cfg, hist, m, t, rc, away, broken, me) {
   if (h) out.push(amber(`No new dibs job starts ${haltUntil(h)} (set by ${haltBy(h)}). Running jobs go on. Lift it: dibs halt off`));
   const ears = listeners();
   if (ears.length) out.push(dim(`Listening for messages (dibs tell reaches them within seconds): ${ears.join(', ')}`));
+  const byProject = new Map();
+  for (const x of projectsNow()) byProject.set(x.project, [...(byProject.get(x.project) || []), x.agent]);
+  if (byProject.size) out.push(dim(`Projects: ${[...byProject].map(([p, a]) => `${p} (${a.join(', ')})`).join('; ')}`));
   const { busy, free } = lineParts(p);
   out.push('', ...columns([...busy.map(b => [b.label, b.now, b.next]), ...(free.length ? [['Free', dim(freeText(p, free))]] : [])]));
 

@@ -121,11 +121,11 @@ test('progress posts under an item\'s id are its log: --blocked blocks it, a pla
   assert.deepEqual([task.id, task.title, task.state, task.owner], ['ios/crashes', 'crashes', 'claimed', 'ios']);
 });
 
-test('handoffs and work items are one list: a handoff is w1 to dibs work, an item is h1 to dibs handoff, and the file keeps the words an older dibs reads', t => {
+test('handoffs and work items are one list with w ids (h2 still names w2), and the file keeps the words an older dibs reads', t => {
   const home = tmp(t, 'work');
   ok(sync(home, ['handoff', 'rerun the flaky suite'], as('lead')));
   ok(sync(home, ['work', 'add', 'ship the docs', '--files', 'docs/**'], as('lead')));
-  assert.deepEqual(JSON.parse(ok(sync(home, ['handoff', 'list', '--json'], as('viewer'))).out).handoffs.map(x => [x.id, x.state]), [['h1', 'open'], ['h2', 'open']]);
+  assert.deepEqual(JSON.parse(ok(sync(home, ['handoff', 'list', '--json'], as('viewer'))).out).handoffs.map(x => [x.id, x.state]), [['w1', 'open'], ['w2', 'open']]);
   ok(sync(home, ['handoff', 'take', 'h2'], as('web')));
   assert.equal(item(home, 'w2').owner, 'web');
   ok(sync(home, ['work', 'claim', 'w1'], as('api')));

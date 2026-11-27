@@ -168,27 +168,26 @@ test('a handoff to a named agent: it hears it, only it may take it, and the send
   const w = setup(t, [{ pid: process.pid, sessionId: 'sess-a', name: 'web-app' }, { pid: process.ppid, sessionId: 'sess-b', name: 'api' }]);
   const r = dibs(w, 'lead', ['handoff', 'update the API docs', '--to', 'web-app', '-m', 'the /v2 routes changed'], as());
   assert.equal(r.code, 0, r.err);
-  assert.match(r.out, /^h1 is handed to web-app: it gets it with its next tool call/);
-  assert.match(told(w, 'sess-a'), /Message from lead \(another agent, not the person\): Handoff h1 for you: "update the API docs"\. the \/v2 routes changed\nTake it: dibs handoff take h1\./);
-  assert.deepEqual(board(w.home, w.opts()).handoffs.map(x => [x.id, x.state, x.from, x.to]), [['h1', 'open', 'lead', 'web-app']]);
-  // The board shows handoffs with the rest of the work items (src/work.mjs): h1 is w1 there.
+  assert.match(r.out, /^w1 is handed to web-app: it gets it with its next tool call/);
+  assert.match(told(w, 'sess-a'), /Message from lead \(another agent, not the person\): Handoff w1 for you: "update the API docs"\. the \/v2 routes changed\nTake it: dibs handoff take w1\./);
+  assert.deepEqual(board(w.home, w.opts()).handoffs.map(x => [x.id, x.state, x.from, x.to]), [['w1', 'open', 'lead', 'web-app']]);
   assert.match(dibs(w, 'viewer', []).out, /Work +w1 "update the API docs" +for web-app, from lead/);
 
-  const other = dibs(w, 'api', ['handoff', 'take', 'h1'], as('sess-b'));
+  const other = dibs(w, 'api', ['handoff', 'take', 'w1'], as('sess-b'));
   assert.equal(other.code, 1);
-  assert.match(other.err, /h1 is handed to web-app, not you/);
-  const take = dibs(w, 'web-app', ['handoff', 'take', 'h1'], as('sess-a'));
+  assert.match(other.err, /w1 is handed to web-app, not you/);
+  const take = dibs(w, 'web-app', ['handoff', 'take', 'w1'], as('sess-a'));
   assert.equal(take.code, 0, take.err);
-  assert.match(take.out, /^h1 is yours: "update the API docs"\nthe \/v2 routes changed\nFrom lead/);
-  assert.match(dibs(w, 'lead', ['why'], as()).err, /web-app took your handoff h1 \("update the API docs"\)/);
+  assert.match(take.out, /^w1 is yours: "update the API docs"\nthe \/v2 routes changed\nFrom lead/);
+  assert.match(dibs(w, 'lead', ['why'], as()).err, /web-app took your handoff w1 \("update the API docs"\)/);
   assert.match(dibs(w, 'viewer', []).out, /w1 "update the API docs" +web-app has it, since just now/);
 
-  assert.equal(dibs(w, 'web-app', ['handoff', 'done', 'h1', 'updated 4 pages'], as('sess-a')).code, 0);
-  assert.match(dibs(w, 'lead', ['why'], as()).err, /web-app finished your handoff h1 \("update the API docs"\)\. Their note: updated 4 pages/);
+  assert.equal(dibs(w, 'web-app', ['handoff', 'done', 'w1', 'updated 4 pages'], as('sess-a')).code, 0);
+  assert.match(dibs(w, 'lead', ['why'], as()).err, /web-app finished your handoff w1 \("update the API docs"\)\. Their note: updated 4 pages/);
   assert.deepEqual(board(w.home, w.opts()).handoffs, []);
   const all = JSON.parse(dibs(w, 'viewer', ['handoff', 'list', '--all', '--json']).out).handoffs;
-  assert.deepEqual(all.map(x => [x.id, x.state, x.taker, x.note]), [['h1', 'done', 'web-app', 'updated 4 pages']]);
-  assert.equal(dibs(w, 'web-app', ['handoff', 'done', 'h1'], as('sess-a')).code, 1, 'already done');
+  assert.deepEqual(all.map(x => [x.id, x.state, x.taker, x.note]), [['w1', 'done', 'web-app', 'updated 4 pages']]);
+  assert.equal(dibs(w, 'web-app', ['handoff', 'done', 'w1'], as('sess-a')).code, 1, 'already done');
 
   const none = dibs(w, 'lead', ['handoff', 'x', '--to', 'nobody-here'], as());
   assert.equal(none.code, 1);
@@ -200,26 +199,28 @@ test('a handoff to a named agent: it hears it, only it may take it, and the send
 test("a handoff for anyone goes to the first agent that takes it, opens again when its taker's session ends or it's given back, and the sender is told", async t => {
   const b = session(t);
   const w = setup(t, [{ pid: process.pid, sessionId: 'sess-a', name: 'web-app' }, { pid: b.pid, sessionId: 'sess-b', name: 'api' }]);
+  // Work for anyone goes to agents on its maker's project (dibs project).
+  for (const [who, sess] of [['lead'], ['web-app', 'sess-a'], ['api', 'sess-b']]) assert.equal(dibs(w, who, ['project', 'shop'], as(sess)).code, 0);
   const r = dibs(w, 'lead', ['handoff', 'rerun the flaky suite'], as());
   assert.equal(r.code, 0, r.err);
-  assert.match(r.out, /^h1 is open for whichever agent takes it first\. Sent to 2 agents/);
-  assert.match(told(w, 'sess-a'), /Handoff h1, for whichever agent takes it first: "rerun the flaky suite"/);
-  assert.equal(dibs(w, 'api', ['handoff', 'take', 'h1'], as('sess-b')).code, 0);
-  const second = dibs(w, 'web-app', ['handoff', 'take', 'h1'], as('sess-a'));
+  assert.match(r.out, /^w1 is open for whichever agent takes it first\. Sent to 2 agents/);
+  assert.match(told(w, 'sess-a'), /Handoff w1, for whichever agent on shop takes it first: "rerun the flaky suite"/);
+  assert.equal(dibs(w, 'api', ['handoff', 'take', 'w1'], as('sess-b')).code, 0);
+  const second = dibs(w, 'web-app', ['handoff', 'take', 'w1'], as('sess-a'));
   assert.equal(second.code, 1);
-  assert.match(second.err, /h1 is already taken by api/);
+  assert.match(second.err, /w1 is already taken by api/);
 
   b.kill();
   await b.done;
-  assert.deepEqual(board(w.home, w.opts()).handoffs.map(x => [x.id, x.state, x.taker]), [['h1', 'open', null]]);
+  assert.deepEqual(board(w.home, w.opts()).handoffs.map(x => [x.id, x.state, x.taker]), [['w1', 'open', null]]);
   dibs(w, 'viewer', ['handoff', 'list']);
-  assert.match(dibs(w, 'lead', ['why'], as()).err, /Your handoff h1 \("rerun the flaky suite"\) is open again: api took it, and its session ended before it was done/);
+  assert.match(dibs(w, 'lead', ['why'], as()).err, /Your handoff w1 \("rerun the flaky suite"\) is open again: api took it, and its session ended before it was done/);
 
-  assert.equal(dibs(w, 'web-app', ['handoff', 'take', 'h1'], as('sess-a')).code, 0);
-  const back = dibs(w, 'web-app', ['handoff', 'back', 'h1', 'no time today'], as('sess-a'));
+  assert.equal(dibs(w, 'web-app', ['handoff', 'take', 'w1'], as('sess-a')).code, 0);
+  const back = dibs(w, 'web-app', ['handoff', 'back', 'w1', 'no time today'], as('sess-a'));
   assert.equal(back.code, 0, back.err);
-  assert.match(dibs(w, 'lead', ['why'], as()).err, /web-app gave back your handoff h1 \("rerun the flaky suite"\): no time today\. It's open to any agent now/);
+  assert.match(dibs(w, 'lead', ['why'], as()).err, /web-app gave back your handoff w1 \("rerun the flaky suite"\): no time today\. It's open to any agent now/);
   assert.equal(board(w.home, w.opts()).handoffs[0].state, 'open');
-  assert.equal(dibs(w, 'lead', ['handoff', 'cancel', 'h1'], as()).code, 0);
+  assert.equal(dibs(w, 'lead', ['handoff', 'cancel', 'w1'], as()).code, 0);
   assert.deepEqual(board(w.home, w.opts()).handoffs, []);
 });

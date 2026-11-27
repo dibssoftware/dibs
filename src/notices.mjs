@@ -31,7 +31,8 @@ const sent = new Set();
 
 const what = l => `#${l.id} (${l.purpose ? `"${l.purpose}", ` : ''}${(l.cmd || l.res.join(',')).slice(0, 60)})`;
 
-// [lease, once, text] for each notice the state holds, for the lease's agent.
+// [lease, once, text, quiet] for each notice the state holds, for the lease's agent. quiet: it
+// asks nothing of the agent now, so it doesn't wake a dibs listen (src/talk.mjs notify).
 export function noticesIn(s, t = now()) {
   const out = [];
   const waiting = (s.queue || []).filter(q => q.pid);
@@ -43,14 +44,14 @@ export function noticesIn(s, t = now()) {
         + `${others.length === 1 ? 'job waits' : 'jobs wait'} for ${l.res.join(', ')}. If it's stuck, end it: stop the tool call or background task `
         + `running it, or kill ${l.pid} (its dibs run, which takes the whole job down and frees the turn). If it's still working, leave it.`]);
     if (l.overAsk?.used && l.overAsk.asked && l.overAsk.suggest)
-      out.push([l, `mem:#${l.id}`, `your job ${what(l)}: ${overAskLine(l.overAsk)}`]);
+      out.push([l, `mem:#${l.id}`, `your job ${what(l)}: ${overAskLine(l.overAsk)}`, true]);
     if (l.loadPast)
       out.push([l, `loadpast:#${l.id}`, `your job ${what(l)} waited ${minutes(l.loadWaited || 0)} for the machine's load to fall, so it started anyway at background priority on the efficiency cores. `
-        + 'It runs slower there. If a person is waiting on it now, raise it: dibs boost ' + l.id + ' high -m "why".']);
+        + 'It runs slower there. If a person is waiting on it now, raise it: dibs boost ' + l.id + ' high -m "why".', true]);
     const watcher = (l.pauses || []).filter(p => p.watcher && !p.gone);
     if (l.pausedAt && watcher.length)
       out.push([l, `paused:#${l.id}:${l.pausedAt}`, `your job ${what(l)} was paused because free ${watcher.some(p => p.disk) ? 'disk' : 'memory'} is low. `
-        + "It keeps its turn and resumes by itself when there's room: don't run it again or end it."]);
+        + "It keeps its turn and resumes by itself when there's room: don't run it again or end it.", true]);
   }
   return out;
 }
@@ -62,10 +63,10 @@ export function noticeScan(t = now()) {
   last = t;
   try {
     const s = JSON.parse(fs.readFileSync(paths.state, 'utf8'));
-    for (const [l, once, text] of noticesIn(s, t)) {
+    for (const [l, once, text, quiet] of noticesIn(s, t)) {
       if (sent.has(once)) continue;
       sent.add(once);
-      notify(l, once, text);
+      notify(l, once, text, { quiet: !!quiet });
     }
   } catch {}
 }
@@ -78,7 +79,7 @@ export const NAG_EVERY = 2 * 36e5;
 export const AWAY_AFTER = 30 * 6e4;
 const NAGS = path.join(HOME, 'nags.json');
 
-// [to, once, text, task] for each task still in progress that needs a word
+// [to, once, text, task, quiet] for each task still in progress that needs a word
 // from whoever posted it: past its ETA, or with no post for QUIET_AFTER.
 // Expired tasks are let go. Only tasks posted from a Claude Code session: the
 // hook is how the notice arrives. A subagent's task is nudged to that subagent;
@@ -97,7 +98,7 @@ export function progressNoticesIn(posts, t = now(), { nagged = {}, working = () 
       if (nagged[lead] || !working({ ...k, agentId: null }) || !(k.overdue || t - k.last > QUIET_AFTER)) continue;
       out.push([{ sessionId: k.session, who: k.who }, `left:${task}`, `your subagent ${k.label || k.agentId.slice(0, 8)} ended with its progress task ${name} still open `
         + `(last post at ${clock(k.last)}). Nothing to do: it's let go ${minutes(Math.max(k.last, k.eta || 0) + EXPIRE_AFTER - t)} from now. `
-        + `If the work goes on, post it under your own task.`, lead]);
+        + `If the work goes on, post it under your own task.`, lead, true]);
       continue;
     }
     if (t - (nagged[task] || 0) < NAG_EVERY || !working(k)) continue;
@@ -126,10 +127,10 @@ export function progressScan(t = now()) {
       : busy(k) || (s.leases || []).some(l => l.who === k.who) || hist.some(r => r.who === k.who && t - r.at < AWAY_AFTER));
     const ended = k => !busy(k) && t - k.last >= AWAY_AFTER;
     const before = JSON.stringify(nagged);
-    for (const [to, once, text, task] of progressNoticesIn(readPosts({ since: t - DAY }), t, { nagged, working, ended })) {
+    for (const [to, once, text, task, quiet] of progressNoticesIn(readPosts({ since: t - DAY }), t, { nagged, working, ended })) {
       if (sent.has(once)) continue;
       sent.add(once);
-      if (notify(to, once, text)) nagged[task] = t;
+      if (notify(to, once, text, { quiet: !!quiet })) nagged[task] = t;
     }
     // A lead's one word about a subagent's task is kept as long as the task can be: never twice.
     for (const [k, at] of Object.entries(nagged)) if (t - at >= (k.endsWith(':lead') ? DAY : NAG_EVERY)) delete nagged[k];

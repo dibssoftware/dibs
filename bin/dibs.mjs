@@ -19,7 +19,7 @@ import { run, notifyOnExit, hold, release, when, why, mine, who, yieldTo, ask, r
 import { remoteRun, join, machines } from '../src/remote.mjs';
 import { sims } from '../src/simpool.mjs';
 import { question, questions, answer, hoursCmd } from '../src/questions.mjs';
-import { say, tell, threads, noticesFor, listen } from '../src/talk.mjs';
+import { say, tell, threads, noticesFor, listen, project } from '../src/talk.mjs';
 import { bytes, ms, deadline, die, noSpace, fullDisk, setCaller, lastDie, lastDieCode, lastDieAt } from '../src/util.mjs';
 import { event } from '../src/events.mjs';
 import { fileRes, isFiles, resList } from '../src/files.mjs';
@@ -54,7 +54,9 @@ Other agents and their jobs
   dibs tell <agent> "..."                    a message that reaches it with its next tool call (or dibs say --to <agent>)
   dibs tell <agent> "..." --wait 5m          ...and wait for its answer, which it prints (exit 75: none in time)
   dibs tell --all "..."                      every agent running here
-  dibs handoff "title" --to <agent> -m "context"   hand a task over (no --to: whichever agent takes it first)
+  dibs handoff "title" --to <agent> -m "context"   hand a task over (no --to: whichever agent on your project takes it first)
+  dibs project <name>                        say which product you work on: work for it can be offered to you when idle
+  dibs work next                             claim the next piece of shared work; dibs work done <id> closes it with proof
   dibs halt --for 7m -m "why"                no new dibs job starts until then; running ones go on (dibs halt off lifts it)
   dibs boost <id> high -m "why"              move a job up (urgent|high|normal|low|idle); --owner <its session> if not yours
 
@@ -120,18 +122,40 @@ work with other agents
   dibs tell --all "..."                    the same message to every agent running here (Claude Code sessions, their recent
                                            subagents, and listeners outside Claude Code)
   dibs handoff "title" [--to <agent>] [-m "context"]
-                                           hand a task to that agent, or to whichever agent takes it first. It hears it as a
-                                           message; you hear when it's taken and when it's done, with its note
-  dibs handoff take|done|back|cancel <id>  take one (h3); finish it (done h3 "what you did"); give it back ("why"): open to
+                                           hand a task to that agent, or to whichever agent on your project (dibs project) takes
+                                           it first. It hears it as a message; you hear when it's taken and when it's done
+  dibs handoff take|done|back|cancel <id>  take one (w3); finish it (done w3 "what you did"); give it back ("why"): open to
                                            any agent again; drop it. A taker whose session ends gives it back on its own
   dibs handoff list [--all] [--json]       open and taken handoffs (--all: closed ones too)
+
+shared work (one item per job, claimed by one agent at a time; handoffs are items too, and h3 still means w3)
+  dibs work [list] [--takeable] [--all] [--json]
+                                           what's in flight: who has what, what's blocked and why, what's done and
+                                           its proof. Progress tasks show here too
+  dibs work add "title" [--goal "done when..."] [-m "context"] [--after w2,w5] [--files 'src/auth/**'] [--to <agent>]
+                                           work any agent can claim (--to: that one). --after: it can't be claimed until
+                                           those are done. --files: dibs work next skips it while another agent edits them.
+                                           It's for your project (--project <name> for another); --no-pickup: never offered
+  dibs project [<name>|off] [--json]       which product you work on. Items and handoffs for anyone go only to agents on
+                                           the project of whoever made them; an agent on none is offered nothing
+  dibs work pickup [on|off]                offer open items to agents listening with nothing on, on the item's project.
+                                           Unclaimed in 10 minutes, it goes to the next. Off unless turned on
+  dibs work next | claim <id>              claim the oldest item you can take, or that one (exit 1: none, or taken)
+  dibs work done <id> ["what you did"] [--commit <sha>] [--url <url>] [--build <n>]
+                                           close it. dibs attaches proof it checked: your last dibs run that passed since
+                                           you claimed it, and your commit (HEAD if made since, or --commit, which must
+                                           exist). --url and --build are kept as your word. Shown as "done, proved by: ..."
+                                           or "done, no proof"
+  dibs work block <id> "why" [--after w7] | unblock <id> | back <id> ["why"] | drop <id> ["why"] | show <id> [--json]
+  dibs progress "..." --task w3 [--done|--blocked]
+                                           posts under an item's id are its log; --done closes it, --blocked blocks it
   dibs halt [--for 7m|--until 14:30] -m "why"   no new dibs job starts on this machine until then (no time: until lifted);
                                            running ones go on. Every agent running here is told. dibs halt off lifts it;
                                            dibs halt says whether one is on
   dibs ask "..."                           send a request or bug report to whoever maintains dibs
 
 ask the person (one-way doors only)
-  dibs question "..." --recommend <option> -m why [--options a,b] [--one-way "what can't be undone"] [--for <person>] [--wait]
+  dibs question "..." --recommend <option> -m why [--options a,b] [--one-way "what can't be undone"] [--wait]
   dibs question "..." --needs-you "sign in to GitHub in the bison tab" --options done,cant --recommend done -m why --wait
                                            what only the person can do (a login, a captcha, a code on their phone) reaches them too
                                            without --one-way: decided at once with your recommendation (printed on
@@ -142,10 +166,6 @@ ask the person (one-way doors only)
   dibs answer <id> <text>                  answer one with an option or any words (words reach the asker as a message too)
   dibs questions dismiss <id>              dismiss one; its waiting agent gets exit 75
   dibs hours [09:00-23:00|off] [--json]    the person's hours: outside them, questions below urgent wait for morning
-  dibs people [--json]                     who's here. With two or more, dibs says who asked, answered and sent each message
-  dibs people add|set <name> [--user <macOS user>] [--device <id>] [--hours 09:00-18:00|off] [--notify all|asks|off]
-                                           an agent's owner: DIBS_PERSON, else its project's .dibs.json ("owner": "sam"),
-                                           else the macOS user running it. dibs people remove <name>; dibs people me: whose you are
   dibs say "..." [--as label] [--to person] an FYI to the person in your thread: progress, done, blocked on X.
                                            --to person: a reply to what they said (the desk's answers); --to <agent>: a message to that agent,
                                            the same as dibs tell
@@ -179,7 +199,6 @@ the person's page and MCP server
                                            It can only look unless --allow-actions; the hook and hours never change remotely
   dibs pair --remote --allow-talk          the same, and that phone may also message agents and answer their questions,
                                            asking for Face ID every time; agents read it as the person via that phone
-  dibs pair --remote --for <person>        (or dibs connect --phone --for <person>) the phone is that person's once it pairs (dibs people)
   dibs relay [--url wss://app.dibs.cc]     the relay connection itself, in the foreground
   dibs relay mcp on|off                    let MCP clients (another Claude account's connectors) reach this Mac's read-only MCP at
                                            https://mcp.dibs.cc/mcp through the relay, signing in with a dibs pair code. Off by default
@@ -190,9 +209,10 @@ talk with your agents
   dibs tell <agent> "..."                  a message for that agent: it gets it with its next tool call, or as it
                                            finishes its turn (needs dibs guard install). From an agent, it says which agent sent it
   dibs tell desk "..."                     to the agent config.json names as "desk": it answers with dibs say --to person
-  dibs listen [--for 30m] [--json]         waits until a message, an answer or a notice is queued for you, prints all of it
-                                           and exits 0; no time limit unless --for (exit 3: none in time), and it ends quietly
-                                           with your session. Start it with run_in_background at the start of
+  dibs listen [--for 30m] [--json]         waits until a message, an answer, a notice you should act on or a work item offered
+                                           to you is queued, prints all of it and exits 0; no time limit unless --for (exit 3:
+                                           none in time), and it ends quietly with your session. A dibs update doesn't end it,
+                                           and a second one waits behind the first instead of ending it. Start it with run_in_background at the start of
                                            a session and again each time it exits: its exit wakes you even while idle
   dibs council "question" [--voices a,b] [--via claude,codex] [--mode merge|critique|debate]
                                            ask several headless agents at once, each with its own system prompt and model,
@@ -294,7 +314,7 @@ other jobs, or its wait limit ran out on disk (low disk otherwise just means you
 76 lost the coordinator or the other machine before the job started (safe to send again),
 77 lost it after the job started on another machine (it may have run: check before running it again),
 127 command didn't start, 2 bad usage (also: you already have this exact command waiting or running),
-1 nothing matched (mine, release, a handoff already taken), 3 dibs listen heard nothing in time, 70 dibs itself crashed (a bug in dibs; report it: dibs ask "...").
+1 nothing matched (mine, release, a handoff or work item already taken, dibs work next with nothing free), 3 dibs listen heard nothing in time, 70 dibs itself crashed (a bug in dibs; report it: dibs ask "...").
 A job sent to another machine takes the git working copy (tracked files plus new ones git doesn't ignore;
 outside git, the folder minus build output). .env files, keys and certificates never leave this machine.
 Config: ${paths.config}`;
@@ -388,7 +408,7 @@ const ALIASES = { done: 'release', renew: 'hold', news: 'changes', cool: 'thrott
 const VERBS = new Set(['run', 'hold', 'release', 'when', 'why', 'mine', 'who', 'yield', 'ask', 'requests', 'port', 'throttle', 'changes', 'status', 'help',
   'machines', 'serve', 'join', 'leave', 'worker', 'service', 'invite', 'kick', 'limit', 'guard', 'sims', 'pace', 'setup', 'history', 'stats',
   'question', 'questions', 'answer', 'hours', 'say', 'tell', 'threads', 'listen', 'boost', 'pause', 'resume', 'stop', 'cap', 'later',
-  'progress', 'web', 'pair', 'relay', 'connect', 'alerts', 'init', 'halt', 'handoff', 'council', 'recap', 'people']);
+  'progress', 'web', 'pair', 'relay', 'connect', 'alerts', 'init', 'halt', 'handoff', 'council', 'recap', 'work', 'project']);
 
 // A job sent from another machine ends when the worker that started it does,
 // even if the worker was killed outright and couldn't say so.
@@ -516,7 +536,6 @@ async function main() {
     case 'questions': return questions(rest, cfg);
     case 'answer': return answer(rest);
     case 'hours': return hoursCmd(rest, cfg);
-    case 'people': return (await lazy('people')).peopleCmd(rest);
     case 'say': return say(rest);
     case 'progress': return (await lazy('progress')).post(rest);
     case 'web': return (await lazy('web')).web(rest);
@@ -527,10 +546,12 @@ async function main() {
     case 'tell': return tell(rest);
     case 'halt': return (await lazy('halt')).halt(rest);
     case 'handoff': return (await lazy('handoffs')).handoff(rest);
+    case 'work': return (await lazy('work')).work(rest);
     case 'council': return (await lazy('council')).council(rest);
     case 'recap': return (await lazy('recap')).recap(rest);
     case 'threads': return threads(rest);
     case 'listen': return listen(rest);
+    case 'project': return project(rest);
     case 'boost': return boost(rest, cfg);
     case 'pause': return pause(rest, cfg);
     case 'resume': return resume(rest);
@@ -553,6 +574,7 @@ async function readOne(argv) {
   if (verb === 'threads' && only('--json')) return threads(rest);
   if (verb === 'progress' && (only('--json') || only('--json', '-n', COUNT))) return (await lazy('progress')).post(rest);
   if (verb === 'later' && only('list', '--json')) return later(rest, cfg, parse);
+  if (verb === 'work' && (only('list', '--json') || only('list', '--all', '--json'))) return (await lazy('work')).work(rest);
   if (verb === 'recap' && (only('--json') || only('--json', '--since', /^\d+[mhd]$/))) return (await lazy('recap')).recap(rest);
   if (verb === 'history' && only('--json', '--since', /^\d+[mhd]$/)) return (await lazy('history')).history(parse(rest), cfg);
   if (verb === 'stats' && rest[0] === '--json' && (only('--json', '--since', /^\d+[mhd]$/) || only('--json', '--since', /^\d+[mhd]$/, '--agent', /^[^-]/)))

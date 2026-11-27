@@ -911,7 +911,7 @@
       if (x.state === 'blocked') main.append(el('span', 'sec-note hot', ` blocked: ${x.blocked}`));
       const side = x.state === 'claimed' ? `${x.owner}, ${ago(now - x.claimedAt)}`
         : x.state === 'blocked' ? (x.owner || 'nobody has it')
-          : x.state === 'open' ? (x.to ? `for ${x.to}, not claimed` : 'not claimed')
+          : x.state === 'open' ? (x.offer ? `offered to ${x.offer.to} ${ago(now - x.offer.at)}` : x.to ? `for ${x.to}, not claimed` : 'not claimed')
             : x.state === 'done' ? `done, ${x.proof && x.proof.proved ? x.proof.line : 'no proof'}` : 'dropped';
       const s = el('span', `l-side${x.state === 'done' && !(x.proof && x.proof.proved) ? ' hot' : ''}`, side);
       r.title = [x.goal && `Done when: ${x.goal}`, x.context, `From ${x.from}`, x.proof && x.proof.line].filter(Boolean).join('\n');

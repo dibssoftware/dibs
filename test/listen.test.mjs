@@ -100,17 +100,65 @@ test('a listener whose session is gone leaves quietly: exit 0, no output, and of
   assert.ok(!listening(w));
 });
 
-test('a second listener replaces the first, which exits 0 saying so; the message goes to the second only', async t => {
+const entry = w => { try { return JSON.parse(fs.readFileSync(path.join(w.home, 'listeners.json'), 'utf8'))['sess-a|main'] || {}; } catch { return {}; } };
+
+// An agent's report (2026-11-26): restarting dibs listen made the running one exit, and its exit
+// woke the agent, which started another. A second one waits behind the first instead.
+test('a second listener waits behind the first, neither wakes the agent, and the second listens once the first hands something over', async t => {
   const w = setup(t);
   const first = w.listen();
   await until(() => listening(w));
   const second = w.listen();
+  await until(() => (entry(w).standby || []).some(x => x.pid === second.pid));
+  await new Promise(r => setTimeout(r, 500));
+  assert.equal(first.exitCode, null, `the first keeps listening: ${first.out}`);
+  assert.equal(second.exitCode, null, `the second waits: ${second.out}`);
+  const third = w.listen();
+  assert.equal(await third.done, 0, third.err);
+  assert.match(third.out, /^You already have dibs listen running \(since [^)]+\) and another waiting behind it, so this one stopped\./);
+  w.tell('for whichever listens');
   assert.equal(await first.done, 0, first.err);
-  assert.match(first.out, /Another dibs listen for this agent took over/);
-  w.tell('for the newer one');
+  assert.match(first.out, /^Your other dibs listen is still running and listens from here, so you don't need to start one\.\n\n[\s\S]*for whichever listens/);
+  assert.equal(entry(w).pid, second.pid, 'the second is the one listening now');
+  w.tell('for the second');
   assert.equal(await second.done, 0, second.err);
-  assert.match(second.out, /Message from the person: for the newer one/);
-  assert.doesNotMatch(first.out, /for the newer one/);
+  assert.match(second.out, /^First start dibs listen again[\s\S]*Message from the person: for the second/);
+  assert.doesNotMatch(second.out, /for whichever listens/);
+});
+
+// A listener whose tool call is gone (its parent ended, the session still running) prints to
+// nobody: it leaves without taking anything, so the next listener or tool call gets it.
+test('a listener left behind by its tool call leaves quietly and takes nothing; what comes waits for the next one', { skip: process.platform === 'win32' && 'a parent\'s end ends its children there' }, async t => {
+  const w = setup(t);
+  const sh = spawn(process.execPath, ['-e', `require('node:child_process').spawn(process.execPath, [${JSON.stringify(BIN)}, 'listen'], { stdio: 'inherit', detached: true }); setInterval(() => {}, 1e9);`],
+    // With its session found (DIBS_NO_SESSION off), the session is what it answers to, and it outlives the parent.
+    { env: env(w.home, w.opts({ agent: 'web-app', env: { CLAUDE_CODE_SESSION_ID: 'sess-a', DIBS_LISTEN_POLL: '100', DIBS_NO_SESSION: undefined } })), stdio: ['ignore', 'pipe', 'pipe'] });
+  let out = '';
+  sh.stdout.on('data', d => (out += d));
+  await until(() => listening(w));
+  const pid = entry(w).pid;
+  t.after(() => { try { process.kill(pid, 'SIGKILL'); } catch {} });
+  sh.kill('SIGKILL');
+  await until(() => !alive(pid), 15e3);
+  assert.equal(out, '');
+  w.tell('after the old one');
+  const next = w.listen(['--json']);
+  assert.equal(await next.done, 0, next.err);
+  assert.deepEqual(JSON.parse(next.out).messages.map(m => m.text), ['after the old one']);
+});
+
+test('a listener whose output nobody reads puts what it took back in the queue', async t => {
+  const w = setup(t);
+  const p = w.listen();
+  await until(() => listening(w));
+  p.stdout.destroy();
+  w.tell('not lost');
+  await until(() => p.exitCode !== null);
+  const next = w.listen(['--json']);
+  assert.equal(await next.done, 0, next.err);
+  assert.deepEqual(JSON.parse(next.out).messages.map(m => m.text), ['not lost']);
+  const th = w.threads().find(x => x.to === 'web-app');
+  assert.equal(th.messages.filter(m => m.kind === 'delivered').length, 1, 'handed over once, to the listener that printed it');
 });
 
 test('the hook and a listener racing for the same messages hand each one over exactly once', async t => {
@@ -131,17 +179,23 @@ test('the hook and a listener racing for the same messages hand each one over ex
   assert.equal(delivered.length, 5, 'one delivered line per message');
 });
 
-test('a notice about the agent\'s jobs wakes a listener too', async t => {
+test('a notice the agent should act on wakes a listener; one that asks nothing of it waits and comes along', async t => {
   const w = setup(t);
-  const p = w.listen();
+  const p = bg(t, w.home, ['listen'], w.opts({ agent: 'web-app', env: { CLAUDE_CODE_SESSION_ID: 'sess-a', DIBS_LISTEN_POLL: '100' } }));
   await until(() => listening(w));
   // dibs leaves the notice from its own process (src/notices.mjs), under the test's DIBS_HOME.
-  const r = spawnSync(process.execPath, ['--input-type=module', '-e',
-    `const { notify } = await import(${JSON.stringify(pathToFileURL(path.resolve('src/talk.mjs')).href)}); notify({ sessionId: 'sess-a', who: 'web-app' }, 'idle:#1', 'your build has sat idle for 10 minutes');`],
-  { env: env(w.home, w.opts()), encoding: 'utf8' });
-  assert.equal(r.status, 0, r.stderr);
+  const notify = (once, text, quiet) => {
+    const r = spawnSync(process.execPath, ['--input-type=module', '-e',
+      `const { notify } = await import(${JSON.stringify(pathToFileURL(path.resolve('src/talk.mjs')).href)}); notify({ sessionId: 'sess-a', who: 'web-app' }, ${JSON.stringify(once)}, ${JSON.stringify(text)}, { quiet: ${quiet} });`],
+    { env: env(w.home, w.opts()), encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+  };
+  notify('paused:#2:1', 'your job #2 is paused and resumes by itself', true);
+  await new Promise(r => setTimeout(r, 1000));
+  assert.equal(p.exitCode, null, `a quiet notice doesn't wake it: ${p.out}`);
+  notify('idle:#1', 'your build has sat idle for 10 minutes', false);
   assert.equal(await p.done, 0, p.err);
-  assert.match(p.out, /notice about your jobs[\s\S]*your build has sat idle for 10 minutes/);
+  assert.match(p.out, /notice about your jobs[\s\S]*your job #2 is paused and resumes by itself[\s\S]*your build has sat idle for 10 minutes/);
 });
 
 // The owner's ask: many messages, none lost, none twice, across the listener and the hook.
@@ -234,22 +288,23 @@ test('a new session is told to start dibs listen at once; a subagent is not', t 
 
 const { VERSION } = await import('../src/version.mjs');
 
-test('dibs updated under a listener wakes it once with what changed, and the what\'s-new line stays quiet after', async t => {
+test('dibs updated under a listener: it carries on under the new code in the same process, without waking the agent', async t => {
   const w = setup(t);
   const file = path.join(w.home, 'version.mjs');
   fs.writeFileSync(file, `export const VERSION = '${VERSION}';\n`);
-  const run = args => bg(t, w.home, ['listen', ...args], w.opts({ agent: 'web-app', env: { CLAUDE_CODE_SESSION_ID: 'sess-a', DIBS_VERSION_FILE: file } }));
-  // This agent ran this version before: the what's-new line compares against it.
-  sync(w.home, ['mine'], w.opts({ agent: 'web-app' }));
-  const p = run([]);
+  const p = bg(t, w.home, ['listen', '--for', '60s'], w.opts({ agent: 'web-app', env: { CLAUDE_CODE_SESSION_ID: 'sess-a', DIBS_VERSION_FILE: file, DIBS_LISTEN_POLL: '100' } }));
   await until(() => listening(w));
+  assert.equal(entry(w).v, VERSION);
   fs.writeFileSync(file, "export const VERSION = '99.0.0';\n");
+  // The same process (exec keeps the pid) now runs the code on disk, and says which.
+  await until(() => entry(w).v === '99.0.0');
+  assert.equal(entry(w).pid, p.pid);
+  await new Promise(r => setTimeout(r, 500));
+  assert.equal(p.exitCode, null, `still listening: ${p.out}${p.err}`);
+  w.tell('after the update');
   assert.equal(await p.done, 0, p.err);
-  assert.match(p.out, /^First start dibs listen again with run_in_background[^\n]*\n\ndibs was updated to 99\.0\.0\. What changed for you:/);
-  const again = run(['--for', '1s']);
-  assert.equal(await again.done, 3, 'told once: the next listener only listens');
-  const seen = JSON.parse(fs.readFileSync(path.join(w.home, 'seen.json'), 'utf8'));
-  assert.equal(seen['web-app'], '99.0.0', 'marked seen where the what\'s-new line looks');
+  assert.match(p.out, /^First start dibs listen again[\s\S]*Message from the person: after the update/);
+  assert.doesNotMatch(p.out + p.err, /dibs was updated|ExperimentalWarning/);
 });
 
 // A stand-in for dibs.cc/mac/latest.json that counts how often it's asked.
@@ -263,16 +318,21 @@ async function feed(t, version) {
   return f;
 }
 
-test('a newer release on dibs.cc is told to each listener once, and the machine asks dibs.cc at most every six hours', async t => {
+test('a newer release on dibs.cc wakes nobody: it comes with the next thing that does, once, and the machine asks at most every six hours', async t => {
   const w = setup(t);
   const f = await feed(t, '99.9.9');
-  const run = args => bg(t, w.home, ['listen', ...args], w.opts({ agent: 'web-app', env: { CLAUDE_CODE_SESSION_ID: 'sess-a', DIBS_UPDATE_URL: f.url } }));
-  const p = run(['--for', '20s']);
+  const run = args => bg(t, w.home, ['listen', ...args], w.opts({ agent: 'web-app', env: { CLAUDE_CODE_SESSION_ID: 'sess-a', DIBS_UPDATE_URL: f.url, DIBS_LISTEN_POLL: '100' } }));
+  const p = run([]);
+  await until(() => f.hits === 1 && /99\.9\.9/.test(fs.readFileSync(path.join(w.home, 'update-check.json'), 'utf8')));
+  await new Promise(r => setTimeout(r, 500));
+  assert.equal(p.exitCode, null, `a release asks nothing of the agent: ${p.out}`);
+  w.tell('anything new?');
   assert.equal(await p.done, 0, p.err);
-  assert.equal(p.out.split('\n')[2], `dibs 99.9.9 is out (you have ${VERSION}). The person upgrades with: curl -fsSL https://dibs.cc/install.sh | sh`);
-  assert.match(p.out, /Don't upgrade it yourself/);
-  const again = run(['--for', '1s']);
-  assert.equal(await again.done, 3, 'once per listener and version');
+  assert.match(p.out, /Message from the person: anything new\?[\s\S]*\n\ndibs 99\.9\.9 is out \(you have [^)]+\)\. The person upgrades with: curl -fsSL https:\/\/dibs\.cc\/install\.sh \| sh\nDon't upgrade it yourself/);
+  w.tell('again');
+  const again = run(['--for', '20s']);
+  assert.equal(await again.done, 0, again.err);
+  assert.doesNotMatch(again.out, /99\.9\.9/, 'once per listener and version');
   assert.equal(f.hits, 1, 'one ask for the machine, not one per listener');
 });
 

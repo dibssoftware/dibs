@@ -24,7 +24,6 @@ import { handoffsNow } from './handoffs.mjs';
 import { read as readPosts, tasks, FILE as PROGRESS } from './progress.mjs';
 import { peek } from './state.mjs';
 import { halted, haltUntil } from './schedule.mjs';
-import { readPeople, several, hoursCfg, byDevice } from './people.mjs';
 import { now } from './util.mjs';
 
 // What's been sent (or was there before notifications were on): keys of things that still exist.
@@ -74,42 +73,37 @@ export function openPush(key, mid, did, box) {
 
 // Everything that could reach the person now, each with a key that stays the same while it exists.
 // held: outside their hours, so it waits. Read without any lock, as the page reads them.
-// With two or more people, each item names the person it's for (for), the owner of the agent it's
-// about, and waits for that person's own hours; one with no for is everyone's.
-export function gather(cfg = loadConfig(), t = now(), p = readPeople()) {
+export function gather(cfg = loadConfig(), t = now()) {
   const out = [];
-  const many = several(p);
   const off = offHours(cfg, t);
-  const offFor = who => (many && who ? offHours(hoursCfg(cfg, who, p), t) : off);
-  const mine = who => (many && who ? { for: who } : {});
   const th = threadsJson(t);
-  const ownerOf = new Map(th.threads.filter(x => x.owner).map(x => [x.to, x.owner]));
   const threadOf = new Map();
   for (const x of th.threads) for (const m of x.messages) if (m.questionId != null) threadOf.set(m.questionId, x.to);
   for (const q of questionsJson(cfg, t).questions) {
     if (q.state !== 'open' || !q.oneWay) continue;
     const who = threadOf.get(q.id) || q.agent || q.who;
-    out.push({ key: `q${q.id}`, kind: q.needsYou ? 'needs' : 'question', who, text: q.text, q: String(q.id), thread: who, options: q.options || null, held: q.held, ...mine(q.for) });
+    out.push({ key: `q${q.id}`, kind: q.needsYou ? 'needs' : 'question', who, text: q.text, q: String(q.id), thread: who, options: q.options || null, held: q.held });
   }
   for (const x of th.threads) {
     if (!x.unread) continue;
     const unread = x.messages.filter(m => m.from === 'agent' && m.kind !== 'delivered').slice(-x.unread);
-    for (const m of unread) if (m.kind === 'note') out.push({ key: m.id, kind: 'note', who: x.desk ? 'dibs' : x.to, text: m.text, thread: x.to, held: offFor(x.owner), ...mine(x.owner) });
+    for (const m of unread) if (m.kind === 'note') out.push({ key: m.id, kind: 'note', who: x.desk ? 'dibs' : x.to, text: m.text, thread: x.to, held: off });
   }
   for (const x of handoffsNow(t)) {
-    if (x.state === 'open' && x.from !== 'the person' && t - x.at >= HANDOFF_WAIT) out.push({ key: x.id, kind: 'handoff', who: x.from, text: x.title, held: off });
+    // A work item (dibs work add) waits to be claimed by design; only a handoff nobody took is news.
+    // Keyed by its old h id, so a handoff pushed before ids became w isn't pushed again.
+    if (x.state === 'open' && !x.kind && x.from !== 'the person' && t - x.at >= HANDOFF_WAIT) out.push({ key: x.id.replace(/^w/, 'h'), kind: 'handoff', who: x.from, text: x.title, held: off });
   }
   // What agents finished, and what they say they're stuck on: the person shouldn't have to look.
   for (const k of tasks(readPosts({ since: t - TASK_NEWS - 864e5 }), t)) {
     const at = k.state === 'done' ? k.doneAt : k.state === 'blocked' ? k.last : 0;
     if (!at || t - at > TASK_NEWS) continue;
     const kind = k.state === 'done' ? 'done' : 'stuck';
-    const owner = k.owner || ownerOf.get(k.who);
-    out.push({ key: `${kind}:${k.who}:${k.agentId || ''}:${k.task || k.project || ''}:${at}`, kind, who: k.who, text: k.task ? `${k.task}: ${k.text}` : k.text, thread: k.who, held: offFor(owner), ...mine(owner) });
+    out.push({ key: `${kind}:${k.who}:${k.agentId || ''}:${k.task || k.project || ''}:${at}`, kind, who: k.who, text: k.task ? `${k.task}: ${k.text}` : k.text, thread: k.who, held: off });
   }
   const h = halted(peek(), t);
   // Only an agent's hold: the person knows about their own.
-  if (h?.by && !h.byPerson && !h.by.startsWith('the person')) out.push({ key: `halt${h.at}`, kind: 'halt', who: h.by, text: h.reason || `No new jobs start ${haltUntil(h)}.`, held: off });
+  if (h?.by && !h.by.startsWith('the person')) out.push({ key: `halt${h.at}`, kind: 'halt', who: h.by, text: h.reason || `No new jobs start ${haltUntil(h)}.`, held: off });
   return out;
 }
 
@@ -132,18 +126,6 @@ export function describe(items) {
   const threads = [...new Set(items.map(x => x.thread).filter(Boolean))];
   return { v: 1, kind: 'many', title, body: lines.join('\n'), n: items.length,
     ...(threads.length === 1 && items.every(x => x.thread) && { thread: threads[0] }) };
-}
-
-// What one phone hears of items: its person's (dibs people set <name> --device), and what's
-// everyone's, as their notify setting allows. A phone that's nobody's hears only what's everyone's
-// once two or more people are named (the owner, 2026-11-26), and everything before that.
-const ASKS = new Set(['question', 'needs']);
-export function forPhone(items, did, p = readPeople()) {
-  const who = byDevice(p, did);
-  if (!who) return several(p) ? items.filter(x => !x.for) : items;
-  const notify = p[who].notify || 'all';
-  if (notify === 'off') return [];
-  return items.filter(x => (!x.for || x.for === who) && (notify === 'all' || ASKS.has(x.kind)));
 }
 
 function readSeen() {
@@ -181,12 +163,9 @@ export function pusher({ mid, phones, send, forget, clock = now, cfg = loadConfi
   function flush(t) {
     const items = [...pending.values()];
     const list = phones();
-    // Each phone hears what's for its person, or everything when it's nobody's in particular.
-    const n = list.map(p => {
-      const mine = forPhone(items, p.did);
-      return mine.length ? { h: p.rth, tok: p.tok, d: sealPush(Buffer.from(p.key, 'base64url'), mid, p.did, describe(mine)) } : null;
-    }).filter(x => x?.d);
-    if (n.length) {
+    if (list.length) {
+      const what = describe(items);
+      const n = list.map(p => ({ h: p.rth, tok: p.tok, d: sealPush(Buffer.from(p.key, 'base64url'), mid, p.did, what) })).filter(x => x.d);
       if (!send(JSON.stringify({ t: 'push', id: b64u(crypto.randomBytes(9)), n }))) return false;
       lastSent = t;
     }

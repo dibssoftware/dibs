@@ -435,7 +435,8 @@ export function step(r, w) {
     left(w, 'never fits');
     const text = neverText(r.never, me, cfg, null);
     // Through the hook too: an agent that only reads its tool's result hears why its job left the line.
-    notify({ sessionId: w.info.sessionId, who: me.who, agentId: w.info.agentId }, `never:${me.id}`, `#${me.id} ${text}`);
+    // Quiet: the tool call that ran it ends with the same words, and that wakes the agent.
+    notify({ sessionId: w.info.sessionId, who: me.who, agentId: w.info.agentId }, `never:${me.id}`, `#${me.id} ${text}`, { quiet: true });
     return out.die(text, 2);
   }
   if (r.lease) {

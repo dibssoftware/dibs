@@ -16,13 +16,20 @@
 import { identity } from './proc.mjs';
 import { logChange } from './owner.mjs';
 import { whoAmI, send, unreachable, delivery } from './talk.mjs';
-import { locked, load, reap, find, idOf as idIn, blockedWhy, freedBy, tellFreed, tryTell, fromName, nameOf, OPEN, TAKEN } from './handoffs.mjs';
+import { locked, load, reap, find, idOf as idIn, blockedWhy, freedBy, tellFreed, tryTell, fromName, nameOf, withoutProject, liveOffer, OFFER_FOR, OPEN, TAKEN } from './handoffs.mjs';
+import { projectName } from './talk.mjs';
+import { pickupOn } from './pickup.mjs';
+import { paths, loadConfig } from './config.mjs';
+import fs from 'node:fs';
 import { gather, runProof, proofView, proofLine } from './proof.mjs';
 import { read as readPosts, tasks } from './progress.mjs';
 import { readEvents } from './events.mjs';
 import { resList, fileRes, clash, isFiles, leases, FILES } from './files.mjs';
 import { bold, dim, red, columns } from './style.mjs';
 import { die, now, clock, dur } from './util.mjs';
+import { minutes } from './plain.mjs';
+// When an offer was made, as the board says it: "2 min ago".
+const agoMin = (t, at) => (t - at < 6e4 ? 'just now' : `${minutes(t - at)} ago`);
 
 const MAX_TITLE = 200;
 const MAX_TEXT = 4000;
@@ -36,7 +43,10 @@ const LOG_SHOWN = 20;
 
 export const USAGE = `dibs work                                      what's in flight: who has what, what's blocked and why, what's done and its proof
 dibs work add "title" [--goal "done when..."] [-m "context"] [--after w2,w5] [--files 'src/auth/**'] [--to <agent>]
-                                               a piece of work any agent (or the one named) can claim
+              [--project <name>] [--no-pickup]
+                                               a piece of work any agent (or the one named) can claim. It's for your
+                                               project (dibs project), or the one --project names; --no-pickup: never
+                                               offered to an idle agent
 dibs work next                                 claim the oldest item you can take (exit 1: none)
 dibs work claim <id>                           claim that one; nobody else can while you have it
 dibs work done <id> ["what you did"] [--commit <sha>] [--url <url>] [--build <n>]
@@ -46,8 +56,9 @@ dibs work back <id> ["why"]                    give it up: open again for any ag
 dibs work drop <id> ["why"]                    nobody does it
 dibs work show <id> [--json]                   one item: its goal, files, log and proof
 dibs work list [--takeable] [--all] [--json]   --takeable: only what you could claim now; --all: closed ones too
+dibs work pickup [on|off]                      offer open items to idle agents on their project (off unless turned on)
 Post as you go under its id: dibs progress "..." --task w3 (--done there closes it, --blocked blocks it).
-w3 and h3 name the same item: dibs handoff and dibs work share one list.`;
+dibs handoff and dibs work share one list, with w ids; h3 still means w3.`;
 
 const STATE = { open: 'open', taken: 'claimed', done: 'done', cancelled: 'dropped', expired: 'dropped' };
 const wid = x => `w${x.id}`;
@@ -71,6 +82,7 @@ export async function work(args) {
   if (sub === 'block') return block(rest);
   if (sub === 'unblock') return unblock(rest);
   if (sub === 'show') return show(rest);
+  if (sub === 'pickup') return pickup(rest);
   if (sub === 'help' || sub === '-h' || sub === '--help') return console.log(USAGE);
   if (!sub || sub === 'list' || sub.startsWith('--')) return list(sub === 'list' ? rest : args);
   die(`dibs work has no "${sub}".\n${USAGE}`);
@@ -92,13 +104,13 @@ function flags(args, valued, bare = []) {
 // The calling agent, as messages reach it, and the name leases and runs carry (identity's who).
 function caller(verb, args) {
   const me = whoAmI(verb, args);
-  return { me, name: nameOf(me), who: me?.who || identity().who };
+  return { me: me && withoutProject(me), name: nameOf(me), who: me?.who || identity().who, project: me?.project || null };
 }
 
 // ----- making one -----
 
 function add(args) {
-  const o = flags(args, ['--goal', '-m', '--msg', '--after', '--files', '--to'], ['--json']);
+  const o = flags(args, ['--goal', '-m', '--msg', '--after', '--files', '--to', '--project'], ['--json', '--no-pickup']);
   const title = one(o.words.join(' '));
   if (!title) die(`add what? dibs work add "fix the flaky login test" --goal "passes 20 runs in a row" --files 'src/auth/**'\n${USAGE}`);
   if (title.length > MAX_TITLE) die(`a title is one line (under ${MAX_TITLE} characters); put the rest in --goal or -m. Nothing was added.`);
@@ -111,12 +123,14 @@ function add(args) {
   if (paths.length > MAX_FILES) die(`name at most ${MAX_FILES} paths or globs. Nothing was added.`);
   const files = paths.map(p => fileRes(FILES + p)).filter(Boolean);
   if (o.to) { const no = unreachable(o.to); if (no) die(no, 1); }
-  const { me, name } = caller('work', args);
+  const { me, name, project: own } = caller('work', args);
   if (o.to && me && o.to === name) die("that's you. Claim it yourself after adding it, or leave out --to.");
+  const project = o.project != null ? projectName(o.project) : own;
+  if (o.project != null && !/^[\w.-]{1,60}$/.test(project)) die('a project name is one word: --project shop-web. Nothing was added.');
   const x = said(locked(s => {
     for (const n of after) if (!find(s, n)) return refuse(`no work item w${n} to wait on. Nothing was added. In flight: dibs work list`);
     const x = { id: ++s.seq, kind: 'work', title, ...(goal && { goal }), ...(context && { context }), from: me, to: o.to || null, state: OPEN, at: now(),
-      ...(after.length && { after: [...new Set(after)] }), ...(files.length && { files, paths }) };
+      ...(after.length && { after: [...new Set(after)] }), ...(files.length && { files, paths }), ...(project && { project }), ...(o['no-pickup'] && { pickup: false }) };
     s.handoffs.push(x);
     return { x: { ...x }, why: blockedWhy(s, x) };
   }));
@@ -130,13 +144,14 @@ function add(args) {
     return console.log(`${wid(it)} is for ${r.to}: ${delivery(r)}${later}`);
   }
   if (o.json) return console.log(JSON.stringify({ item: viewOf(load(), it) }));
-  console.log(`${wid(it)} is open: any agent can claim it (dibs work next).${later}`);
+  const offered = it.pickup === false || !pickupOn() ? '' : project ? ` Idle agents on ${project} are offered it.` : ' It has no project, so no idle agent is offered it (dibs project <name>, or --project).';
+  console.log(`${wid(it)} is open: any agent can claim it (dibs work next).${later}${offered}`);
 }
 
 // ----- claiming -----
 
 // Another agent's claimed item or live file lease on files x touches, as a sentence, or null.
-function filesTaken(s, x, mine, live) {
+export function filesTaken(s, x, mine, live) {
   if (!x.files?.length) return null;
   const hit = fs => fs.some(a => x.files.some(b => clash(a, b)));
   for (const y of s.handoffs) {
@@ -145,7 +160,7 @@ function filesTaken(s, x, mine, live) {
   for (const l of live) if (l.who !== mine.who && hit(l.res.filter(isFiles))) return `${l.who} holds a file lease on them, so your edits there are refused until it's released`;
   return null;
 }
-function liveLeases() { try { return leases(); } catch { return []; } }
+export function liveLeases() { try { return leases(); } catch { return []; } }
 
 function claim(args, next) {
   const o = flags(args, [], ['--json']);
@@ -187,6 +202,7 @@ function claim(args, next) {
 
 function take(s, x, mine, warn) {
   Object.assign(x, { state: TAKEN, taker: mine.me || { name: mine.name, who: mine.who }, takenAt: now() });
+  delete x.offer;
   return { x: { ...x }, warn };
 }
 
@@ -238,6 +254,7 @@ function close(args, verb) {
       if (x.state !== TAKEN) return refuse(`nobody has claimed ${wid(x)}, so there's nothing to give back.`);
       (x.returns ||= []).push({ by: mine.name, ...(why && { why }), at: now() });
       Object.assign(x, { state: OPEN, to: null, taker: null, takenAt: null });
+      delete x.offer;
     }
     return { x: { ...x }, was };
   }));
@@ -332,6 +349,8 @@ function viewOf(s, x, t = now(), posts = null) {
     after: (x.after || []).map(n => { const d = find(s, n); return { id: `w${n}`, title: d?.title || null, state: d ? STATE[d.state] || d.state : 'done' }; }),
     files: x.paths || [],
     takeable: x.state === OPEN && !why,
+    project: x.project || null, pickup: x.pickup !== false,
+    offer: liveOffer(x, t) ? { to: x.offer.to, at: x.offer.at } : null,
     proof: x.state === 'done' ? proofView(x.proof) : null,
     ...(posts && { log: logOf(posts, p => p.task === wid(x) || p.task === `h${x.id}`) }),
   };
@@ -395,7 +414,7 @@ const line = (i, t) => {
   const what = i.source === 'progress' ? `${i.owner}'s task ${i.title}` : `"${i.title}"`;
   if (i.state === 'claimed') return `${what}  ${i.owner} has it, ${i.source === 'progress' ? `last post ${ago(t, i.last)}` : `since ${ago(t, i.claimedAt)}`}${i.eta ? `, expected by ${clock(i.eta)}` : ''}`;
   if (i.state === 'blocked') return `${what}  ${red('blocked')}${i.owner ? ` (${i.owner} has it)` : ''}: ${one(i.blocked).slice(0, 160)}`;
-  if (i.state === 'open') return `${what}  ${i.to ? `for ${i.to}` : 'open for any agent'}, from ${i.from}`;
+  if (i.state === 'open') return `${what}  ${i.to ? `for ${i.to}` : 'open for any agent'}${i.offer ? `, offered to ${i.offer.to} ${agoMin(t, i.offer.at)}` : ''}, from ${i.from}`;
   if (i.state === 'done') return `${what}  done by ${i.doneBy || i.owner} ${clock(i.closedAt)}, ${i.proof.proved ? i.proof.line : red(i.proof.line)}`;
   return `${what}  dropped${i.doneBy ? ` by ${i.doneBy}` : ''}${i.note ? `: ${one(i.note).slice(0, 100)}` : ''}`;
 };
@@ -433,6 +452,8 @@ function show(args) {
   if (i.context) out.push(`  ${i.context}`);
   if (i.after.length) out.push(`  Waits on: ${i.after.map(d => `${d.id} (${d.state})`).join(', ')}`);
   if (i.files.length) out.push(`  Files: ${i.files.join(', ')}`);
+  if (i.project || !i.pickup) out.push(`  ${i.project ? `Project: ${i.project}` : 'No project'}${i.pickup ? '' : ', never offered to an idle agent (--no-pickup)'}`);
+  if (i.offer) out.push(`  Offered to ${i.offer.to} ${agoMin(t, i.offer.at)}; it goes to the next idle agent if it isn't claimed in ${OFFER_FOR / 6e4} minutes.`);
   if (i.proof) {
     if (i.note) out.push(`  Note: ${i.note}`);
     out.push(`  ${i.state === 'done' ? 'Done' : i.state}, ${i.proof.line}`);
@@ -440,6 +461,26 @@ function show(args) {
   }
   if (i.log?.length) out.push('  Log:', ...i.log.map(p => `    ${dim(clock(p.at))} ${p.who}${p.state !== 'doing' ? ` [${p.state}]` : ''}: ${one(p.text).slice(0, 300)}`));
   console.log(out.join('\n'));
+}
+
+// dibs work pickup [on|off]: whether listening agents with nothing on are offered open items
+// (src/pickup.mjs). Off unless someone turns it on; whoever does is on the record.
+function pickup(args) {
+  const word = args[0];
+  if (args.length > 1 || (word && word !== 'on' && word !== 'off')) die('dibs work pickup takes on, off, or nothing to show whether it\'s on.');
+  if (word) {
+    const was = pickupOn();
+    loadConfig();
+    const c = JSON.parse(fs.readFileSync(paths.config, 'utf8'));
+    c.pickup = word === 'on';
+    const tmp = `${paths.config}.${process.pid}`;
+    fs.writeFileSync(tmp, JSON.stringify(c, null, 2) + '\n');
+    fs.renameSync(tmp, paths.config);
+    if (was !== c.pickup) logChange('work pickup', { on: c.pickup });
+  }
+  console.log(pickupOn()
+    ? `Pickup is on: an agent listening with no task open and no item claimed is offered the oldest open item for its project (dibs project). Unclaimed in ${OFFER_FOR / 6e4} minutes, it goes to the next. Turn off: dibs work pickup off`
+    : 'Pickup is off: open items wait for an agent to claim them (dibs work next). Turn on: dibs work pickup on');
 }
 
 // One line per in-flight item for the plain board (dibs): what, and where it stands.
