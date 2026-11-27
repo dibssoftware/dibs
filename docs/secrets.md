@@ -25,7 +25,7 @@ A refused use exits 78 and runs nothing. No answer within 30 minutes exits 75, l
 
 ## The one thing only you can do
 
-Agents may do anything you can in dibs, on the record. Secrets are the exception: **approving a use and loosening a secret's rules are yours alone.** An agent that could hand itself a credential would make the rules pointless. Agents may store a value (better than leaving it in a chat), tighten the rules, and revoke.
+Agents may do anything you can in dibs, on the record. Secrets are the exception: **approving a use, loosening a secret's rules and replacing a stored value are yours alone.** An agent that could hand itself a credential would make the rules pointless. Agents may store a new secret (better than leaving it in a chat), tighten the rules, and revoke; one that tries to replace a stored value gets exit 78 and nothing is stored.
 
 ## What the guard does
 

@@ -5,9 +5,10 @@
 // there's none, in a file encrypted with AES-256-GCM. What dibs keeps beside them (vault.json)
 // is names, rules and the use log, never a value. docs/secrets.md has the threat model.
 //
-// The one exception to "agents may do anything the person can": approving a use and loosening a
-// secret's rules are the person's alone. An agent that could hand itself a credential would make
-// the whole thing theatre. Agents may still store a value, tighten the rules, and revoke.
+// The one exception to "agents may do anything the person can": approving a use, loosening a
+// secret's rules and replacing a stored value are the person's alone. An agent that could hand
+// itself a credential would make the whole thing theatre. Agents may still store a new secret,
+// tighten the rules, and revoke.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -216,9 +217,14 @@ async function set(args) {
   if (!name || !NAME.test(name)) die('name the secret the way its command reads it, like an environment variable: dibs secret set ASC_KEY');
   // A value typed after the name would sit in the shell's history and the process table.
   if (extra.length) die(`a value never goes on the command line, where history and the process list keep it. Nothing was stored. Pipe it in, type it at the prompt (dibs secret set ${name}), or use --file.`);
+  const who = actor();
+  // Replacing a value the person stored would point every use of it at a credential an agent chose.
+  const replaces = () => { const was = load().secrets[name]; return !!was && !was.revoked; };
+  const notYours = () => die(`only the person can replace ${name}'s value. You're an agent (${who.name}): refused, nothing was stored (exit 78). Ask them: dibs question "Replace ${name}?" --needs-you "store the new value: dibs secret set ${name}"`, REFUSED);
+  if (who.agent && replaces()) notYours();
   const value = await readValue(file);
   if (!value) die('that value is empty. Nothing was stored.');
-  const who = actor();
+  if (who.agent && replaces()) notYours();
   putValue(name, value);
   const fresh = locked(s => {
     const was = s.secrets[name];

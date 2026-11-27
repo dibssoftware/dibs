@@ -155,6 +155,18 @@ test('an agent answering in the person\'s place doesn\'t approve a use: refused 
   assert.equal(fs.existsSync(marker), false);
 });
 
+test('only the person can replace a stored value: an agent trying is refused with exit 78 and the value stays', { skip }, t => {
+  const v = vault(t);
+  v.dibs(['secret', 'set', 'API_KEY'], { input: VALUE });
+  const r = v.dibs(['secret', 'set', 'API_KEY'], { ...v.agent(), input: 'sk-live-chosen-by-an-agent' });
+  assert.equal(r.code, 78, r.err);
+  assert.match(r.err, /only the person can replace API_KEY's value.*nothing was stored/);
+  const run = v.dibs(['secret', 'run', 'API_KEY', '-m', 'check which key is stored', '--', 'sh', '-c', 'echo "len ${#API_KEY}"']);
+  assert.equal(run.out.trim(), `len ${VALUE.length}`, 'the person\'s value is still the one stored');
+  assert.equal(v.dibs(['secret', 'set', 'NEW_KEY'], { ...v.agent(), input: 'sk-live-chosen-by-an-agent' }).code, 0, 'a new secret an agent may store');
+  assert.equal(v.dibs(['secret', 'set', 'API_KEY'], { input: 'sk-live-the-persons-new-one' }).code, 0, 'the person may replace it');
+});
+
 test('revoked, a secret is gone from the Keychain and nothing can use it', { skip }, t => {
   const v = vault(t);
   v.dibs(['secret', 'set', 'API_KEY'], { input: VALUE });

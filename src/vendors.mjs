@@ -56,7 +56,7 @@ export const TOOLS = {
     entries: [['preToolUse', 'Shell|Write|Delete'], ['postToolUse', 'Shell|Write|Delete'], ['sessionStart', null]],
     handler: command => ({ command, timeout: 5 }),
     // cursor-agent talks only to Cursor's servers, so no scripted model could drive it here.
-    note: "checked against cursor-agent 2026.11.22's code, not run",
+    note: 'verified from shipped code, not run (cursor-agent 2026.11.22)',
   },
   opencode: {
     name: 'OpenCode',

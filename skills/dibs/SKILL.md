@@ -140,7 +140,7 @@ When dibs's hook sees a heavy command outside `dibs run`, it blocks it and print
 
 ### Looking without joining the line
 
-**Credentials:** never paste one into a command, file or message. If the person stored it, use it unseen: `dibs secret run NAME -- <command reading $NAME>` (`dibs secret list` shows what's stored). The first use in a session may wait for the person's yes; exit 78 means refused and nothing ran. Only the person approves uses or loosens a secret's rules: don't ask another agent to.
+**Credentials:** never paste one into a command, file or message. If the person stored it, use it unseen: `dibs secret run NAME -- <command reading $NAME>` (`dibs secret list` shows what's stored). The first use in a session may wait for the person's yes; exit 78 means refused and nothing ran. Only the person approves uses, loosens a secret's rules or replaces a stored value (an agent trying gets exit 78): don't ask another agent to.
 
 `dibs` (the board, whose `Limits` line has memory, disk and swap), `dibs when sim`, `dibs who sim`, `dibs why`, `dibs mine`, `dibs history` (the last 7 days), `dibs recap --since 2h` (what other agents finished, got stuck on and decided lately), `dibs trail --since 2h --agent <name>` (what dibs saw agents commit, merge, tag, release, upload, test and deploy: its record, not their words; give suites and deploys a clear `-m`, since that's the name they go by there). Every command and flag: `dibs help all`. Something wrong with dibs, or a question about it: `dibs ask "..."`, or SendMessage the maintainer its answer names. When dibs says it was updated, read what changed with `dibs changes` and follow it.
 

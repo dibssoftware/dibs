@@ -345,6 +345,10 @@ test('dibs guard install --for writes each tool\'s own hooks file, keeps what el
   const json = JSON.parse(cli('status', '--json').out);
   assert.deepEqual(json.tools.map(x => [x.tool, x.installed, x.complete]), [['codex', true, true], ['gemini', true, true], ['cursor', true, true], ['opencode', true, true]]);
   assert.equal(cli('status', '--for', 'cursor').code, 0);
+  // Cursor's CLI couldn't be run here: every place that says how sure dibs is says so.
+  assert.match(cli('status', '--for', 'cursor').out, /^Cursor: on .*verified from shipped code, not run/);
+  assert.match(json.tools.find(x => x.tool === 'cursor').note, /verified from shipped code, not run/);
+  assert.match(fs.readFileSync(path.join(import.meta.dirname, '..', 'docs', 'guard.md'), 'utf8'), /\| Cursor \| cursor-agent [\d.]+, verified from shipped code, not run \|/);
 
   const r = cli('remove', '--for', 'codex,gemini,cursor,opencode');
   assert.equal(r.code, 0, r.err);
