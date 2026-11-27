@@ -287,7 +287,7 @@ async function answer(args, verdict) {
   const moved = tip && tip !== x.head ? ` ${x.branch} has moved to ${short(tip).slice(0, 7)} since, so this answer covers ${short(x.head).slice(0, 7)} only.` : '';
   if (x.from && !sameAgent(me, x.from)) {
     tryTell(x.from, verdict === APPROVED
-      ? `${name} approved ${rid(x)} (${what(x)})${note ? `: ${note}` : '.'}${moved} Merge when you're ready.`
+      ? `${name} approved ${rid(x)} (${what(x)})${note ? `: ${note}${/[.!?]$/.test(note) ? '' : '.'}` : '.'}${moved} Merge when you're ready.`
       : `${name} asked for changes in ${rid(x)} (${what(x)}): ${note}\nMake them, commit, and ask again: dibs review request ${word(x.ref)}${x.pr != null ? ` --pr ${x.pr}` : ''}`);
   }
   console.log(`${rid(x)} ${verdict === APPROVED ? 'approved' : 'needs changes'}.${x.from ? ` ${x.from.name} is told.` : ''}${moved}`);
