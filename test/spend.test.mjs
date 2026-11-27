@@ -52,7 +52,7 @@ test('spend is recorded by project and agent, and a hold counts against caps unt
 
   assert.equal(sync(h, ['spend', 'nine', '--on', 'x'], ads).code, 2);
   assert.equal(sync(h, ['spend', '5'], ads).code, 2, 'spent on what: --on is needed');
-  assert.match(sync(h, ['spend'], person).out, /Spent this month: \$1,190\.50[\s\S]*poker {2}\$170\.00[\s\S]*infra {2}\$1,000\.50/);
+  assert.match(sync(h, ['spend'], person).out, /Spent this month: \$1,170\.50[\s\S]*poker {2}\$170\.00[\s\S]*infra {2}\$1,000\.50/);
 });
 
 test('a cap is set and lifted on the record, by whoever set it', t => {
@@ -93,12 +93,12 @@ test('dibs spend check: within every cap it says ok at once; past one the person
   assert.equal(no.out, 'no\n');
   assert.match(no.err, /not approved: don't spend it/);
 
-  const yes = bg(t, h, ['spend', 'check', '25', '--on', 'apple-ads', '--project', 'poker', '-m', 'one more keyword'], ads);
+  const yes = bg(t, h, ['spend', 'check', '40', '--on', 'apple-ads', '--project', 'poker', '-m', 'one more keyword'], ads);
   await until(() => questions(h).find(x => x.state === 'open')?.waiting);
   ok(sync(h, ['answer', String(questions(h).find(x => x.state === 'open').id), 'yes'], person));
   assert.equal(await yes.done, 0, yes.err);
   assert.equal(yes.out, 'yes\n');
-  assert.deepEqual(events(h).filter(e => e.kind === 'spend' && e.act !== 'spent').map(e => [e.act, e.amount]), [['refused', 5000], ['approved', 2500]]);
+  assert.deepEqual(events(h).filter(e => e.kind === 'spend' && e.act !== 'spent').map(e => [e.act, e.amount]), [['refused', 5000], ['approved', 4000]]);
 
   // No answer in time: nothing was decided, exit 75, as for any question.
   const late = sync(h, ['spend', 'check', '99', '--on', 'apple-ads', '--project', 'poker', '-m', 'a bigger push', '--timeout', '1s'], ads);
