@@ -102,14 +102,21 @@ test('a rule added while a question waits answers it when its agent comes back f
   assert.deepEqual(changes, [['rule', 'r1', 'the person'], ['rule removed', 'r1', 'tidier']]);
 });
 
-test('a rule an agent set says so to whoever it answers', t => {
+test('a rule an agent set answers only two-way doors, and says so; a one-way door of its kind still goes to the person', t => {
   const h = tmp(t);
   assert.equal(sync(h, ['rules', 'add', '--about', 'testflight', '--answer', 'yes'], { agent: 'eager', env: AGENT.env }).code, 0);
   assert.equal(rules(h)[0].byAgent, true);
   assert.match(sync(h, ['rules'], { agent: 'viewer' }).out, /set by an agent, not the person/);
-  const r = asks(h, ['Upload build 30 to TestFlight now?', '--about', 'testflight', ...DOOR]);
+  const r = asks(h, ['Upload build 30 to TestFlight now?', '--about', 'testflight', '--options', 'yes,no', '--recommend', 'no', '-m', 'not sure the notes are done']);
   assert.equal(r.out, 'yes\n');
   assert.match(flat(r.err), /set by eager, an agent, not the person/);
+  const one = asks(h, ['Upload build 31 to TestFlight now?', '--about', 'testflight', ...DOOR]);
+  assert.equal(one.code, 0, one.err);
+  assert.match(flat(one.err), /queued for the person/);
+  assert.deepEqual(list(h).filter(x => x.state === 'open').map(x => x.text), ['Upload build 31 to TestFlight now?']);
+  const why = sync(h, ['rules', 'test', 'Upload build 32 to TestFlight now?', '--about', 'testflight', '--one-way', 'testers get it at once'], { agent: 'viewer' });
+  assert.equal(why.code, 1);
+  assert.match(flat(why.out), /eager, an agent, set it, and an agent's rule answers only what can be undone/);
 });
 
 test('rules are bad input checked: no --about, no --answer, a vague window, a bad --about on a question', t => {

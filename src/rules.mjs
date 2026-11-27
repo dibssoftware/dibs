@@ -73,6 +73,8 @@ const hasWord = (text, w) => new RegExp(`(^|[^\\p{L}\\p{N}])${escape(lower(w))}(
 // cantUndo, needsYou, options }.
 export function misses(rule, q, t = now()) {
   if (rule.about !== q.about) return `it's about ${rule.about}, the question is about ${q.about || 'nothing (no --about)'}`;
+  // An agent may set a rule, but only the person's own rules answer what can't be undone.
+  if (rule.byAgent && q.cantUndo != null) return `${rule.by}, an agent, set it, and an agent's rule answers only what can be undone: this is a one-way door, so it goes to the person`;
   // --if words must be in what's asked: the question and what can't be undone.
   const asked = `${q.text} ${q.cantUndo || ''}`;
   const absent = (rule.if || []).filter(w => !hasWord(asked, w));

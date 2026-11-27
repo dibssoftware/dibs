@@ -76,9 +76,9 @@ A rule answers a question only when all of these hold, and otherwise stays out o
 - It isn't a `--needs-you` question: no rule signs in for you.
 - No other rule that covers it gives a different answer. Two that disagree answer neither, and the agent hears so.
 
-A rule answers one-way doors too: that's what it's for. The agent gets the rule's answer on stdout at once, `--wait` or not, with `answered by the person's standing rule r1 (about testflight: yes)` on stderr. It shows in `dibs questions` as `answered by rule r1`, in the agent's thread, in `dibs recap` as `(your rule r1)`, and in `dibs history` as a `decided` event with the rule's id. A rule added while a question of its kind is open answers it when its agent asks again with `--wait`.
+A rule you set answers one-way doors too: that's what it's for. The agent gets the rule's answer on stdout at once, `--wait` or not, with `answered by the person's standing rule r1 (about testflight: yes)` on stderr. It shows in `dibs questions` as `answered by rule r1`, in the agent's thread, in `dibs recap` as `(your rule r1)`, and in `dibs history` as a `decided` event with the rule's id. A rule added while a question of its kind is open answers it when its agent asks again with `--wait`.
 
-Agents may add rules too, as they may answer questions. A rule an agent set says so in `dibs rules`, to every agent it answers ("set by <agent>, an agent, not the person"), and on your phone the moment it's set.
+Agents may add rules too, as they may answer questions, but an agent's rule answers only two-way doors: a one-way door of its kind still comes to you, and `dibs rules test` says why the rule stepped aside. A rule an agent set says so in `dibs rules`, to every agent it answers ("set by <agent>, an agent, not the person"), and on your phone the moment it's set.
 
 The page's Settings list the rules with a Remove button. A paired phone can read them; removing one needs a pairing with `--allow-actions`, and adding one (`POST /api/rules`) is a talk call, Face ID each time, since from then on it answers in your place. Rules live in `~/.dibs/rules.json`.
 
