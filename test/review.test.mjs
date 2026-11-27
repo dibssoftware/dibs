@@ -196,3 +196,49 @@ test('the phone and the page read reviews at /api/reviews and in the recap, with
   assert.equal(remote.status, 200, 'a paired phone that can only look reads it too');
   assert.deepEqual(recapNow(t0 - 36e5).reviewed.map(x => [x.id, x.who, x.author, x.verdict]), [['r1', 'ios', 'web-app', 'approved']]);
 });
+
+it('a push that puts an unapproved commit on main is turned away; one the remote has, or a merge of an approved branch, goes through', t => {
+  const w = setup(t);
+  const d = repo(t, { reviewBeforeMerge: true });
+  const bare = realPath(tmp(t, 'origin'));
+  run(bare, 'init', '-q', '--bare');
+  run(d, 'remote', 'add', 'origin', bare);
+  run(d, 'push', '-q', 'origin', 'main');
+  run(d, 'fetch', '-q', 'origin');
+  const push = command => denied(hook(w, bash('s1', d, command)));
+
+  assert.equal(push('git push'), null, 'nothing the remote lacks');
+  fs.writeFileSync(path.join(d, 'hotfix.js'), 'x\n');
+  run(d, 'add', '-A');
+  run(d, 'commit', '-qm', 'hotfix on main');
+  assert.match(push('git push'), /^dibs: pushes to main here need another agent's approving review first \(\.dibs\.json "reviewBeforeMerge"\), and main at [0-9a-f]{7} has none\. Ask for one:\n  dibs review request origin\/main\.\.main -m "what to look at"\n.*Push once it approves\./s);
+  assert.match(push('git push origin HEAD:main'), /pushes to main/);
+  assert.match(push('git push --force origin +HEAD:refs/heads/main'), /pushes to main/);
+  assert.match(push('git push --all origin'), /pushes to main/);
+  assert.match(push('git push origin feature:main'), /and main at [0-9a-f]{7} has none\. Ask for one:\n  dibs review request feature -m/);
+  assert.equal(push('git push origin feature'), null, 'a branch that needs no review');
+  assert.equal(push('git push --dry-run'), null);
+  assert.equal(push('git push origin --delete old-branch'), null);
+  run(d, 'reset', '-q', '--hard', 'origin/main');
+
+  assert.equal(dibs(w, 'web-app', ['review', 'request', 'feature'], { ...as('sess-a'), cwd: d }).code, 0);
+  assert.equal(dibs(w, 'person', ['review', 'approve', 'r1'], owner).code, 0);
+  assert.equal(push('git push origin feature:main'), null, 'the approved commit itself');
+  run(d, 'merge', '-q', '--no-ff', '-m', 'merge feature', 'feature');
+  assert.equal(push('git push'), null, 'a merge commit whose merged-in side was approved');
+  assert.equal(push('git push origin main'), null);
+  assert.equal(fs.existsSync(path.join(w.home, 'guard.log')), false);
+});
+
+it('DIBS_GUARD=off in front of a merge or push skips the review check, as it does the guard; the words in a message do not', t => {
+  const w = setup(t);
+  const d = repo(t, { reviewBeforeMerge: true });
+  const elsewhere = tmp(t, 'cwd');
+  const check = command => denied(hook(w, bash('s1', d, command)));
+  assert.equal(check('DIBS_GUARD=off git merge feature'), null);
+  assert.equal(check('env DIBS_GUARD=off git push origin feature:main'), null);
+  assert.equal(check(`export DIBS_GUARD=off; cd ${d} && git merge feature`), null);
+  assert.equal(denied(hook(w, bash('s1', elsewhere, `cd ${d} && DIBS_GUARD=off git -C ${d} merge feature`))), null);
+  assert.match(check('git commit --allow-empty -m "DIBS_GUARD=off" && git merge feature'), /feature at [0-9a-f]{7} has none/);
+  assert.match(check('git merge feature'), /has none/);
+});

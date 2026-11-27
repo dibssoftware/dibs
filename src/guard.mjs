@@ -387,10 +387,10 @@ const guardConfig = () => dibsConfig().guard ?? {};
 // loaded only for those: a Bash call still pays for this module alone.
 const AGENT_EVENT = input => ['Agent', 'Task'].includes(input?.tool_name) || ['SubagentStart', 'SubagentStop'].includes(input?.hook_event_name);
 
-// A Bash command that may merge: the review gate (src/reviewgate.mjs, loaded only for these) checks
-// whether the project asks for an approving review first. Loose on purpose: a near miss costs one
-// small module and a few file reads, a miss lets an unreviewed merge into main.
-const MERGE_HINT = /\bgit\b[^\n;|&]*\bmerge\b|\bgh\b[^\n;|&]*\bpr\s+merge\b/;
+// A Bash command that may merge or push: the review gate (src/reviewgate.mjs, loaded only for these)
+// checks whether the project asks for an approving review first. Loose on purpose: a near miss costs
+// one small module and a few file reads, a miss lets an unreviewed change into main.
+const MERGE_HINT = /\bgit\b[^\n;|&]*\b(merge|push)\b|\bgh\b[^\n;|&]*\bpr\s+merge\b/;
 
 // `dibs` when it's on PATH, so the rewritten command reads the way agents
 // write it; otherwise this copy's full path.
@@ -516,7 +516,7 @@ export async function decide(input) {
     if (AGENT_EVENT(input)) out = (await import('./agents.mjs')).agentHook(input, dibsConfig());
     else if (!STOP_EVENT(input) && !START_EVENT(input)) out = respond(input, guardConfig(), dibsCommand());
   } catch (e) { logError(e, input); }
-  // A merge into main with no approving review, where the project asks for one, is turned away
+  // A merge into main, or a push to it, with no approving review, where the project asks for one, is turned away
   // before it runs. A call already turned away stays as it is.
   try {
     if (input?.tool_name === 'Bash' && MERGE_HINT.test(input.tool_input?.command || '') && out?.hookSpecificOutput?.permissionDecision !== 'deny'
@@ -657,7 +657,7 @@ export function guard(args) {
         `  Heavy commands an agent runs outside dibs: ${guardConfig() === false || guardConfig().commands === false ? 'let through (switched off in config.json)' : mode === 'bypass' ? 'run through dibs in bypassPermissions sessions, turned away in others' : `run through dibs in "${mode}" sessions, turned away in others`}.`,
         `  Edits to files another agent reserved: ${guardConfig().files === false ? 'let through (guard.files is false in config.json)' : 'turned away'}.`,
         '  New sessions and subagents: told in a few lines how to use dibs. Messages from the person (dibs tell) and notices about their own jobs: handed over on their next tool call.',
-        `  Merges into main in a repo whose .dibs.json says "reviewBeforeMerge": ${guardConfig().reviews === false ? 'let through (guard.reviews is false in config.json)' : 'turned away until another agent approves that commit (dibs review)'}.`,
+        `  Merges into main and pushes to it in a repo whose .dibs.json says "reviewBeforeMerge": ${guardConfig().reviews === false ? 'let through (guard.reviews is false in config.json)' : 'turned away until another agent approves that commit (dibs review)'}.`,
         `  Subagents: ${Number(agents?.slots) > 0 ? `at most ${agents.slots} at once across every session` : 'no limit (set agents.slots in config.json to add one)'}.`,
         ...(complete(readSettings(file), h.command) ? [] : ['  This is an older install without the file checks, the subagent limit, messages from the person or the new-session primer. Add them: dibs guard install']),
         `  The hook: ${h.command}`].join('\n'));

@@ -132,8 +132,8 @@ work with other agents
                                            the request as a message from you, and you hear its answer the same way
   dibs review approve|changes <id> "notes" answer a review you were asked for (r3); changes needs notes. Its author is told
   dibs review list [--all] [--json]  |  dibs review cancel <id>  |  dibs review check [<branch>] (exit 0: approved, 1: not)
-                                           A repo whose .dibs.json says "reviewBeforeMerge": true gets its merges into main
-                                           turned away by the hook until that commit has an approving review
+                                           A repo whose .dibs.json says "reviewBeforeMerge": true gets its merges and pushes
+                                           into main turned away by the hook until that commit has an approving review
   dibs halt [--for 7m|--until 14:30] -m "why"   no new dibs job starts on this machine until then (no time: until lifted);
                                            running ones go on. Every agent running here is told. dibs halt off lifts it;
                                            dibs halt says whether one is on

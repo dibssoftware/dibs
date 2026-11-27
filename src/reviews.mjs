@@ -7,7 +7,7 @@
 // answers with approve or changes and notes; the author hears the answer the same way.
 //
 // An approval covers the commit it was asked about. A project whose .dibs.json says
-// "reviewBeforeMerge" gets the guard hook's check (src/reviewgate.mjs): a merge into main of a
+// "reviewBeforeMerge" gets the guard hook's check (src/reviewgate.mjs): a merge into main, or a push to it, of a
 // commit nobody approved is turned away with the command that asks for a review.
 //
 // Reviews keep their own file and lock (reviews.json), like handoffs: nothing here decides who
