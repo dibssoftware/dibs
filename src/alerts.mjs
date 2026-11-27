@@ -274,7 +274,8 @@ export function detect({ s, cfg, hist, m, t, st, users }) {
     const close = list.filter(g => !g.dibs);
     const ours = list.filter(g => g.dibs);
     out.push({ id: 'memory', cause: 'memory', level: 'urgent', after: PRESSURE_AFTER, at: Math.min(...held.map(q => q.enq)), ...(!users && { want: 'users' }),
-      title: `${swap ? 'Swap' : 'Memory pressure'} is holding back ${held.length} job${held.length > 1 ? 's' : ''} (${andList(held.slice(0, 3).map(q => `#${q.id}`))}${held.length > 3 ? ' and more' : ''})`,
+      // The person reads agents and their work, not job numbers (2026-11-27).
+      title: `${swap ? 'Swap' : 'Memory'} is holding back ${andList(held.slice(0, 2).map(job))}${held.length > 2 ? ` and ${held.length - 2} more` : ''}`,
       why: `Waiting for ${waitingText(s, held[0], verdicts.get(held[0].id), cfg, hist, t, m)}`,
       detail: list.length ? `Using the most memory: ${list.map(sized).join(', ')}.` : '',
       ...memoryFix(list) });

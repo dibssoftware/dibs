@@ -61,6 +61,7 @@ test('memory holding jobs back for 10 minutes names the top memory users, apps d
   if (was == null) delete process.env.DIBS_FAKE_MACHINE; else process.env.DIBS_FAKE_MACHINE = was;
   assert.ok(a, 'the waiter is held by memory');
   assert.equal(a.after, 10 * MIN, 'only once it has lasted ten minutes');
+  assert.ok(!/#\d/.test(a.title), `the person reads agents and their work, not job numbers: ${a.title}`);
   assert.match(a.detail, /Safari and other web pages \(3\.2 GB, 14 pages\), dibs job #9 \(ios\) \(2\.0 GB\), Google Chrome \(1\.5 GB\)/);
   assert.match(a.fix, /^Close what you can of Safari and other web pages \(3\.2 GB, 14 pages\) and Google Chrome \(1\.5 GB\)\. dibs won't close apps it didn't start\. Or stop dibs job #9 \(ios\)\./);
   assert.equal(a.run, 'dibs stop 9');
