@@ -36,6 +36,7 @@ struct MacView: View {
             .padding(.horizontal, 16)
             .padding(.bottom, 24)
         }
+        .barRoom()
         .backdrop()
         .refreshable {
             await store.refreshNow()

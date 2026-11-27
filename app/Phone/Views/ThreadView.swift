@@ -42,7 +42,8 @@ struct ThreadView: View {
 
     var body: some View {
         conversation
-            .safeAreaBar(edge: .top) { bars }
+            // Solid and above the conversation, never over it: content starts below the strip.
+            .safeAreaInset(edge: .top, spacing: 0) { bars.background(Palette.canvas) }
             .backdrop()
             .safeAreaInset(edge: .bottom) {
                 Composer(to: to, reach: thread?.reach ?? .working, text: $draft, focusTick: focus)
@@ -92,15 +93,9 @@ struct ThreadView: View {
         VStack(spacing: 6) {
             if let picture {
                 WorkStrip(agent: picture, jobs: thread.map { Describe.myJobs($0, board: store.board) } ?? [])
-                if !picture.helpers.isEmpty || !decisions.isEmpty {
+                if !decisions.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
-                        if !picture.helpers.isEmpty {
-                            NavigationLink(value: Route.helpers(to)) {
-                                Pill(text: "\(picture.helpers.count) helper\(picture.helpers.count == 1 ? "" : "s")", icon: "person.2")
-                            }
-                            .buttonStyle(.plain)
-                        }
                         if !decisions.isEmpty {
                             Button { showDecisions = true } label: {
                                 Pill(text: "\(decisions.count) decision\(decisions.count == 1 ? "" : "s") made without you", icon: "arrow.up.right")
@@ -140,7 +135,6 @@ struct ThreadView: View {
             }
             .defaultScrollAnchor(.bottom)
             .scrollDismissesKeyboard(.interactively)
-            .scrollEdgeEffectStyle(.soft, for: .top)
             .onChange(of: entries.count) { withAnimation(.snappy) { reader.scrollTo("end", anchor: .bottom) } }
         }
         .refreshable { await store.refreshNow(); await loadPosts() }
@@ -284,10 +278,11 @@ private struct Chrome: ViewModifier {
             }
     }
 
-    // "Working · poker"; a helper: "Helper of Poker hand tracker".
+    // "Working · poker · 1 helper"; a helper: "Helper of Poker hand tracker". The sheet it opens lists the helpers.
     private var under: String {
         if let parent = picture?.parent ?? AgentTree.parent(of: to) { return "Helper of \(store.known(parent))" }
-        return [picture?.state.word, to].compactMap { $0 }.joined(separator: " · ")
+        let helpers = picture.map { $0.helpers.count } ?? 0
+        return [picture?.state.word, to, helpers > 0 ? "\(helpers) helper\(helpers == 1 ? "" : "s")" : nil].compactMap { $0 }.joined(separator: " · ")
     }
 }
 

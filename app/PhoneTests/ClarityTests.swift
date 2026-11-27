@@ -41,6 +41,17 @@ struct ClarityTests {
         #expect(Inbox.unclaimed(b, work: w).map(\.id) == ["h8", "w9"])
     }
 
+    @Test func aDesktopWrapUpAskIsInTheInboxReadOnlyAndCounts() {
+        let w = work("""
+        {"agents": [{"to": "desk-1", "needs": [{"kind": "ask", "text": "Keep 20%?", "options": ["Keep", "Drop"], "from": "wrapup"},
+                                               {"kind": "question", "id": "4", "text": "answered through the question list"}]}]}
+        """)
+        let n = Inbox.needs(questions(#"{"questions": []}"#), threads: [], seen: [:], board: nil, work: w, now: now)
+        #expect(n.asks == [Inbox.Ask(to: "desk-1", text: "Keep 20%?", options: ["Keep", "Drop"])])
+        #expect(n.count == 1, "the person has to act, in that app; a question kind comes from /api/questions, not twice")
+        #expect(n.rows.map(\.id) == ["k-desk-1|Keep 20%?"])
+    }
+
     @Test func aQuestionRowShowsTwoAnswersOrTheRecommendedOneAndMore() {
         let qs = questions("""
         {"questions": [

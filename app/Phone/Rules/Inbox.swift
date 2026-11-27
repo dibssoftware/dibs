@@ -144,27 +144,45 @@ enum Inbox {
 
     // The Inbox (3.2): only what the person has to press a button on, and nobody else will. Its
     // length is the headline, the tab badge and the app icon's badge: the one red number.
+    // A Claude desktop wrap-up that asks the person something (/api/agents needs, kind "ask"). dibs
+    // can't answer it: the person answers in that app on the Mac, so the row only reads.
+    struct Ask: Hashable, Identifiable {
+        var to: String
+        var text: String
+        var options: [String]
+        var id: String { "\(to)|\(text)" }
+    }
+
+    static func asks(_ work: WorkList?) -> [Ask] {
+        (work?.agents ?? []).flatMap { a in
+            a.needs.filter { $0.kind == "ask" && !$0.text.isEmpty }.map { Ask(to: a.to, text: $0.text, options: $0.options) }
+        }
+    }
+
     struct Needs {
         var questions: [Question] = []
+        var asks: [Ask] = []
         var alerts: [DibsAlert] = []
         var handoffs: [PageBoard.Handoff] = []
         // Not counted, not listed in the Inbox: pinned in each conversation and in the catch-up.
         var decisions: [Decision] = []
-        var count: Int { questions.count + alerts.count + handoffs.count }
+        var count: Int { questions.count + asks.count + alerts.count + handoffs.count }
         var isEmpty: Bool { count == 0 }
-        var rows: [Row] { questions.map(Row.question) + alerts.map(Row.alert) + handoffs.map(Row.handoff) }
+        var rows: [Row] { questions.map(Row.question) + asks.map(Row.ask) + alerts.map(Row.alert) + handoffs.map(Row.handoff) }
     }
 
     // One Inbox row, in the order to deal with them: questions (one an agent is stopped on first),
     // urgent alerts, then work nobody took.
     enum Row: Identifiable, Hashable {
         case question(Question)
+        case ask(Ask)
         case alert(DibsAlert)
         case handoff(PageBoard.Handoff)
 
         var id: String {
             switch self {
             case let .question(q): "q-\(q.id)"
+            case let .ask(a): "k-\(a.id)"
             case let .alert(a): "a-\(a.id)"
             case let .handoff(h): "h-\(h.id)"
             }
@@ -173,7 +191,7 @@ enum Inbox {
 
     static func needs(_ list: QuestionList?, threads: [AgentThread], seen: [String: Double], board: PageBoard?, work: WorkList? = nil, now: Date = .now) -> Needs {
         let qs = questions(list)
-        return Needs(questions: qs.filter(\.waiting) + qs.filter { !$0.waiting }, alerts: urgentAlerts(board), handoffs: unclaimed(board, work: work),
+        return Needs(questions: qs.filter(\.waiting) + qs.filter { !$0.waiting }, asks: asks(work), alerts: urgentAlerts(board), handoffs: unclaimed(board, work: work),
                      decisions: decisions(threads, questions: list?.questions ?? [], seen: seen, now: now))
     }
 

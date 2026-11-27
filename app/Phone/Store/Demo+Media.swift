@@ -35,6 +35,9 @@ extension Demo {
           {"to": "api-server", "for": {"text": "Faster search with the new index", "from": "title"}, "state": "ready",
            "results": [{"text": "Deploy to staging worked", "ok": true, "at": \(before(130)), "from": "run", "run": 4799}],
            "latest": {"text": "Production deploy is queued behind the iOS archive.", "at": \(before(15))}},
+          {"to": "desktop-review", "for": {"text": "Review the v3 pricing copy", "from": "prompt"}, "state": "idle", "last": \(before(8)),
+           \(quiet ? "" : #""needs": [{"kind": "ask", "text": "Keep the annual discount at 20%, or drop it to 15%?", "options": ["Keep 20%", "Drop to 15%"], "from": "wrapup"}],"#)
+           "latest": {"text": "The pricing page copy is rewritten.", "at": \(before(8))}},
           {"to": "docs", "for": {"text": "Docs for API v3.2", "from": "title"}, "state": "ended",
            "latest": {"text": "The v3.2 docs are live.", "at": \(before(190))}}
          ],

@@ -72,6 +72,7 @@ struct JobsView: View {
             .frame(maxWidth: 760)
             .frame(maxWidth: .infinity)
         }
+        .barRoom()
         .backdrop()
         .refreshable {
             await store.refreshNow()

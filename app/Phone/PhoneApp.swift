@@ -233,10 +233,11 @@ struct RootView: View {
         }
     }
 
-    // On a conversation or a question the composer and the answer buttons need the room.
+    // On a conversation or a question the composer and the answer buttons need the room, and so
+    // does an Inbox with something to answer: its buttons would sit under the bar.
     private var hidesBar: Bool {
         switch nav.tab {
-        case .inbox: !nav.inboxPath.isEmpty
+        case .inbox: !nav.inboxPath.isEmpty || store.needsCount > 0
         case .agents: !nav.agentsPath.isEmpty
         case .mac: false
         case .agent: true

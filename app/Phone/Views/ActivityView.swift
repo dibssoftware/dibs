@@ -21,6 +21,7 @@ struct MacHistoryView: View {
             .frame(maxWidth: 760)
             .frame(maxWidth: .infinity)
         }
+        .barRoom()
         .backdrop()
         .task(id: Load(window: window, mac: store.current?.id)) {
             async let h: Void = data.load(.history, window, store)

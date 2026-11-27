@@ -77,7 +77,7 @@ struct PollCard: View {
                 Text(o).font(winner ? Typeface.callout.weight(.bold) : Typeface.callout).foregroundStyle(Palette.ink)
                     .multilineTextAlignment(.leading)
                 Spacer(minLength: 8)
-                Voters(names: (poll.votes[o] ?? []).filter { $0 != "person" }.map { store.known($0) })
+                if mine.contains(o) && !changing { Text("You").font(Typeface.footnote.weight(.semibold)).foregroundStyle(Palette.ink2) }
                 Text("\(n)").font(Typeface.footnote.weight(.semibold).monospacedDigit()).foregroundStyle(Palette.ink2)
             }
             .padding(.horizontal, 12).padding(.vertical, 10)
@@ -105,20 +105,5 @@ struct PollCard: View {
             picked = []
         }
         sending = false
-    }
-}
-
-// The agents who voted for an option, as small tiles.
-private struct Voters: View {
-    let names: [String]
-
-    var body: some View {
-        HStack(spacing: -5) {
-            ForEach(Array(names.prefix(3).enumerated()), id: \.offset) { _, n in
-                Tile(text: n, size: 18)
-                    .overlay(RoundedRectangle(cornerRadius: 5.4, style: .continuous).strokeBorder(Palette.surface, lineWidth: 1.5))
-            }
-        }
-        .accessibilityLabel(names.joined(separator: ", "))
     }
 }

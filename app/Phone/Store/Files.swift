@@ -62,8 +62,10 @@ extension PhoneStore {
         return await read(FolderListing.self, "/api/link/\(a.id)?path=\(path.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "")", loud: true)
     }
 
-    // Show on Mac: the Mac reveals it in Finder.
-    func reveal(_ a: Attachment) async -> Bool {
-        await post("/api/reveal", [("id", .string(a.id))] + (a.path.map { [("path", .string($0))] } ?? []))
+    // Show on Mac: the Mac reveals it in Finder. A kept file by its id; a live link by its id and
+    // the path under it ("" for the linked file or folder itself).
+    func reveal(_ a: Attachment, sub: String = "") async -> Bool {
+        a.live ? await post("/api/reveal", [("link", .string(a.id)), ("path", .string(sub))])
+            : await post("/api/reveal", [("file", .string(a.id))])
     }
 }

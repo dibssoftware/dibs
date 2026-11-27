@@ -44,6 +44,7 @@ struct InboxView: View {
         }
         .listStyle(.insetGrouped)
         .listSectionSpacing(10)
+        .barRoom()
         .scrollContentBackground(.hidden)
         .backdrop()
         .refreshable { await store.refreshNow() }
@@ -245,6 +246,7 @@ struct InboxRow: View {
     var body: some View {
         switch row {
         case .question(let q): QuestionRow(q: q, open: { open(.question(q.id)) })
+        case .ask(let a): AskRow(ask: a, open: { open(.thread(a.to)) })
         case .alert(let a): AlertRow(alert: a)
                 .swipeActions(edge: .trailing) { if store.level.canAct { Button("Dismiss") { Task { await dismiss(a) } } } }
         case .handoff(let h): HandoffRow(h: h)
@@ -346,6 +348,34 @@ private struct QuestionRow: View {
         let ok = await store.answer(q, o)
         sending = nil
         if ok { done += 1 } else { failed += 1 }
+    }
+}
+
+// A question from a Claude desktop session's wrap-up: dibs can't answer it, so it reads only and
+// says where to answer. Tapping it opens the agent.
+private struct AskRow: View {
+    @Environment(PhoneStore.self) private var store
+    let ask: Inbox.Ask
+    let open: () -> Void
+
+    var body: some View {
+        Button(action: open) {
+            HStack(alignment: .top, spacing: 12) {
+                Tile(text: store.known(ask.to))
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(store.known(ask.to)).font(Typeface.callout.weight(.semibold)).foregroundStyle(Palette.ink).lineLimit(1)
+                    Text(ask.text).font(Typeface.body).foregroundStyle(Palette.ink).lineLimit(4).multilineTextAlignment(.leading)
+                    if !ask.options.isEmpty {
+                        Text(ask.options.joined(separator: "  /  ")).font(Typeface.callout).foregroundStyle(Palette.ink2)
+                    }
+                    Text("Answer this in Claude on the Mac.").font(Typeface.footnote).foregroundStyle(Palette.ink3)
+                }
+                Spacer(minLength: 0)
+            }
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Opens the agent")
     }
 }
 
@@ -570,6 +600,7 @@ struct AgentsView: View {
         }
         .listStyle(.insetGrouped)
         .listSectionSpacing(14)
+        .barRoom()
         .scrollContentBackground(.hidden)
         .backdrop()
         .refreshable { await store.refreshNow() }
@@ -628,10 +659,12 @@ struct AgentRow: View {
                     Text(agent.forText)
                         .font(agent.unread > 0 ? Typeface.headline : Typeface.headline.weight(.medium))
                         .foregroundStyle(agent.state == .ended ? Palette.ink2 : Palette.ink)
-                        .lineLimit(size.isAccessibilitySize ? 3 : 1)
-                    Spacer(minLength: 6)
-                    Text(Span.ago(Date.now.timeIntervalSince(Date(ms: agent.last))).replacingOccurrences(of: " ago", with: ""))
-                        .font(Typeface.footnote).foregroundStyle(Palette.ink3)
+                        // What it's for is the row's most important line: it gets two before it's cut.
+                        .lineLimit(size.isAccessibilitySize ? 4 : 2)
+                        .multilineTextAlignment(.leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Text(Span.ago(Date.now.timeIntervalSince(Date(ms: agent.last))).replacingOccurrences(of: " ago", with: "").replacingOccurrences(of: "just now", with: "now"))
+                        .font(Typeface.footnote).foregroundStyle(Palette.ink3).fixedSize()
                     if agent.unread > 0 { Unread(count: agent.unread) }
                 }
                 if let two { LineText(line: two) }
@@ -716,4 +749,22 @@ struct TightLabel: LabelStyle {
     func makeBody(configuration: Configuration) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) { configuration.icon; configuration.title }
     }
+}
+
+// The bar above the tabs floats over the screen: while it shows, a list keeps that much room at
+// its foot, so its last row and its buttons can always be scrolled clear of it.
+private struct BarRoom: ViewModifier {
+    @Environment(PhoneStore.self) private var store
+    @Environment(\.horizontalSizeClass) private var width
+    // The tab accessory's height, and a little air.
+    static let height: CGFloat = 72
+
+    func body(content: Content) -> some View {
+        let shown = width != .regular && Picture.lead(store.agents.now) != nil
+        content.contentMargins(.bottom, shown ? Self.height : 0, for: .scrollContent)
+    }
+}
+
+extension View {
+    func barRoom() -> some View { modifier(BarRoom()) }
 }

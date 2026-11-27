@@ -288,8 +288,8 @@ struct RunDetail: Decodable, Sendable, Hashable {
     }
 }
 
-// A choice an agent made without the person, still open for them to look at
-// (GET /api/decisions?agent=<to>). Fine clears it; Change is a message.
+// A choice an agent made without the person, still open for them to look at: a two-way question
+// its thread shows it settled. Fine puts it away on this phone; Change is a message.
 struct OpenDecision: Decodable, Sendable, Hashable, Identifiable {
     var id: String
     var text: String
@@ -319,20 +319,4 @@ struct OpenDecision: Decodable, Sendable, Hashable, Identifiable {
         let base = chose.map { c in text.hasSuffix("?") ? "\(c)." : "\(text.trimmingCharacters(in: .punctuationCharacters)): \(c)." } ?? text
         return base
     }
-}
-
-// Either shape the engine may send for decisions: a bare list or { decisions: [...] }.
-struct DecisionList: Decodable, Sendable {
-    var decisions: [OpenDecision]
-
-    init(from decoder: Decoder) throws {
-        if let list = try? decoder.singleValueContainer().decode([Lenient<OpenDecision>].self) {
-            decisions = list.compactMap(\.value)
-            return
-        }
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        decisions = (c.lenient(.decisions) as [Lenient<OpenDecision>]?)?.compactMap(\.value) ?? []
-    }
-
-    enum CodingKeys: String, CodingKey { case decisions }
 }

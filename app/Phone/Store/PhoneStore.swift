@@ -343,11 +343,11 @@ final class PhoneStore {
         await talk("/api/tell", [("to", .string(to)), ("text", .string(text))])
     }
 
-    // An option under one of the agent's messages: sent as the person's words, tied to that message.
+    // An option under one of the agent's messages: sent as the person's words. The engine's
+    // `answers` on /api/tell names a question id (it answers that question), so a plain message's
+    // option goes without it; the conversation ties the reply to its message by its words.
     func reply(_ to: String, option: String, answering messageId: String?) async -> Bool {
-        var body: [(String, JS)] = [("to", .string(to)), ("text", .string(option))]
-        if let messageId { body.append(("answers", .string(messageId))) }
-        return await talk("/api/tell", body)
+        await talk("/api/tell", [("to", .string(to)), ("text", .string(option))])
     }
 
     // A vote on a poll, as dibs poll vote. Through the relay a signed body is flat strings, so the
@@ -368,12 +368,11 @@ final class PhoneStore {
 
     // MARK: Decisions an agent made without the person (pinned in its conversation)
 
-    // Its open decisions: the engine's list, else the ones its thread shows from the last day,
-    // less those the person said were fine on this phone.
+    // Its open decisions: the two-way questions its thread shows it settled in the last day, less
+    // those the person said were fine on this phone. The engine's /api/decisions is the pending
+    // list (questions, polls, needs-you notes), not these, so they're worked out here.
     func decisions(_ to: String) async -> [OpenDecision] {
-        let path = "/api/decisions?agent=\(to.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? to)"
-        if !demo, let list = await read(DecisionList.self, path) { return list.decisions.filter { !$0.cleared } }
-        return localDecisions(to)
+        localDecisions(to)
     }
 
     func localDecisions(_ to: String) -> [OpenDecision] {
@@ -384,12 +383,11 @@ final class PhoneStore {
 
     private(set) var finedDecisions: Set<String> = Set(UserDefaults.standard.stringArray(forKey: "fined") ?? [])
 
-    // Fine: looked at. It changes nothing the agent does, so no Face ID.
+    // Fine: looked at. It changes nothing the agent does, so it's kept on this phone; the engine's
+    // clear dismisses pending questions, which would end a waiting agent's wait.
     func fine(_ d: OpenDecision) async {
         finedDecisions.insert(d.id)
         UserDefaults.standard.set(Array(finedDecisions), forKey: "fined")
-        guard !demo, level.canAct, let link else { return }
-        _ = try? await link.call("POST", "/api/decisions/\(d.id)/clear", body: .object([]))
     }
 
     // MARK: Seen
@@ -403,7 +401,8 @@ final class PhoneStore {
         guard !fresh.isEmpty else { return }
         for i in fresh { sentSeen.insert("\(to)|\(i)") }
         guard !demo, level.marksRead, let link else { return }
-        Task { _ = try? await link.call("POST", "/api/seen", body: .object([("to", .string(to)), ("ids", .string(fresh.joined(separator: "\n")))])) }
+        // The engine marks the thread read up to now, which marks every line on screen seen.
+        Task { _ = try? await link.call("POST", "/api/seen", body: .object([("to", .string(to))])) }
     }
 
     // The app icon's badge is the Inbox's count, as the tab's is.
