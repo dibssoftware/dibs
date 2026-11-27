@@ -18,6 +18,9 @@ struct DibsAlert: Decodable, Sendable, Hashable, Identifiable {
     var since: Double
     var resolvedAt: Double?
     var dismissed: Bool?
+    // The command that fixes it, for agents to type (0.0.192). Never shown to the person: the
+    // phone turns it into a button (AlertFix).
+    var run: String?
 
     var open: Bool { resolvedAt == nil }
     var sinceDate: Date { Date(ms: since) }

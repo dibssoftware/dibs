@@ -17,9 +17,9 @@ extension Demo {
              "caps": [{"who": "api-server", "prio": "low", "by": "the person"}],
              "alerts": [
               {"id": "wait:sim", "cause": "wait", "level": "warn", "title": "web-app has waited 14 min for the simulator",
-               "why": "ios-release's archive holds it and runs long.", "fix": "Let web-app go first, or wait about 4 min.", "since": \(ago(14)), "dismissed": false},
+               "why": "ios-release's archive holds it and runs long.", "fix": "Let web-app go first, or wait about 4 min.", "job": 4818, "run": "dibs boost 4818 urgent -m \\"why\\"", "since": \(ago(14)), "dismissed": false},
               {"id": "ended:4803", "cause": "ended", "level": "note", "title": "Full test suite on main failed",
-               "why": "web-app/tests's run exited with code 1 after 3 min.", "fix": "Read its output: dibs why 4803.", "job": 4803, "since": \(ago(71)), "dismissed": false},
+               "why": "web-app/tests's run exited with code 1 after 3 min.", "fix": "Ask web-app's tests helper what failed.", "job": 4803, "since": \(ago(71)), "dismissed": false},
               {"id": "memory", "cause": "memory", "level": "urgent", "title": "Memory ran low", "fix": "Close Xcode windows you aren't using.", "since": \(ago(180)), "resolvedAt": \(ago(150))},
               {"id": "disk", "cause": "disk", "level": "warn", "title": "Disk under 10 GB", "fix": "dibs cleared caches and freed 31 GB.", "since": \(ago(400)), "resolvedAt": \(ago(390))}
              ]}

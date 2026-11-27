@@ -154,3 +154,23 @@ struct JobSheetWordsTests {
         }
     }
 }
+
+@Suite("An alert's fix as a button")
+struct AlertFixTests {
+    @Test("the command for agents becomes the job action the phone performs, never text")
+    func actions() {
+        #expect(AlertFix.action(#"dibs boost 26745 urgent -m "why""#)! == (Jobs.Action.first, 26745))
+        #expect(AlertFix.action("dibs boost 26745 high -m \"why\"")! == (Jobs.Action.first, 26745))
+        #expect(AlertFix.action("dibs boost 12 normal")! == (Jobs.Action.normal, 12))
+        #expect(AlertFix.action("dibs stop 26740 --owner web-app")! == (Jobs.Action.stop, 26740))
+        #expect(AlertFix.title(.first) == "Let it go first")
+    }
+
+    @Test("a fix that isn't a job action gets no button")
+    func none() {
+        #expect(AlertFix.action(nil) == nil)
+        #expect(AlertFix.action("kill 4412") == nil)
+        #expect(AlertFix.action(#"dibs ask "crash in dibs run""#) == nil)
+        #expect(AlertFix.action("dibs service install relay") == nil)
+    }
+}

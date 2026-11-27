@@ -470,7 +470,9 @@ private struct AlertRow: View {
                 }
                 Text(alert.fix).font(Typeface.callout).foregroundStyle(Palette.ink).fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 8) {
-                    if let j = alert.job.flatMap({ id in store.board?.jobs.first { $0.id == id } }) {
+                    if store.level.canAct, AlertFix.action(alert.run) != nil {
+                        AlertFixButton(alert: alert)
+                    } else if let j = alert.job.flatMap({ id in store.board?.jobs.first { $0.id == id } }) {
                         Button("Open the job") { job = j }.buttonStyle(.dibs)
                     }
                     if store.level.canAct {
@@ -831,4 +833,48 @@ private struct BarRoom: ViewModifier {
 
 extension View {
     func barRoom() -> some View { modifier(BarRoom()) }
+}
+
+// An alert's fix as one tap, when it's something the phone can do to a job still on the board:
+// "Let it go first", "Stop it" (which asks first). Nothing when the fix isn't a job action.
+struct AlertFixButton: View {
+    @Environment(PhoneStore.self) private var store
+    let alert: DibsAlert
+    @State private var acting = false
+    @State private var stopping = false
+    @State private var done = 0
+
+    private var fix: (action: Jobs.Action, job: PageBoard.Job)? {
+        guard let f = AlertFix.action(alert.run), let j = store.board?.jobs.first(where: { $0.id == f.job }) else { return nil }
+        return (f.action, j)
+    }
+
+    var body: some View {
+        if store.level.canAct, let f = fix {
+            Button {
+                if f.action == .stop { stopping = true } else { Task { await perform(f.action, f.job) } }
+            } label: {
+                HStack(spacing: 6) {
+                    Text(AlertFix.title(f.action))
+                    if acting { ProgressView().controlSize(.small) }
+                }
+                // One line: "Let it go first" broke after "Let it" beside Open the job and Dismiss.
+                .fixedSize()
+            }
+            .buttonStyle(.dibsPrimary)
+            .disabled(acting)
+            .sensoryFeedback(.success, trigger: done)
+            .confirmationDialog(Jobs.stopTitle(f.job), isPresented: $stopping, titleVisibility: .visible) {
+                Button(Jobs.stopButton(f.job), role: .destructive) { Task { await perform(.stop, f.job) } }
+            } message: {
+                Text(Jobs.stopWarning(f.job))
+            }
+        }
+    }
+
+    private func perform(_ a: Jobs.Action, _ j: PageBoard.Job) async {
+        acting = true
+        if await store.act(a, on: j) { done += 1 }
+        acting = false
+    }
 }

@@ -67,6 +67,7 @@ struct UrgentAlertCard: View {
         let onBoard = alert.job.flatMap { id in store.board?.jobs.first { $0.id == id } }
         if onBoard != nil || store.level.canAct {
             HStack(spacing: 16) {
+                AlertFixButton(alert: alert)
                 if let onBoard {
                     Button("Open the job") { job = onBoard }.font(Typeface.callout.weight(.semibold))
                 }

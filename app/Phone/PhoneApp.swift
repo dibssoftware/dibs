@@ -200,7 +200,8 @@ struct RootView: View {
             // Mac is called.
             Tab("Inbox", systemImage: "tray", value: Navigator.Tab.inbox) { InboxTab() }
                 .badge(store.needsCount)
-            Tab("Agents", systemImage: "person.2", value: Navigator.Tab.agents) { AgentsTab() }
+            // The dibs ticket, the app's own mark (the owner's pick over person.2).
+            Tab("Agents", image: "TabTicket", value: Navigator.Tab.agents) { AgentsTab() }
             Tab("Mac", systemImage: "desktopcomputer", value: Navigator.Tab.mac) { MacTab() }
                 .badge(store.board?.alertCount ?? 0)
             // The iPad's sidebar lists each live session by what it's for; picking one opens its conversation.

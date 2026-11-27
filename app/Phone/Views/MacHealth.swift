@@ -134,6 +134,7 @@ private struct MacAlertCard: View {
             }
             .fixedSize(horizontal: false, vertical: true)
             .accessibilityElement(children: .combine)
+            AlertFixButton(alert: a)
             if store.level.canAct {
                 Button {
                     busy = true

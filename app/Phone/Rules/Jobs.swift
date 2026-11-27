@@ -290,3 +290,38 @@ enum Level: Equatable {
     // What to run on the Mac to let this phone answer and message, then pair again.
     var limitCommand: String? { self == .talk ? nil : "dibs pair --remote --allow-talk" }
 }
+
+// The fix an alert offers as a button the phone performs, read from the command it carries for
+// agents (`run`, which the person never sees): "dibs boost 26745 urgent" is Let it go first on
+// job 26745, "dibs stop 26740 --owner x" is Stop it on 26740. nil when it's not a job action.
+enum AlertFix {
+    static func action(_ run: String?) -> (action: Jobs.Action, job: Int)? {
+        let w = (run ?? "").split(separator: " ").map(String.init)
+        guard w.count >= 3, w[0] == "dibs", let id = Int(w[2].trimmingCharacters(in: CharacterSet(charactersIn: "#"))) else { return nil }
+        switch w[1] {
+        case "boost":
+            switch w.count > 3 ? w[3] : "" {
+            case "urgent", "high": return (.first, id)
+            case "normal": return (.normal, id)
+            case "low", "idle": return (.last, id)
+            default: return nil
+            }
+        case "stop": return (.stop, id)
+        case "pause": return (.pause, id)
+        case "resume": return (.resume, id)
+        default: return nil
+        }
+    }
+
+    // The button's words: what the person gets, not the command.
+    static func title(_ a: Jobs.Action) -> String {
+        switch a {
+        case .first: "Let it go first"
+        case .normal: "Give it its usual place"
+        case .last: "Let others go first"
+        case .pause: "Pause it"
+        case .resume: "Resume it"
+        case .stop: "Stop it"
+        }
+    }
+}
