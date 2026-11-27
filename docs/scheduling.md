@@ -58,7 +58,7 @@ The board flags a running job past what it was handed by more than 10%: `[over: 
 ```
 
 ```bash
-dibs run quota:asc --cost 3 -- ./upload-screenshots.sh   # takes 3 tokens when it starts
+dibs run quota:asc --cost 3 -m "upload the new App Store screenshots" -- ./upload-screenshots.sh   # takes 3 tokens when it starts
 ```
 
 A bucket holds at most `limit` tokens and refills `limit` every `per`, smoothly. A job waits until its bucket has `--cost` tokens (default 1), after anyone ahead of it for the same bucket, so a big request isn't passed forever by small ones. Tokens come back with time, not when a job ends. A quota costs no slots, memory or cores; combine it with a resource (`dibs run quota:asc,deploy -- ...`) when the work needs one. The board lists every bucket and what's left in it.
@@ -72,7 +72,7 @@ A project whose suite always needs the same resource, ports and sizes can name t
 ```
 
 ```bash
-dibs run playwright:web -m "e2e" -- npm run e2e   # playwright, $WEB and $API set, planned at 3G and 2 cores
+dibs run playwright:web -m "end-to-end tests for checkout" -- npm run e2e   # playwright, $WEB and $API set, planned at 3G and 2 cores
 ```
 
 A profile sets `res` (one name, a comma list or an array), `ports`, `mem`, `cpu`, `disk` and `est`. Flags on the command line win over it. `dibs when` and `dibs hold` take profiles too. A profile's name can't be a resource's or start with `files:` or `quota:`, and a bad one fails every call with its key named.

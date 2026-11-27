@@ -20,6 +20,7 @@ import { now, callerPid, clock } from './util.mjs';
 import { sessionFiles } from './proc.mjs';
 import { read as readPosts, tasks, QUIET_AFTER, EXPIRE_AFTER } from './progress.mjs';
 import { quoted } from './style.mjs';
+import { described } from './declare.mjs';
 
 // Which runs look stuck and which used more memory than they asked for is
 // decided where the board decides it (stuckLeases, l.overAsk), so the notice
@@ -30,7 +31,7 @@ export const NOTICE_EVERY = 20e3;
 let last = 0;
 const sent = new Set();
 
-const what = l => `#${l.id} (${l.purpose ? `"${l.purpose}", ` : ''}${(l.cmd || l.res.join(',')).slice(0, 60)})`;
+const what = l => `#${l.id} ("${described(l)}"${l.cmd ? `, ${l.cmd.slice(0, 60)}` : ''})`;
 
 // [lease, once, text, quiet] for each notice the state holds, for the lease's agent. quiet: it
 // asks nothing of the agent now, so it doesn't wake a dibs listen (src/talk.mjs notify).

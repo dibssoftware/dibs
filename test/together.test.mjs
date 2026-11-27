@@ -77,8 +77,8 @@ test('a message to everyone wakes an agent outside Claude Code that is listening
 
 test('dibs halt holds every new job until it is lifted, lets running jobs go on, tells every running agent once, and names who did it', async t => {
   const w = setup(t, [{ pid: process.pid, sessionId: 'sess-a', name: 'web-app' }]);
-  const running = later(t, w, 'a1', ['run', 'test', '-m', 'long suite', '--', 'sleep', '60']);
-  await until(() => board(w.home, w.opts()).held.some(l => l.purpose === 'long suite'));
+  const running = later(t, w, 'a1', ['run', 'test', '-m', 'long suite for this check', '--', 'sleep', '60']);
+  await until(() => board(w.home, w.opts()).held.some(l => l.purpose === 'long suite for this check'));
 
   const bare = dibs(w, 'lead', ['halt', '--for', '10m'], as());
   assert.equal(bare.code, 2, 'an agent says why');
@@ -88,7 +88,7 @@ test('dibs halt holds every new job until it is lifted, lets running jobs go on,
   assert.match(flat(r.out), /^No new dibs job starts on this machine until .+ \(set by lead: "restarting the mini"\)\. That's 10m00s from now\. Jobs already running go on\.\nSent to 1 agent: web-app\./);
   assert.match(told(w, 'sess-a'), /Message from lead \(another agent, not the person\) to every agent: No new dibs job starts on this machine until .+ \(set by lead: "restarting the mini"\)\. Jobs already running go on\./);
 
-  const refused = dibs(w, 'a2', ['run', 'test', '--no-wait', '--', 'true']);
+  const refused = dibs(w, 'a2', ['run', '-m', 'check how dibs handles this', 'test', '--no-wait', '--', 'true']);
   assert.equal(refused.code, 75);
   assert.match(flat(refused.err), /the hold on new jobs to lift \(until .+, set by lead: "restarting the mini"\)/);
   const waiting = later(t, w, 'a2', ['run', 'test', '-m', 'after the hold', '--', 'echo', 'started']);
@@ -96,7 +96,7 @@ test('dibs halt holds every new job until it is lifted, lets running jobs go on,
   const b = board(w.home, w.opts());
   assert.equal(b.halt.by, 'lead');
   assert.equal(b.halt.reason, 'restarting the mini');
-  assert.ok(b.held.some(l => l.purpose === 'long suite'), 'a running job goes on');
+  assert.ok(b.held.some(l => l.purpose === 'long suite for this check'), 'a running job goes on');
   assert.match(flat(dibs(w, 'viewer', []).out), /No new dibs job starts until .+ \(set by lead: "restarting the mini"\)\. Running jobs go on\. Lift it: dibs halt off/);
   assert.equal(running.exitCode, null);
 
@@ -117,7 +117,7 @@ test('a halt lifts itself at its time: a job waiting on it starts then, with nob
   const at = Date.now();
   // The person may skip the reason.
   assert.equal(dibs(w, 'person', ['halt', '--for', '4s'], owner).code, 0);
-  const p = later(t, w, 'a1', ['run', 'test', '--', 'echo', 'ran']);
+  const p = later(t, w, 'a1', ['run', '-m', 'check how dibs handles this', 'test', '--', 'echo', 'ran']);
   await until(() => p.exitCode !== null || board(w.home, w.opts()).waiting.length > 0);
   assert.equal(p.exitCode, null, 'it waited for the halt');
   assert.equal(await p.done, 0, p.err);

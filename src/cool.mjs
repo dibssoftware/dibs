@@ -22,6 +22,7 @@ import { watchBroker } from './broker.mjs';
 import { progressScan, unsaidScan } from './notices.mjs';
 import { scan as scanAlerts, CPU_FILE } from './alerts.mjs';
 import { say, sleep, now, noSpace, gb } from './util.mjs';
+import { described } from './declare.mjs';
 
 const PIDFILE = path.join(HOME, 'cool.pid');
 const LOG = path.join(HOME, 'cool.log');
@@ -113,7 +114,7 @@ export function pressureOnce(cfg, track, read = memPressure) {
       const used = measured(l) || l.mem;
       fs.appendFileSync(LOG, `${new Date().toISOString()} memory pressure still critical with jobs paused: stopped ${l.who} ${l.res.join(',')} (${l.prio || 'normal'}), using ${gb(used)}, to run again at the front of its line: ${l.cmd.slice(0, 60)}\n`);
       event({ kind: 'requeue', id: l.id, res: l.res, who: l.who, agent: l.agent, prio: l.prio || 'normal', why: 'memory', mem: used, booked: l.mem });
-      notify(l, `requeue:#${l.id}`, `your job #${l.id} (${l.purpose ? `"${l.purpose}", ` : ''}${l.cmd.slice(0, 60)}) was paused for memory pressure, and pausing frees no memory`
+      notify(l, `requeue:#${l.id}`, `your job #${l.id} ("${described(l)}", ${l.cmd.slice(0, 60)}) was paused for memory pressure, and pausing frees no memory`
         + ` (a stopped job's memory goes to swap), so with the pressure still critical dibs stopped it. Its dibs run put it back at the front of its line and runs it again`
         + ` from the start once there's room. Don't run it again yourself, and don't end it: the same tool call carries on.`);
       return { act: 'requeue', leases: [l] };
@@ -143,7 +144,7 @@ export function diskOnce(cfg, track, m = machine()) {
       fs.appendFileSync(LOG, `${new Date().toISOString()} ${why}: stopped ${l.who} ${l.res.join(',')} (${l.prio || 'normal'}), `
         + `${over ? `using ${gb(used)} of the ${gb(l.mem)} it booked` : 'paused for the disk'}, to run again at the front of its line: ${l.cmd.slice(0, 60)}\n`);
       event({ kind: 'requeue', id: l.id, res: l.res, who: l.who, agent: l.agent, prio: l.prio || 'normal', why: l.requeue.why, mem: used || l.mem, booked: l.mem, diskFree: m.diskFree });
-      const job = `your job #${l.id} (${l.purpose ? `"${l.purpose}", ` : ''}${l.cmd.slice(0, 60)})`;
+      const job = `your job #${l.id} ("${described(l)}", ${l.cmd.slice(0, 60)})`;
       notify(l, `requeue:#${l.id}`, (over
         ? `${job} was using ${gb(used)} of memory, far more than the ${gb(l.mem)} it booked, while swap filled the disk, so dibs stopped it.`
           + ` Its dibs run put it back at the front of its line booked at what it really used, and runs it again from the start once that much memory is really free.`
@@ -159,7 +160,7 @@ export function diskOnce(cfg, track, m = machine()) {
   for (const l of ls) {
     fs.appendFileSync(LOG, `${new Date().toISOString()} disk ${act === 'pause' ? `low (${(m.diskFree / 1024 ** 3).toFixed(1)}G free, under ${(diskLine(cfg) / 1024 ** 3).toFixed(1)}G and filling): paused` : 'has room again, or has held still: resumed'} ${l.who} ${l.res.join(',')} (${l.prio || 'normal'}): ${l.cmd.slice(0, 60)}\n`);
     // Its agent hears it now, through the hook, not only when the tool call returns: it may need to save work or free space.
-    if (act === 'pause') notify(l, `diskpause:#${l.id}:${l.pausedAt}`, `your job #${l.id} (${l.purpose ? `"${l.purpose}", ` : ''}${l.cmd.slice(0, 60)}) is paused: free disk is low `
+    if (act === 'pause') notify(l, `diskpause:#${l.id}:${l.pausedAt}`, `your job #${l.id} ("${described(l)}", ${l.cmd.slice(0, 60)}) is paused: free disk is low `
       + `(${(m.diskFree / 1024 ** 3).toFixed(1)} GB) and still falling${hogHint()}. It keeps its lease and its place and resumes once there's room. `
       + "Free what you can of your own: build output, scratch folders and merged worktrees your session made. Don't end the job or run it again.");
   }
@@ -180,7 +181,7 @@ function hardOnce(m) {
   if (l) {
     fs.appendFileSync(LOG, `${new Date().toISOString()} disk at ${free}, under ${gb(HARD_STOP)}: hard stop, paused ${l.who} ${l.res.join(',')} (${l.prio || 'normal'}), writing fastest: ${l.cmd.slice(0, 60)}\n`);
     event({ kind: 'pause', id: l.id, res: l.res, who: l.who, prio: l.prio || 'normal', why: 'hard stop', diskFree: m.diskFree });
-    notify(l, `hardstop:#${l.id}:${l.pausedAt}`, `your job #${l.id} (${l.purpose ? `"${l.purpose}", ` : ''}${l.cmd.slice(0, 60)}) is paused: free disk is down to ${free}, `
+    notify(l, `hardstop:#${l.id}:${l.pausedAt}`, `your job #${l.id} ("${described(l)}", ${l.cmd.slice(0, 60)}) is paused: free disk is down to ${free}, `
       + `under the ${gb(HARD_STOP).replace(/G$/, ' GB')} where every job on the machine is about to fail, and it was writing the most. It resumes once there's ${gb(HARD_RESUME).replace(/G$/, ' GB')}. `
       + "Free what you can of your own now: build output, scratch folders and merged worktrees your session made. Don't end the job or run it again.");
   }

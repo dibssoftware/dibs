@@ -42,7 +42,7 @@ test('a code from dibs pair --machine joins a new machine in one step; it takes 
   bg(t, hn, ['worker']);
   await until(() => machinesOf(c.h0).machines.some(m => m.name === 'newbox'));
   const proj = gitProject(t);
-  const r = sync(c.h0, ['run', 'test', '--on', 'newbox', '--', 'sh', '-c', 'echo ran on newbox'], { cwd: proj });
+  const r = sync(c.h0, ['run', '-m', 'check how dibs handles this', 'test', '--on', 'newbox', '--', 'sh', '-c', 'echo ran on newbox'], { cwd: proj });
   assert.equal(r.code, 0, r.err);
   assert.match(r.out, /ran on newbox/);
 

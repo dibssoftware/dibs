@@ -4,11 +4,11 @@ Schedule a run for a time, or for when something else ends. `dibs later` records
 
 ```bash
 dibs later sim --at 02:00 -m "ios snapshot suite" -- ./snapshots.sh
-dibs later test --in 3h -- npm test
-dibs later test --after web-app -- npm run smoke          # when everything web-app holds or waits for now has ended
-dibs later test --after web-app:deploy -- npm run smoke   # only its deploy
-dibs later test --after 42 -- npm run smoke               # #42 on the board
-dibs later deploy --after-ok l3 -- ./ship.sh              # after later job l3, only if it exited 0
+dibs later test --in 3h -m "rerun the flaky suite once the API is back" -- npm test
+dibs later test --after web-app -m "smoke tests on what web-app shipped" -- npm run smoke   # when everything web-app holds or waits for now has ended
+dibs later test --after web-app:deploy -m "smoke tests on the new deploy" -- npm run smoke   # only its deploy
+dibs later test --after 42 -m "smoke tests once the build lands" -- npm run smoke   # #42 on the board
+dibs later deploy --after-ok l3 -m "ship the docs if the tests pass" -- ./ship.sh   # after later job l3, only if it exited 0
 dibs later list [--json]
 dibs later cancel l3
 ```

@@ -29,7 +29,7 @@ const stopped = pgid => allStopped(pgid);
 // A job that counts as fast as it can, so a stopped one is easy to see.
 function counter(t, h, agent, res, prio = 'normal') {
   const file = path.join(h, `count-${agent}`);
-  const p = bg(t, h, ['run', res, '-p', prio, '-m', 'counting', '--', 'sh', '-c', `i=0; while :; do i=$((i+1)); echo $i > '${file}'; sleep 0.05; done`], { agent });
+  const p = bg(t, h, ['run', res, '-p', prio, '-m', 'counting for this check', '--', 'sh', '-c', `i=0; while :; do i=$((i+1)); echo $i > '${file}'; sleep 0.05; done`], { agent });
   p.count = () => { try { return Number(fs.readFileSync(file, 'utf8')) || 0; } catch { return 0; } };
   p.lease = () => held(h, agent);
   return p;
@@ -45,7 +45,7 @@ async function runs(p, ms = 30e3) {
 // Holds t until the gate file appears, so the waiters behind it stay waiting.
 function blocker(t, h) {
   const gate = path.join(h, 'gate');
-  const p = bg(t, h, ['run', 't', '--', 'sh', '-c', `while [ ! -f '${gate}' ]; do sleep 0.1; done`], { agent: 'first' });
+  const p = bg(t, h, ['run', '-m', 'check how dibs handles this', 't', '--', 'sh', '-c', `while [ ! -f '${gate}' ]; do sleep 0.1; done`], { agent: 'first' });
   p.open = () => fs.writeFileSync(gate, '');
   return p;
 }
@@ -55,9 +55,9 @@ test('boost re-ranks a waiter: the boosted one goes first and the board says the
   const order = path.join(h, 'order');
   const first = blocker(t, h);
   await until(() => held(h, 'first'));
-  const early = bg(t, h, ['run', 't', '--', 'sh', '-c', `echo early >> '${order}'`], { agent: 'early' });
+  const early = bg(t, h, ['run', '-m', 'check how dibs handles this', 't', '--', 'sh', '-c', `echo early >> '${order}'`], { agent: 'early' });
   await until(() => waiter(h, 'early'));
-  const late = bg(t, h, ['run', 't', '-p', 'low', '--', 'sh', '-c', `echo late >> '${order}'`], { agent: 'late' });
+  const late = bg(t, h, ['run', '-m', 'check how dibs handles this', 't', '-p', 'low', '--', 'sh', '-c', `echo late >> '${order}'`], { agent: 'late' });
   await until(() => waiter(h, 'late'));
   assert.deepEqual(board(h).waiting.map(q => q.who), ['early', 'late']);
   const id = waiter(h, 'late').id;
@@ -81,7 +81,7 @@ test('pausing a job that forks all the time stops every process in it, even one 
   // race is rarer still: this passed 3 runs of 3 on 0.0.105. It guards that every process
   // stops, not the race itself.
   const h = home(t);
-  const job = bg(t, h, ['run', 't', '-m', 'forking', '--', 'sh', '-c', 'while :; do sleep 3 & sleep 0.005; done'], { agent: 'forks' });
+  const job = bg(t, h, ['run', 't', '-m', 'forking for this check', '--', 'sh', '-c', 'while :; do sleep 3 & sleep 0.005; done'], { agent: 'forks' });
   await until(() => held(h, 'forks')?.pgid);
   const { id, pgid } = held(h, 'forks');
   for (let i = 0; i < 10; i++) {
@@ -128,7 +128,7 @@ test('boost of a running low job moves it off background priority, and back', { 
   assert.equal(l.background, false);
   assert.match(dibs(h, ['--detail'], { agent: 'viewer' }).out, /\[high\]  \[boosted by owner\]/);
   // An urgent waiter can't pause a high job, so it waits instead.
-  const urgent = bg(t, h, ['run', 't', '-p', 'urgent', '-m', 'now', '--', 'true'], { agent: 'boss' });
+  const urgent = bg(t, h, ['run', 't', '-p', 'urgent', '-m', 'now for this check', '--', 'true'], { agent: 'boss' });
   await until(() => waiter(h, 'boss'));
   assert.equal(held(h, 'slow').pausedAt, undefined);
   assert.equal(await runs(job), true);
@@ -191,7 +191,7 @@ test('a resource marked pausable: false is not paused without --force, and the r
 test('stop kills the whole tree like a crash, and the agent sees "stopped by the owner"', { skip: posixOnly("pausing needs SIGSTOP, which Windows doesn't have") }, async t => {
   const h = home(t);
   const kid = path.join(h, 'kid');
-  const job = bg(t, h, ['run', 't', '--', 'sh', '-c', `sleep 300 & echo ${shPid('$!')} > '${kid}'; wait`], { agent: 'runaway' });
+  const job = bg(t, h, ['run', '-m', 'check how dibs handles this', 't', '--', 'sh', '-c', `sleep 300 & echo ${shPid('$!')} > '${kid}'; wait`], { agent: 'runaway' });
   await until(() => held(h, 'runaway')?.pgid && fs.existsSync(kid) && fs.readFileSync(kid, 'utf8').trim());
   const child = Number(fs.readFileSync(kid, 'utf8'));
   const { id } = held(h, 'runaway');
@@ -208,7 +208,7 @@ test('stop kills the whole tree like a crash, and the agent sees "stopped by the
   const first = blocker(t, h);
   await until(() => held(h, 'first'));
   const ran = path.join(h, 'ran');
-  const w = bg(t, h, ['run', 't', '--', 'touch', ran], { agent: 'queued' });
+  const w = bg(t, h, ['run', '-m', 'check how dibs handles this', 't', '--', 'touch', ran], { agent: 'queued' });
   await until(() => waiter(h, 'queued'));
   assert.match(owner(h, ['stop', String(waiter(h, 'queued').id)]).out, /took #\d+ queued out of line/);
   assert.equal(await w.done, 143);
@@ -231,11 +231,11 @@ test('cap holds an agent at a priority: its waiters now and its new requests, un
   assert.match(r.out, /#\d+ pushy's t wait: urgent -> low/);
   assert.equal(waiter(h, 'pushy').prio, 'low');
   // A new request from the same agent waits at the cap, and is told.
-  const fresh = bg(t, h, ['run', 't', '-p', 'high', '-m', 'also urgent', '--', 'true'], { agent: 'pushy', env: { DIBS_AS: 'two' } });
+  const fresh = bg(t, h, ['run', 't', '-p', 'high', '-m', 'also urgent for this check', '--', 'true'], { agent: 'pushy', env: { DIBS_AS: 'two' } });
   await until(() => board(h).waiting.filter(q => q.who === 'pushy').length === 2);
   await until(() => /the person at this machine capped pushy's work at low priority, so this waits and runs at low, not high/.test(fresh.err));
   assert.ok(board(h).waiting.filter(q => q.who === 'pushy').every(q => q.prio === 'low' && q.owner.act === 'cap'));
-  const calm = bg(t, h, ['run', 't', '--', 'true'], { agent: 'calm' });
+  const calm = bg(t, h, ['run', '-m', 'check how dibs handles this', 't', '--', 'true'], { agent: 'calm' });
   await until(() => waiter(h, 'calm'));
   assert.equal(board(h).waiting[0].who, 'calm', 'a normal request arriving later goes ahead of the capped ones');
   const text = dibs(h, ['--detail'], { agent: 'viewer' }).out;
@@ -288,17 +288,17 @@ test("an agent's urgent gets what the person's does: past memory pressure, and p
   // load, it can go 30 s and more without a core (2026-11-01).
   await until(() => held(h, 'theirs')?.pgid);
   const ran = path.join(h, 'ran');
-  const me = bg(t, h, ['run', 't', '-p', 'urgent', '-m', 'broken build', '--', 'touch', ran], { agent: 'me', env: { CLAUDECODE: '1' } });
+  const me = bg(t, h, ['run', 't', '-p', 'urgent', '-m', 'broken build for this check', '--', 'touch', ran], { agent: 'me', env: { CLAUDECODE: '1' } });
   await until(() => fs.existsSync(ran));
   assert.equal(await me.done, 0);
   // Under memory pressure, an agent's urgent asked for with -p starts on top of what runs.
   fs.writeFileSync(path.join(h, 'config.json'), JSON.stringify({ resources: { two: { slots: 2, mem: '0.1G', cpu: 1 } } }));
   const pressure = { CLAUDECODE: '1', DIBS_FAKE_MACHINE: JSON.stringify({ ...MACHINE, vmPressure: 2 }) };
   const gate = path.join(h, 'gate');
-  const first = bg(t, h, ['run', 'two', '--', 'sh', '-c', `while [ ! -f '${gate}' ]; do sleep 0.1; done`], { agent: 'first' });
+  const first = bg(t, h, ['run', '-m', 'check how dibs handles this', 'two', '--', 'sh', '-c', `while [ ! -f '${gate}' ]; do sleep 0.1; done`], { agent: 'first' });
   await until(() => held(h, 'first'));
   const ran2 = path.join(h, 'ran2');
-  const urgent = bg(t, h, ['run', 'two', '-p', 'urgent', '-m', 'person waiting', '--', 'touch', ran2], { agent: 'me', env: pressure });
+  const urgent = bg(t, h, ['run', 'two', '-p', 'urgent', '-m', 'person waiting for this check', '--', 'touch', ran2], { agent: 'me', env: pressure });
   await until(() => fs.existsSync(ran2));
   assert.equal(await urgent.done, 0);
   fs.writeFileSync(gate, '');
@@ -334,7 +334,7 @@ test("an agent acting on a job that isn't its own must name the owner with --own
   // Without --owner: refused, and it says whose job it is and how to go ahead.
   const no = asAgent(h, 'alice', ['boost', id, 'high', '-m', 'person waiting']);
   assert.equal(no.code, 2, no.err);
-  assert.match(flat(no.err), new RegExp(`#${id} is bob's t job \\("counting"\\), not yours\\. Nothing changed\\. If you meant it: dibs boost ${id} high -m 'person waiting' --owner bob`));
+  assert.match(flat(no.err), new RegExp(`#${id} is bob's t job \\("counting for this check"\\), not yours\\. Nothing changed\\. If you meant it: dibs boost ${id} high -m 'person waiting' --owner bob`));
   assert.equal(held(h, 'bob').prio || 'normal', 'normal');
   // The wrong owner: refused the same way.
   const wrong = asAgent(h, 'alice', ['stop', id, '--owner', 'carol']);
@@ -344,32 +344,32 @@ test("an agent acting on a job that isn't its own must name the owner with --own
   // Named right: it goes, and the first line says whose job it was.
   const yes = asAgent(h, 'alice', ['boost', id, 'high', '-m', 'person waiting', '--owner', 'bob']);
   assert.equal(yes.code, 0, yes.err);
-  assert.equal(yes.out.split('\n')[0], `boosting #${id}: bob t 'counting'`);
+  assert.equal(yes.out.split('\n')[0], `boosting #${id}: bob t 'counting for this check'`);
   assert.equal(held(h, 'bob').prio, 'high');
   // pause and resume ask the same.
   assert.equal(asAgent(h, 'alice', ['pause', id]).code, 2);
   const p = asAgent(h, 'alice', ['pause', id, '--owner', 'bob']);
   assert.equal(p.code, 0, p.err);
-  assert.equal(p.out.split('\n')[0], `pausing #${id}: bob t 'counting'`);
+  assert.equal(p.out.split('\n')[0], `pausing #${id}: bob t 'counting for this check'`);
   assert.equal(asAgent(h, 'alice', ['resume', id]).code, 2);
   assert.equal(asAgent(h, 'alice', ['resume', id, '--owner', 'bob']).code, 0);
   // Its own job needs no flag; nor does the person.
   assert.equal(asAgent(h, 'bob', ['boost', id, 'low']).code, 0);
   const person = owner(h, ['boost', id, 'normal']);
   assert.equal(person.code, 0, person.err);
-  assert.equal(person.out.split('\n')[0], `boosting #${id}: bob t 'counting'`);
+  assert.equal(person.out.split('\n')[0], `boosting #${id}: bob t 'counting for this check'`);
   job.kill('SIGTERM');
   await job.done;
 });
 
 test('two agents of one session are told apart by their label: one crew member is refused on the other\'s job', async t => {
   const h = home(t);
-  const job = bg(t, h, ['run', 't', '-m', 'crew job', '--', 'sh', '-c', 'while :; do sleep 0.2; done'], { agent: 'crew', env: { DIBS_AS: 'fix-a' } });
+  const job = bg(t, h, ['run', 't', '-m', 'crew job for this check', '--', 'sh', '-c', 'while :; do sleep 0.2; done'], { agent: 'crew', env: { DIBS_AS: 'fix-a' } });
   await until(() => held(h, 'crew')?.pgid);
   const id = String(held(h, 'crew').id);
   const sibling = asAgent(h, 'crew', ['stop', id], { DIBS_AS: 'fix-b' });
   assert.equal(sibling.code, 2, sibling.err);
-  assert.match(flat(sibling.err), new RegExp(`#${id} is crew/fix-a's t job \\("crew job"\\), not yours.*--owner crew/fix-a`));
+  assert.match(flat(sibling.err), new RegExp(`#${id} is crew/fix-a's t job \\("crew job for this check"\\), not yours.*--owner crew/fix-a`));
   assert.ok(held(h, 'crew'));
   assert.equal(asAgent(h, 'crew', ['stop', id], { DIBS_AS: 'fix-a' }).code, 0, 'its own');
   await job.done;
@@ -380,7 +380,7 @@ test('dibs boost takes its words in any order, a reason with no priority means h
   const h = home(t);
   blocker(t, h);
   await until(() => held(h, 'first'));
-  bg(t, h, ['run', 't', '-p', 'low', '--', 'true'], { agent: 'slow' });
+  bg(t, h, ['run', '-m', 'check how dibs handles this', 't', '-p', 'low', '--', 'true'], { agent: 'slow' });
   await until(() => waiter(h, 'slow'));
   const id = String(waiter(h, 'slow').id);
 

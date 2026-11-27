@@ -54,8 +54,8 @@ async function setup(t, { config = { maxLoad: 5 }, create, machine = { load: 20 
 
 test('a job the load ceiling holds goes to an on-demand machine on its own, and one that needs macOS stays and waits', async t => {
   const { h, boatDir, hot, proj } = await setup(t);
-  const mac = bg(t, h, ['run', 'test', '-m', 'ocr', '--', 'python3', 'tools/ocr.py'], { ...hot, cwd: proj, agent: 'ocr' });
-  const job = bg(t, h, ['run', 'test', '-m', 'count', '--', 'sh', '-c', 'echo "ran on $HOME"'], { ...hot, cwd: proj, agent: 'counter' });
+  const mac = bg(t, h, ['run', 'test', '-m', 'ocr for this check', '--', 'python3', 'tools/ocr.py'], { ...hot, cwd: proj, agent: 'ocr' });
+  const job = bg(t, h, ['run', 'test', '-m', 'count for this check', '--', 'sh', '-c', 'echo "ran on $HOME"'], { ...hot, cwd: proj, agent: 'counter' });
   assert.equal(await job.done, 0, job.err);
   assert.match(job.out, new RegExp(`ran on ${boatDir}/vm-${ID}`), 'it ran on the VM');
   assert.match(job.err, /the machine's load has held this job for .*, so it goes to boat-1, an on-demand machine with room, instead of waiting here/s);
@@ -68,13 +68,13 @@ test('a job the load ceiling holds goes to an on-demand machine on its own, and 
 // 2026-10-19: 18 jobs waited on 16 GB booked of an 11 GB budget while the Mac had 12 GB free, and no VM ran.
 // Here a 3 GB job fills most of a 4 GB budget, and the machine reads 20% free so the roomy rule stays out of it.
 const FULL = { config: { budget: '4G', maxLoad: null }, machine: { memFree: 20, load: 0 } };
-const filler = (t, h, opts, proj) => bg(t, h, ['run', 'heavy', '--mem', '3G', '-m', 'filler', '--', 'sh', '-c', 'while [ ! -f stop ]; do sleep 0.2; done'], { ...opts, cwd: proj, agent: 'filler' });
+const filler = (t, h, opts, proj) => bg(t, h, ['run', 'heavy', '--mem', '3G', '-m', 'filler for this check', '--', 'sh', '-c', 'while [ ! -f stop ]; do sleep 0.2; done'], { ...opts, cwd: proj, agent: 'filler' });
 
 test('a job the memory budget alone holds goes to an on-demand machine on its own', async t => {
   const { h, boatDir, hot, proj } = await setup(t, FULL);
   const big = filler(t, h, hot, proj);
   await until(() => board(h).held.some(l => l.who === 'filler'));
-  const job = bg(t, h, ['run', 'test', '--mem', '2G', '-m', 'count', '--', 'sh', '-c', 'echo "ran on $HOME"'], { ...hot, cwd: proj, agent: 'counter' });
+  const job = bg(t, h, ['run', 'test', '--mem', '2G', '-m', 'count for this check', '--', 'sh', '-c', 'echo "ran on $HOME"'], { ...hot, cwd: proj, agent: 'counter' });
   assert.equal(await job.done, 0, job.err);
   assert.match(job.out, new RegExp(`ran on ${boatDir}/vm-${ID}`), 'it ran on the VM');
   assert.match(job.err, /the memory dibs shares out on this machine has held this job for .*, so it goes to boat-1/s);
@@ -91,7 +91,7 @@ test('a job that usually uses more than the whole budget goes to an on-demand ma
   fs.appendFileSync(path.join(h, 'history.jsonl'), JSON.stringify({ key: `test|${commandKey(cmd)}`, dur: 1000, who: 'counter', at: Date.now(), fit: true, mem: 6 * 1024 ** 3, cpu: 1 }) + '\n');
   // Ten minutes before an ordinary memory wait would ship.
   const slow = { env: { ...hot.env, DIBS_SHIP_AFTER: '600' } };
-  const job = bg(t, h, ['run', 'test', '-m', 'big suite', '--', ...cmd], { ...slow, cwd: proj, agent: 'counter' });
+  const job = bg(t, h, ['run', 'test', '-m', 'big suite for this check', '--', ...cmd], { ...slow, cwd: proj, agent: 'counter' });
   assert.equal(await job.done, 0, job.err);
   assert.match(job.out, new RegExp(`ran on ${boatDir}/vm-${ID}`), 'it ran on the VM');
   fs.writeFileSync(path.join(proj, 'stop'), '');
@@ -103,9 +103,9 @@ test('with boat-1 full, a job the memory budget holds goes to a VM made for it, 
   const big = filler(t, h, hot, proj);
   await until(() => board(h).held.some(l => l.who === 'filler'));
   // boat-1 full with a job of its own: 6 GB of its 8, so 2 more don't fit beside it.
-  const there = bg(t, h, ['run', 'test', '--on', 'boat-1', '--mem', '6G', '-m', 'busy', '--', 'sh', '-c', 'while [ ! -f stop-vm ]; do sleep 0.2; done'], { ...hot, cwd: proj, agent: 'busy' });
+  const there = bg(t, h, ['run', 'test', '--on', 'boat-1', '--mem', '6G', '-m', 'busy for this check', '--', 'sh', '-c', 'while [ ! -f stop-vm ]; do sleep 0.2; done'], { ...hot, cwd: proj, agent: 'busy' });
   await until(() => fs.readFileSync(path.join(boatDir, 'state.json'), 'utf8').includes('"running"'), 60e3);
-  const job = bg(t, h, ['run', 'test', '--mem', '2G', '-m', 'count', '--', 'sh', '-c', 'echo "ran on $HOME"'], { ...hot, cwd: proj, agent: 'counter' });
+  const job = bg(t, h, ['run', 'test', '--mem', '2G', '-m', 'count for this check', '--', 'sh', '-c', 'echo "ran on $HOME"'], { ...hot, cwd: proj, agent: 'counter' });
   assert.equal(await job.done, 0, job.err);
   assert.match(job.err, /so it goes to boat-1-temp, an on-demand machine with room/);
   const id = job.out.match(/vm-(bx_t\w+)/)?.[1];
@@ -120,14 +120,14 @@ test('with boat-1 full, a job the memory budget holds goes to a VM made for it, 
 // A 1 GB filler runs here, so the OS's pressure or swap growth holds the next job (over 0.5 GB) below urgent.
 const PRESSED = { config: { maxLoad: null }, machine: { load: 0, vmPressure: 1 } };
 const SWAPPING = { config: { maxLoad: null, maxSwap: '4G' }, machine: { load: 0, swapUsed: 6 * 1024 ** 3, swapGrowth: 1.2 * 1024 ** 3, swapRecent: 1.2 * 1024 ** 3 } };
-const small = (t, h, opts, proj) => bg(t, h, ['run', 'heavy', '--mem', '1G', '-m', 'filler', '--', 'sh', '-c', 'while [ ! -f stop ]; do sleep 0.2; done'], { ...opts, cwd: proj, agent: 'filler' });
+const small = (t, h, opts, proj) => bg(t, h, ['run', 'heavy', '--mem', '1G', '-m', 'filler for this check', '--', 'sh', '-c', 'while [ ! -f stop ]; do sleep 0.2; done'], { ...opts, cwd: proj, agent: 'filler' });
 
 for (const [name, how, said] of [['memory pressure', PRESSED, "this machine's memory pressure"], ['swap growth', SWAPPING, "this machine's swapping"]]) {
   test(`a job ${name} holds goes to an on-demand machine on its own`, async t => {
     const { h, boatDir, hot, proj } = await setup(t, how);
     const filler = small(t, h, hot, proj);
     await until(() => board(h).held.some(l => l.who === 'filler'));
-    const job = bg(t, h, ['run', 'test', '--mem', '2G', '-m', 'count', '--', 'sh', '-c', 'echo "ran on $HOME"'], { ...hot, cwd: proj, agent: 'counter' });
+    const job = bg(t, h, ['run', 'test', '--mem', '2G', '-m', 'count for this check', '--', 'sh', '-c', 'echo "ran on $HOME"'], { ...hot, cwd: proj, agent: 'counter' });
     assert.equal(await job.done, 0, job.err);
     assert.match(job.out, new RegExp(`ran on ${boatDir}/vm-${ID}`), 'it ran on the VM');
     assert.match(job.err, new RegExp(`${said} has held this job for .*, so it goes to boat-1`, 's'));
@@ -142,7 +142,7 @@ test('jobs memory pressure holds pack onto boat-1 while they fit its memory, the
   await until(() => board(h).held.some(l => l.who === 'filler'));
   const forever = ['sh', '-c', 'while :; do sleep 0.2; done'];
   const sent = async who => {
-    const j = bg(t, h, ['run', 'test', '--mem', '3G', '-m', who, '--', ...forever], { ...hot, cwd: proj, agent: who });
+    const j = bg(t, h, ['run', '-m', 'check how dibs handles this', 'test', '--mem', '3G', '-m', `${who} job for this check`, '--', ...forever], { ...hot, cwd: proj, agent: who });
     // Sent, and the coordinator has it, so the next sender sees it booked there.
     await until(() => machinesOf(h).jobs?.some(x => x.agent === who && x.machine), 60e3);
     // Its line saying where it went was printed before the coordinator had it, but this
@@ -172,9 +172,9 @@ test('a job the CPU budget holds goes to an on-demand machine on its own', async
   // and a job that hasn't shipped by then rightly starts here (match's ghost2 run, CI on 2026-11-03).
   // An endless sample interval puts every measurement in slot 0, taken here first, so it's never measured.
   fs.writeFileSync(path.join(h, 'sample-0'), '');
-  const busy = bg(t, h, ['run', 'heavy', '--cpu', '3', '--mem', '1G', '-m', 'busy', '--', 'sh', '-c', 'while [ ! -f stop ]; do sleep 0.2; done'], { cwd: proj, agent: 'busy', env: { ...hot.env, DIBS_SAMPLE_MS: 'Infinity' } });
+  const busy = bg(t, h, ['run', 'heavy', '--cpu', '3', '--mem', '1G', '-m', 'busy for this check', '--', 'sh', '-c', 'while [ ! -f stop ]; do sleep 0.2; done'], { cwd: proj, agent: 'busy', env: { ...hot.env, DIBS_SAMPLE_MS: 'Infinity' } });
   await until(() => board(h).held.some(l => l.who === 'busy'));
-  const job = bg(t, h, ['run', 'test', '--cpu', '2', '--mem', '1G', '-m', 'count', '--', 'sh', '-c', 'echo "ran on $HOME"'], { ...hot, cwd: proj, agent: 'counter' });
+  const job = bg(t, h, ['run', 'test', '--cpu', '2', '--mem', '1G', '-m', 'count for this check', '--', 'sh', '-c', 'echo "ran on $HOME"'], { ...hot, cwd: proj, agent: 'counter' });
   assert.equal(await job.done, 0, job.err);
   assert.match(job.out, new RegExp(`ran on ${boatDir}/vm-${ID}`), 'it ran on the VM');
   assert.match(job.err, /the cores dibs shares out on this machine has held this job/);
@@ -201,8 +201,8 @@ test("a job the disk floor holds goes to an on-demand machine on its own, unless
 test("a held job whose command names this machine's paths, or that runs outside git, stays here", async t => {
   const { h, hot, proj } = await setup(t);
   const plain = tmp(t, 'plain');
-  const named = bg(t, h, ['run', 'test', '-m', 'named', '--', 'sh', '-c', `ls '${proj}' >/dev/null`], { ...hot, cwd: proj, agent: 'named' });
-  const outside = bg(t, h, ['run', 'test', '-m', 'outside', '--', 'true'], { ...hot, cwd: plain, agent: 'outside' });
+  const named = bg(t, h, ['run', 'test', '-m', 'named for this check', '--', 'sh', '-c', `ls '${proj}' >/dev/null`], { ...hot, cwd: proj, agent: 'named' });
+  const outside = bg(t, h, ['run', 'test', '-m', 'outside for this check', '--', 'true'], { ...hot, cwd: plain, agent: 'outside' });
   await until(() => ['named', 'outside'].every(a => board(h).waiting.some(q => q.who === a)));
   // Proving a job did not move takes time: ship-after is 1 s here, and a waiter asks at most once a minute.
   await new Promise(r => setTimeout(r, 4000));
@@ -215,10 +215,10 @@ test("a held job whose command names this machine's paths, or that runs outside 
 // When the Mac's line would hold a job longer than sending it to boat-1 and running it there, it goes at once.
 test("a job whose turn here is further off than shipping it plus its run time goes to an on-demand machine", async t => {
   const { h, boatDir, hot, proj } = await setup(t, { config: { maxLoad: null, resources: { test: { slots: 1, mem: '1G', cpu: 1 } } }, machine: { load: 0 } });
-  const long = bg(t, h, ['run', 'test', '--est', '10m', '-m', 'long', '--', 'sh', '-c', 'while [ ! -f stop ]; do sleep 0.2; done'], { ...hot, cwd: proj, agent: 'long' });
+  const long = bg(t, h, ['run', 'test', '--est', '10m', '-m', 'long for this check', '--', 'sh', '-c', 'while [ ! -f stop ]; do sleep 0.2; done'], { ...hot, cwd: proj, agent: 'long' });
   await until(() => board(h).held.some(l => l.who === 'long'));
   // 30 s: long enough to stay out of the quick lane (under 15 s it would start here at once), short beside a 10-minute wait.
-  const job = bg(t, h, ['run', 'test', '--est', '30s', '-m', 'short', '--', 'sh', '-c', 'echo "ran on $HOME"'], { ...hot, cwd: proj, agent: 'short' });
+  const job = bg(t, h, ['run', 'test', '--est', '30s', '-m', 'short for this check', '--', 'sh', '-c', 'echo "ran on $HOME"'], { ...hot, cwd: proj, agent: 'short' });
   assert.equal(await job.done, 0, job.err);
   assert.match(job.out, new RegExp(`ran on ${boatDir}/vm-${ID}`), 'it ran on the VM');
   assert.match(job.err, /its turn here is about .* off, longer than sending it and running it there, so it goes to boat-1/s);
@@ -234,7 +234,7 @@ test('--shards splits a node --test suite across machines, each piece prefixed, 
     'b.test.mjs': "import test from 'node:test'; test('b', () => console.log('ran b on ' + process.env.HOME));\n",
   });
   const opts = { ...hot, cwd: proj, agent: 'suite' };
-  const r = bg(t, h, ['run', 'test', '--shards', '2', '-m', 'suite', '--', 'node', '--test', '--test-reporter=tap', 'a.test.mjs', 'b.test.mjs'], opts);
+  const r = bg(t, h, ['run', 'test', '--shards', '2', '-m', 'suite for this check', '--', 'node', '--test', '--test-reporter=tap', 'a.test.mjs', 'b.test.mjs'], opts);
   assert.equal(await r.done, 0, r.err);
   assert.match(r.err, /splitting this node run into 2 shards: the first here, the rest on boat-1/);
   assert.match(r.out, new RegExp(`ran [ab] on ${boatDir}/vm-${ID}`), r.out + r.err);
@@ -244,7 +244,7 @@ test('--shards splits a node --test suite across machines, each piece prefixed, 
   assert.match(r.err, /all 2 shards done: 1\/2 exit 0, 2\/2 exit 0/);
   // One shard failing makes the whole run fail.
   fs.writeFileSync(path.join(proj, 'b.test.mjs'), "import test from 'node:test'; test('b', () => { throw new Error('no'); });\n");
-  const bad = bg(t, h, ['run', 'test', '--shards', '2', '-m', 'suite', '--', 'node', '--test', 'a.test.mjs', 'b.test.mjs'], opts);
+  const bad = bg(t, h, ['run', 'test', '--shards', '2', '-m', 'suite for this check', '--', 'node', '--test', 'a.test.mjs', 'b.test.mjs'], opts);
   assert.notEqual(await bad.done, 0);
 });
 

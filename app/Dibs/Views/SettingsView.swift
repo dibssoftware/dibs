@@ -348,7 +348,7 @@ struct SettingsView: View {
     // are handled, the subagent cap, which events the hook hears.
     private var hookDetails: [String] {
         guard let g = store.guardStatus, g.installed else { return [] }
-        var out = ["Heavy commands an agent runs outside dibs: \(g.rewrite == "bypass" ? "run through dibs in bypassPermissions sessions, turned away in others" : "run through dibs in \"\(g.rewrite)\" sessions, turned away in others")."]
+        var out = ["Heavy commands an agent runs outside dibs: \(g.rewrite == "never" ? "turned away, with the dibs run line to send instead" : g.rewrite == "bypass" ? "run through dibs in bypassPermissions sessions, turned away in others" : "run through dibs in \"\(g.rewrite)\" sessions, turned away in others")."]
         out.append("Subagents: \(g.subagents.map { "at most \($0.slots) at once across every session" } ?? "no limit (agents.slots in config.json sets one)").")
         var events: [String] = []
         for m in g.matchers where !events.contains(m.event) { events.append(m.event) }

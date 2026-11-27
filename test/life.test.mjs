@@ -72,7 +72,7 @@ test("reaping a dead run kills its group when the leader is gone but the group i
 
 test('a waiter with an impossible pid in the state does not make every running job look dead', async t => {
   const h = tmp(t);
-  const job = bg(t, h, ['run', 't', '--', 'sleep', '30']);
+  const job = bg(t, h, ['run', '-m', 'check how dibs handles this', 't', '--', 'sleep', '30']);
   await until(() => board(h).held.length === 1);
   edit(h, 's.queue.push({ id: 901, res: ["u"], pid: 100000, enq: Date.now(), who: "odd", kind: "run" });');
   sync(h, ['mine']);
@@ -82,7 +82,7 @@ test('a waiter with an impossible pid in the state does not make every running j
 
 test('a dibs run killed with -9: its job is stopped without waiting for another dibs call', async t => {
   const h = tmp(t);
-  const p = bg(t, h, ['run', 't', '--', 'sleep', '45']);
+  const p = bg(t, h, ['run', '-m', 'check how dibs handles this', 't', '--', 'sleep', '45']);
   await until(() => state(h).leases[0]?.pgid && state(h).leases[0]?.pgstart);
   const job = state(h).leases[0].pgid;
   assert.ok(alive(job));
@@ -95,7 +95,7 @@ test('a dibs run nested in one that holds a quota still pays its own tokens', as
   const h = tmp(t);
   config(h, { quotas: { asc: { per: '1h', limit: 2 } } });
   const inner = `"${process.execPath}" "${BIN}" run quota:asc --no-wait -- true`;
-  const r = sync(h, ['run', 'quota:asc', '--', 'sh', '-c', `${inner}; echo "first $?"; ${inner}; echo "second $?"`]);
+  const r = sync(h, ['run', '-m', 'check how dibs handles this', 'quota:asc', '--', 'sh', '-c', `${inner}; echo "first $?"; ${inner}; echo "second $?"`]);
   assert.equal(r.code, 0, r.err);
   assert.match(r.out, /first 0/);
   assert.match(r.out, /second 75/, 'the bucket ran out: outer took 1, the first nested call took 1');
@@ -114,7 +114,7 @@ fs.writeFileSync = function (f, ...a) {
   return w.call(this, f, ...a);
 };`);
   const note = path.join(h, 'n.jsonl'), ran = path.join(h, 'ran');
-  const r = sync(h, ['run', 't', '--notify', note, '--', 'touch', ran], { env: { NODE_OPTIONS: `--import=${pathToFileURL(pre).href}` } });
+  const r = sync(h, ['run', '-m', 'check how dibs handles this', 't', '--notify', note, '--', 'touch', ran], { env: { NODE_OPTIONS: `--import=${pathToFileURL(pre).href}` } });
   assert.equal(r.code, 74, r.err);
   assert.ok(!fs.existsSync(ran));
   const line = JSON.parse(fs.readFileSync(note, 'utf8'));
@@ -124,7 +124,7 @@ fs.writeFileSync = function (f, ...a) {
 
 test('every run ends with one sentence saying how it went and how long it took, its number last', t => {
   const h = tmp(t);
-  const r = sync(h, ['run', 'test', '--', 'sh', '-c', 'exit 4']);
+  const r = sync(h, ['run', '-m', 'check how dibs handles this', 'test', '--', 'sh', '-c', 'exit 4']);
   assert.equal(r.code, 4);
   assert.match(r.err, /dibs: tests failed \(exit 4\) after \d+s\. #\d+\n$/);
   assert.doesNotMatch(r.err, /sh exited with code/, 'one line, not two');
@@ -137,18 +137,18 @@ test('every run ends with one sentence saying how it went and how long it took, 
 test('--after #id joins the line only once that job has ended', async t => {
   const h = tmp(t);
   const gate = path.join(h, 'gate'), order = path.join(h, 'order');
-  const first = bg(t, h, ['run', 'heavy', '--', 'sh', '-c', `while [ ! -e '${gate}' ]; do sleep 0.05; done; echo first >> '${order}'`]);
+  const first = bg(t, h, ['run', '-m', 'check how dibs handles this', 'heavy', '--', 'sh', '-c', `while [ ! -e '${gate}' ]; do sleep 0.05; done; echo first >> '${order}'`]);
   await until(() => board(h).held.length === 1);
   const id = board(h).held[0].id;
   // test is free all along: only --after holds the second step back.
-  const second = bg(t, h, ['run', 'test', '--after', `#${id}`, '--', 'sh', '-c', `echo second >> '${order}'`]);
+  const second = bg(t, h, ['run', '-m', 'check how dibs handles this', 'test', '--after', `#${id}`, '--', 'sh', '-c', `echo second >> '${order}'`]);
   await until(() => second.err.includes(`waiting for #${id}`));
   assert.ok(!fs.existsSync(order));
   fs.writeFileSync(gate, '');
   assert.equal(await second.done, 0, second.err);
   assert.equal(await first.done, 0);
   assert.equal(fs.readFileSync(order, 'utf8'), 'first\nsecond\n');
-  const gone = sync(h, ['run', 'test', '--after', '#999', '--', 'true']);
+  const gone = sync(h, ['run', '-m', 'check how dibs handles this', 'test', '--after', '#999', '--', 'true']);
   assert.equal(gone.code, 0);
   assert.match(gone.err, /#999 isn't running or waiting/);
 });
@@ -156,11 +156,11 @@ test('--after #id joins the line only once that job has ended', async t => {
 test('yield with -m still finds the agent and moves them ahead', async t => {
   const h = tmp(t);
   config(h, { resources: { t: { slots: 1, mem: '0.1G', cpu: 1 } } });
-  const a = bg(t, h, ['run', 't', '--', 'sleep', '120'], { agent: 'alice' });
+  const a = bg(t, h, ['run', '-m', 'check how dibs handles this', 't', '--', 'sleep', '120'], { agent: 'alice' });
   await until(() => board(h).held.length === 1);
-  bg(t, h, ['run', 't', '--wait', '--', 'true'], { agent: 'carol' });
+  bg(t, h, ['run', '-m', 'check how dibs handles this', 't', '--wait', '--', 'true'], { agent: 'carol' });
   await until(() => board(h).waiting.length === 1);
-  bg(t, h, ['run', 't', '--wait', '--', 'true'], { agent: 'bob' });
+  bg(t, h, ['run', '-m', 'check how dibs handles this', 't', '--wait', '--', 'true'], { agent: 'bob' });
   await until(() => board(h).waiting.length === 2);
   const r = sync(h, ['yield', 'bob', '-m', 'his deploy is urgent'], { agent: 'carol' });
   assert.equal(r.code, 0, r.err);
@@ -171,10 +171,10 @@ test('yield with -m still finds the agent and moves them ahead', async t => {
 test('history counts a wait that ended by a signal or a kill, not only by starting or timing out', async t => {
   const h = tmp(t);
   config(h, { resources: { t: { slots: 1, mem: '0.1G', cpu: 1 } } });
-  const a = bg(t, h, ['run', 't', '--', 'sleep', '120'], { agent: 'alice' });
+  const a = bg(t, h, ['run', '-m', 'check how dibs handles this', 't', '--', 'sleep', '120'], { agent: 'alice' });
   await until(() => board(h).held.length === 1);
-  const bob = bg(t, h, ['run', 't', '--wait', '--', 'true'], { agent: 'bob' });
-  const cid = bg(t, h, ['run', 't', '--wait', '--', 'true'], { agent: 'cid' });
+  const bob = bg(t, h, ['run', '-m', 'check how dibs handles this', 't', '--wait', '--', 'true'], { agent: 'bob' });
+  const cid = bg(t, h, ['run', '-m', 'check how dibs handles this', 't', '--wait', '--', 'true'], { agent: 'cid' });
   await until(() => events(h).filter(e => e.kind === 'wait').length === 2);
   bob.kill('SIGTERM');
   cid.kill('SIGKILL');
@@ -190,7 +190,7 @@ test('history counts a wait that ended by a signal or a kill, not only by starti
 test('an onRelease command whose supervisor died is stopped before the next user gets the resource', async t => {
   const h = tmp(t);
   config(h, { resources: { t: { slots: 1, mem: '0.1G', cpu: 1, onRelease: 'sleep 40', onReleaseTimeout: '60s' } } });
-  assert.equal(sync(h, ['run', 't', '--', 'true']).code, 0);
+  assert.equal(sync(h, ['run', '-m', 'check how dibs handles this', 't', '--', 'true']).code, 0);
   await until(() => state(h).resets?.[0]?.cpid);
   const { pid, cpid } = state(h).resets[0];
   process.kill(pid, 'SIGKILL');
@@ -211,13 +211,13 @@ test('dibs crashing on a bug exits 70 and says so, never 1', t => {
 test('a resource name close to a real one is refused with the real one; a new name gets its own queue', t => {
   const h = tmp(t);
   for (const [name, near] of [['simulator', 'sim'], ['tset', 'test'], ['xcode', 'xcode-build'], ['Sim', 'sim'], ['e2e', 'playwright'], ['tests', 'test']]) {
-    const r = sync(h, ['run', name, '--', 'true']);
+    const r = sync(h, ['run', '-m', 'check how dibs handles this', name, '--', 'true']);
     assert.equal(r.code, 2, name);
     assert.match(flat(r.err), new RegExp(`no resource named ${name}\\. Did you mean ${near}\\?`));
   }
-  assert.equal(sync(h, ['hold', 'simulators']).code, 2);
+  assert.equal(sync(h, ['hold', '-m', 'check how dibs handles this', 'simulators']).code, 2);
   for (const name of ['sim-promax', 'test2', 'migrations']) {
-    const r = sync(h, ['run', name, '--', 'true']);
+    const r = sync(h, ['run', '-m', 'check how dibs handles this', name, '--', 'true']);
     assert.equal(r.code, 0, r.err);
     assert.match(flat(r.err), new RegExp(`${name} isn't a resource dibs knows, so this starts a new queue for it`));
   }
@@ -236,12 +236,12 @@ test('an unknown command says so, with the closest one; a resource without -- st
 
 test('hold with no resource is a usage error; with holds, it extends them as renew did', t => {
   const h = tmp(t);
-  for (const args of [['hold'], ['hold', '-m', 'x']]) {
+  for (const args of [['hold'], ['hold', '-m', 'x for this check']]) {
     const r = sync(h, args);
     assert.equal(r.code, 2);
-    assert.match(r.err, /hold what\? dibs hold sim --for 20m -m "why"/);
+    assert.match(r.err, /hold what\? dibs hold sim --for 20m -m "check the onboarding screens by hand"/);
   }
-  assert.equal(sync(h, ['hold', 'deploy']).code, 0);
+  assert.equal(sync(h, ['hold', '-m', 'check how dibs handles this', 'deploy']).code, 0);
   const again = sync(h, ['hold']);
   assert.equal(again.code, 0, again.err);
   assert.match(again.out, /You still have deploy/);
@@ -249,18 +249,18 @@ test('hold with no resource is a usage error; with holds, it extends them as ren
 
 test('hold --for past an hour says it was cut to an hour', t => {
   const h = tmp(t);
-  const r = sync(h, ['hold', 'heavy', '--for', '3h']);
+  const r = sync(h, ['hold', '-m', 'check how dibs handles this', 'heavy', '--for', '3h']);
   assert.equal(r.code, 0, r.err);
   assert.match(flat(r.out), /3h00m asked; an hour is the most a hold gets/);
-  assert.match(flat(sync(h, ['hold', 'heavy', '--for', '2h']).out), /You still have heavy, now until .*2h00m asked; an hour is the most/);
-  assert.doesNotMatch(sync(h, ['hold', 'heavy', '--for', '30m']).out, /asked/);
+  assert.match(flat(sync(h, ['hold', '-m', 'check how dibs handles this', 'heavy', '--for', '2h']).out), /You still have heavy, now until .*2h00m asked; an hour is the most/);
+  assert.doesNotMatch(sync(h, ['hold', '-m', 'check how dibs handles this', 'heavy', '--for', '30m']).out, /asked/);
 });
 
 test('a whole shell line quoted after -- gets the sh -c form to use', t => {
   const h = tmp(t);
-  const r = sync(h, ['run', 'test', '--', 'echo a && echo b']);
+  const r = sync(h, ['run', '-m', 'check how dibs handles this', 'test', '--', 'echo a && echo b']);
   assert.equal(r.code, 127);
-  assert.match(flat(r.err), /To run a shell line, use: dibs run test -- sh -c 'echo a && echo b'/);
+  assert.match(flat(r.err), /To run a shell line, use: dibs run test -m 'check how dibs handles this' -- sh -c 'echo a && echo b'/);
 });
 
 test('dibs later help and --help print the later usage', t => {
@@ -268,7 +268,7 @@ test('dibs later help and --help print the later usage', t => {
   for (const a of ['help', '--help']) {
     const r = sync(h, ['later', a]);
     assert.equal(r.code, 0, r.err);
-    assert.match(r.out, /dibs later <res> --at 02:00 -- <cmd>/);
+    assert.match(r.out, /dibs later <res> --at 02:00 -m "\.\.\." -- <cmd>/);
   }
 });
 
@@ -285,7 +285,7 @@ test('a held file lease is no reason to warn a waiting job about keeping things;
   const proj = tmp(t, 'proj');
   fs.mkdirSync(path.join(proj, '.git'));
   config(h, { resources: { t: { slots: 1, mem: '0.1G', cpu: 1 } } });
-  bg(t, h, ['run', 't', '--', 'sleep', '30'], { agent: 'other' });
+  bg(t, h, ['run', '-m', 'check how dibs handles this', 't', '--', 'sleep', '30'], { agent: 'other' });
   await until(() => board(h).held.length === 1);
   // A stand-in for a Claude Code session (a process named claude), since holds hang off the session.
   const claude = path.join(tmp(t, 'session'), 'claude');
@@ -297,9 +297,9 @@ test('a held file lease is no reason to warn a waiting job about keeping things;
     const { execFileSync, spawn } = require('node:child_process');
     const fs = require('node:fs');
     const dibs = (...a) => execFileSync(process.execPath, [${JSON.stringify(BIN)}, ...a], { env: process.env, stdio: 'ignore' });
-    dibs('hold', 'files:src/**');
-    dibs('hold', 'deploy');
-    spawn(process.execPath, [${JSON.stringify(BIN)}, 'run', 't', '--wait', '--', 'true'], { env: process.env, stdio: ['ignore', 'ignore', fs.openSync(${JSON.stringify(err)}, 'w')] });
+    dibs('hold', '-m', 'check how dibs handles this', 'files:src/**');
+    dibs('hold', '-m', 'check how dibs handles this', 'deploy');
+    spawn(process.execPath, [${JSON.stringify(BIN)}, 'run', '-m', 'check how dibs handles this', 't', '--wait', '--', 'true'], { env: process.env, stdio: ['ignore', 'ignore', fs.openSync(${JSON.stringify(err)}, 'w')] });
     const poll = setInterval(() => {
       if (!fs.readFileSync(${JSON.stringify(err)}, 'utf8').includes('reserved while you wait')) return;
       clearInterval(poll);

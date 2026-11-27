@@ -18,6 +18,7 @@ import { now, sleep, bytes, log, SIGNALS, signalExit, LEAN } from './util.mjs';
 import { VERSION } from './version.mjs';
 import { runLater } from './later.mjs';
 import { unpatched } from './nodecheck.mjs';
+import { described } from './declare.mjs';
 
 const BIN = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'dibs.mjs');
 const PIDFILE = path.join(HOME, 'worker.pid');
@@ -204,7 +205,8 @@ export async function worker(o, cfg) {
 // The `dibs run` a job becomes here: the sender's flags, in this machine's queue.
 export function runArgs(job) {
   const args = ['run', job.res.join(','), '--as', job.label || 'remote'];
-  if (job.purpose) args.push('-m', job.purpose);
+  // A sender older than declarations sends none: never refused here, it gets words made from what's known.
+  args.push('-m', described(job));
   if (job.prio) args.push('-p', job.prio);
   if (job.by) args.push('--by', String(Math.max(1, Math.round((job.by - now()) / 1000))) + 's');
   if (job.est) args.push('--est', `${Math.round(job.est / 1000)}s`);

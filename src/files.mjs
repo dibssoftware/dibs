@@ -1080,7 +1080,7 @@ export function fileGuard(input, split) {
         permissionDecisionReason: `dibs: ${short(FILES + p, cwd).slice(FILES.length)} is leased to ${holder}${elsewhere(l, cwd)}${l.label && l.label !== name ? ` (${l.label})` : ''}`
           + `${l.purpose ? ` for "${l.purpose}"` : ''} (${short(r, cwd)}, held ${dur(t - l.start)}, ${until}), so ${target.why} can't write to it now.\n`
           + `See when it frees up: dibs when ${shellRes(short(r, cwd))}\n`
-          + `Wait for it and take it yourself: dibs hold ${shellRes(short(r, cwd))} -m "why". ${ask} Reading it is fine.`,
+          + `Wait for it and take it yourself: dibs hold ${shellRes(short(r, cwd))} -m "what you'll change there". ${ask} Reading it is fine.`,
       } };
     }
   }

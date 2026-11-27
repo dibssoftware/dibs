@@ -34,7 +34,7 @@ const JOB = ['sh', '-c', 'while [ ! -f stop ]; do sleep 0.1; done'];
 test('a job using more than it asked for is flagged on the board, and its next run is planned at what it used', async t => {
   const { h, foot, opts } = setup(t);
   const cwd = tmp(t, 'job');
-  const job = bg(t, h, ['run', 't', '--', ...JOB], { ...opts, cwd });
+  const job = bg(t, h, ['run', '-m', 'check how dibs handles this', 't', '--', ...JOB], { ...opts, cwd });
   await until(() => board(h, opts).held[0]?.pgid);
   fs.writeFileSync(foot, JSON.stringify({ [board(h, opts).held[0].pgid]: 6 * G }));
   await until(() => board(h, opts).held[0].use?.mem === 6 * G);
@@ -52,7 +52,7 @@ test('a job using more than it asked for is flagged on the board, and its next r
   assert.equal(JSON.parse(sync(h, ['when', 't', '--json', '--', ...JOB], opts).out).mem, 6 * G);
 
   fs.rmSync(path.join(cwd, 'stop'));
-  const again = bg(t, h, ['run', 't', '--', ...JOB], { ...opts, cwd });
+  const again = bg(t, h, ['run', '-m', 'check how dibs handles this', 't', '--', ...JOB], { ...opts, cwd });
   await until(() => board(h, opts).held[0]?.pgid);
   const l = board(h, opts).held[0];
   assert.equal(l.mem, 6 * G);
@@ -70,7 +70,7 @@ test('a run that fails, or whose dibs is killed, still teaches its size: the nex
   const { h, foot, opts } = setup(t);
   const cwd = tmp(t, 'job');
   const FAIL = ['sh', '-c', 'while [ ! -f stop ]; do sleep 0.1; done; exit 3'];
-  const job = bg(t, h, ['run', 't', '--', ...FAIL], { ...opts, cwd });
+  const job = bg(t, h, ['run', '-m', 'check how dibs handles this', 't', '--', ...FAIL], { ...opts, cwd });
   await until(() => board(h, opts).held[0]?.pgid);
   fs.writeFileSync(foot, JSON.stringify({ [board(h, opts).held[0].pgid]: 6 * G }));
   await until(() => board(h, opts).held[0].use?.mem === 6 * G);
@@ -85,7 +85,7 @@ test('a run that fails, or whose dibs is killed, still teaches its size: the nex
   // dibs itself killed: the next state read reaps the lease and keeps what it measured.
   fs.rmSync(path.join(cwd, 'stop'));
   const KILLED = ['sh', '-c', 'while [ ! -f stop ]; do sleep 0.1; done; exit 0'];
-  bg(t, h, ['run', 't', '--', ...KILLED], { ...opts, cwd });
+  bg(t, h, ['run', '-m', 'check how dibs handles this', 't', '--', ...KILLED], { ...opts, cwd });
   await until(() => board(h, opts).held[0]?.pgid);
   fs.writeFileSync(foot, JSON.stringify({ [board(h, opts).held[0].pgid]: 7 * G }));
   await until(() => board(h, opts).held[0].use?.mem === 7 * G);
@@ -117,7 +117,7 @@ test('a command that has used more than the whole budget is planned at the budge
   const cwd = tmp(t, 'job');
   assert.match(sync(h, ['when', 't', '--', ...JOB], opts).out.replace(/\s+/g, ' '),
     /usually uses up to 14 GB of memory and 6 cores \(it asks for 1\), more than the 11 GB dibs shares out at once, so dibs plans it at all 11 GB: it starts when no other job is using that memory\./);
-  const job = bg(t, h, ['run', 't', '--', ...JOB], { ...opts, cwd });
+  const job = bg(t, h, ['run', '-m', 'check how dibs handles this', 't', '--', ...JOB], { ...opts, cwd });
   await until(() => board(h, opts).held[0]?.pgid);
   assert.equal(board(h, opts).held[0].mem, 11 * G);
   // Using what it usually uses isn't over: it was planned below that on purpose.
@@ -125,7 +125,7 @@ test('a command that has used more than the whole budget is planned at the budge
   await until(() => board(h, opts).held[0].use?.mem === 14 * G);
   assert.match(sync(h, ['--detail'], opts).out, /\[usually uses ~14G and 6 cores \(asked 1\); planned at the 11G budget\]/);
   // A second run of it waits for the budget to empty, and says why it's planned that way.
-  const next = bg(t, h, ['run', 't', '--', ...JOB], { ...opts, cwd });
+  const next = bg(t, h, ['run', '-m', 'check how dibs handles this', 't', '--', ...JOB], { ...opts, cwd });
   await until(() => /blocked by memory.*usually uses ~14G; planned at the 11G budget/.test(sync(h, ['--detail'], opts).out.split('QUEUE')[1] || ''));
   // The plain board says the same in words.
   assert.match(sync(h, [], opts).out.replace(/\s+/g, ' '), /is waiting for all the memory dibs shares out to be free \(it usually uses 14 GB, more than the 11 GB there is\): it needs 11 GB; 14 GB of the 11 GB dibs shares out is taken, none left/);
@@ -145,7 +145,7 @@ test('a planned size is capped at the budget only when what it learned is over t
 test('a job within what it asked for is not flagged', async t => {
   const { h, foot, opts } = setup(t);
   const cwd = tmp(t, 'job');
-  const job = bg(t, h, ['run', 't', '--', ...JOB], { ...opts, cwd });
+  const job = bg(t, h, ['run', '-m', 'check how dibs handles this', 't', '--', ...JOB], { ...opts, cwd });
   await until(() => board(h, opts).held[0]?.pgid);
   fs.writeFileSync(foot, JSON.stringify({ [board(h, opts).held[0].pgid]: 0.05 * G }));
   await until(() => board(h, opts).held[0].use?.mem === 0.05 * G);
@@ -295,7 +295,7 @@ test('Linux with enforce: the job runs in a systemd scope throttled at its memor
 test('with enforce on, a job still runs where scopes are unavailable', { skip: process.platform === 'linux' && 'a Linux machine may have systemd scopes; this is the case of none' }, async t => {
   const h = tmp(t, 'enforce');
   fs.writeFileSync(path.join(h, 'config.json'), JSON.stringify({ enforce: true }));
-  const r = sync(h, ['run', 'test', '--', 'sh', '-c', 'echo ran']);
+  const r = sync(h, ['run', '-m', 'check how dibs handles this', 'test', '--', 'sh', '-c', 'echo ran']);
   assert.equal(r.code, 0, r.err);
   assert.equal(r.out.trim(), 'ran');
 });

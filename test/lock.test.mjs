@@ -91,7 +91,7 @@ test('a live holder that is slow is waited for, however old its lock, and never 
   fs.writeFileSync(path.join(lock, 'pid'), String(process.pid));
   const old = new Date(Date.now() - 60e3);
   fs.utimesSync(lock, old, old);
-  const w = bg(t, home, ['t', '--', 'echo', 'ran'], { agent: 'b' });
+  const w = bg(t, home, ['-m', 'check how dibs handles this', 't', '--', 'echo', 'ran'], { agent: 'b' });
   // Long enough for a ps check or two on the holder (src/lock.mjs ASK_AFTER is 2 s).
   await new Promise(r => setTimeout(r, 6000));
   assert.equal(w.exitCode, null, `it went ahead of a live holder: ${w.out}${w.err}`);
@@ -129,8 +129,8 @@ test('a holder that keeps the lock past a minute: waiters keep waiting, one aler
   fs.writeFileSync(owner, '');
   const then = new Date(Date.now() - 61e3);
   fs.utimesSync(owner, then, then);
-  const a = bg(t, home, ['t', '--', 'echo', 'ran'], { agent: 'a' });
-  const b = bg(t, home, ['t2', '--', 'echo', 'ran'], { agent: 'b' });
+  const a = bg(t, home, ['-m', 'check how dibs handles this', 't', '--', 'echo', 'ran'], { agent: 'a' });
+  const b = bg(t, home, ['-m', 'check how dibs handles this', 't2', '--', 'echo', 'ran'], { agent: 'b' });
   const stuckEvents = () => (fs.existsSync(path.join(home, 'events.jsonl')) ? fs.readFileSync(path.join(home, 'events.jsonl'), 'utf8').trim().split('\n').map(l => JSON.parse(l)) : []).filter(e => e.kind === 'lockstuck');
   await until(() => stuckEvents().length > 0 && /dibs is stuck behind pid/.test(a.err + b.err));
   await new Promise(r => setTimeout(r, 1000));   // both waiters have looked again by now
@@ -208,7 +208,7 @@ fs.renameSync = (a, b) => {
     fs.writeFileSync(${JSON.stringify(log)}, String(Date.now()));
   }
   return rename(a, b);
-};`, ['t', '--', 'echo', 'ran']);
+};`, ['t', '-m', 'check how dibs handles this', '--', 'echo', 'ran']);
   assert.equal(await p.done, 0, p.err);
   assert.equal(p.out, 'ran\n');
   const waited = Date.now() - Number(fs.readFileSync(log, 'utf8'));
@@ -219,7 +219,7 @@ test("an older dibs's lock in the moment between its mkdir and its pid: never re
   const home = tmp(t);
   const lock = path.join(home, 'lock');
   fs.mkdirSync(lock);   // made a moment ago, its pid not written yet
-  const w = bg(t, home, ['t', '--', 'echo', 'ran'], { agent: 'b' });
+  const w = bg(t, home, ['-m', 'check how dibs handles this', 't', '--', 'echo', 'ran'], { agent: 'b' });
   await new Promise(r => setTimeout(r, 1500));   // under the 3 s an older writer gets to write its pid
   assert.equal(w.exitCode, null, `it went ahead: ${w.out}${w.err}`);
   assert.deepEqual(fs.readdirSync(lock), [], 'the older writer\'s folder is still its own');
@@ -241,7 +241,7 @@ test('a live owner whose recorded start is later than ps says it started is the 
   fs.writeFileSync(path.join(lock, 'pid'), String(live.pid));
   fs.writeFileSync(path.join(lock, `owner.${live.pid}.${Date.now() + 20e3}.test`), '');
   const t0 = Date.now();
-  const w = bg(t, home, ['t', '--', 'echo', 'ran'], { agent: 'b' });
+  const w = bg(t, home, ['-m', 'check how dibs handles this', 't', '--', 'echo', 'ran'], { agent: 'b' });
   assert.equal(await w.done, 0, w.err);
   assert.ok(Date.now() - t0 >= 4000, `it took the lock from a live owner after ${Date.now() - t0} ms`);
 });
@@ -254,7 +254,7 @@ test('a plain file where the lock goes: dibs gives up with 75 naming it, instead
   fs.utimesSync(lock, old, old);
   const t0 = Date.now();
   // SIGKILL at the limit: a dibs spinning on the lock holds SIGTERM, and the old one spun for an hour here.
-  const r = spawnSync(process.execPath, [BIN, 't', '--', 'echo', 'ran'], { env: env(home, { agent: 'a' }), encoding: 'utf8', timeout: 50e3, killSignal: 'SIGKILL' });
+  const r = spawnSync(process.execPath, [BIN, 't', '-m', 'check how dibs handles this', '--', 'echo', 'ran'], { env: env(home, { agent: 'a' }), encoding: 'utf8', timeout: 50e3, killSignal: 'SIGKILL' });
   assert.equal(r.status, 75, r.stderr);
   assert.equal(r.stdout, '');
   assert.match(r.stderr.replace(/\n +/g, ' '), new RegExp(`${lock.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} is in the way.*rm -rf`));

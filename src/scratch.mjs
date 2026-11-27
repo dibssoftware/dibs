@@ -37,8 +37,8 @@ It shares free space with the rest of ${disk} but stops at ${quota.toUpperCase()
 on its own volume instead of filling the disk every agent uses. .metadata_never_index keeps Spotlight off it.
 
 Point jobs at it:
-  dibs run xcode-build -- xcodebuild ... -derivedDataPath ${VOLUME}/DerivedData
-  dibs run test -- env TMPDIR=${VOLUME}/tmp npm test
+  dibs run xcode-build -m "build the app" -- xcodebuild ... -derivedDataPath ${VOLUME}/DerivedData
+  dibs run test -m "run the unit tests" -- env TMPDIR=${VOLUME}/tmp npm test
 A project's first build in a new DerivedData folder is a full rebuild.
 
 Check it: dibs setup scratch --check    Remove it: sudo diskutil apfs deleteVolume ${NAME}`);

@@ -73,7 +73,7 @@ describe('a job sent to another machine', () => {
     g = await group(s, { files: { 'a.txt': 'hi\n', '.env': 'SECRET=1\n', 'key.p8': 'k\n', '.gitignore': 'node_modules\n',
       'node_modules/big': 'x\n', 'sub/s.txt': 's\n' } });
   });
-  const send = (args, opts = {}) => sync(g.hc, ['run', 'test', ...args], { cwd: g.proj, ...opts });
+  const send = (args, opts = {}) => sync(g.hc, ['run', '-m', 'check how dibs handles this', 'test', ...args], { cwd: g.proj, ...opts });
 
   test('goes to the idle machine, as the sender, and passes its output and exit code back', () => {
     const r = send(['--anywhere', '--', 'sh', '-c', 'echo "on $DIBS_AGENT"; echo err >&2; exit 3'], { cwd: path.join(g.proj, 'sub') });
@@ -141,7 +141,7 @@ describe('a job sent to another machine', () => {
   });
 
   test('sent from the machine that is itself the best choice, it runs in place', () => {
-    const r = sync(g.ha, ['run', 'test', '--anywhere', '--', process.execPath, '-e', 'console.log(process.cwd())'], { cwd: g.proj });
+    const r = sync(g.ha, ['run', '-m', 'check how dibs handles this', 'test', '--anywhere', '--', process.execPath, '-e', 'console.log(process.cwd())'], { cwd: g.proj });
     assert.equal(r.code, 0);
     assert.match(r.err, /running here/);
     assert.equal(fs.realpathSync(r.out.trim()), fs.realpathSync(g.proj));
@@ -150,10 +150,10 @@ describe('a job sent to another machine', () => {
   test("it waits its turn in that machine's own line", async t => {
     const order = path.join(tmp(t), 'order'), gate = path.join(tmp(t), 'gate');
     // The same project as the job sent: deploys are one at a time per project, and a job sent carries its sender's.
-    const holder = bg(t, g.ha, ['run', 'deploy', '--', 'sh', '-c', `echo held >> '${order}'; while [ ! -e '${gate}' ]; do sleep 0.05; done`],
+    const holder = bg(t, g.ha, ['run', '-m', 'check how dibs handles this', 'deploy', '--', 'sh', '-c', `echo held >> '${order}'; while [ ! -e '${gate}' ]; do sleep 0.05; done`],
       { agent: 'local-agent', cwd: g.proj });
     await until(() => fs.existsSync(order));
-    const job = bg(t, g.hc, ['run', 'deploy', '--on', 'alpha', '--', 'sh', '-c', `echo after >> '${order}'`], { cwd: g.proj });
+    const job = bg(t, g.hc, ['run', '-m', 'check how dibs handles this', 'deploy', '--on', 'alpha', '--', 'sh', '-c', `echo after >> '${order}'`], { cwd: g.proj });
     await until(() => /waiting/.test(job.err));
     // On alpha it waits as a thin waiter, through the worker's sh entry (in Node on Windows, which has no thin waiter).
     await until(() => JSON.parse(fs.readFileSync(path.join(g.ha, 'state.json'), 'utf8')).queue.some(q => (q.wake || process.platform === 'win32') && q.who.endsWith('@gamma')));
@@ -166,7 +166,7 @@ describe('a job sent to another machine', () => {
 
   test('Ctrl-C stops the remote job and its processes', { skip: posixOnly("Windows can't deliver SIGINT: kill() there ends the process outright") }, async t => {
     const marker = path.join(tmp(t), 'pid');
-    const p = bg(t, g.hc, ['run', 'test', '--on', 'beta', '--', ...sleeper(marker)], { cwd: g.proj });
+    const p = bg(t, g.hc, ['run', '-m', 'check how dibs handles this', 'test', '--on', 'beta', '--', ...sleeper(marker)], { cwd: g.proj });
     await until(() => p.out.includes('started'));
     const pid = Number(fs.readFileSync(marker, 'utf8'));
     assert.ok(alive(pid));
@@ -177,12 +177,12 @@ describe('a job sent to another machine', () => {
 
   test('a sender that dies: its job is stopped', async t => {
     const marker = path.join(tmp(t), 'pid');
-    const p = bg(t, g.hc, ['run', 'test', '--on', 'beta', '-m', 'orphan', '--', ...sleeper(marker)], { cwd: g.proj });
+    const p = bg(t, g.hc, ['run', 'test', '--on', 'beta', '-m', 'orphan for this check', '--', ...sleeper(marker)], { cwd: g.proj });
     await until(() => p.out.includes('started'));
     const pid = Number(fs.readFileSync(marker, 'utf8'));
     p.kill('SIGKILL');
     await until(() => !alive(pid), 40000);   // clientLost (helpers.mjs TIMING), then the worker's next check-in
-    await until(() => machinesOf(g.hc).jobs.find(j => j.purpose === 'orphan')?.state === 'done');
+    await until(() => machinesOf(g.hc).jobs.find(j => j.purpose === 'orphan for this check')?.state === 'done');
   });
 
   test('a wrong token is refused', t => {
@@ -194,7 +194,7 @@ describe('a job sent to another machine', () => {
 
 test('a coordinator restart mid-job: the job keeps running, and its output and exit code still reach the sender', async t => {
   const g = await group(t);
-  const p = bg(t, g.hc, ['run', 'test', '--on', 'alpha', '--', 'sh', '-c', 'echo before; sleep 2; echo during; sleep 5; echo after; exit 5'], { cwd: g.proj });
+  const p = bg(t, g.hc, ['run', '-m', 'check how dibs handles this', 'test', '--on', 'alpha', '--', 'sh', '-c', 'echo before; sleep 2; echo during; sleep 5; echo after; exit 5'], { cwd: g.proj });
   await until(() => p.out.includes('before'));
   // A release restarts the coordinator: same port, same tokens, no jobs in memory.
   g.serve.kill('SIGTERM');
@@ -209,7 +209,7 @@ test('a coordinator restart mid-job: the job keeps running, and its output and e
 test('a machine that dies mid-job: the sender gets exit 77 (it may have run) and the job does not linger', async t => {
   const g = await group(t);
   const marker = path.join(tmp(t), 'pid');
-  const p = bg(t, g.hc, ['run', 'test', '--on', 'beta', '--', ...sleeper(marker)], { cwd: g.proj });
+  const p = bg(t, g.hc, ['run', '-m', 'check how dibs handles this', 'test', '--on', 'beta', '--', ...sleeper(marker)], { cwd: g.proj });
   await until(() => p.out.includes('started'));
   const pid = Number(fs.readFileSync(marker, 'utf8'));
   g.wb.kill('SIGKILL');
@@ -221,7 +221,7 @@ test('a machine that dies mid-job: the sender gets exit 77 (it may have run) and
 test('a sender that stops reading for too long is told, when it reads again, why its job was stopped', { skip: posixOnly('the test freezes the sender with SIGSTOP, which Windows does not have') }, async t => {
   const g = await group(t, { timing: { clientLost: 2000 } });
   const marker = path.join(tmp(t), 'pid');
-  const p = bg(t, g.hc, ['run', 'test', '--on', 'alpha', '--', ...sleeper(marker)], { cwd: g.proj });
+  const p = bg(t, g.hc, ['run', '-m', 'check how dibs handles this', 'test', '--on', 'alpha', '--', ...sleeper(marker)], { cwd: g.proj });
   await until(() => p.out.includes('started'));
   // Asleep, as a laptop that closed its lid would be.
   p.kill('SIGSTOP');
@@ -235,7 +235,7 @@ test('a sender that stops reading for too long is told, when it reads again, why
 test('a job quiet for longer than clientLost is not stopped while its sender waits on it', async t => {
   // The sender's read is held open (15s) longer than clientLost: it is still reading.
   const g = await group(t, { timing: { clientLost: 2000 } });
-  const r = await bg(t, g.hc, ['run', 'test', '--on', 'alpha', '--', 'sh', '-c', 'sleep 5; echo woke'], { cwd: g.proj }).done;
+  const r = await bg(t, g.hc, ['run', '-m', 'check how dibs handles this', 'test', '--on', 'alpha', '--', 'sh', '-c', 'sleep 5; echo woke'], { cwd: g.proj }).done;
   assert.equal(r, 0);
   assert.ok(!g.serve.out.includes('nobody is reading its output'));
 });
@@ -244,17 +244,17 @@ test('with the coordinator gone, --anywhere runs here and --on another machine e
   const g = await group(t);
   g.serve.kill('SIGKILL');
   await g.serve.done;
-  const r = sync(g.hc, ['run', 'test', '--anywhere', '--', 'echo', 'local'], { cwd: g.proj });
+  const r = sync(g.hc, ['run', '-m', 'check how dibs handles this', 'test', '--anywhere', '--', 'echo', 'local'], { cwd: g.proj });
   assert.equal(r.code, 0);
   assert.equal(r.out, 'local\n');
   assert.match(r.err, /can't reach the coordinator.*running here/);
-  const on = sync(g.hc, ['run', 'test', '--on', 'beta', '--', 'echo', 'ran'], { cwd: g.proj });
+  const on = sync(g.hc, ['run', '-m', 'check how dibs handles this', 'test', '--on', 'beta', '--', 'echo', 'ran'], { cwd: g.proj });
   assert.equal(on.code, 76);
   assert.equal(on.out, '');
 });
 
 test('a machine that never joined runs --anywhere jobs here', t => {
-  const r = sync(tmp(t), ['run', 'test', '--anywhere', '--', 'echo', 'solo']);
+  const r = sync(tmp(t), ['run', '-m', 'check how dibs handles this', 'test', '--anywhere', '--', 'echo', 'solo']);
   assert.equal(r.code, 0);
   assert.equal(r.out, 'solo\n');
   assert.match(r.err, /not connected to a coordinator/);
@@ -355,7 +355,7 @@ test('a broken remote.json is reported, not taken as "not connected"', t => {
   assert.equal(board.code, 0, board.err);
   assert.match(board.out, /^This machine {3}quiet: /m, 'plain dibs still shows this machine');
   assert.match(flat(board.out), /^Other machines: .*remote\.json can't be read/m);
-  const run = sync(h, ['run', 'test', '--anywhere', '--', 'echo', 'ran']);
+  const run = sync(h, ['run', '-m', 'check how dibs handles this', 'test', '--anywhere', '--', 'echo', 'ran']);
   assert.equal(run.code, 2, '--anywhere stops instead of quietly running here');
   assert.equal(run.out, '');
   assert.match(run.err, /remote\.json can't be read/);
@@ -381,9 +381,9 @@ test("an on-demand worker keeps a project's copy for its next job: what the last
   g.wa.kill('SIGTERM');
   await g.wa.done;
   const w = bg(t, g.ha, ['worker', '--ephemeral']);
-  const first = sync(g.hc, ['run', 'test', '--on', 'alpha', '--', 'sh', '-c', 'mkdir -p node_modules/.bin && touch node_modules/.bin/x'], { cwd: g.proj });
+  const first = sync(g.hc, ['run', '-m', 'check how dibs handles this', 'test', '--on', 'alpha', '--', 'sh', '-c', 'mkdir -p node_modules/.bin && touch node_modules/.bin/x'], { cwd: g.proj });
   assert.equal(first.code, 0, first.err);
-  const next = sync(g.hc, ['run', 'test', '--on', 'alpha', '--', 'ls', 'node_modules/.bin'], { cwd: g.proj });
+  const next = sync(g.hc, ['run', '-m', 'check how dibs handles this', 'test', '--on', 'alpha', '--', 'ls', 'node_modules/.bin'], { cwd: g.proj });
   assert.equal(next.code, 0, next.err);
   assert.equal(next.out, 'x\n');
   assert.equal(w.exitCode, null, w.out);
@@ -414,9 +414,9 @@ test('a sender that waits as long as it takes: its job waits as long on the mach
   const w = bg(t, g.ha, ['worker'], { env: { DIBS_MAX_WAIT: '1s' } });
   // alpha's only test slot is taken for 4 s, longer than its own wait limit.
   fs.writeFileSync(path.join(g.ha, 'config.json'), JSON.stringify({ resources: { test: { slots: 1 } } }));
-  const busy = bg(t, g.ha, ['run', 'test', '--', 'sleep', '4'], { agent: 'local' });
+  const busy = bg(t, g.ha, ['run', '-m', 'check how dibs handles this', 'test', '--', 'sleep', '4'], { agent: 'local' });
   await until(() => board(g.ha).held.some(l => l.who === 'local'));
-  const r = sync(g.hc, ['run', 'test', '--on', 'alpha', '--wait', '--', 'echo', 'ran'], { cwd: g.proj });
+  const r = sync(g.hc, ['run', '-m', 'check how dibs handles this', 'test', '--on', 'alpha', '--wait', '--', 'echo', 'ran'], { cwd: g.proj });
   assert.equal(r.code, 0, r.err);
   assert.equal(r.out, 'ran\n');
   assert.equal(await busy.done, 0);

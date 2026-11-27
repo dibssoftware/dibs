@@ -152,7 +152,7 @@ function Install-Dibs {
   }
   Write-Output 'Next:'
   Write-Output '  dibs                                      the board (empty until an agent runs something)'
-  Write-Output '  dibs run test -m "why" -- npm test        take a turn on the test runner'
+  Write-Output '  dibs run test -m "login tests after the fix" -- npm test   take a turn on the test runner'
   Write-Output ''
   Write-Output 'So agents can''t skip the line, add the guard hook. From this terminal (not from inside an agent):'
   Write-Output '  dibs guard install'

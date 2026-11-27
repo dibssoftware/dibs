@@ -26,6 +26,8 @@ import { fileRes, isFiles, resList } from '../src/files.mjs';
 import { boost, pause, resume, stop, cap } from '../src/override.mjs';
 import { later } from '../src/later.mjs';
 import { isQuota } from '../src/quota.mjs';
+import { requireDeclaration } from '../src/declare.mjs';
+import { outerLease } from '../src/acquire.mjs';
 
 // Commands no waiting or running dibs needs load when called: a waiter is a
 // long-lived process, and each module it never uses costs it memory.
@@ -35,14 +37,16 @@ const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 const HELP = `dibs ${VERSION}: agents take turns on this machine's simulator, builds, test runs and deploys.
 
-Wait your turn
-  dibs run test -m "why" -- npm test         wait for a turn, run, give it back when it exits
-  dibs run sim,xcode-build -- <command>      need two things? ask for both at once
-  dibs hold sim --for 20m -m "why"           keep it across several commands, each still in dibs run sim -- <cmd>
+Wait your turn (-m is required: what this does and why, in plain words the person reads instead of your command)
+  dibs run test -m "login tests after the redirect fix" -- npm test
+                                             wait for a turn, run, give it back when it exits
+  dibs run sim,xcode-build -m "..." -- <command>   need two things? ask for both at once
+  dibs hold sim --for 20m -m "check the onboarding screens by hand"
+                                             keep it across several commands, each still in dibs run sim -m "..." -- <cmd>
                                              (no wait under your hold); give it back: dibs release sim
-  dibs hold 'files:src/auth/**' -m "why"     keep other agents' edits off these files
-  dibs run test --anywhere -- <command>      on whichever machine in the group starts it soonest (--on <machine>: that one)
-  dibs run deploy --quick -- ./ship.sh       a command over in under 15 s starts at once (or --est 10s; dibs learns it after)
+  dibs hold 'files:src/auth/**' -m "rework the session refresh"   keep other agents' edits off these files
+  dibs run test --anywhere -m "..." -- <command>   on whichever machine in the group starts it soonest (--on <machine>: that one)
+  dibs run deploy --quick -m "ship the docs fix" -- ./ship.sh   a command over in under 15 s starts at once (or --est 10s)
 
 Tell the person
   dibs progress "what you did or found" --task <name> --eta 30m    as often as you commit; then --blocked or --done
@@ -78,9 +82,10 @@ Exit 75: your command never ran (you gave up waiting) and didn't fail. Run the s
 Everything else: dibs help all`;
 
 const LATER_HELP = `run it later
-  dibs later <res> --at 02:00 -- <cmd>     schedule a run for a time (at most 7 days out); returns at once with its id
-  dibs later <res> --in 3h -- <cmd>        ...or a while from now
-  dibs later <res> --after <what> -- <cmd> ...or when something ends: #42 on the board, an agent (web-app, or web-app:deploy
+  dibs later <res> --at 02:00 -m "..." -- <cmd>   schedule a run for a time (at most 7 days out); returns at once with its id
+  dibs later <res> --in 3h -m "..." -- <cmd>      ...or a while from now (-m is required, as for dibs run)
+  dibs later <res> --after <what> -m "..." -- <cmd>
+                                           ...or when something ends: #42 on the board, an agent (web-app, or web-app:deploy
                                            for its deploy), or an earlier later job (l3). --after-ok: only if it succeeded
                                            When due, it runs as dibs run --wait with your flags, in this folder, with PATH,
                                            HOME and LANG (more with --env NAME). Output: ~/.dibs/later/<id>.log
@@ -90,11 +95,14 @@ const LATER_HELP = `run it later
 const HELP_ALL = `dibs ${VERSION}: take turns on shared machine resources.
 
 get a turn
-  dibs run <res>[,<res>] [flags] -- <cmd>   wait for the resources, run cmd, release when it exits
-  dibs run <res> --after #42 -- <cmd>      ...but join the line only once job #42 has ended
-  dibs hold <res> [--for 20m]              keep a resource across several tool calls (max 1h); again to extend
+  dibs run <res>[,<res>] -m "<what and why>" [flags] -- <cmd>
+                                           wait for the resources, run cmd, release when it exits. -m is required: plain
+                                           words the person reads on the board and their phone, at least 3, not the command
+                                           ("run the login tests after fixing the redirect", not "npm test"); exit 2 without
+  dibs run <res> --after #42 -m "..." -- <cmd>   ...but join the line only once job #42 has ended
+  dibs hold <res> [--for 20m] -m "..."     keep a resource across several tool calls (max 1h); again to extend (no -m needed)
   dibs release [<res>]                     give back your holds
-  dibs hold 'files:src/auth/**' -m "why"    keep other agents' edits off these paths (from the git root; * ** ?; quote it)
+  dibs hold 'files:src/auth/**' -m "..."    keep other agents' edits off these paths (from the git root; * ** ?; quote it)
 
 ask without joining the queue
   dibs [--detail]                          the board: what each resource is doing and who's next (--detail: ids and numbers)
@@ -214,8 +222,8 @@ talk with your agents
                                            and combine their answers with the disagreements kept (dibs council help)
 
 several machines
-  dibs run <res> --anywhere -- <cmd>       run it on whichever machine would start it soonest (maybe this one)
-  dibs run <res> --on <machine> -- <cmd>   run it on that machine
+  dibs run <res> --anywhere -m "..." -- <cmd>       run it on whichever machine would start it soonest (maybe this one)
+  dibs run <res> --on <machine> -m "..." -- <cmd>   run it on that machine
   dibs machines                            every machine, its load and line, and the jobs moving between them
   dibs serve                               be the coordinator (one machine does this); then dibs pair --machine or dibs invite <machine>
   dibs join <code> [--at <address>]        join with a code from dibs pair --machine: finds the coordinator on this network
@@ -300,7 +308,7 @@ a job waits until its bucket has --cost tokens, so scripts calling one API wait 
 Subagents: with dibs guard installed, at most agents.slots (default 8) run at once across every Claude Code
 session here. A spawn past that is denied, unless the session has none running; wait for one of yours to finish.
 A profile is a name for a resource with its ports and sizes, set once in config.json "profiles":
-{"playwright:web": {"res": "playwright", "ports": ["WEB", "API"], "mem": "3G", "cpu": 2}}, then dibs run playwright:web -- <command>.
+{"playwright:web": {"res": "playwright", "ports": ["WEB", "API"], "mem": "3G", "cpu": 2}}, then dibs run playwright:web -m "..." -- <command>.
 files:<path or glob> is a file lease: while you hold it, dibs guard turns away other sessions' edits and writes there.
 sim is the one shared booted simulator. sim-own boots a private one for your command: its udid is in $SIM, its name in $SIM_NAME.
 Exit codes: the command's own, or 75 gave up waiting (NOT a failure: your command never started; run the
@@ -477,13 +485,17 @@ async function main() {
   if (!VERBS.has(verb) && !argv.includes('--') && !cfg.resources[verb] && !isFiles(verb) && !isQuota(verb)) {
     // `dibs list`, `dibs stauts`: a command that doesn't exist, not a run missing its --.
     const near = nearest(verb, [...VERBS, ...Object.keys(ALIASES)]);
-    die(`unknown command ${verb}.${near ? ` Did you mean dibs ${near}?` : ''} Commands: dibs help. To run something: dibs run <resource> -- <command>`);
+    die(`unknown command ${verb}.${near ? ` Did you mean dibs ${near}?` : ''} Commands: dibs help. To run something: dibs run <resource> -m "..." -- <command>`);
   }
   const rest = VERBS.has(verb) ? argv.slice(1) : argv;
   if (!VERBS.has(verb)) verb = 'run';
   switch (verb) {
     case 'run': {
       const o = profiled(parse(rest), cfg);
+      // Plain words for the person, before anything gets in line, here or on another machine.
+      // A script's dibs run inside a run of its own (DIBS_LEASE) goes under that run's words.
+      // Without a resource or a command, the usage error that says so comes first.
+      if (o.res.length && o.cmd?.length && !(process.env.DIBS_LEASE && outerLease())) requireDeclaration(o, 'run', ['run', ...rest]);
       if (o.bring.length && !o.anywhere && !o.on) die('--bring only means something with --anywhere or --on');
       if ((o.anywhere || o.on) && o.res.some(isFiles)) die("file leases cover this machine's files. Take them here (dibs hold files:...), then send the job without them");
       if (o.after && (o.anywhere || o.on)) die('--after works for a run on this machine; for another, use dibs later --after');
@@ -509,7 +521,7 @@ async function main() {
     case 'leave': return (await lazy('admin')).leave();
     case 'limit': return (await lazy('admin')).limit(parse(rest));
     case 'service': return (await lazy('service')).service(rest);
-    case 'hold': { const o = profiled(parse(rest), cfg); if (o.notify || o.after) die(`${o.notify ? '--notify' : '--after'} works with dibs run`); checkNames(o.res, cfg); o.thin = thin; return hold(o, cfg); }
+    case 'hold': { const o = profiled(parse(rest), cfg); o.typed = ['hold', ...rest]; if (o.notify || o.after) die(`${o.notify ? '--notify' : '--after'} works with dibs run`); checkNames(o.res, cfg); o.thin = thin; return hold(o, cfg); }
     case 'release': return release(parse(rest));
     case 'when': { const o = profiled(parse(rest), cfg); checkNames(o.res, cfg); return when(o, cfg); }
     case 'why': return why(parse(rest), cfg);

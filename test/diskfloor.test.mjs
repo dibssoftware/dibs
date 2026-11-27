@@ -37,8 +37,8 @@ function disk(t, bytes) {
 // free against 8 GB and exited 74 at once; the retry (#17727) did the same after 1h23m.
 test('A: a hold or a run short of disk waits in line and starts once there is room, with nothing else running', async t => {
   const h = tmp(t), d = disk(t, 1 * G);
-  const hold = bg(t, h, ['hold', 'sim', '--wait', '-m', 'ship 142'], { env: d.env });
-  const run = bg(t, h, ['run', 'heavy', '--wait', '--', 'echo', 'ran'], { env: d.env });
+  const hold = bg(t, h, ['hold', 'sim', '--wait', '-m', 'ship 142 for this check'], { env: d.env });
+  const run = bg(t, h, ['run', '-m', 'check how dibs handles this', 'heavy', '--wait', '--', 'echo', 'ran'], { env: d.env });
   await until(() => board(h, { env: d.env }).waiting.length === 2);
   // Long enough for the old refusal to have come back several times over.
   await new Promise(r => setTimeout(r, 3000));
@@ -55,15 +55,15 @@ test('A: a hold or a run short of disk waits in line and starts once there is ro
 
 test('A: exit 74 only for a run bigger than the whole disk, or at the wait limit outside Claude Code', async t => {
   const h = tmp(t), d = disk(t, 1 * G);
-  const never = sync(h, ['run', 'heavy', '--disk', '600G', '--', 'echo', 'ran'], { env: d.env });
+  const never = sync(h, ['run', '-m', 'check how dibs handles this', 'heavy', '--disk', '600G', '--', 'echo', 'ran'], { env: d.env });
   assert.equal(never.code, 74, never.err);
   assert.equal(never.out, '');
   assert.match(flat(never.err), /not enough disk, ever: it needs 600 GB free and the whole disk is 500 GB\. Your command did NOT run \(exit 74\)/);
-  const limit = sync(h, ['run', 'heavy', '--max-wait', '2s', '--', 'echo', 'ran'], { env: d.env });
+  const limit = sync(h, ['run', '-m', 'check how dibs handles this', 'heavy', '--max-wait', '2s', '--', 'echo', 'ran'], { env: d.env });
   assert.equal(limit.code, 74, limit.err);
   assert.equal(limit.out, '');
   assert.match(flat(limit.err), /Gives up at .* \(exit 74: your command won't have run\)/);
-  assert.match(flat(limit.err), /gave up after \d+s in the queue: not enough free disk: 1\.0 GB free, it needs 10 GB\. Your command did NOT run \(exit 74\)\. .*or add --wait to wait until there's room: dibs run heavy --max-wait 2s -- echo ran/);
+  assert.match(flat(limit.err), /gave up after \d+s in the queue: not enough free disk: 1\.0 GB free, it needs 10 GB\. Your command did NOT run \(exit 74\)\. .*or add --wait to wait until there's room: dibs run -m 'check how dibs handles this' heavy --max-wait 2s -- echo ran/);
 });
 
 // 2026-11-10: `dibs run deploy --mem 7G --disk 1G -- scripts/deploy.sh` exited 74 twice at 2.6 GB free, and
@@ -71,10 +71,10 @@ test('A: exit 74 only for a run bigger than the whole disk, or at the wait limit
 // and a bigger --disk is told the floor and why its --disk didn't move it, waiting and at exit 74.
 test('a deploy that says --disk 1G starts at 2.6 GB free; one held at the floor is told the floor and that its --disk does not lower it', async t => {
   const h = tmp(t), d = disk(t, 2.6 * G);
-  const ran = sync(h, ['run', 'deploy', '--mem', '7G', '--disk', '1G', '--max-wait', '2s', '-m', 'deploy', '--', 'echo', 'ran'], { env: d.env });
+  const ran = sync(h, ['run', 'deploy', '--mem', '7G', '--disk', '1G', '--max-wait', '2s', '-m', 'deploy for this check', '--', 'echo', 'ran'], { env: d.env });
   assert.equal(ran.code, 0, ran.err);
   assert.equal(ran.out, 'ran\n');
-  const r = sync(h, ['run', 'deploy', '--disk', '2G', '--max-wait', '2s', '-m', 'deploy', '--', 'echo', 'ran'], { env: d.env });
+  const r = sync(h, ['run', 'deploy', '--disk', '2G', '--max-wait', '2s', '-m', 'deploy for this check', '--', 'echo', 'ran'], { env: d.env });
   assert.equal(r.code, 74, r.err);
   assert.equal(r.out, '');
   const said = flat(r.err);
@@ -93,9 +93,9 @@ test('C: free disk is read again right up to the start: a waiter let in with roo
   const h = tmp(t), d = disk(t, 20 * G);
   const dir = tmp(t, 'gate'), go = path.join(dir, 'go');
   t.after(() => { try { fs.writeFileSync(go, ''); } catch {} });
-  const first = bg(t, h, ['run', 'heavy', '--', 'sh', '-c', `while [ ! -f "${go}" ]; do sleep 0.1; done`], { env: d.env });
+  const first = bg(t, h, ['run', '-m', 'check how dibs handles this', 'heavy', '--', 'sh', '-c', `while [ ! -f "${go}" ]; do sleep 0.1; done`], { env: d.env });
   await until(() => board(h, { env: d.env }).held.length === 1);
-  const next = bg(t, h, ['run', 'heavy', '--wait', '--', 'echo', 'ran'], { env: d.env });
+  const next = bg(t, h, ['run', '-m', 'check how dibs handles this', 'heavy', '--wait', '--', 'echo', 'ran'], { env: d.env });
   await until(() => board(h, { env: d.env }).waiting.length === 1);
   d.set(6.8 * G);
   fs.writeFileSync(go, '');
@@ -185,7 +185,7 @@ test('H: a scheduled job short of disk waits for room and then runs, instead of 
   const runners = path.join(h, 'later', 'runners');
   bg(t, h, ['later', 'run'], { env: d.env });
   await until(() => { try { return fs.readdirSync(runners).length > 0; } catch { return false; } });
-  const r = sync(h, ['later', 'heavy', '--in', '1s', '--', 'echo', 'shipped'], { env: d.env, cwd: dir });
+  const r = sync(h, ['later', '-m', 'check how dibs handles this', 'heavy', '--in', '1s', '--', 'echo', 'shipped'], { env: d.env, cwd: dir });
   assert.equal(r.code, 0, r.err);
   const id = r.out.match(/^(l\d+):/)[1];
   const job = () => JSON.parse(sync(h, ['later', 'list', '--json'], { env: d.env }).out).jobs.find(j => j.id === id);

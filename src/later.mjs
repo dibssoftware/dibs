@@ -23,6 +23,7 @@ import { readEvents } from './events.mjs';
 import { short, takeAgent, talkKey } from './files.mjs';
 import { noteAs } from './talk.mjs';
 import { named, about, minutes } from './plain.mjs';
+import { requireDeclaration, described, declared } from './declare.mjs';
 import { bold, dim, columns } from './style.mjs';
 import { underLock, commit } from './lock.mjs';
 import { clock, deadline, die, dur, log, ms, now, say, sleep, fakeFull, LEAN } from './util.mjs';
@@ -157,7 +158,7 @@ function told(j) {
     : j.state === 'failed' ? `didn't start: ${j.why}` : `was lost: ${j.why}`;
   try {
     noteAs({ who: j.who, session: j.session, agentId: j.agentId, label: j.label, spid: j.spid, sstart: j.sstart },
-      `${j.id} (${j.purpose || j.cmd.join(' ').slice(0, 40)}) ${how}. Log: ${shownPath(logOf(j.id))}`);
+      `${j.id} (${described(j)}) ${how}. Log: ${shownPath(logOf(j.id))}`);
   } catch (e) { log(`dibs later: couldn't tell ${j.agent || j.who} how ${j.id} ended: ${e.message}`); }
 }
 
@@ -233,7 +234,8 @@ function start(j) {
 // The dibs run a job becomes: the scheduler's flags, waiting as long as it takes.
 export function runArgs(j) {
   const args = ['run', j.res.join(','), '--wait', '--as', j.label ? `${j.label}, later ${j.id}` : `later ${j.id}`, '--notify', exitOf(j.id)];
-  if (j.purpose) args.push('-m', j.purpose);
+  // Scheduled by a dibs from before declarations, it gets words made from what's known.
+  args.push('-m', described(j));
   if (j.prio) args.push('-p', j.prio);
   if (j.est) args.push('--est', `${Math.round(j.est / 1000)}s`);
   if (j.mem) args.push('--mem', String(j.mem));
@@ -296,7 +298,7 @@ function phase(j, leases) {
 
 function view(j, leases, t) {
   const p = phase(j, leases);
-  return { id: j.id, state: p, res: j.res, who: j.who, agent: j.agent, label: j.label, purpose: j.purpose, cmd: j.cmd.join(' '), cwd: j.cwd,
+  return { id: j.id, state: p, res: j.res, who: j.who, agent: j.agent, label: j.label, purpose: described(j), declared: declared(j), cmd: j.cmd.join(' '), cwd: j.cwd,
     when: trigger(j), at: j.at ?? null, after: j.after ?? null, ok: !!j.ok, created: j.created, fired: j.fired ?? null, late: j.late ?? null,
     ended: j.ended ?? null, code: j.code ?? null, why: j.why ?? null, log: logOf(j.id), in: j.at != null && p === 'scheduled' ? j.at - t : null };
 }
@@ -313,13 +315,13 @@ const where = v => (v.state === 'scheduled' ? `${v.when}${v.in != null ? ` (in $
   : v.state === 'running' ? `${v.when}, running`
   : `${v.when}, ${v.state === 'done' ? `exit ${v.code}` : v.state}${v.why ? ` (${v.why})` : ''} at ${clock(v.ended)}`)
   + (v.late ? `, ran late by ${dur(v.late)}` : '');
-const line = v => `  ${v.id.padEnd(4)} ${v.res.map(r => short(r)).join(',').padEnd(11)} ${tag(v).padEnd(20)} ${v.purpose ? `"${v.purpose}" ` : ''}${where(v)}  ${v.cmd.slice(0, 40)}`;
+const line = v => `  ${v.id.padEnd(4)} ${v.res.map(r => short(r)).join(',').padEnd(11)} ${tag(v).padEnd(20)} "${v.purpose}" ${where(v)}  ${v.cmd.slice(0, 40)}`;
 
 // The same in the plain board's words: "l3: web-app's "ios snapshot suite"
 // for the simulator", then when: "at 02:00 (in about 5 hr)".
 const ENDED = { done: 'finished', failed: "didn't start", lost: 'was lost', skipped: 'was skipped', cancelled: 'was cancelled' };
 export function laterPlain(v, cfg) {
-  const what = `${v.id}: ${tag(v)}'s ${v.purpose ? `"${v.purpose}"` : v.cmd.slice(0, 40)} for ${v.res.map(r => named(cfg, r).the).join(' and ')}`;
+  const what = `${v.id}: ${tag(v)}'s "${v.purpose}" for ${v.res.map(r => named(cfg, r).the).join(' and ')}`;
   const when = v.state === 'scheduled' ? `${v.when}${v.in != null ? ` (in ${about(v.in)})` : ''}`
     : v.state === 'waiting' ? `${v.when}, waiting in ${named(cfg, v.res[0]).queue} since ${clock(v.fired)}`
     : v.state === 'running' ? `${v.when}, running now`
@@ -362,8 +364,9 @@ function schedule(argv, parse) {
     else pass.push(a);
   }
   const o = parse(dd < 0 ? pass : [...pass, ...argv.slice(dd)]);
-  if (!o.cmd?.length) die('nothing to run. Use: dibs later <resource> --at 02:00 -- <command>');
-  if (!o.res.length) die('name a resource, e.g. dibs later test --in 3h -- npm test');
+  if (!o.cmd?.length) die('nothing to run. Use: dibs later <resource> --at 02:00 -m "..." -- <command>');
+  if (!o.res.length) die('name a resource, e.g. dibs later test --in 3h -m "run the nightly suite" -- npm test');
+  requireDeclaration(o, 'later', ['later', ...argv]);
   if ([own.at, own.in, own.after].filter(x => x != null).length !== 1) die('say when, once: --at 02:00, --in 3h, --after <#id|agent|later id> or --after-ok <...>');
   for (const [f, bad] of [['--by', o.by], ['--max-wait', o.maxWait], ['--notify', o.notify], ['--for', o.for]])
     if (bad != null) die(`${f} doesn't go with dibs later. A scheduled run waits as long as it takes; dibs later list shows how it ended`);
@@ -450,7 +453,7 @@ function list(o, cfg) {
   const t = now();
   const all = snapshot(t);
   if (o.json) return console.log(JSON.stringify(laterJson(t, all), null, 1));
-  if (!all.length) return console.log('Nothing scheduled. To schedule a run: dibs later <resource> --at 02:00 -- <command>');
+  if (!all.length) return console.log('Nothing scheduled. To schedule a run: dibs later <resource> --at 02:00 -m "..." -- <command>');
   const rank = { running: 0, waiting: 1, scheduled: 2 };
   const order = [...all].sort((a, b) => (rank[a.state] ?? 3) - (rank[b.state] ?? 3) || (a.state === 'scheduled' ? (a.at ?? Infinity) - (b.at ?? Infinity) : (b.ended ?? 0) - (a.ended ?? 0)));
   const count = st => all.filter(v => st.includes(v.state)).length;

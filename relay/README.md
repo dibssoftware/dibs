@@ -9,7 +9,7 @@ canister install                # never npm install directly
 node build.mjs                  # public/ from ../web, with SRI, and public/hashes.txt
 node --test test/config.test.mjs   # the routes in wrangler.jsonc
 node --test test/push.test.mjs     # which phones a Mac may notify, the APNs provider token, dead tokens
-~/bin/dibs run playwright --port WEB -m "relay e2e" -- node test/e2e.mjs   # wrangler dev + headless Chromium, the whole path
+~/bin/dibs run playwright --port WEB -m "relay end-to-end tests" -- node test/e2e.mjs   # wrangler dev + headless Chromium, the whole path
 ```
 
 ## Deploying

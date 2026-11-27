@@ -74,9 +74,9 @@ test('the real CLI: a poll that changes nothing leaves the state file alone', as
   const quiet = { env: { DIBS_SAMPLE_MS: '3600000' } };
   fs.writeFileSync(path.join(h, 'config.json'), JSON.stringify({ resources: { one: { slots: 1, mem: '1G' } } }));
   // A job that uses no CPU, so its idle mark (a real change) is set once and stays.
-  const first = bg(t, h, ['run', 'one', '--', 'sleep', '60'], { ...quiet, agent: 'a' });
+  const first = bg(t, h, ['run', '-m', 'check how dibs handles this', 'one', '--', 'sleep', '60'], { ...quiet, agent: 'a' });
   await until(() => board(h).held.length === 1);
-  const second = bg(t, h, ['run', 'one', '--', 'true'], { ...quiet, agent: 'b' });
+  const second = bg(t, h, ['run', '-m', 'check how dibs handles this', 'one', '--', 'true'], { ...quiet, agent: 'b' });
   await until(() => board(h).waiting.length === 1);
   // Two real changes come once each: the job's first measurement, and its idle mark, set by the
   // first look at the process table after a just-started process's CPU share falls under 1%.
@@ -96,7 +96,7 @@ test("the real CLI: dibs started by its own first line (as ~/bin/dibs is) runs w
   const h = tmp(t), bin = tmp(t, 'bin'), cwd = tmp(t, 'job');
   const link = path.join(bin, 'dibs');
   fs.symlinkSync(BIN, link);
-  const p = track(t, spawn(link, ['run', 'test', '--', 'sh', '-c', 'while [ ! -f stop ]; do sleep 0.1; done'], { env: env(h), cwd, stdio: 'ignore' }));
+  const p = track(t, spawn(link, ['run', 'test', '-m', 'check how dibs handles this', '--', 'sh', '-c', 'while [ ! -f stop ]; do sleep 0.1; done'], { env: env(h), cwd, stdio: 'ignore' }));
   await until(() => board(h).held.length === 1);
   const args = execFileSync('ps', ['-o', 'args=', '-p', String(p.pid)], { encoding: 'utf8' });
   // As the shell's own Node, which got in line and runs it (src/broker.mjs inlineCall), or after a wait.

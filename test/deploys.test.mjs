@@ -76,15 +76,15 @@ test('real deploys: another project starts beside a running one, the same projec
   const ios = gitProject(t), web = gitProject(t), loose = tmp(t, 'loose');
   execFileSync('git', ['remote', 'add', 'origin', 'git@github.com:me/ios.git'], { cwd: ios });
   const gate = path.join(h, 'gate');
-  const upload = bg(t, h, ['run', 'deploy', '-m', 'TestFlight upload', '--', 'sh', '-c', `while [ ! -f '${gate}' ]; do sleep 0.1; done`], { agent: 'ios', cwd: ios });
+  const upload = bg(t, h, ['run', 'deploy', '-m', 'TestFlight upload for this check', '--', 'sh', '-c', `while [ ! -f '${gate}' ]; do sleep 0.1; done`], { agent: 'ios', cwd: ios });
   await until(() => board(h).held.length === 1);
-  const quick = sync(h, ['run', 'deploy', '--max-wait', '30s', '--', 'echo', 'shipped web'], { agent: 'web', cwd: web });
+  const quick = sync(h, ['run', '-m', 'check how dibs handles this', 'deploy', '--max-wait', '30s', '--', 'echo', 'shipped web'], { agent: 'web', cwd: web });
   assert.equal(quick.code, 0, quick.err);
   assert.match(quick.out, /shipped web/);
-  assert.equal(sync(h, ['run', 'deploy', '--max-wait', '1s', '--', 'true'], { agent: 'ios2', cwd: ios }).code, 75, 'the same project waits');
+  assert.equal(sync(h, ['run', '-m', 'check how dibs handles this', 'deploy', '--max-wait', '1s', '--', 'true'], { agent: 'ios2', cwd: ios }).code, 75, 'the same project waits');
   // Sent from another machine, its copy has no .git: it goes by the origin its sender said.
-  assert.equal(sync(h, ['run', 'deploy', '--max-wait', '1s', '--', 'true'], { agent: 'sent', cwd: loose, env: { DIBS_REPO: 'git@github.com:me/ios.git' } }).code, 75);
-  assert.equal(sync(h, ['run', 'deploy', '--max-wait', '30s', '--', 'true'], { agent: 'loose', cwd: loose }).code, 0, 'a folder outside git is its own project');
+  assert.equal(sync(h, ['run', '-m', 'check how dibs handles this', 'deploy', '--max-wait', '1s', '--', 'true'], { agent: 'sent', cwd: loose, env: { DIBS_REPO: 'git@github.com:me/ios.git' } }).code, 75);
+  assert.equal(sync(h, ['run', '-m', 'check how dibs handles this', 'deploy', '--max-wait', '30s', '--', 'true'], { agent: 'loose', cwd: loose }).code, 0, 'a folder outside git is its own project');
   assert.match(sync(h, [], { agent: 'viewer' }).out, /deploying \(one per project, up to 3 at once\)|Deploys/);
   fs.writeFileSync(gate, '');
   assert.equal(await upload.done, 0);

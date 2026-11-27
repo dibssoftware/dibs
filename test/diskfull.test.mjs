@@ -17,7 +17,7 @@ const stack = /\n\s+at /;
 // Holds res until the test says so: `release()` ends the holder's command.
 async function holder(t, h, res = 't', agent = 'a') {
   const gate = path.join(h, `gate-${agent}`);
-  const p = bg(t, h, [res, '--', 'sh', '-c', `while [ ! -e '${gate}' ]; do sleep 0.05; done`], { agent, env: { DIBS_FAKE_ENOSPC: fake(h) } });
+  const p = bg(t, h, ['-m', 'check how dibs handles this', res, '--', 'sh', '-c', `while [ ! -e '${gate}' ]; do sleep 0.05; done`], { agent, env: { DIBS_FAKE_ENOSPC: fake(h) } });
   await until(() => board(h).held.some(l => l.pid === p.pid));
   p.release = () => fs.writeFileSync(gate, '');
   return p;
@@ -26,7 +26,7 @@ async function holder(t, h, res = 't', agent = 'a') {
 test('a full disk while waiting: the job keeps waiting and starts when space returns', async t => {
   const h = tmp(t);
   const a = await holder(t, h);
-  const w = bg(t, h, ['t', '--', 'echo', 'ran'], { agent: 'b', env: { DIBS_FAKE_ENOSPC: fake(h), CLAUDE_CODE_CHILD_SESSION: '1' } });
+  const w = bg(t, h, ['-m', 'check how dibs handles this', 't', '--', 'echo', 'ran'], { agent: 'b', env: { DIBS_FAKE_ENOSPC: fake(h), CLAUDE_CODE_CHILD_SESSION: '1' } });
   await until(() => board(h).waiting.length === 1);
   full(h);
   // From the line start: the what's-new notice for this version quotes the same words.
@@ -49,7 +49,7 @@ test('a full disk while a run with --port waits: it keeps waiting, then gets its
   // Both browser-test slots taken, so the run waits.
   const a = await holder(t, h, 'playwright', 'a');
   await holder(t, h, 'playwright', 'c');
-  const w = bg(t, h, ['playwright', '--port', 'WEB', '--port', 'API', '--', 'sh', '-c', 'echo "$WEB $API"'],
+  const w = bg(t, h, ['-m', 'check how dibs handles this', 'playwright', '--port', 'WEB', '--port', 'API', '--', 'sh', '-c', 'echo "$WEB $API"'],
     { agent: 'b', env: { DIBS_FAKE_ENOSPC: fake(h), CLAUDE_CODE_CHILD_SESSION: '1' } });
   await until(() => board(h).waiting.length === 1);
   full(h);
@@ -67,18 +67,18 @@ test('a full disk while a run with --port waits: it keeps waiting, then gets its
 test('a full disk outside Claude Code: the wait ends at the limit with exit 74, and the command never runs', t => {
   const h = tmp(t), ran = path.join(h, 'ran');
   full(h);
-  const r = sync(h, ['t', '--', 'touch', ran], { env: { DIBS_FAKE_ENOSPC: fake(h), DIBS_MAX_WAIT: '1s' } });
+  const r = sync(h, ['-m', 'check how dibs handles this', 't', '--', 'touch', ran], { env: { DIBS_FAKE_ENOSPC: fake(h), DIBS_MAX_WAIT: '1s' } });
   assert.equal(r.code, 74, r.err);
   assert.ok(!fs.existsSync(ran));
   assert.match(flat(r.err), /Gives up at .* if the disk is still full \(exit 74/);
-  assert.match(flat(r.err), /the disk is still too full for dibs to save its state.*Your command did NOT run \(exit 74\)\. Free some disk space, then run it again: dibs t -- touch/);
+  assert.match(flat(r.err), /the disk is still too full for dibs to save its state.*Your command did NOT run \(exit 74\)\. Free some disk space, then run it again: dibs -m 'check how dibs handles this' t -- touch/);
   assert.doesNotMatch(r.err, stack);
 });
 
 test('a full disk for commands that do not wait: one line saying what to do, exit 74, no stack trace', t => {
   const h = tmp(t);
   full(h);
-  for (const args of [[], ['release'], ['say', 'done: tests pass'], ['hold', 'sim', '--for', '5m']]) {
+  for (const args of [[], ['release'], ['say', 'done: tests pass'], ['hold', '-m', 'check how dibs handles this', 'sim', '--for', '5m']]) {
     const r = sync(h, args, { env: { DIBS_FAKE_ENOSPC: fake(h), DIBS_MAX_WAIT: '0s' } });
     assert.equal(r.code, 74, `${args.join(' ')}: ${r.err}`);
     assert.match(flat(r.err), /the disk is (still too )?full.*Free some disk space, then run (it|the same command) again/, args.join(' '));
@@ -103,7 +103,7 @@ test("a lock whose pid couldn't be written is given back at once, so the next co
 
 test("a full disk when a run ends: its command's exit code still comes back, its leftovers are killed, and the lease is gone on the next look", { skip: posixOnly("leftovers are found by process group; on Windows one whose parent already exited is out of taskkill /T's reach (a Job Object would hold it, and Node can't make one)") }, async t => {
   const h = tmp(t), gate = path.join(h, 'gate'), pidfile = path.join(h, 'sleeper');
-  const p = bg(t, h, ['t', '--', 'sh', '-c', `sleep 300 & echo ${shPid('$!')} > '${pidfile}'; while [ ! -e '${gate}' ]; do sleep 0.05; done; exit 3`],
+  const p = bg(t, h, ['-m', 'check how dibs handles this', 't', '--', 'sh', '-c', `sleep 300 & echo ${shPid('$!')} > '${pidfile}'; while [ ! -e '${gate}' ]; do sleep 0.05; done; exit 3`],
     { env: { DIBS_FAKE_ENOSPC: fake(h) } });
   await until(() => fs.existsSync(pidfile) && fs.readFileSync(pidfile, 'utf8').trim() && board(h).held.length === 1);
   const sleeper = Number(fs.readFileSync(pidfile, 'utf8'));
@@ -119,7 +119,7 @@ test("a full disk when a run ends: its command's exit code still comes back, its
 
 test('a full disk mid-run: measurements are skipped and the job runs to its end', async t => {
   const h = tmp(t), gate = path.join(h, 'gate');
-  const p = bg(t, h, ['t', '--', 'sh', '-c', `while [ ! -e '${gate}' ]; do sleep 0.05; done`],
+  const p = bg(t, h, ['-m', 'check how dibs handles this', 't', '--', 'sh', '-c', `while [ ! -e '${gate}' ]; do sleep 0.05; done`],
     { env: { DIBS_FAKE_ENOSPC: fake(h), DIBS_SAMPLE_MS: '100' } });
   // Started, not just granted: the run records its process group before the command
   // starts, and a disk full before that write is the other test's case (exit 74).
@@ -136,7 +136,7 @@ test('a full disk mid-run: measurements are skipped and the job runs to its end'
 
 test("a full disk never costs the guard its file-lease check: another agent's edit is still turned away", t => {
   const h = tmp(t), proj = gitProject(t, { 'src/a.js': '' });
-  assert.equal(sync(h, ['hold', 'files:src/**', '-m', 'auth'], { agent: 'bob', cwd: proj }).code, 0);
+  assert.equal(sync(h, ['hold', 'files:src/**', '-m', 'auth for this check'], { agent: 'bob', cwd: proj }).code, 0);
   full(h);
   // A Bash call that takes a file lease makes the hook write a note first; that write fails here.
   const input = { hook_event_name: 'PreToolUse', tool_name: 'Bash', cwd: proj, session_id: 'session-1', permission_mode: 'default',

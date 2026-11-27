@@ -49,9 +49,9 @@ test('dibs when, dibs why and the wait agree while memory holds the line', async
   const h = tmp(t), cwd = tmp(t, 'job');
   fs.writeFileSync(path.join(h, 'config.json'), JSON.stringify({ budget: '4G', cores: 10, roomyMemFree: 101 }));
   const env = { DIBS_SAMPLE_MS: '100', DIBS_FAKE_MACHINE: JSON.stringify({ ...MACHINE, memFree: 10 }) };
-  const first = bg(t, h, ['run', 'heavy', '--', 'sh', '-c', 'while [ ! -f stop ]; do sleep 0.1; done'], { agent: 'a', cwd, env });
+  const first = bg(t, h, ['run', '-m', 'check how dibs handles this', 'heavy', '--', 'sh', '-c', 'while [ ! -f stop ]; do sleep 0.1; done'], { agent: 'a', cwd, env });
   await until(() => board(h, { env }).held[0]?.use);
-  const w = bg(t, h, ['run', 'test', '--', 'true'], { agent: 'b', env });
+  const w = bg(t, h, ['run', '-m', 'check how dibs handles this', 'test', '--', 'true'], { agent: 'b', env });
   await until(() => board(h, { env }).waiting.length === 1);
   const when = flat(sync(h, ['when', 'test'], { agent: 'c', env }).out);
   const why = flat(sync(h, ['why'], { agent: 'b', env }).out);

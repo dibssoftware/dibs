@@ -20,7 +20,7 @@ test('a .dibs.json inside the project holds when its machine goes quiet: the job
   // Gone before the job reaches it: killed, so no check-in of its is left open to hand the job to.
   g.wa.kill('SIGKILL');
   await g.wa.done;
-  const p = bg(t, g.hc, ['run', 'test', '--anywhere', '--', 'sh', '-c', 'echo ran on $DIBS_HOME'], { cwd: g.proj });
+  const p = bg(t, g.hc, ['run', '-m', 'check how dibs handles this', 'test', '--anywhere', '--', 'sh', '-c', 'echo ran on $DIBS_HOME'], { cwd: g.proj });
   assert.equal(await p.done, 76, p.out + p.err);
   assert.match(p.err, /goes to alpha/);
   assert.match(p.err, /alpha stopped reporting before the job started, and no other machine can take it/);
@@ -29,7 +29,7 @@ test('a .dibs.json inside the project holds when its machine goes quiet: the job
 
 test('a machine lost while running a job: the sender gets 77 (it may have run), not 76', { skip: posixOnly('the test freezes a machine with SIGSTOP, which Windows does not have') }, async t => {
   const g = await group(t, { timing: { workerLost: 4000 } });
-  const p = bg(t, g.hc, ['run', 'test', '--on', 'alpha', '--', 'sh', '-c', 'echo started; sleep 60'], { cwd: g.proj });
+  const p = bg(t, g.hc, ['run', '-m', 'check how dibs handles this', 'test', '--on', 'alpha', '--', 'sh', '-c', 'echo started; sleep 60'], { cwd: g.proj });
   await until(() => p.out.includes('started'));
   freeze(t, g.wa);
   assert.equal(await p.done, 77, p.err);
@@ -62,7 +62,7 @@ test('a machine joined elsewhere keeps its join when dibs serve is refused, and 
 test("a limited machine doesn't see other machines' file lease paths or project copies; the coordinator does", async t => {
   const g = await group(t, { invite: true });
   assert.equal(sync(g.h0, ['limit', 'gamma', '--only', 'test'], PERSON).code, 0);
-  const held = sync(g.hb, ['hold', 'files:/work/secret-plan/**', '--for', '5m', '-m', 'planning']);
+  const held = sync(g.hb, ['hold', 'files:/work/secret-plan/**', '--for', '5m', '-m', 'planning for this check']);
   assert.equal(held.code, 0, held.err);
   await until(() => JSON.stringify(machinesOf(g.h0)).includes('secret-plan'));
   // gamma's view of beta can trail the coordinator's by a beat.
@@ -81,14 +81,14 @@ test('dibs limit --sends: a machine may only send what it is allowed; --anywhere
   assert.equal(set.code, 0, set.err);
   assert.match(set.out, /gamma now takes any job from other machines, and may send no jobs to other machines/);
   assert.match(sync(g.h0, ['machines']).out, /sends nothing/);
-  const on = sync(g.hc, ['run', 'test', '--on', 'alpha', '--', 'echo', 'there'], { cwd: g.proj });
+  const on = sync(g.hc, ['run', '-m', 'check how dibs handles this', 'test', '--on', 'alpha', '--', 'echo', 'there'], { cwd: g.proj });
   assert.equal(on.code, 2);
   assert.match(on.err, /gamma may not send jobs to other machines/);
-  const any = sync(g.hc, ['run', 'test', '--anywhere', '--', 'echo', 'here'], { cwd: g.proj });
+  const any = sync(g.hc, ['run', '-m', 'check how dibs handles this', 'test', '--anywhere', '--', 'echo', 'here'], { cwd: g.proj });
   assert.equal(any.code, 0, any.err);
   assert.match(any.err, /running here: gamma may not send jobs/);
   assert.match(sync(g.h0, ['limit', 'gamma', '--any'], PERSON).out, /takes any job again/);
-  assert.equal(sync(g.hc, ['run', 'test', '--on', 'alpha', '--', 'echo', 'there'], { cwd: g.proj }).code, 0);
+  assert.equal(sync(g.hc, ['run', '-m', 'check how dibs handles this', 'test', '--on', 'alpha', '--', 'echo', 'there'], { cwd: g.proj }).code, 0);
 });
 
 test('outside git, credentials and hidden folders stay home; build config goes along', async t => {
@@ -100,7 +100,7 @@ test('outside git, credentials and hidden folders stay home; build config goes a
     '.kube/config': 'x', 'sub/.netrc': 'x', '.credentials.json': '{}', 'id.p12': 'x',
   };
   for (const [f, body] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true }); fs.writeFileSync(path.join(dir, f), body); }
-  const r = sync(g.hc, ['run', 'test', '--on', 'alpha', '--', 'find', '.', '-type', 'f'], { cwd: dir });
+  const r = sync(g.hc, ['run', '-m', 'check how dibs handles this', 'test', '--on', 'alpha', '--', 'find', '.', '-type', 'f'], { cwd: dir });
   assert.equal(r.code, 0, r.err);
   const got = r.out.split('\n').filter(Boolean).map(f => f.replace(/^\.\//, '')).sort();
   assert.deepEqual(got, ['.eslintrc', '.github/workflows/ci.yml', 'a.txt']);
@@ -111,10 +111,10 @@ test('dibs refuses to send a home folder to another machine', async t => {
   const home = tmp(t, 'home');
   fs.writeFileSync(path.join(home, 'notes.txt'), 'x');
   // Windows reads the home folder from USERPROFILE.
-  const on = sync(g.hc, ['run', 'test', '--on', 'alpha', '--', 'true'], { cwd: home, env: { HOME: home, USERPROFILE: home } });
+  const on = sync(g.hc, ['run', '-m', 'check how dibs handles this', 'test', '--on', 'alpha', '--', 'true'], { cwd: home, env: { HOME: home, USERPROFILE: home } });
   assert.equal(on.code, 2);
   assert.match(on.err, /is your home folder or above it/);
-  const any = sync(g.hc, ['run', 'test', '--anywhere', '--', 'echo', 'here'], { cwd: home, env: { HOME: home, USERPROFILE: home } });
+  const any = sync(g.hc, ['run', '-m', 'check how dibs handles this', 'test', '--anywhere', '--', 'echo', 'here'], { cwd: home, env: { HOME: home, USERPROFILE: home } });
   assert.equal(any.code, 0, any.err);
   assert.equal(any.out, 'here\n');
 });

@@ -164,7 +164,7 @@ const held = w => JSON.parse(sync(w, 'viewer', ['--json']).out).held;
 
 test('dibs run sim-own puts a private booted simulator in $SIM and shuts it down after', t => {
   const w = world(t);
-  const r = sync(w, 'ann', ['run', 'sim-own', '--', 'sh', '-c', 'echo "$SIM $SIM_NAME"']);
+  const r = sync(w, 'ann', ['run', '-m', 'check how dibs handles this', 'sim-own', '--', 'sh', '-c', 'echo "$SIM $SIM_NAME"']);
   assert.equal(r.code, 0, r.err);
   const dev = w.read().devices.find(d => d.name === `${PREFIX}1`);
   assert.equal(r.out, `${dev.udid} ${PREFIX}1\n`);
@@ -180,7 +180,7 @@ test('two runs at once get two devices', async t => {
   const dir = tmp(t);
   // Each says which device it got, then waits until both have one.
   const job = ['sh', '-c', `touch '${dir}'/$SIM_NAME; while [ ! -e '${dir}'/go ]; do sleep 0.05; done`];
-  const runs = [bg(t, w, 'ann', ['run', 'sim-own', '--', ...job]), bg(t, w, 'bob', ['run', 'sim-own', '--', ...job])];
+  const runs = [bg(t, w, 'ann', ['run', '-m', 'check how dibs handles this', 'sim-own', '--', ...job]), bg(t, w, 'bob', ['run', '-m', 'check how dibs handles this', 'sim-own', '--', ...job])];
   await until(() => fs.readdirSync(dir).length === 2).catch(e => { throw new Error(`${e.message}\nann: ${runs[0].err}\nbob: ${runs[1].err}`); });
   assert.deepEqual(fs.readdirSync(dir).sort(), [`${PREFIX}1`, `${PREFIX}2`]);
   fs.writeFileSync(path.join(dir, 'go'), '');
@@ -189,14 +189,14 @@ test('two runs at once get two devices', async t => {
 
 test('--mem on a sim-own run adds the simulator to the memory handed out', async t => {
   const w = world(t);
-  bg(t, w, 'ann', ['run', 'sim-own', '--mem', '1G', '--', 'sleep', '30']);
+  bg(t, w, 'ann', ['run', '-m', 'check how dibs handles this', 'sim-own', '--mem', '1G', '--', 'sleep', '30']);
   await until(() => held(w).length === 1);
   assert.equal(held(w)[0].mem, 3 * G);
 });
 
 test('kill -9 on dibs: the next state read shuts its simulator down', async t => {
   const w = world(t);
-  const p = bg(t, w, 'ann', ['run', 'sim-own', '--', 'sleep', '30']);
+  const p = bg(t, w, 'ann', ['run', '-m', 'check how dibs handles this', 'sim-own', '--', 'sleep', '30']);
   await until(() => w.read().devices.some(d => d.name === `${PREFIX}1` && d.state === 'Booted'));
   process.kill(p.pid, 'SIGKILL');
   await p.done;
@@ -207,7 +207,7 @@ test('kill -9 on dibs: the next state read shuts its simulator down', async t =>
 
 test('a simulator that will not boot: the command does not run and the lease is given back', t => {
   const w = world(t, { failBoot: true });
-  const r = sync(w, 'ann', ['run', 'sim-own', '--', 'sh', '-c', 'echo ran']);
+  const r = sync(w, 'ann', ['run', '-m', 'check how dibs handles this', 'sim-own', '--', 'sh', '-c', 'echo ran']);
   assert.equal(r.code, 1);
   assert.equal(r.out, '');
   assert.match(r.err, /couldn't get dibs-pool-1 ready: Unable to boot device\. Your command did not run/);
@@ -217,7 +217,7 @@ test('a simulator that will not boot: the command does not run and the lease is 
 
 test('a hold boots one device and says which; release shuts it down', t => {
   const w = world(t);
-  const h = sync(w, 'ann', ['hold', 'sim-own', '--for', '5m']);
+  const h = sync(w, 'ann', ['hold', '-m', 'check how dibs handles this', 'sim-own', '--for', '5m']);
   assert.equal(h.code, 0, h.err);
   const dev = w.read().devices.find(d => d.name === `${PREFIX}1`);
   assert.match(h.out, new RegExp(`Your simulator: ${PREFIX}1, udid ${dev.udid}`));
@@ -238,8 +238,8 @@ test("sims prune deletes idle pool devices only, never anyone else's", async t =
   fs.writeFileSync(w.file, JSON.stringify(raw));
   fs.mkdirSync(w.home, { recursive: true });
   fs.writeFileSync(path.join(w.home, 'pool-made'), 'STRAY-1\n');
-  assert.equal(sync(w, 'ann', ['run', 'sim-own', '--', 'true']).code, 0);
-  const busy = bg(t, w, 'bob', ['run', 'sim-own', '--', 'sleep', '30']);
+  assert.equal(sync(w, 'ann', ['run', '-m', 'check how dibs handles this', 'sim-own', '--', 'true']).code, 0);
+  const busy = bg(t, w, 'bob', ['run', '-m', 'check how dibs handles this', 'sim-own', '--', 'sleep', '30']);
   await until(() => pool(w).devices.some(d => d.lease));
   const list = sync(w, 'viewer', ['sims']).out;
   assert.match(list, /sim-own: 1 in use, at most \d at once/);
@@ -263,7 +263,7 @@ test("a fresh dibs never takes over another dibs's pool device of the same name"
   const type = RUNTIMES[1].supportedDeviceTypes[1].identifier;
   raw.devices.push({ udid: 'OTHER-1', name: `${PREFIX}1`, state: 'Booted', runtime: RUNTIMES[1].identifier, type, size: G });
   fs.writeFileSync(w.file, JSON.stringify(raw));
-  const r = sync(w, 'ann', ['run', 'sim-own', '--', 'sh', '-c', 'echo "$SIM"']);
+  const r = sync(w, 'ann', ['run', '-m', 'check how dibs handles this', 'sim-own', '--', 'sh', '-c', 'echo "$SIM"']);
   assert.equal(r.code, 0, r.err);
   assert.notEqual(r.out.trim(), 'OTHER-1');
   assert.ok(!w.read().log.some(l => l.includes('OTHER-1')), 'the other dibs\'s device was never touched');

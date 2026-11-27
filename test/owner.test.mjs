@@ -59,7 +59,7 @@ test('an agent installs and removes the guard hook, and cancels another session\
   assert.match(fs.readFileSync(settings, 'utf8'), /dibs-guard/);
   ok(agent(h, ['guard', 'remove', '--settings', settings]));
   assert.doesNotMatch(fs.readFileSync(settings, 'utf8'), /dibs-guard/);
-  const id = ok(sync(h, ['later', 'test', '--in', '1h', '--', 'true'], { agent: 'someone', cwd: tmp(t, 'proj') })).out.match(/^(l\d+):/)[1];
+  const id = ok(sync(h, ['later', '-m', 'check how dibs handles this', 'test', '--in', '1h', '--', 'true'], { agent: 'someone', cwd: tmp(t, 'proj') })).out.match(/^(l\d+):/)[1];
   ok(agent(h, ['later', 'cancel', id]));
   assert.equal(JSON.parse(sync(h, ['later', 'list', '--json']).out).jobs.find(j => j.id === id).state, 'cancelled');
   assert.deepEqual(changes(h).map(e => [e.act, e.by]), [['guard install', 'helper'], ['guard remove', 'helper']]);

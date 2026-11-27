@@ -9,9 +9,9 @@ test("a run whose output readers go away while it waits still runs, and exits wi
   const h = tmp(t);
   const e = { ...env(h), DIBS_THIN: '0' };
   // Something ahead holds t, so the second run waits and says so, then says it started.
-  const first = spawn(process.execPath, [BIN, 'run', 't', '-m', 'ahead', '--', 'sleep', '2'], { env: e, stdio: 'ignore' });
+  const first = spawn(process.execPath, [BIN, 'run', 't', '-m', 'ahead for this check', '--', 'sleep', '2'], { env: e, stdio: 'ignore' });
   await wait(700);
-  const p = spawn(process.execPath, [BIN, 'run', 't', '-m', 'epipe', '--', 'sh', '-c', 'exit 3'], { env: e, stdio: ['ignore', 'pipe', 'pipe'] });
+  const p = spawn(process.execPath, [BIN, 'run', 't', '-m', 'epipe for this check', '--', 'sh', '-c', 'exit 3'], { env: e, stdio: ['ignore', 'pipe', 'pipe'] });
   await new Promise(r => { p.stderr.once('data', r); setTimeout(r, 1500); });
   p.stdout.destroy(); p.stderr.destroy();
   const code = await new Promise(r => p.on('exit', c => r(c)));

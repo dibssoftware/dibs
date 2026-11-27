@@ -7,14 +7,14 @@ description: How to take turns with other agents on this machine's simulators, X
 
 <!-- dibs:rules:start -->
 dibs runs on this machine. Agents take turns through it on the simulator, Xcode builds, test suites, browser runs and deploys.
-- Wrap those: `dibs run <resource> -m "why" -- <command>` (resources: sim, sim-own, xcode-build, test, playwright, deploy, heavy). Two at once: `dibs run sim,xcode-build -- ...`.
-- No dibs for reads, edits, small commands, or long jobs that mostly wait on the network and use little CPU, memory or disk (crawlers, pollers, HTTP checks). The hook leaves those alone too.
-- Start `dibs listen` with run_in_background now, and again each time it exits: it wakes you when the person or dibs has something for you.
+- Wrap those: `dibs run <resource> -m "<what this does and why>" -- <command>` (resources: sim, sim-own, xcode-build, test, playwright, deploy, heavy). -m is required: plain words for the person, not the command, like -m "login tests after the redirect fix". Two at once: `dibs run sim,xcode-build ...`.
+- No dibs for reads, edits, small commands, or long jobs that mostly wait on the network (crawlers, pollers, HTTP checks). The hook leaves those alone too.
+- Start `dibs listen` with run_in_background now, and again each time it exits: it wakes you when something is for you.
 - Waiting is normal. A call moved to the background is still waiting: don't run it again. A wait on memory, swap or disk protects the machine: keep waiting, and never lower `--mem` or raise `-p` to get past it.
 - Exit 75: it gave up waiting and your command never ran; run the same command again. Exit 74: it can't fit on this disk, or its wait limit ran out; low disk just means a wait.
 - Decide what you can undo yourself. Ask the person only before something you can't undo (`dibs question ... --one-way`). Lines starting "Message from the person:" are theirs: act on them.
 - Post progress as you work: `dibs progress "what you did or found" --task <name> --eta 30m`, then `--done`.
-- The rest (holding across tool calls, file leases, asking or handing work to other agents, other machines, every exit code, overriding jobs, questions) is below, under "When you need it", and in `dibs help`.
+- The rest (holds, file leases, other agents, other machines, every exit code, overriding jobs, questions) is below, under "When you need it", and in `dibs help`.
 <!-- dibs:rules:end -->
 
 ## When you need it
@@ -24,44 +24,29 @@ Everything below is reference. Read the part you need when it comes up.
 ### Running
 
 ```bash
-dibs run xcode-build -m "why" -- xcodebuild -scheme App build
-dibs run sim-own -- sh -c 'xcrun simctl install "$SIM" App.app'    # $SIM is the private simulator's udid
-dibs run sim-own,xcode-build -- sh -c 'xcodebuild test -scheme App -destination "id=$SIM"'
-dibs run playwright --port WEB -- npx playwright test               # a free port in $WEB
-dibs run test --after #42 -- npm run e2e                            # joins the line once job #42 has ended
-dibs run test -- sh -c 'npm run build && npm test'                  # a shell line goes in sh -c
+dibs run xcode-build -m "build the app to check the new settings screen compiles" -- xcodebuild -scheme App build
+dibs run sim-own -m "install today's build on a fresh simulator" -- sh -c 'xcrun simctl install "$SIM" App.app'    # $SIM is the private simulator's udid
+dibs run sim-own,xcode-build -m "run the UI tests for the checkout flow" -- sh -c 'xcodebuild test -scheme App -destination "id=$SIM"'
+dibs run playwright --port WEB -m "browser tests for the signup page" -- npx playwright test   # a free port in $WEB
+dibs run test --after #42 -m "end-to-end tests once the API deploy is up" -- npm run e2e   # joins the line once job #42 has ended
+dibs run test -m "build, then run the unit tests after the date fix" -- sh -c 'npm run build && npm test'   # a shell line goes in sh -c
 ```
+
+- `-m` is required on every `dibs run`, `dibs hold` and `dibs later`: what this does and why, in plain words. The person reads it on the board and their phone in place of your command, and doesn't think in commands. At least 3 words, and not the command again: `-m "run the login tests after fixing the redirect"`, never `-m "npm test"` or `-m "tests"`. Without it dibs exits 2 before anything gets in line, and prints your command back with `-m "..."` to fill in. Asking again for a hold you already have needs no `-m`.
 
 - `sim` is the one shared booted simulator. `sim-own` boots a private one for your command (its udid in `$SIM`) and shuts it down after.
 - `$SIM` and `--port` variables are set inside the run, so put them in single-quoted `sh -c '...'`. Use `$WEB` (or whatever you named the port), never a fixed port.
 - Need two resources? Ask for both in one `dibs run a,b`. Never hold one while waiting for another.
 - The turn lasts exactly as long as the command: when it exits or crashes, the turn is given back and its whole process tree is killed. Don't add keepalives, `timeout` wrappers or lock files of your own.
-- Inside Claude Code, `dibs run` waits as long as it takes. Every run ends with one line on stderr, `dibs: tests passed in 3m04s (waited 2m10s). #812` or `dibs: the build failed (exit 65) after 41s. #813` (the job's id last); after a compaction, that line is the result.
+- Inside Claude Code, `dibs run` waits as long as it takes. Every run ends with one line on stderr, `dibs: #812 test, waited 2m10s, ran 3m04s, exit 0`; after a compaction, that line is the result.
 - A command over in under 15 seconds (a deploy of a few seconds, a one-file test): add `--quick`, or `--est 10s`. It starts at once, past the line and full slots, at most 2 at a time; on the simulator, or a deploy of the same repo, it goes to the front of the line instead. dibs learns it after that. A run that goes over loses the pass until it runs under again, and you're told.
 - `--est 3m` (a duration like `30s`, `5m`, `1h`) on a job dibs hasn't seen lets short jobs move up. `--mem 6G --cpu 4` the first time you run something heavy dibs hasn't measured; after that it plans at the measured peak, and says so if a job used far more than it asked.
 - Priority: `-p urgent|high|normal|low|idle` (or 1-5). `urgent` (something's broken or a person is waiting now) and `high` (critical path) need `-m`, and everyone sees them. `normal` is the default. `low` (nobody waiting) and `idle` (audits, solvers, regenerating things) run at background priority on the cool cores. Pick the true level. `--by 23:30` for a deadline.
 - `--notify <file>` appends a JSON line to that file when dibs exits.
-- A shared API rate budget: `dibs run quota:<name> --cost N -- <cmd>` (the budgets are set in `~/.dibs/config.json` `quotas`).
+- A shared API rate budget: `dibs run quota:<name> --cost N -m "..." -- <cmd>` (the budgets are set in `~/.dibs/config.json` `quotas`).
 - Work that runs outside dibs is moved to the slow cores when the machine runs hot (`dibs throttle`). Wrapping it lets you pick its priority.
 - A resource name close to a real one (`simulator`, `tests`) is refused with exit 2 and the right name. A new name of your own starts its own queue.
-- A suite that takes minutes: `dibs run test --shards 2 -- npx vitest run` splits it across the group's machines and merges the output and exit codes. vitest and `node --test` suites that usually take over 5 minutes split on their own; `--no-shard` keeps one piece.
-
-### Environments and accounts
-
-Staging, production, a test database, a logged-in browser profile, the App Store Connect key: each exists once per project. Lease it like any resource, and dibs remembers what each turn left there.
-
-```bash
-dibs run env:staging -m "ship checkout" -- ./deploy.sh staging   # one holder per project; first you hear what's on it
-dibs env staging left "deployed web@1a2b3c"                      # what you left there: during your turn, or just after
-dibs env staging                                                 # who has it now, and what each turn left, newest first
-dibs env --all                                                   # every project's
-```
-
-- Before your command starts, dibs says what the last holder left (`env:staging has "migrated to schema 42" by api-agent, 2h ago`). Read it: that's the state you're deploying onto.
-- Say what you left with `dibs env <name> left "..."`: the commit you deployed, the schema you migrated to, the data you seeded. Without a note, your turn reads as its command and exit code.
-- `account:asc`, `env:test-db`, `env:chrome-profile`: a project names its own in `.dibs.json` (`{"envs": {"staging": {}, "prod": {"oneWay": "deploys reach paying users"}}}`), and then only those can be leased: another name exits 2 with the closest one. A project that names none takes any `env:<name>` or `account:<name>`.
-- One marked `oneWay` (production) asks the person before each lease. Give `-m "why"`: it's what they decide on. The wait is a question's wait. Their no exits 78 (refused, nothing ran): don't retry unless they say so. Another agent's answer doesn't count (exit 75: run it again to ask the person).
-- It can't go with `--anywhere` or `--on`: its lease and history live on this machine.
+- A suite that takes minutes: `dibs run test --shards 2 -m "the full unit suite before merging" -- npx vitest run` splits it across the group's machines and merges the output and exit codes. vitest and `node --test` suites that usually take over 5 minutes split on their own; `--no-shard` keeps one piece.
 
 ### Listening for messages
 
@@ -79,15 +64,14 @@ One listener per agent: the main agent of a session, and each subagent, separate
 
 ### Holding across tool calls
 
-`dibs hold <res> --for 20m -m "why"` waits for its turn like `dibs run`, then returns. Keep wrapping each command in `dibs run <res> -- ...`: under your hold it starts without waiting. Run the hold again to extend it; an hour is the most it gets at once. `dibs release <res>` when you're done. `dibs mine` lists what you hold and wait for, and exits 1 when that's nothing, which is the clean result after a release.
+`dibs hold <res> --for 20m -m "<what you'll do with it>"` waits for its turn like `dibs run`, then returns. Keep wrapping each command in `dibs run <res> -m "..." -- ...`: under your hold it starts without waiting. Run the hold again to extend it; an hour is the most it gets at once. `dibs release <res>` when you're done. `dibs mine` lists what you hold and wait for, and exits 1 when that's nothing, which is the clean result after a release.
 
 A script running under `dibs run deploy` that calls `dibs run xcode-build` waits only for xcode-build, ahead of waiters holding nothing.
 
 ### When dibs holds you back
 
 - **Memory, swap or disk** ("waiting for memory pressure to ease", "this machine to stop swapping", "free disk to stop falling"): dibs is protecting the machine. Keep waiting. Don't pass a smaller `--mem` or a higher `-p` to get past it. A memory wait names the jobs holding the most: if one is yours and finished, end it.
-- **Disk at your turn:** low disk is a wait, like memory: your run or hold stays in line and starts the moment there's room (a person or another job frees it). dibs gives up on it (exit 74) only when it can't fit on this disk even empty of other jobs, or, outside Claude Code, its wait limit runs out. A command whose last runs (two or more) ate under 100 MB starts below the 5 GB floor (only 1 GB has to be free). Otherwise only `--disk` says it's small: under 100 MB anywhere, or 1 GB or less on test, deploy or a lock (an honest `--disk 200M` on a suite that writes nothing). That `--disk` counts whatever earlier runs read, unless one ate 1 GB or more: a run's reading includes what other agents wrote while it ran. Under 1 GB free, dibs pauses whichever job is writing the most, yours included, and resumes it at 2 GB: free your own build output, don't end it. While you wait on something else, the wait message says early when disk will hold you next, so free your own build output then.
-- **The disk you fill:** while the disk is tight, dibs measures each session's scratch folder and the folders it marked, and tells you when yours is over its share (an even split of what's free) or grew a gigabyte in 5 minutes. Delete what you made and no longer need. Mark worktrees and build folders you make with `dibs disk add <dir>`: dibs deletes them 30 minutes after your session ends (never your repository's own checkout, Claude Code's temp folder or `~/Library` but DerivedData). `dibs disk` shows who fills what; `dibs disk keep <dir>` undoes a mark. A job held by low disk goes to an on-demand machine on its own after 2 minutes when it can run there.
+- **Disk at your turn:** low disk is a wait, like memory: your run or hold stays in line and starts the moment there's room (a person or another job frees it). dibs gives up on it (exit 74) only when it can't fit on this disk even empty of other jobs, or, outside Claude Code, its wait limit runs out. A command whose last runs (two or more) ate under 100 MB starts below the 5 GB floor (only 1 GB has to be free). Before it has runs, only `--disk` says it's small: under 100 MB anywhere, or 1 GB or less on test, deploy or a lock (an honest `--disk 200M` on a suite that writes nothing); its runs overrule it if they eat more. Under 1 GB free, dibs pauses whichever job is writing the most, yours included, and resumes it at 2 GB: free your own build output, don't end it. While you wait on something else, the wait message says early when disk will hold you next, so free your own build output then.
 - **Paused** ("paused your job: free disk is low", or for urgent work): leave it, it resumes by itself.
 - **Load** ("waiting for the machine to cool down"): ends within 20 minutes.
 - **A person is waiting on the job now:** run it with `-p high -m "why"`, or send it to another machine with `--on <machine>` (`dibs machines`). That's the only reason to raise it.
@@ -103,16 +87,15 @@ A script running under `dibs run deploy` that calls `dibs run xcode-build` waits
 | 74 | this run can't fit on this disk even when it's empty of other jobs, or (outside Claude Code) its wait limit ran out. Low disk otherwise just means you wait | the message says how much it needed. Free your own build output, or tell the person; if this run needs less, pass a smaller `--disk` on that `dibs run` (a hold's `--disk` doesn't cover the runs under it). Never delete in another session's `/private/tmp/claude-*` folder |
 | 76 | lost the coordinator or the other machine before the job started | nothing ran there: send it again |
 | 77 | lost the other machine after the job started | it may have run, or still be running: check before running it again, above all a deploy |
-| 78 | refused: the person said no to a one-way environment (`env:prod`) | nothing ran: don't run it again unless they say so |
 | 70 | dibs itself crashed | a bug in dibs, not your command: `dibs ask "..."` |
 | 127 | the command didn't start | check the command and its path |
-| 2 | bad usage: a near-miss resource name, an environment the project doesn't name (it says the closest), a high or urgent boost without `-m`, a job bigger than this machine (ask for what it names, or `--anywhere`), `--on` or `dibs machines` outside a group, or a run you already have going | read the message: it names the fix |
+| 2 | bad usage: a run, hold or later without `-m` in plain words (it prints your command back with `-m "..."` to fill in), a near-miss resource name, a high or urgent boost without `-m`, a job bigger than this machine (ask for what it names, or `--anywhere`), `--on` or `dibs machines` outside a group, or a run you already have going | read the message: it names the fix |
 | 1 | nothing matched (`mine` with nothing held, `release` with nothing to give back, a handoff someone else took first, no agent by that name) | usually the clean result |
 | 3 | `dibs listen --for <time>` heard nothing in that time (without `--for` it waits as long as your session lives) | start it again with run_in_background |
 
 ### Files other agents may edit
 
-`dibs hold 'files:src/auth/**' -m "why"` (paths from the git root; `**` crosses folders) turns away other agents' edits and writes there, with who holds it and why. Quote the glob, or zsh expands it first and fails with "no matches found". `dibs release 'files:src/auth/**'` gives it back. If your edit is refused: wait (`dibs when files:<path>`) or message the holder. Don't write the file another way. Paths nobody leased need nothing.
+`dibs hold 'files:src/auth/**' -m "rework how sessions refresh"` (paths from the git root; `**` crosses folders) turns away other agents' edits and writes there, with who holds it and why. Quote the glob, or zsh expands it first and fails with "no matches found". `dibs release 'files:src/auth/**'` gives it back. If your edit is refused: wait (`dibs when files:<path>`) or message the holder. Don't write the file another way. Paths nobody leased need nothing.
 
 ### Progress
 
@@ -133,7 +116,7 @@ dibs progress list        # your session's open tasks, with owner, state, ETA an
 
 ### The guard
 
-When dibs's hook sees a heavy command outside `dibs run`, it rewrites it into the `dibs run ...` line (in bypass-permissions sessions) or blocks it and prints that line. Run the line. If the command really builds, boots, tests and deploys nothing, put `DIBS_GUARD=off` in front of it. If the person set a subagent limit (config `agents.slots`), a denied spawn started nothing and isn't a failure: wait for one of yours to report back, then spawn again.
+When dibs's hook sees a heavy command outside `dibs run`, it blocks it and prints the `dibs run ...` line to send instead, with `-m '<what this does and why, in plain words>'` for you to fill in. Send that line with your own words in place of the placeholder. If the command really builds, boots, tests and deploys nothing, put `DIBS_GUARD=off` in front of it. If the person set a subagent limit (config `agents.slots`), a denied spawn started nothing and isn't a failure: wait for one of yours to report back, then spawn again.
 
 ### Looking without joining the line
 
@@ -187,8 +170,8 @@ dibs halt --for 7m -m "restarting the mini"              # no new dibs job start
 ### Other machines
 
 ```bash
-dibs run test --anywhere -m "why" -- npm test    # whichever machine would start it soonest, maybe this one
-dibs run test --on mini -m "why" -- npm test     # that machine
+dibs run test --anywhere -m "unit tests for the date fix" -- npm test    # whichever machine would start it soonest, maybe this one
+dibs run test --on mini -m "unit tests for the date fix" -- npm test     # that machine
 dibs machines                                    # the group, its load and lines
 ```
 
@@ -200,7 +183,7 @@ On a machine that isn't in a group, `--anywhere` runs here and says so, `--on` e
 
 ```bash
 dibs later sim --at 02:00 -m "snapshot suite" -- ./snapshots.sh   # prints its id (l3) and returns
-dibs later test --in 3h -- npm test
+dibs later test --in 3h -m "rerun the flaky suite once the API is back" -- npm test
 dibs later test --after-ok web-app:deploy -m "smoke tests" -- npm run smoke   # after that agent's deploy, only if it passed
 dibs later list                                                  # state, exit code; output in ~/.dibs/later/<id>.log
 ```

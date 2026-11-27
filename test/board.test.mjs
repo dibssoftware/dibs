@@ -82,30 +82,30 @@ test('a worker reports its copies by project, counting the ones not in use', t =
 
 test('a project sent to a busy machine goes back there while its copy is free', async t => {
   const g = await group(t);
-  const first = sync(g.hc, ['run', 'test', '--anywhere', '--', 'true'], { cwd: g.proj });
+  const first = sync(g.hc, ['run', '-m', 'check how dibs handles this', 'test', '--anywhere', '--', 'true'], { cwd: g.proj });
   assert.equal(first.code, 0, first.err);
   assert.match(first.err, /goes to alpha, the least busy/, 'cold everywhere: the idle machine');
-  assert.equal(sync(g.hc, ['run', 'test', '--on', 'beta', '--', 'true'], { cwd: g.proj }).code, 0);
+  assert.equal(sync(g.hc, ['run', '-m', 'check how dibs handles this', 'test', '--on', 'beta', '--', 'true'], { cwd: g.proj }).code, 0);
   await until(() => machinesOf(g.hc).machines.every(x => Object.values(x.copies || {}).some(c => c.free === 1)));
-  assert.match(sync(g.hc, ['run', 'test', '--anywhere', '--', 'true'], { cwd: g.proj }).err, /goes to alpha, it already has a copy/,
+  assert.match(sync(g.hc, ['run', '-m', 'check how dibs handles this', 'test', '--anywhere', '--', 'true'], { cwd: g.proj }).err, /goes to alpha, it already has a copy/,
     'warm on both: the idle one');
   const other = gitProject(t, { 'b.txt': 'b\n' });
   assert.doesNotMatch(sync(g.hc, ['machines'], { cwd: other }).out, /has this project/);
   assert.match(sync(g.hc, ['machines'], { cwd: g.proj }).out, /beta .*has this project/);
 
   // While alpha's copy is in use, the next job for the project goes to beta's free copy.
-  const long = bg(t, g.hc, ['run', 'test', '--on', 'alpha', '--', 'sh', '-c', 'echo started; sleep 30'], { cwd: g.proj });
+  const long = bg(t, g.hc, ['run', '-m', 'check how dibs handles this', 'test', '--on', 'alpha', '--', 'sh', '-c', 'echo started; sleep 30'], { cwd: g.proj });
   await until(() => long.out.includes('started'));
   await until(() => machinesOf(g.hc).machines.find(x => x.name === 'alpha').running.length === 1);
-  assert.match(sync(g.hc, ['run', 'test', '--anywhere', '--', 'true'], { cwd: g.proj }).err, /goes to beta, it already has a copy/);
+  assert.match(sync(g.hc, ['run', '-m', 'check how dibs handles this', 'test', '--anywhere', '--', 'true'], { cwd: g.proj }).err, /goes to beta, it already has a copy/);
 });
 
 test('every machine on the board: --detail has leases, lines, reasons and jobs in flight, plain dibs has a sentence per line', async t => {
   const g = await group(t);
   bg(t, g.ha, ['run', 'deploy', '-m', 'ship the docs', '--', 'sleep', '20'], { agent: 'alpha-agent' });
   await until(() => JSON.parse(sync(g.ha, ['--json']).out).held.length === 1);
-  bg(t, g.ha, ['run', 'deploy', '-p', 'high', '-m', 'hotfix', '--', 'true'], { agent: 'alpha-two' });
-  const job = bg(t, g.hc, ['run', 'test', '--on', 'beta', '-m', 'suite', '--', 'sh', '-c', 'echo started; sleep 20'], { cwd: g.proj });
+  bg(t, g.ha, ['run', 'deploy', '-p', 'high', '-m', 'hotfix for this check', '--', 'true'], { agent: 'alpha-two' });
+  const job = bg(t, g.hc, ['run', 'test', '--on', 'beta', '-m', 'suite for this check', '--', 'sh', '-c', 'echo started; sleep 20'], { cwd: g.proj });
   await until(() => job.out.includes('started'));
 
   let out = '';
@@ -119,11 +119,11 @@ test('every machine on the board: --detail has leases, lines, reasons and jobs i
   const at = re => lines.findIndex(l => re.test(l));
   assert.ok(at(/^alpha  handed out: .*machine: 90% memory free/) > 0);
   assert.ok(at(/^beta  handed out: .*load 7\.0/) > 0);
-  assert.match(out, /deploy +alpha-agent +\d+s .*"ship the docs"  sleep 20/);
-  assert.match(out, /1 deploy +alpha-two +waited .*\[high, blocked by slot: deploy\]  "hotfix"/);
-  assert.match(out, /test +tester@gamma .*"suite"  sh -c .*<- you/, 'a job sent from here is marked as yours');
+  assert.match(out, /deploy +alpha-agent +\d+s  "ship the docs"  .*sleep 20/);
+  assert.match(out, /1 deploy +alpha-two +waited +\S+  "hotfix for this check".*\[high, blocked by slot: deploy\]/);
+  assert.match(out, /test +tester@gamma .*"suite for this check"  .*sh -c .*<- you/, 'a job sent from here is marked as yours');
   assert.ok(at(/^SENT BETWEEN MACHINES$/) > at(/^beta /));
-  assert.match(out, /test +tester +gamma -> beta +running .*"suite"/);
+  assert.match(out, /test +tester +gamma -> beta +running .*"suite for this check"/);
   assert.match(lines.at(-2), /^you are tester\./);
   assert.equal(lines.at(-3), '');
   const plain = sync(g.hc, []).out;
@@ -204,7 +204,7 @@ test('other machines: old boards say how old, lost and older machines get one li
   ] }, rc, me).join('\n');
   assert.doesNotMatch(out, /^gamma/m, 'this machine is shown from its own state, not twice');
   assert.match(out, /^old  handed out: .*\(as of 45s ago\)$/m);
-  assert.match(out, /test +w +1m45s  ~1m15s left  "p"  npm test/, 'durations read as of now');
+  assert.match(out, /test +w +1m45s  "p"  ~1m15s left  npm test/, 'durations read as of now');
   assert.match(out, /^gone  not reporting, last heard 5m00s ago$/m);
   assert.match(out, /^prev  runs dibs 0\.0\.50, which doesn't send its board$/m);
   assert.deepEqual(elsewhereLines({ error: 'ECONNREFUSED' }, rc, me), ["other machines: can't reach the coordinator at http://c (ECONNREFUSED)"]);

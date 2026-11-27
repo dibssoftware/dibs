@@ -2666,7 +2666,7 @@
     // dibs guard status, the rest of it: how heavy commands are handled, the subagent cap, which events it hears.
     const g = s.hook, details = [];
     if (g.installed) {
-      details.push(`Heavy commands an agent runs outside dibs: ${g.rewrite === 'bypass' ? 'run through dibs in bypassPermissions sessions, turned away in others' : `run through dibs in "${g.rewrite}" sessions, turned away in others`}.`);
+      details.push(`Heavy commands an agent runs outside dibs: ${g.rewrite === 'never' ? 'turned away, with the dibs run line to send instead' : g.rewrite === 'bypass' ? 'run through dibs in bypassPermissions sessions, turned away in others' : `run through dibs in "${g.rewrite}" sessions, turned away in others`}.`);
       details.push(`Subagents: ${g.subagents ? `at most ${g.subagents.slots} at once across every session` : 'no limit (agents.slots in config.json sets one)'}.`);
       if (g.matchers?.length) details.push(`It hears ${[...new Set(g.matchers.map(m => m.event))].join(', ')}.`);
     }

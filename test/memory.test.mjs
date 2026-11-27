@@ -118,7 +118,7 @@ test('the real CLI: a run that uses far more than it asked hears it, and the eve
   const foot = path.join(h, 'footprint.json');
   fs.writeFileSync(foot, '{}');
   const opts = { env: { DIBS_FAKE_FOOTPRINT: foot, DIBS_SAMPLE_MS: '300' } };
-  const job = bg(t, h, ['run', 'test', '--', 'sh', '-c', 'while [ ! -f stop ]; do sleep 0.1; done'], { ...opts, agent: 'a', cwd });
+  const job = bg(t, h, ['run', '-m', 'check how dibs handles this', 'test', '--', 'sh', '-c', 'while [ ! -f stop ]; do sleep 0.1; done'], { ...opts, agent: 'a', cwd });
   await until(() => board(h, opts).held[0]?.pgid);
   fs.writeFileSync(foot, JSON.stringify({ [board(h, opts).held[0].pgid]: 5.7 * G }));
   await until(() => /this job used 5\.7 GB of memory but asked for 2\.0 GB\. Next time pass --mem 6G/.test(flat(job.err)));
@@ -136,7 +136,7 @@ test('the real CLI: a run that uses far more than it asked hears it, and the eve
 test('free slots on a machine with its memory handed out: who and the board say nothing new starts', async t => {
   const h = tmp(t), cwd = tmp(t, 'job');
   fs.writeFileSync(path.join(h, 'config.json'), JSON.stringify({ budget: '4G', cores: 10, roomyMemFree: 101 }));
-  const first = bg(t, h, ['run', 'heavy', '--', 'sh', '-c', 'while [ ! -f stop ]; do sleep 0.1; done'], { agent: 'a', cwd });
+  const first = bg(t, h, ['run', '-m', 'check how dibs handles this', 'heavy', '--', 'sh', '-c', 'while [ ! -f stop ]; do sleep 0.1; done'], { agent: 'a', cwd });
   await until(() => board(h).held.length === 1);
   assert.match(flat(sync(h, ['who', 'test']).out), /free \(3 of 3 free\), but nothing new starts until memory frees up \(4\.0 GB of the 4\.0 GB dibs shares out is taken/);
   assert.match(flat(sync(h, []).out), /Free +Simulator, .*, but nothing new starts until memory frees up/);

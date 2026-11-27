@@ -54,26 +54,26 @@ test('runs share one bucket: they wait while it is empty, and the board shows wh
   // checks take. fast is full again 8s after it's emptied: the one wait here
   // that runs on the clock, since refilling is time passing.
   const h = home(t, { slow: { per: '1h', limit: 2 }, fast: { per: '8s', limit: 2 } });
-  const first = sync(h, ['run', 'quota:slow', '--cost', '2', '--', 'true']);
+  const first = sync(h, ['run', '-m', 'check how dibs handles this', 'quota:slow', '--cost', '2', '--', 'true']);
   assert.equal(first.code, 0, first.err);
-  const no = sync(h, ['run', 'quota:slow', '--no-wait', '--', 'true']);
+  const no = sync(h, ['run', '-m', 'check how dibs handles this', 'quota:slow', '--no-wait', '--', 'true']);
   assert.equal(no.code, 75);
   assert.match(flat(no.err), /not free yet\. Waiting for the slow budget to refill \(0(\.\d)? of 2 left, enough in about 30 min\)\. --no-wait doesn't wait/);
   assert.match(sync(h, ['--detail']).out, /quotas: slow 0(\.\d)?\/2 per 1h/);
   assert.match(sync(h, []).out, /^slow budget {4}0(\.\d)? of 2 left, refills to 2 every hour$/m);
   // A run that needs the whole bucket right after it's emptied waits for the
   // refill, then starts on its own.
-  assert.equal(sync(h, ['run', 'quota:fast', '--cost', '2', '--', 'true']).code, 0);
-  const waits = bg(t, h, ['run', 'quota:fast', '--cost', '2', '--max-wait', '60s', '--', 'true']);
+  assert.equal(sync(h, ['run', '-m', 'check how dibs handles this', 'quota:fast', '--cost', '2', '--', 'true']).code, 0);
+  const waits = bg(t, h, ['run', '-m', 'check how dibs handles this', 'quota:fast', '--cost', '2', '--max-wait', '60s', '--', 'true']);
   assert.equal(await waits.done, 0, waits.err);
   assert.match(flat(waits.err), /Waiting for the fast budget to refill \(\d(\.\d)? of 2 left, enough in/);
 });
 
 test('a quota limits tokens, not how many jobs run at once', async t => {
   const h = home(t, { api: { per: '1h', limit: 10 } });
-  const long = bg(t, h, ['run', 'quota:api', '--', 'sleep', '30']);
+  const long = bg(t, h, ['run', '-m', 'check how dibs handles this', 'quota:api', '--', 'sleep', '30']);
   await until(() => sync(h, ['--json']).out.includes('"quota:api"'));
-  const r = sync(h, ['run', 'quota:api', '--no-wait', '--', 'true']);
+  const r = sync(h, ['run', '-m', 'check how dibs handles this', 'quota:api', '--no-wait', '--', 'true']);
   assert.equal(r.code, 0, r.err);
   long.kill('SIGTERM');
   await long.done;
@@ -81,11 +81,11 @@ test('a quota limits tokens, not how many jobs run at once', async t => {
 
 test('an unconfigured quota or a cost it can never hold is refused before waiting', t => {
   const h = home(t, { api: { per: '1m', limit: 5 } });
-  const missing = sync(h, ['run', 'quota:nope', '--', 'true']);
+  const missing = sync(h, ['run', '-m', 'check how dibs handles this', 'quota:nope', '--', 'true']);
   assert.equal(missing.code, 2);
   assert.match(missing.err, /quota:nope isn't configured. Add it to config.json/);
-  const big = sync(h, ['run', 'quota:api', '--cost', '6', '--', 'true']);
+  const big = sync(h, ['run', '-m', 'check how dibs handles this', 'quota:api', '--cost', '6', '--', 'true']);
   assert.equal(big.code, 2);
   assert.match(big.err, /--cost 6 is more than quota:api ever holds \(5\)/);
-  assert.equal(sync(h, ['run', 'quota:api', '--cost', '0', '--', 'true']).code, 2);
+  assert.equal(sync(h, ['run', '-m', 'check how dibs handles this', 'quota:api', '--cost', '0', '--', 'true']).code, 2);
 });

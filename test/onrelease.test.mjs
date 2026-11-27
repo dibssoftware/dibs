@@ -23,7 +23,7 @@ test('a run that ends normally: onRelease runs once, told who released it', asyn
   const h = tmp(t);
   const out = path.join(h, 'out');
   config(h, { t: { onRelease: append(out, "process.env.DIBS_RESOURCE + ' ' + process.env.DIBS_RELEASED_BY") } });
-  assert.equal(sync(h, ['run', 't', '--', 'true'], { agent: 'a' }).code, 0);
+  assert.equal(sync(h, ['run', '-m', 'check how dibs handles this', 't', '--', 'true'], { agent: 'a' }).code, 0);
   await until(() => settled(h) && read(out));   // settled first: reading the board is what reaps
   board(h);   // later state reads must not run it again
   assert.equal(read(out), 't a\n');
@@ -33,7 +33,7 @@ test('a dibs killed with -9: the next dibs call resets it, once', async t => {
   const h = tmp(t);
   const out = path.join(h, 'out');
   config(h, { t: { onRelease: append(out, "'reset'") } });
-  const p = bg(t, h, ['run', 't', '--', 'sleep', '30'], { agent: 'a' });
+  const p = bg(t, h, ['run', '-m', 'check how dibs handles this', 't', '--', 'sleep', '30'], { agent: 'a' });
   await until(() => board(h).held.length === 1);
   p.kill('SIGKILL');
   await p.done;
@@ -46,7 +46,7 @@ test('a hold that runs out resets it, once', async t => {
   const h = tmp(t);
   const out = path.join(h, 'out');
   config(h, { t: { onRelease: append(out, "'reset'") } });
-  assert.equal(sync(h, ['hold', 't', '--for', '1s'], { agent: 'a' }).code, 0);
+  assert.equal(sync(h, ['hold', '-m', 'check how dibs handles this', 't', '--for', '1s'], { agent: 'a' }).code, 0);
   await until(() => settled(h) && read(out));   // settled first: reading the board is what reaps
   board(h);
   assert.equal(read(out), 'reset\n');
@@ -74,8 +74,8 @@ test('a failing onRelease is logged and the job still succeeds; a hung one is ki
   const log = path.join(h, 'onrelease.log');
   config(h, { f: { onRelease: js("process.stderr.write('broke' + String.fromCharCode(10)); process.exit(3)") },
     g: { onRelease: js("require('fs').writeFileSync(process.argv[1], String(process.pid)); setTimeout(() => {}, 30000)", pidfile), onReleaseTimeout: '1s' } });
-  assert.equal(sync(h, ['run', 'f', '--', 'true']).code, 0);
-  assert.equal(sync(h, ['run', 'g', '--', 'true']).code, 0);
+  assert.equal(sync(h, ['run', '-m', 'check how dibs handles this', 'f', '--', 'true']).code, 0);
+  assert.equal(sync(h, ['run', '-m', 'check how dibs handles this', 'g', '--', 'true']).code, 0);
   await until(() => /exited 3/.test(read(log)) && /killed after 1s/.test(read(log)) && settled(h));
   assert.match(read(log), /f after tester: exited 3: .*\n {2}broke/);
   assert.equal(alive(Number(read(pidfile))), false);
@@ -87,8 +87,8 @@ test('the next lease waits for the reset to finish', async t => {
   const gate = path.join(h, 'gate');
   // The reset lasts until the test opens the gate, so b is sure to find it running.
   config(h, { t: { onRelease: js("const fs = require('fs'); const t = setInterval(() => { if (!fs.existsSync(process.argv[1])) return; fs.appendFileSync(process.argv[2], 'reset' + String.fromCharCode(10)); clearInterval(t); }, 100)", gate, order) } });
-  assert.equal(sync(h, ['run', 't', '--', 'true'], { agent: 'a' }).code, 0);
-  const b = bg(t, h, ['run', 't', '--', 'sh', '-c', `echo b >> '${order}'`], { agent: 'b' });
+  assert.equal(sync(h, ['run', '-m', 'check how dibs handles this', 't', '--', 'true'], { agent: 'a' }).code, 0);
+  const b = bg(t, h, ['run', '-m', 'check how dibs handles this', 't', '--', 'sh', '-c', `echo b >> '${order}'`], { agent: 'b' });
   await until(() => /Waiting for t to be reset after a's turn\./.test(b.err));
   assert.equal(read(order), '');
   fs.writeFileSync(gate, '');

@@ -70,7 +70,7 @@ say "dibs $TAG: $tarball, sha256 $sum"
 
 if [ -n "$MAC" ]; then
   dmg="$DIST/dibs-$VERSION.dmg"
-  [ -f "$dmg" ] && [ -f "$DIST/latest.json" ] || fail "no $dmg and latest.json. Build them first: dibs run xcode-build -m \"mac release\" -- app/release.sh"
+  [ -f "$dmg" ] && [ -f "$DIST/latest.json" ] || fail "no $dmg and latest.json. Build them first: dibs run xcode-build -m \"build the Mac app for release\" -- app/release.sh"
   grep -q "\"version\": *\"$VERSION\"" "$DIST/latest.json" || fail "$DIST/latest.json isn't for $VERSION"
 fi
 

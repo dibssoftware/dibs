@@ -94,7 +94,7 @@ async function scenario(name, seed, agents, steps, unit) {
   const runOne = (a, j) => new Promise(done => {
     const cmd = j.hold ? ['/bin/sleep', String(j.hold)] : [process.execPath, JOB, String(j.threads), String(j.work), String(j.mb)];
     // Agents ask for the resource's cost (its config), as most real calls do.
-    const argv = cfg ? [BIN, 'run', j.res, '--wait', '-m', 'bench', ...(j.high ? ['-p', 'high'] : []), '--', ...cmd] : null;
+    const argv = cfg ? [BIN, 'run', j.res, '--wait', '-m', 'dibs benchmark job', ...(j.high ? ['-p', 'high'] : []), '--', ...cmd] : null;
     const rec = { agent: a, res: j.res, high: j.high, arrive: Date.now() - t0 };
     const child = spawn(argv ? process.execPath : cmd[0], argv || cmd.slice(1), { env: { ...env, DIBS_AGENT: `agent${a}` }, stdio: ['ignore', 'pipe', 'pipe'] });
     let out = '';

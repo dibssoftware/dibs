@@ -54,7 +54,7 @@ async function setup(t, { vm = 'stopped', idleStop = '2s', rows = ROWS, vms, cre
 test('a job sent --on a sleeping VM wakes it, runs there, and the VM stops once idle', async t => {
   const g = await setup(t);
   assert.deepEqual(machinesOf(g.hc).machines.map(m => [m.name, m.ondemand?.state, m.lost]), [['boat-1', 'asleep', false]]);
-  const r = sync(g.hc, ['run', 'test', '--on', 'boat-1', '--', 'sh', '-c', 'echo "on $HOME"'], { cwd: g.proj });
+  const r = sync(g.hc, ['run', '-m', 'check how dibs handles this', 'test', '--on', 'boat-1', '--', 'sh', '-c', 'echo "on $HOME"'], { cwd: g.proj });
   assert.equal(r.code, 0, r.err);
   assert.match(r.out, new RegExp(`on ${g.boatDir}/vm-${ID}`), 'it ran on the VM');
   const c = calls(g.boatDir);
@@ -79,7 +79,7 @@ test('a job sent --on a sleeping VM wakes it, runs there, and the VM stops once 
   // The other session's VM was never touched.
   assert.ok(!calls(g.boatDir).some(a => a.includes(OTHER)));
   // A second wake: dibs is already there at this version, so nothing is copied again.
-  const r2 = sync(g.hc, ['run', 'test', '--on', 'boat-1', '--', 'true'], { cwd: g.proj });
+  const r2 = sync(g.hc, ['run', '-m', 'check how dibs handles this', 'test', '--on', 'boat-1', '--', 'true'], { cwd: g.proj });
   assert.equal(r2.code, 0, r2.err);
   assert.equal(calls(g.boatDir).filter(a => a[0] === 'push').length, 1);
   assert.ok(!calls(g.boatDir).some(a => a.join(' ').includes('sha256sum')), 'nor is Node: the VM has the pinned one');
@@ -88,7 +88,7 @@ test('a job sent --on a sleeping VM wakes it, runs there, and the VM stops once 
 
 test('a coordinator restart mid-job leaves the VM running; the next one takes it back and the sender gets the exit code', async t => {
   const g = await setup(t);
-  const p = bg(t, g.hc, ['run', 'test', '--on', 'boat-1', '--', 'sh', '-c', 'echo before; sleep 8; echo after; exit 4'], { cwd: g.proj });
+  const p = bg(t, g.hc, ['run', '-m', 'check how dibs handles this', 'test', '--on', 'boat-1', '--', 'sh', '-c', 'echo before; sleep 8; echo after; exit 4'], { cwd: g.proj });
   await until(() => p.out.includes('before'), 60e3);
   g.serve.kill('SIGTERM');
   await g.serve.done;
@@ -157,7 +157,7 @@ for (const [what, rows, vms, says] of [
     // The coordinator's first look at the registry runs boat list; on a loaded machine that took over 30s.
     await until(() => machinesOf(g.hc).machines[0]?.ondemand?.problem, 90e3);
     assert.match(machinesOf(g.hc).machines[0].ondemand.problem, says);
-    const r = sync(g.hc, ['run', 'test', '--on', 'boat-1', '--', 'sh', '-c', 'echo "on $HOME"'], { cwd: g.proj });
+    const r = sync(g.hc, ['run', '-m', 'check how dibs handles this', 'test', '--on', 'boat-1', '--', 'sh', '-c', 'echo "on $HOME"'], { cwd: g.proj });
     assert.equal(r.code, 0, r.err);
     assert.match(r.err.replace(/\n +/g, ' '), /boat-1 can't be used: .* so it runs here/);
     assert.ok(!calls(g.boatDir).some(a => ['resume', 'stop', 'exec'].includes(a[0])), 'no VM woken or stopped');
@@ -201,7 +201,7 @@ test('a job too big for the VM gets a VM made in the smallest size that fits, li
   const g = await setup(t, { create: { max: 'large' } });
   assert.deepEqual(machinesOf(g.hc).machines.map(m => [m.name, m.ondemand?.state]), [['boat-1', 'asleep'], ['boat-1-temp', 'asleep']]);
   // While the job runs, the registry lists its VM as temporary, ours.
-  const r = sync(g.hc, ['run', 'test', '--on', 'boat-1', '--mem', '12G', '--', 'sh', '-c', `echo "on $HOME"; grep temporary '${g.registry}'`], { cwd: g.proj });
+  const r = sync(g.hc, ['run', '-m', 'check how dibs handles this', 'test', '--on', 'boat-1', '--mem', '12G', '--', 'sh', '-c', `echo "on $HOME"; grep temporary '${g.registry}'`], { cwd: g.proj });
   assert.equal(r.code, 0, r.err);
   const made = calls(g.boatDir).find(a => a[0] === 'new');
   assert.deepEqual(made, ['new', '--type', 'large'], '12G is more than default has: large');
@@ -218,14 +218,14 @@ test('a job too big for the VM gets a VM made in the smallest size that fits, li
   assert.ok(!calls(g.boatDir).some(a => a.includes(OTHER)));
   assert.deepEqual(events(g.h0).filter(e => e.kind === 'ondemand').map(e => e.act), ['create', 'delete']);
   // A job the dedicated VM takes never makes one.
-  const r2 = sync(g.hc, ['run', 'test', '--on', 'boat-1', '--mem', '2G', '--', 'true'], { cwd: g.proj });
+  const r2 = sync(g.hc, ['run', '-m', 'check how dibs handles this', 'test', '--on', 'boat-1', '--mem', '2G', '--', 'true'], { cwd: g.proj });
   assert.equal(r2.code, 0, r2.err);
   assert.equal(calls(g.boatDir).filter(a => a[0] === 'new').length, 1);
 });
 
 test('a VM that fails to be made: the job is lost before it started (76) and nothing is left', async t => {
   const g = await setup(t, { create: { max: 'large' }, env: { FAKE_BOAT_NEW_FAIL: '1' } });
-  const r = sync(g.hc, ['run', 'test', '--on', 'boat-1', '--mem', '12G', '--', 'true'], { cwd: g.proj });
+  const r = sync(g.hc, ['run', '-m', 'check how dibs handles this', 'test', '--on', 'boat-1', '--mem', '12G', '--', 'true'], { cwd: g.proj });
   assert.equal(r.code, 76, r.err);
   assert.match(r.err.replace(/\n +/g, ' '), /boat new failed: no_ready_machine/);
   assert.equal(fs.readFileSync(g.registry, 'utf8'), REGISTRY(ROWS));
@@ -233,7 +233,7 @@ test('a VM that fails to be made: the job is lost before it started (76) and not
 
 test('a job bigger than the biggest VM dibs may make is refused plainly', async t => {
   const g = await setup(t, { create: { max: 'default' } });
-  const r = sync(g.hc, ['run', 'test', '--on', 'boat-1', '--mem', '12G', '--', 'true'], { cwd: g.proj });
+  const r = sync(g.hc, ['run', '-m', 'check how dibs handles this', 'test', '--on', 'boat-1', '--mem', '12G', '--', 'true'], { cwd: g.proj });
   assert.notEqual(r.code, 0);
   assert.match(r.err.replace(/\n +/g, ' '), /less memory than the job needs/);
   assert.ok(!calls(g.boatDir).some(a => a[0] === 'new'));
@@ -280,7 +280,7 @@ test("with boat's starts used up, dibs doesn't try to wake: the job runs where i
   const g = await setup(t, { env: { FAKE_BOAT_LIMITS: used } });
   const w = bg(t, g.hc, ['worker']);
   await until(() => machinesOf(g.hc).machines.some(m => m.name === 'gamma' && !m.lost));
-  const r = sync(g.hc, ['run', 'test', '--on', 'boat-1', '--', 'sh', '-c', 'echo "on $HOME"'], { cwd: g.proj });
+  const r = sync(g.hc, ['run', '-m', 'check how dibs handles this', 'test', '--on', 'boat-1', '--', 'sh', '-c', 'echo "on $HOME"'], { cwd: g.proj });
   assert.equal(r.code, 0, r.err);
   assert.doesNotMatch(r.out, /vm-/, 'it ran on gamma, not a VM');
   assert.match(r.err.replace(/\n +/g, ' '), /can't wake \(boat says no VM can start now\), so it runs on gamma/);
@@ -291,7 +291,7 @@ test("with boat's starts used up, dibs doesn't try to wake: the job runs where i
   assert.ok(row.ondemand.cantWake.until > Date.now() + 50 * 60e3, 'about an hour');
   // The retry is an hour out, so within an hour of midnight it falls tomorrow and names the date.
   assert.match(sync(g.hc, ['machines']).out, /boat-1 .*can't wake .*can't wake: boat says no VM can start now, checks again (on \d{4}-\d\d-\d\d )?at \d\d?:\d\d/);
-  const again = sync(g.hc, ['run', 'test', '--on', 'boat-1', '--', 'true'], { cwd: g.proj });
+  const again = sync(g.hc, ['run', '-m', 'check how dibs handles this', 'test', '--on', 'boat-1', '--', 'true'], { cwd: g.proj });
   assert.equal(again.code, 0, again.err);
   assert.match(again.err.replace(/\n +/g, ' '), /can't wake \(boat says no VM can start now\), so it runs on gamma/);
   w.kill('SIGTERM');
@@ -306,7 +306,7 @@ test("a job sent to a VM already marked can't wake runs where it was sent from, 
   await until(() => machinesOf(g.hc).machines.find(m => m.name === 'boat-1')?.ondemand?.cantWake);
   const w = bg(t, g.hc, ['worker']);
   await until(() => machinesOf(g.hc).machines.some(m => m.name === 'gamma' && !m.lost));
-  const r = sync(g.hc, ['run', 'test', '--on', 'boat-1', '--', 'sh', '-c', 'echo "on $HOME"'], { cwd: g.proj });
+  const r = sync(g.hc, ['run', '-m', 'check how dibs handles this', 'test', '--on', 'boat-1', '--', 'sh', '-c', 'echo "on $HOME"'], { cwd: g.proj });
   assert.equal(r.code, 0, r.err);
   assert.doesNotMatch(r.out, /vm-/, 'it ran on gamma, not a VM');
   assert.match(r.err.replace(/\n +/g, ' '), /can't wake \(boat says no VM can start now\), so it runs on gamma/);
@@ -331,7 +331,7 @@ test('a wake boat refuses (429) puts the job back on the machine that sent it in
   const g = await setup(t, { env: { FAKE_BOAT_RESUME_FAIL: 'HTTP 429 Too Many Requests: daily start limit reached' } });
   const w = bg(t, g.hc, ['worker']);
   await until(() => machinesOf(g.hc).machines.some(m => m.name === 'gamma' && !m.lost));
-  const r = sync(g.hc, ['run', 'test', '--on', 'boat-1', '--', 'sh', '-c', 'echo "on $HOME"'], { cwd: g.proj });
+  const r = sync(g.hc, ['run', '-m', 'check how dibs handles this', 'test', '--on', 'boat-1', '--', 'sh', '-c', 'echo "on $HOME"'], { cwd: g.proj });
   assert.equal(r.code, 0, r.err);
   assert.doesNotMatch(r.out, /vm-/);
   assert.match(r.err.replace(/\n +/g, ' '), /can't wake \(boat resume failed: HTTP 429 .*\), so it runs on gamma/);
@@ -370,7 +370,7 @@ test('a worker brought back on an older dibs as the VM wakes gets no job, and is
   const old = track(t, spawn(process.execPath, [path.join(vmHome, 'old', 'dibs.mjs'), 'worker', `http://127.0.0.1:${g.port}`, token, path.join(vmHome, '.dibs', 'worker.pid'), took], { stdio: 'ignore' }));
   await until(() => machinesOf(g.hc).machines.some(m => m.name === 'boat-1' && m.version === '0.0.1'));
   // In the background, so this process reaps the old worker once it's stopped (a sync wait would leave it a zombie).
-  const r = bg(t, g.hc, ['run', 'test', '--on', 'boat-1', '--', 'sh', '-c', 'echo "on $HOME"'], { cwd: g.proj });
+  const r = bg(t, g.hc, ['run', '-m', 'check how dibs handles this', 'test', '--on', 'boat-1', '--', 'sh', '-c', 'echo "on $HOME"'], { cwd: g.proj });
   assert.equal(await r.done, 0, r.err);
   assert.match(r.out, new RegExp(`on ${vmHome}`), 'it ran on the VM, by the worker dibs started');
   assert.ok(!fs.existsSync(took), `the old worker took a job: ${fs.existsSync(took) && fs.readFileSync(took, 'utf8')}`);

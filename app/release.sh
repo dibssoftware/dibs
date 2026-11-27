@@ -3,7 +3,7 @@
 # notarized by Apple, stapled, in a DMG, with the latest.json the app's daily
 # update check reads. It uploads nothing; the last lines say what goes where.
 #
-#   dibs run xcode-build -m "mac release" -- app/release.sh
+#   dibs run xcode-build -m "build the Mac app for release" -- app/release.sh
 #   app/release.sh --notes "Schedule shows every machine."   # the line Settings shows with the update
 #
 # Settings, all optional:

@@ -45,6 +45,7 @@ import { recapNow, sinceOf } from './recap.mjs';
 import { agentsJson, runJson } from './picture.mjs';
 import { workJson } from './work.mjs';
 import { laterJson } from './later.mjs';
+import { described, declared } from './declare.mjs';
 import { guardJson } from './guard.mjs';
 import { servicesJson } from './service.mjs';
 import { poolJson } from './simpool.mjs';
@@ -285,13 +286,13 @@ export function snapshot(j, t = now()) {
   const m = j.machine || {};
   const jobs = [
     ...(j.held || []).map(l => ({
-      id: l.id, state: l.plain?.paused ? 'paused' : 'running', who: l.agent || l.who, label: l.label || null, res: l.res, purpose: l.purpose || null,
+      id: l.id, state: l.plain?.paused ? 'paused' : 'running', who: l.agent || l.who, label: l.label || null, res: l.res, purpose: l.purpose || null, declared: l.declared ?? null,
       cmd: short(masked(l.cmd)), project: base(l.cwd), kind: l.kind, started: l.start || null, endsAt: l.remaining > 0 ? t + l.remaining : null,
       headline: l.plain?.headline || null, ends: l.plain?.endsText || null, paused: l.plain?.paused || null, mem: l.mem || null,
       prio: l.prio || 'normal', idleMs: l.kind === 'hold' ? null : l.idleMs || null,
     })),
     ...(j.waiting || []).map(q => ({
-      id: q.id, state: 'waiting', who: q.agent || q.who, label: q.label || null, res: q.res, purpose: q.purpose || null, cmd: short(masked(q.cmd)),
+      id: q.id, state: 'waiting', who: q.agent || q.who, label: q.label || null, res: q.res, purpose: q.purpose || null, declared: q.declared ?? null, cmd: short(masked(q.cmd)),
       project: base(q.cwd), place: q.place, queued: q.enq || null, startsAt: q.expectStart || null, blocked: q.blocked || null,
       headline: q.plain?.headline || null, est: q.est || null,
       // What the Mac app's Needs and Queues read: how urgent, what kind of wait, why this place.
@@ -327,21 +328,16 @@ export function snapshot(j, t = now()) {
 // is up to 20 MB and the phone asks every few seconds.
 const RECENT_SHOWN = 15;
 const RECENT_TAIL = 512 * 1024;
-// A run the guard wrapped is labelled with the command's first words (src/guard.mjs), which can
-// hold a simulator's id or a long path. The screens get the tool and its verb: "simctl ui", not
-// "guard: simctl ui F5A521E8-BB0F-44BC-882F-6E994151A", and auto marks a label nobody wrote.
 // The Mac's name as its owner set it ("Jordan's Mac mini"), for the screens' titles; the board's
 // name is the host name, which macOS makes from it by dropping what DNS can't carry ("Alexs-Mac-mini").
 let computer;
 const computerName = () => computer ??= process.platform !== 'darwin' ? Promise.resolve(null)
   : new Promise(done => execFile('scutil', ['--get', 'ComputerName'], { timeout: 2000 }, (e, out) => done(e ? null : String(out).trim() || null)));
 
-export function plainJob(j) {
-  if (typeof j?.purpose !== 'string' || !j.purpose.startsWith('guard: ')) return j;
-  const words = j.purpose.slice(7).split(/\s+/).filter(w => !/^[0-9a-f]{8}-[0-9a-f-]{4,}/i.test(w) && !/^[0-9a-f]{12,}$/i.test(w))
-    .map(w => w.includes('/') ? w.split('/').filter(Boolean).pop() || w : w);
-  return { ...j, purpose: words.join(' ') || null, auto: true };
-}
+// What a job was doing in words: its agent's, or made from its resources for one without
+// (before 0.0.191, a run the guard wrapped was labelled with its command's first words,
+// which can hold a simulator's id or a long path). declared false marks words nobody wrote.
+export const plainJob = j => ({ ...j, purpose: described(j), declared: declared(j) });
 
 function recentRuns(t = now()) {
   let text = '';
@@ -520,7 +516,8 @@ function historyOf(since, b, t = now()) {
   return {
     since, from: h.since, until: h.until, lines: verdict(h, loadConfig()), resources: h.resources, agents: h.agents, hourly: h.hourly,
     changes: recent.filter(e => e.kind === 'override').reverse().slice(0, 60).map(scrub),
-    events: recent.filter(e => e.kind !== 'override').reverse().map(scrub),
+    // A run's start and end lead with what it was doing, in words, as the board does.
+    events: recent.filter(e => e.kind !== 'override').reverse().map(e => scrub(['start', 'end'].includes(e.kind) && Array.isArray(e.res) ? plainJob(e) : e)),
   };
 }
 
@@ -868,13 +865,15 @@ const resOf = v => (typeof v === 'string' && RES.test(v) ? v : bad('a resource i
 // Acting on another session's job takes owner, as for any agent.
 const OWNER = { owner: { type: 'string', description: 'the session that owns the job (the name left of the # on the board); needed when it isn\'t this client\'s own' } };
 const REASON = { reason: { type: 'string', description: 'why, in a line; everyone sees it' } };
+// What a hold or a queued run is for: dibs refuses one without plain words (src/declare.mjs).
+const DECLARE = { reason: { type: 'string', description: 'what this is for and why, in plain words of 3 or more, not the command: "run the nightly tests after the schema change". The person reads it in place of the command' } };
 const JOB = { id: { type: 'string', description: 'the job\'s number on the board' } };
 const ACT_TOOLS = [
   { name: 'post_progress', description: 'Post a progress note under this client\'s name, as agents do with dibs progress: what was just done, found or decided. The person reads these live.', inputSchema: { type: 'object', properties: { text: { type: 'string' }, task: { type: 'string', description: 'a short task name, the same across posts' }, eta: { type: 'string', description: 'when it should be done: 30m, 2h or 17:30' }, state: { type: 'string', enum: ['doing', 'done', 'blocked'] } }, required: ['text'] } },
   { name: 'answer_question', description: 'Answer an open question an agent asked, with one of its options or any words. The asking agent gets the answer, from this client (not from the person).', inputSchema: { type: 'object', properties: { id: { type: 'string', description: 'the question\'s number (questions tool)' }, text: { type: 'string' } }, required: ['id', 'text'] } },
   { name: 'tell_agent', description: 'Send an agent a message. It arrives with its next tool call as a message from this client, another agent, not from the person.', inputSchema: { type: 'object', properties: { agent: { type: 'string', description: 'session name, as on the board' }, text: { type: 'string' } }, required: ['agent', 'text'] } },
   { name: 'say_to_person', description: 'Leave the person a note in this client\'s own thread (dibs say): progress, done, blocked on something.', inputSchema: { type: 'object', properties: { text: { type: 'string' } }, required: ['text'] } },
-  { name: 'hold', description: 'Hold a resource for a while under this client\'s name, so no job gets it (dibs hold). At most an hour; hold again to extend; release gives it back.', inputSchema: { type: 'object', properties: { res: { type: 'string' }, for: { type: 'string', description: 'how long: 10m, 1h (default 20m)' }, ...REASON }, required: ['res', 'reason'] } },
+  { name: 'hold', description: 'Hold a resource for a while under this client\'s name, so no job gets it (dibs hold). At most an hour; hold again to extend; release gives it back.', inputSchema: { type: 'object', properties: { res: { type: 'string' }, for: { type: 'string', description: 'how long: 10m, 1h (default 20m)' }, ...DECLARE }, required: ['res', 'reason'] } },
   { name: 'release', description: 'Give back this client\'s holds: one resource, or all of them.', inputSchema: { type: 'object', properties: { res: { type: 'string', description: 'leave out to release every hold this client has' } } } },
   { name: 'boost_job', description: 'Change a waiting or running job\'s priority (dibs boost). urgent and high need a reason.', inputSchema: { type: 'object', properties: { ...JOB, prio: { type: 'string', enum: PRIORITIES }, ...REASON, ...OWNER }, required: ['id', 'prio'] } },
   { name: 'pause_job', description: 'Freeze a running job where it stands (dibs pause); it keeps its lease. force pauses a job dibs would otherwise refuse to.', inputSchema: { type: 'object', properties: { ...JOB, force: { type: 'boolean' }, ...REASON, ...OWNER }, required: ['id'] } },
@@ -893,7 +892,7 @@ const CMD_TOOLS = [
       cwd: { type: 'string', description: 'the folder to run it in: an absolute path that exists' },
       at: { type: 'string', description: 'when: 02:00 (within 7 days)' }, in: { type: 'string', description: 'or a while from now: 30m, 3h' },
       after: { type: 'string', description: 'or when something ends: #42, an agent name, or l3' }, after_ok: { type: 'boolean', description: 'with after: only if it succeeded' },
-      ...REASON }, required: ['res', 'command', 'cwd', 'reason'] } },
+      ...DECLARE }, required: ['res', 'command', 'cwd', 'reason'] } },
 ];
 const MAX_ARGV = 64, MAX_ARG = 4096;
 async function queueRun(a, grant) {

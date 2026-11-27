@@ -24,7 +24,7 @@ test('a job waiting past 10 minutes and three times its usual wait is an alert n
   const a = find(detect({ s, cfg, hist: [], m: MACHINE, t: T, st: blank() }), 'wait:#2');
   assert.ok(a, 'waited 15 min, usually nothing');
   assert.equal(a.level, 'warn', 'nobody is waiting on it in person');
-  assert.match(a.title, /^api's #2 \(npm test\) has waited 15 min/);
+  assert.match(a.title, /^api's #2 \(Running tests, not described\) has waited 15 min/);
   assert.match(a.fix, /web-app's #1 \(unit tests\) has held test for 50 min\. If api's job can't wait, dibs boost 2 urgent/);
   const usual = { ...blank(), waits: { test: [6 * MIN, 6 * MIN, 6 * MIN] } };
   assert.ok(!find(detect({ s, cfg, hist: [], m: MACHINE, t: T, st: usual }), 'wait:#2'), 'test usually takes 6 min, so 15 is under three times that');
@@ -135,32 +135,34 @@ test('disk under the floor and a service that is down are urgent, each with what
 test("only failures the person cares about are loud: a deploy, a job they wait on, 3 in a row, a lost job; a pass closes them", t => {
   const home = tmp(t, 'ended');
   fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ minDisk: '0' }));
-  const end = (at, id, o) => ({ at: T - at * MIN, kind: 'end', type: 'run', id, who: 'web-app', res: ['test'], key: 'k1', cmd: 'npm test', code: 1, prio: 'normal', ...o });
+  const end = (at, id, o) => ({ at: T - at * MIN, kind: 'end', type: 'run', id, who: 'web-app', res: ['test'], key: 'k1', cmd: 'npm test', purpose: 'unit tests for the app', code: 1, prio: 'normal', ...o });
+  // #6 is from a dibs before declarations: no purpose, so it shows what it was doing, never its command.
   const ev = [
     end(20, 1), end(19, 2), end(18, 3),
-    end(17, 4, { key: 'k3', cmd: 'npm run lint' }), end(16, 5, { key: 'k3', cmd: 'npm run lint' }),
-    end(15, 6, { who: 'ios', res: ['deploy'], key: 'k2', cmd: './ship.sh' }),
-    end(14, 9, { who: 'api', key: 'k4', cmd: 'npm run e2e', prio: 'high' }),
+    end(17, 4, { key: 'k3', cmd: 'npm run lint', purpose: 'lint before the merge' }), end(16, 5, { key: 'k3', cmd: 'npm run lint', purpose: 'lint before the merge' }),
+    end(15, 6, { who: 'ios', res: ['deploy'], key: 'k2', cmd: './ship.sh', purpose: undefined }),
+    end(14, 9, { who: 'api', key: 'k4', cmd: 'npm run e2e', purpose: 'end-to-end tests', prio: 'high' }),
     { at: T - 7 * MIN, kind: 'override', act: 'stop', id: 7, by: 'the person' },
-    end(7, 7, { who: 'ios', res: ['deploy'], key: 'k2', cmd: './ship.sh', code: null }),
-    end(6, 8, { code: 130, key: 'k5', cmd: 'npm run dev' }),
+    end(7, 7, { who: 'ios', res: ['deploy'], key: 'k2', cmd: './ship.sh', purpose: undefined, code: null }),
+    end(6, 8, { code: 130, key: 'k5', cmd: 'npm run dev', purpose: 'dev server for a look' }),
     { at: T - 6 * MIN, kind: 'lost', code: 76, verb: 'run', who: 'api', cmd: 'run --on boat-1 test -- npm test', why: "can't reach the coordinator" },
   ];
   fs.writeFileSync(path.join(home, 'events.jsonl'), ev.map(e => JSON.stringify(e)).join('\n') + '\n');
   const list = JSON.parse(sync(home, ['alerts', '--json']).out);
   const titles = list.map(a => a.title).join('\n');
-  assert.match(titles, /web-app's npm test failed 3 times in a row, last at .* \(exit 1\)/);
-  assert.match(titles, /ios's #6 \(\.\/ship\.sh\) failed at /, 'a deploy, once');
-  assert.match(titles, /api's #9 \(npm run e2e\) failed at .*, and it was high/);
-  assert.ok(!/npm run lint|npm run dev|was stopped/.test(titles), "twice in a row, and jobs stopped on purpose, aren't the person's business");
+  assert.match(titles, /web-app's run "unit tests for the app" failed 3 times in a row, last at .* \(exit 1\)/);
+  assert.match(titles, /ios's #6 \(Deploying, not described\) failed at /, 'a deploy, once');
+  assert.match(titles, /api's #9 \(end-to-end tests\) failed at .*, and it was high/);
+  assert.doesNotMatch(titles, /npm |ship\.sh/, 'the person reads what jobs were for, never their commands');
+  assert.ok(!/lint before|dev server|was stopped/.test(titles), "twice in a row, and jobs stopped on purpose, aren't the person's business");
   const all = JSON.parse(sync(home, ['alerts', '--all', '--json']).out).map(a => a.title).join('\n');
-  assert.match(all, /web-app's npm run lint failed 2 times in a row/);
-  assert.match(all, /npm run dev\) was stopped at .* \(exit 130\)/);
+  assert.match(all, /web-app's run "lint before the merge" failed 2 times in a row/);
+  assert.match(all, /dev server for a look\) was stopped at .* \(exit 130\)/);
   assert.match(sync(home, ['alerts']).out, /3 more not worth your attention .*: dibs alerts --all/);
   const lost = list.find(a => a.id.startsWith('lost:'));
   assert.equal(lost.level, 'urgent');
   assert.match(lost.fix, /never ran, so it's safe to run again/);
-  const failed = list.find(a => /npm test failed 3 times/.test(a.title));
+  const failed = list.find(a => /unit tests for the app" failed 3 times/.test(a.title));
   assert.equal(failed.since, T - 20 * MIN, 'since the first of the three, not since dibs noticed');
   fs.appendFileSync(path.join(home, 'events.jsonl'), JSON.stringify(end(1, 10, { code: 0 })) + '\n');
   const after = JSON.parse(sync(home, ['alerts', '--json']).out);
@@ -204,7 +206,7 @@ test("a crash of dibs itself and a job lost on its way to another machine go in 
   const home = tmp(t, 'lost');
   // No coordinator at this address: the job is lost before it starts (76).
   fs.writeFileSync(path.join(home, 'remote.json'), JSON.stringify({ url: 'http://127.0.0.1:1', token: 'x', name: 'here' }));
-  const r = sync(home, ['run', '--on', 'elsewhere', 'test', '--', 'true']);
+  const r = sync(home, ['run', '-m', 'check how dibs handles this', '--on', 'elsewhere', 'test', '--', 'true']);
   assert.equal(r.code, 76, r.err);
   const lines = fs.readFileSync(path.join(home, 'events.jsonl'), 'utf8').trim().split('\n').map(l => JSON.parse(l));
   const lost = lines.find(e => e.kind === 'lost');
@@ -250,18 +252,18 @@ test("a failure is on the plain board for 30 minutes after its last time, a stop
   const home = tmp(t, 'aging');
   fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ minDisk: '0' }));
   const now = Date.now();
-  const end = (id, ago, o) => ({ at: now - ago * MIN, kind: 'end', type: 'run', id, who: 'ios', res: ['deploy'], key: `k${id}`, cmd: `./ship.sh ${id}`, code: 1, prio: 'normal', ...o });
-  const lint = (id, ago) => end(id, ago, { who: 'web', res: ['test'], key: 'lint', cmd: 'npm run lint' });
+  const end = (id, ago, o) => ({ at: now - ago * MIN, kind: 'end', type: 'run', id, who: 'ios', res: ['deploy'], key: `k${id}`, cmd: `./ship.sh ${id}`, purpose: `ship build ${id}`, code: 1, prio: 'normal', ...o });
+  const lint = (id, ago) => end(id, ago, { who: 'web', res: ['test'], key: 'lint', cmd: 'npm run lint', purpose: 'lint before merging' });
   fs.writeFileSync(path.join(home, 'events.jsonl'), [end(1, 40), end(2, 10), lint(3, 70), lint(4, 60), lint(5, 50), lint(6, 5),
-    { at: now - 3 * MIN, kind: 'override', act: 'stop', id: 7, by: 'the person' }, end(7, 3, { key: 'k7', cmd: './ship.sh 7', code: 143 })]
+    { at: now - 3 * MIN, kind: 'override', act: 'stop', id: 7, by: 'the person' }, end(7, 3, { key: 'k7', cmd: './ship.sh 7', purpose: 'ship build 7', code: 143 })]
     .map(e => JSON.stringify(e)).join('\n') + '\n');
   const board = sync(home, []).out;
-  assert.match(board, /ios's #2 \(\.\/ship\.sh 2\) failed/);
-  assert.doesNotMatch(board, /#1 \(\.\/ship\.sh 1\)/, 'forty minutes old: off the board');
-  assert.match(board, /web's npm run lint failed 4 times in a row/, 'a repeat stays while it keeps failing: its last was 5 minutes ago');
+  assert.match(board, /ios's #2 \(ship build 2\) failed/);
+  assert.doesNotMatch(board, /#1 \(ship build 1\)/, 'forty minutes old: off the board');
+  assert.match(board, /web's run "lint before merging" failed 4 times in a row/, 'a repeat stays while it keeps failing: its last was 5 minutes ago');
   assert.doesNotMatch(board, /stopped/, 'a stop is never on the plain board, even by the person');
   const alerts = sync(home, ['alerts']).out;
-  assert.match(alerts, /ios's #1 \(\.\/ship\.sh 1\) failed/, 'still an alert for the person');
+  assert.match(alerts, /ios's #1 \(ship build 1\) failed/, 'still an alert for the person');
   assert.doesNotMatch(alerts, /was stopped/, 'stopped on purpose: not an alert');
-  assert.match(sync(home, ['alerts', '--all']).out, /ios's #7 \(\.\/ship\.sh 7\) was stopped by the person/, 'on record in --all');
+  assert.match(sync(home, ['alerts', '--all']).out, /ios's #7 \(ship build 7\) was stopped by the person/, 'on record in --all');
 });

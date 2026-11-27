@@ -5,7 +5,7 @@
 // Also: the page's security headers, SRI refusing a changed script, the relay
 // refusing a Mac with the wrong key and a browser from another origin.
 //
-//   cd relay && ~/bin/dibs run playwright --port WEB -m "relay e2e" -- node test/e2e.mjs
+//   cd relay && ~/bin/dibs run playwright --port WEB -m "relay end-to-end tests" -- node test/e2e.mjs
 //
 // It needs Playwright with Chromium installed: wherever Node finds `playwright`,
 // or DIBS_PLAYWRIGHT=<the playwright package folder>. dibs itself has no dependencies.

@@ -162,7 +162,7 @@ case ":$PATH:" in
 esac
 say "Next:"
 say "  dibs                                      the board (empty until an agent runs something)"
-say "  dibs run sim -m \"why\" -- ./your-ui-test.sh  take a turn on the simulator"
+say "  dibs run sim -m \"check the login screen\" -- ./your-ui-test.sh  take a turn on the simulator"
 say ""
 say "So agents can't skip the line, add the guard hook. From this terminal (not from inside an agent):"
 say "  dibs guard install"

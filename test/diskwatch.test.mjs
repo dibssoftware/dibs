@@ -108,11 +108,11 @@ test('an urgent job a rate limit stops never pauses anyone while it waits', asyn
   fs.writeFileSync(path.join(h, 'config.json'), JSON.stringify({ quotas: { asc: { per: '1h', limit: 1 } },
     resources: { p: { slots: 1, mem: '0.1G', cpu: 1, pausable: true } } }));
   // The bucket's one token goes first.
-  assert.equal(sync(h, ['run', 'quota:asc', '--', 'true']).code, 0);
+  assert.equal(sync(h, ['run', '-m', 'check how dibs handles this', 'quota:asc', '--', 'true']).code, 0);
   // The low job notes every SIGCONT it gets: a pause and resume each poll would leave a trail.
-  const low = bg(t, h, ['run', 'p', '-p', 'low', '--', 'sh', '-c', "trap 'echo c >> conts' CONT; while [ ! -f stop ]; do sleep 0.1; done"], { agent: 'lo', cwd });
+  const low = bg(t, h, ['run', '-m', 'check how dibs handles this', 'p', '-p', 'low', '--', 'sh', '-c', "trap 'echo c >> conts' CONT; while [ ! -f stop ]; do sleep 0.1; done"], { agent: 'lo', cwd });
   await until(() => board(h).held.some(l => l.pgid));
-  const boss = bg(t, h, ['run', 'p,quota:asc', '-p', 'urgent', '-m', 'release', '--', 'true'], { agent: 'boss' });
+  const boss = bg(t, h, ['run', 'p,quota:asc', '-p', 'urgent', '-m', 'release for this check', '--', 'true'], { agent: 'boss' });
   await until(() => board(h).waiting.length === 1 && /queued/.test(boss.err));
   // Several of its polls (1.5s apart), each of which used to stop and continue the low job.
   await until(() => (boss.err.match(/still queued|queued/g) || []).length >= 1);
@@ -167,7 +167,7 @@ test('under 1 GB free the watcher pauses the job writing the most, a deploy incl
   const n = JSON.parse(fs.readFileSync(path.join(HOME, 'messages.json'), 'utf8')).messages.filter(x => String(x.once).startsWith('hardstop:'));
   assert.equal(n.length, 1);
   assert.equal(n[0].session, 'sess-ship');
-  assert.match(n[0].text, /^your job #2 \(\.\/ship\.sh\) is paused: free disk is down to 0\.8 GB, under the 1\.0 GB .* It resumes once there's 2\.0 GB/);
+  assert.match(n[0].text, /^your job #2 \("[^"]+, not described", \.\/ship\.sh\) is paused: free disk is down to 0\.8 GB, under the 1\.0 GB .* It resumes once there's 2\.0 GB/);
   const alerts = detect({ s: peek(), cfg, hist: [], m: { ...still, diskFree: 0.8 * G }, t: T, st: { seen: {}, open: {}, resolved: [], dismissed: {}, waits: {}, ended: [], svc: {}, restarts: [], hook: [] }, users: null });
   assert.match(alerts.find(a => a.id === 'hardstop:#2')?.title || '', /Free disk fell under 1 GB, so dibs paused shipper's #2/);
   diskOnce(cfg, track, { ...still, diskFree: 0.9 * G });

@@ -94,10 +94,10 @@ test('a quick run goes first, shows as quick on the board, and one that runs ove
   const h = tmp(t);
   fs.writeFileSync(path.join(h, 'config.json'), JSON.stringify({ quickUnder: '1s', resources: { t: { slots: 1, mem: '0.1G', cpu: 1 } } }));
   const gate = path.join(h, 'gate');
-  const first = bg(t, h, ['run', 't', '--', 'sh', '-c', `while [ ! -f '${gate}' ]; do sleep 0.1; done`], { agent: 'long' });
+  const first = bg(t, h, ['run', '-m', 'check how dibs handles this', 't', '--', 'sh', '-c', `while [ ! -f '${gate}' ]; do sleep 0.1; done`], { agent: 'long' });
   await until(() => board(h).held.length === 1);
   // Over the 1s line whatever happens: it runs at least 1.2 s.
-  const quick = bg(t, h, ['run', 't', '--quick', '--', 'sh', '-c', `sleep 1.2; while [ ! -f '${gate}.q' ]; do sleep 0.1; done`], { agent: 'fast' });
+  const quick = bg(t, h, ['run', '-m', 'check how dibs handles this', 't', '--quick', '--', 'sh', '-c', `sleep 1.2; while [ ! -f '${gate}.q' ]; do sleep 0.1; done`], { agent: 'fast' });
   await until(() => board(h).held.some(l => l.who === 'fast'));
   const row = board(h).held.find(l => l.who === 'fast');
   assert.equal(row.quick, true);
@@ -107,7 +107,7 @@ test('a quick run goes first, shows as quick on the board, and one that runs ove
   assert.equal(await quick.done, 0, quick.err);
   assert.match(quick.err.replace(/\n +/g, ' '), /over the 1s the quick lane is for, so its next runs wait their turn until one finishes in under 1s/);
   // The pass is gone: the same command now waits for the slot.
-  const again = sync(h, ['run', 't', '--quick', '--max-wait', '1s', '--', 'sh', '-c', `sleep 1.2; while [ ! -f '${gate}.q' ]; do sleep 0.1; done`], { agent: 'fast' });
+  const again = sync(h, ['run', '-m', 'check how dibs handles this', 't', '--quick', '--max-wait', '1s', '--', 'sh', '-c', `sleep 1.2; while [ ! -f '${gate}.q' ]; do sleep 0.1; done`], { agent: 'fast' });
   assert.equal(again.code, 75, again.err);
   fs.writeFileSync(gate, '');
   assert.equal(await first.done, 0);

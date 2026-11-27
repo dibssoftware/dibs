@@ -8,7 +8,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import dgram from 'node:dgram';
 import { execFileSync } from 'node:child_process';
-import { HOME, resCfg, isEnv } from './config.mjs';
+import { HOME, resCfg } from './config.mjs';
 import { identity } from './proc.mjs';
 import { OS } from './platform.mjs';
 import { run } from './commands.mjs';
@@ -21,6 +21,7 @@ import { jobSize } from './simpool.mjs';
 import { defaultMaxWait } from './acquire.mjs';
 import { logChange } from './owner.mjs';
 import { ondemandOf } from './ondemand.mjs';
+import { described } from './declare.mjs';
 
 export const REMOTE = path.join(HOME, 'remote.json');
 export const DEFAULT_PORT = 7420;
@@ -167,8 +168,7 @@ export function macOnly(cmd, cwd) {
 // machine that isn't the coordinator doesn't list them, so only the
 // coordinator's own waiters ship on their own.
 export function mayShip(me, cfg, cwd) {
-  // An environment's lease and memory live on this machine: run anywhere else, two agents could hold it at once.
-  if (me.kind !== 'run' || !me.cmd || me.res.some(r => r.startsWith('files:') || isEnv(r))) return false;
+  if (me.kind !== 'run' || !me.cmd || me.res.some(r => r.startsWith('files:'))) return false;
   try { if (!ondemandOf(cfg).length) return false; } catch { return false; }
   try { if (needsOs(cfg, me.res) === 'macos') return false; } catch { return false; }
   if (macOnly(me.cmd, cwd) || !remoteConf(() => null) || namesPaths(me.cmd)) return false;
@@ -282,19 +282,9 @@ export async function remoteRun(o, cfg) {
     say('not connected to a coordinator (dibs join), so running here');
     return run(o, cfg);
   }
-  if (!o.cmd || !o.cmd.length) die('nothing to run. Use: dibs run <resource> --anywhere -- <command>');
-  // A credential never leaves this machine: not in the command's text, and not in the $NAME
-  // dibs secret run set for it (a job elsewhere runs without this process's environment).
-  const inCmd = (await import('./prints.mjs')).find(o.cmd.join(' '));
-  if (inCmd.length) die(`this command has the value of the secret ${inCmd[0].name} in it, and dibs won't send that to another machine. Nothing was sent.`);
-  if (process.env.DIBS_SECRET_NAMES) {
-    const msg = `it runs with the secret ${process.env.DIBS_SECRET_NAMES} (dibs secret run), which never leaves this machine`;
-    if (o.on && o.on !== rc.name) die(`${msg}, so it can't go to ${o.on}. Nothing was sent.`);
-    say(`${msg}; running here`);
-    return run(o, cfg);
-  }
+  if (!o.cmd || !o.cmd.length) die('nothing to run. Use: dibs run <resource> --anywhere -m "..." -- <command>');
   const res = [...new Set(o.res)];
-  if (!res.length) die('name a resource, e.g. dibs run test --anywhere -- npm test');
+  if (!res.length) die('name a resource, e.g. dibs run test --anywhere -m "run the unit tests" -- npm test');
   const id = identity(o);
   // The project's .dibs.json decides before anything is sent: --on a machine it
   // doesn't allow is refused, and --anywhere stays here rather than go there.
@@ -514,7 +504,7 @@ async function joinWithCode(o, code) {
   logChange('join', { url: found.url, code: true });   // never the code or the token
   console.log(`joined ${found.name || 'the coordinator'} at ${found.url} as ${r.name} (coordinator dibs ${r.version})`);
   console.log(`  take jobs on this machine: dibs service install worker   (or run dibs worker in a terminal)`);
-  console.log(`  send a job: dibs run test --anywhere -- npm test`);
+  console.log(`  send a job: dibs run test --anywhere -m "run the unit tests" -- npm test`);
 }
 
 // dibs join <url> <token>, or dibs join <code>: connect this machine to a coordinator.
@@ -534,7 +524,7 @@ export async function join(o) {
   saveRemote(rc);
   console.log(`joined ${rc.url} as ${rc.name} (coordinator dibs ${hello.version}, ${hello.machines.length} machine${hello.machines.length === 1 ? '' : 's'} online${hello.machines.length ? `: ${hello.machines.join(', ')}` : ''})`);
   console.log(`  take jobs on this machine: dibs service install worker   (or run dibs worker in a terminal)`);
-  console.log(`  send a job: dibs run test --anywhere -- npm test`);
+  console.log(`  send a job: dibs run test --anywhere -m "run the unit tests" -- npm test`);
 }
 
 const sendsNote = (r, name) => { const s = r.sends?.[name]; return !s ? '' : s.length ? `sends only ${s.join(',')}` : 'sends nothing'; };
@@ -593,7 +583,7 @@ export async function machines(o) {
     console.log(`\n${bold('Jobs sent between machines')}`);
     for (const j of jobs)
       console.log(`  #${String(j.id).padEnd(3)} ${(j.agent || j.who).padEnd(20)} ${`${j.from} -> ${j.machine}`.padEnd(22)} ${(j.state === 'done' ? `done, exit ${j.code}` : j.state).padEnd(12)}`
-        + ` ${dur(t - j.created).padStart(6)}  ${j.res.join(',')}${j.purpose ? `  "${j.purpose}"` : ''}  ${dim(j.cmd.join(' ').slice(0, 40))}`);
+        + ` ${dur(t - j.created).padStart(6)}  ${j.res.join(',')}  "${described(j)}"  ${dim(j.cmd.join(' ').slice(0, 40))}`);
   }
-  console.log(`\n${dim(`Coordinator: ${rc.url}, dibs ${r.version}. Send a job: dibs run <resource> --anywhere -- <command>`)}`);
+  console.log(`\n${dim(`Coordinator: ${rc.url}, dibs ${r.version}. Send a job: dibs run <resource> --anywhere -m "..." -- <command>`)}`);
 }

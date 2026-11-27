@@ -9,7 +9,8 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { tmp, sync, bg, until, board, alive, wait, env, HOOK } from './helpers.mjs';
 
-const later = (h, agent, args, opts) => sync(h, ['later', ...args], { agent, ...opts });
+// A run scheduled here says what it's for, as every one must (src/declare.mjs); list and cancel take none.
+const later = (h, agent, args, opts) => sync(h, ['later', ...(/^(cancel|list|ls|run|help)$/.test(args[0]) ? args : ['-m', 'check how dibs handles this', ...args])], { agent, ...opts });
 const list = h => JSON.parse(sync(h, ['later', 'list', '--json']).out);
 const job = (h, id) => list(h).jobs.find(j => j.id === id);
 const schedule = (h, agent, args, opts) => {
@@ -44,10 +45,10 @@ test('schedule, list and cancel: the board shows what is coming, and anyone may 
   assert.deepEqual([v.state, v.res, v.who, v.purpose, v.cmd, v.cwd], ['scheduled', ['sim'], 'ios-agent', 'ios snapshot suite', 'echo snap', fs.realpathSync(dir)]);
   assert.ok(v.in > 2.9 * 36e5 && v.in <= 3 * 36e5, `due in ${v.in}`);
   assert.deepEqual(board(h).later.map(j => j.id), [b, a], 'soonest first');
-  assert.match(sync(h, ['--detail']).out, /\nLATER\n  l2 +test +web-app +at .*\(in (19|20)m\d\ds\) +echo smoke\n  l1 +sim +ios-agent +"ios snapshot suite" at /);
+  assert.match(sync(h, ['--detail']).out, /\nLATER\n  l2 +test +web-app +"check how dibs handles this" at .*\(in (19|20)m\d\ds\) +echo smoke\n  l1 +sim +ios-agent +"ios snapshot suite" at /);
   // The plain board says the same in sentences, soonest first.
   // Run within 20 minutes of midnight, l2 is tomorrow and the board names the day.
-  assert.match(sync(h, []).out, /\nLater +l2: web-app's echo smoke for test runs\n +at [\d:]+(?: [AP]M)?(?: \w{3}, \w{3} \d+)? \(in about (19|20) min\)\.\n +l1: ios-agent's "ios snapshot suite" for the simulator\n +at /);
+  assert.match(sync(h, []).out, /\nLater +l2: web-app's "check how dibs handles this" for test runs\n +at [\d:]+(?: [AP]M)?(?: \w{3}, \w{3} \d+)? \(in about (19|20) min\)\.\n +l1: ios-agent's "ios snapshot suite" for the simulator\n +at /);
 
   const mine = later(h, 'ios-agent', ['cancel', a]);
   assert.equal(mine.code, 0, mine.err);
@@ -64,13 +65,13 @@ test('--in fires on time and the run waits its turn in the normal queue, output 
   await runner(t, h);
   const g = gate(t, dir);
   // The same project: deploys are one at a time per project (exclusiveBy repo).
-  const blocker = bg(t, h, ['run', 'deploy', '--', ...g.cmd], { agent: 'web-app', cwd: dir });
+  const blocker = bg(t, h, ['run', '-m', 'check how dibs handles this', 'deploy', '--', ...g.cmd], { agent: 'web-app', cwd: dir });
   await until(() => g.started());
-  const id = schedule(h, 'ios-agent', ['deploy', '--in', '1s', '-m', 'ship it', '--', 'sh', '-c', 'echo to-out; echo to-err >&2'], { cwd: dir });
+  const id = schedule(h, 'ios-agent', ['deploy', '--in', '1s', '-m', 'ship it for this check', '--', 'sh', '-c', 'echo to-out; echo to-err >&2'], { cwd: dir });
   // waiting means its dibs run has started, which can be just before it's in line.
   await until(() => job(h, id).state === 'waiting' && board(h).waiting.some(q => q.who === 'ios-agent'));
   const w = board(h).waiting.find(q => q.who === 'ios-agent');
-  assert.deepEqual([w.label, w.purpose, w.res], [`later ${id}`, 'ship it', ['deploy']]);
+  assert.deepEqual([w.label, w.purpose, w.res], [`later ${id}`, 'ship it for this check', ['deploy']]);
   g.open();
   assert.equal(await blocker.done, 0);
   await until(() => job(h, id).state === 'done');
@@ -87,13 +88,13 @@ test('--after an agent fires when its lease ends; --after-ok on a lease that fai
   const h = tmp(t), dir = tmp(t, 'proj');
   await runner(t, h);
   const g = gate(t, dir);
-  const deploy = bg(t, h, ['run', 'deploy', '--', ...g.cmd], { agent: 'web-app' });
+  const deploy = bg(t, h, ['run', '-m', 'check how dibs handles this', 'deploy', '--', ...g.cmd], { agent: 'web-app' });
   await until(() => g.started());
   const lease = board(h).held.find(l => l.who === 'web-app');
-  const byName = schedule(h, 'qa', ['test', '--after', 'web-app', '-m', 'smoke tests', '--', 'sh', '-c', 'echo smoke > smoke'], { cwd: dir });
+  const byName = schedule(h, 'qa', ['test', '--after', 'web-app', '-m', 'smoke tests on the deploy', '--', 'sh', '-c', 'echo smoke > smoke'], { cwd: dir });
   const byId = schedule(h, 'qa', ['test', '--after', `#${lease.id}`, '--', 'touch', 'by-id'], { cwd: dir });
-  assert.match(sync(h, ['--detail']).out, new RegExp(`l1 +test +qa +"smoke tests" after web-app's deploy \\(#${lease.id}\\)`));
-  assert.match(sync(h, []).out, new RegExp(`l1: qa's "smoke tests" for test runs\n +after web-app's deploy \\(#${lease.id}\\)\\.`));
+  assert.match(sync(h, ['--detail']).out, new RegExp(`l1 +test +qa +"smoke tests on the deploy" after web-app's deploy \\(#${lease.id}\\)`));
+  assert.match(sync(h, []).out, new RegExp(`l1: qa's "smoke tests on the deploy" for test runs\n +after web-app's deploy \\(#${lease.id}\\)\\.`));
   // Nothing to wait on for "didn't fire early": give the runner two looks first.
   await wait(2500);
   assert.equal(job(h, byName).state, 'scheduled');
@@ -105,7 +106,7 @@ test('--after an agent fires when its lease ends; --after-ok on a lease that fai
   assert.ok(fs.existsSync(path.join(dir, 'by-id')));
 
   const g2 = gate(t, tmp(t, 'second'));
-  const failing = bg(t, h, ['run', 'deploy', '--', 'sh', '-c', `${g2.cmd[2]}; exit 4`], { agent: 'web-app' });
+  const failing = bg(t, h, ['run', '-m', 'check how dibs handles this', 'deploy', '--', 'sh', '-c', `${g2.cmd[2]}; exit 4`], { agent: 'web-app' });
   await until(() => g2.started());
   const skip = schedule(h, 'qa', ['test', '--after-ok', 'web-app:deploy', '--', 'touch', 'nope'], { cwd: dir });
   g2.open();
@@ -120,29 +121,31 @@ test("how a scheduled job ended is dibs's note to its agent, in the from-dibs st
   await runner(t, h);
   const json = () => JSON.parse(sync(h, ['threads', '--json']).out);
   const ok = schedule(h, 'ios-agent', ['test', '--in', '1s', '-m', 'ios snapshot suite', '--', 'true'], { cwd: dir });
-  const bad = schedule(h, 'ios-agent', ['test', '--after-ok', ok, '--', 'false'], { cwd: dir });
-  const skipped = schedule(h, 'ios-agent', ['test', '--after-ok', bad, '--', 'true'], { cwd: dir });
+  const bad = schedule(h, 'ios-agent', ['test', '--after-ok', ok, '-m', 'fail on purpose here', '--', 'false'], { cwd: dir });
+  const skipped = schedule(h, 'ios-agent', ['test', '--after-ok', bad, '-m', 'skipped after the failure', '--', 'true'], { cwd: dir });
   await until(() => job(h, skipped).state === 'skipped');
   const notes = json().fromDibs.filter(m => m.to === 'ios-agent').map(m => [m.kind, m.text]);
   assert.deepEqual(notes, [
     ['note', `${ok} (ios snapshot suite) finished: exit 0. Log: ${path.join(h, 'later', `${ok}.log`)}`],
-    ['note', `${bad} (false) finished: exit 1. Log: ${path.join(h, 'later', `${bad}.log`)}`],
-    ['note', `${skipped} (true) was skipped: ${bad} exited 1. Log: ${path.join(h, 'later', `${skipped}.log`)}`]]);
+    ['note', `${bad} (fail on purpose here) finished: exit 1. Log: ${path.join(h, 'later', `${bad}.log`)}`],
+    ['note', `${skipped} (skipped after the failure) was skipped: ${bad} exited 1. Log: ${path.join(h, 'later', `${skipped}.log`)}`]]);
   // dibs talking, not the agent: nothing unread in the person's conversations (2026-11-11: 46 such notes read as unread).
   assert.deepEqual(json().threads.find(th => th.to === 'ios-agent').messages, []);
   assert.doesNotMatch(sync(h, []).out, /notes? (is|are) waiting for you/);
 
   // A subagent schedules one: the guard notes which agent ran dibs later, and the note names that agent.
   const sub = { session_id: 'sess-a', agent_id: 'agent-7f3e9c', agent_type: 'Explore' };
-  const words = ['test', '--in', '1s', '--', 'true'];
+  // The words the hook saw are the words dibs later gets, -m and all, so the note matches the call.
   const hooked = spawnSync(process.execPath, [HOOK], { encoding: 'utf8', env: env(h),
-    input: JSON.stringify({ ...sub, cwd: dir, hook_event_name: 'PreToolUse', tool_name: 'Bash', permission_mode: 'default', tool_input: { command: `dibs later ${words.join(' ')}` } }) });
+    input: JSON.stringify({ ...sub, cwd: dir, hook_event_name: 'PreToolUse', tool_name: 'Bash', permission_mode: 'default', tool_input: { command: "dibs later test --in 1s -m 'a quick later check' -- true" } }) });
   assert.equal(hooked.status, 0, hooked.stderr);
-  const mine = schedule(h, 'web-app', words, { cwd: dir, env: { CLAUDE_CODE_SESSION_ID: 'sess-a' } });
+  const made = sync(h, ['later', 'test', '--in', '1s', '-m', 'a quick later check', '--', 'true'], { agent: 'web-app', cwd: dir, env: { CLAUDE_CODE_SESSION_ID: 'sess-a' } });
+  assert.equal(made.code, 0, made.err);
+  const mine = made.out.match(/^(l\d+):/)[1];
   await until(() => job(h, mine).state === 'done');
   const last = json().fromDibs.at(-1);
   assert.equal(last.to, 'web-app/Explore');
-  assert.match(last.text, new RegExp(`^${mine} \\(true\\) finished: exit 0\\.`));
+  assert.match(last.text, new RegExp(`^${mine} \\(a quick later check\\) finished: exit 0\\.`));
 });
 
 test('--after-ok an earlier later job runs only if it succeeded; --after runs either way', async t => {

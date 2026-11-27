@@ -188,7 +188,7 @@ test('the real CLI: a measured test run starts alongside a busy one, the board s
   const gate = path.join(h, 'gate');
   const loop = ['sh', '-c', `while [ ! -e '${gate}' ]; do sleep 0.05; done`];
   const machine = { env: { DIBS_FAKE_MACHINE: JSON.stringify({ ...MACHINE, ...ROOM }) } };
-  const first = bg(t, h, ['run', 't', '--', ...loop], { agent: 'first', ...machine });
+  const first = bg(t, h, ['run', '-m', 'check how dibs handles this', 't', '--', ...loop], { agent: 'first', ...machine });
   await until(() => board(h).held.length === 1);
   // The second command has run before and used 0.5G at its peak; the third used 7G.
   const light = ['sh', '-c', `while [ ! -e '${gate}' ]; do sleep 0.05; done; echo light`];
@@ -196,14 +196,14 @@ test('the real CLI: a measured test run starts alongside a busy one, the board s
   fs.writeFileSync(path.join(h, 'history.jsonl'), [light, heavy].map((c, i) =>
     JSON.stringify({ key: `t|${commandKey(c)}`, dur: 120e3, who: 'x', at: Date.now(), fit: true, mem: [0.5, 7][i] * G, cpu: 0.5 })).join('\n') + '\n');
   assert.notEqual(commandKey(light), commandKey(heavy));
-  const second = bg(t, h, ['run', 't', '--', ...light], { agent: 'second', ...machine });
+  const second = bg(t, h, ['run', '-m', 'check how dibs handles this', 't', '--', ...light], { agent: 'second', ...machine });
   // The lease is on the board a moment before its dibs says so on stderr.
   await until(() => /the t queue is full/.test(second.err));
   assert.match(second.err, /the t queue is full, so this runs alongside first: it needs about 0\.5 GB of memory, and there's room\./);
   assert.equal(board(h).held.length, 2);
   assert.match(sync(h, [], machine).out.replace(/\s+/g, ' '), /first and second are using it, .*\(second is running alongside first, since the machine had room\)/);
   assert.match(sync(h, ['--detail'], machine).out, /second .*\[running alongside first\]/);
-  const third = bg(t, h, ['run', 't', '--', ...heavy], { agent: 'third', ...machine });
+  const third = bg(t, h, ['run', '-m', 'check how dibs handles this', 't', '--', ...heavy], { agent: 'third', ...machine });
   await until(() => board(h).waiting.length === 1);
   assert.match(sync(h, ['why'], { agent: 'third', ...machine }).out, /Can't run alongside: it usually needs 7\.0 GB of memory and \d+\.\d GB is free\./);
   fs.writeFileSync(gate, '');

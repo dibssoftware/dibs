@@ -24,7 +24,7 @@ const home = t => { const h = tmp(t); fs.writeFileSync(path.join(h, 'config.json
 // Holds t until the test says so: `release()` ends the holder's command.
 async function holder(t, h, agent = 'a', args = []) {
   const gate = path.join(h, `gate-${agent}`);
-  const p = bg(t, h, agent, ['t', ...args, '--', 'sh', '-c', `while [ ! -e '${gate}' ]; do sleep 0.05; done`]);
+  const p = bg(t, h, agent, ['-m', 'check how dibs handles this', 't', ...args, '--', 'sh', '-c', `while [ ! -e '${gate}' ]; do sleep 0.05; done`]);
   await until(() => board(h).held.some(l => l.who === agent));
   p.release = () => fs.writeFileSync(gate, '');
   return p;
@@ -32,10 +32,10 @@ async function holder(t, h, agent = 'a', args = []) {
 
 test('real runs record start, end with the exit code, a wait, and a timeout with how long it waited', async t => {
   const h = home(t);
-  assert.equal(sync(h, 'a', ['t', '--', 'sh', '-c', 'exit 3']).code, 3);
+  assert.equal(sync(h, 'a', ['-m', 'check how dibs handles this', 't', '--', 'sh', '-c', 'exit 3']).code, 3);
   const a = await holder(t, h);
-  assert.equal(sync(h, 'late', ['t', '--', 'true']).code, 75);
-  const b = bg(t, h, 'b', ['t', '--wait', '--', 'true']);
+  assert.equal(sync(h, 'late', ['-m', 'check how dibs handles this', 't', '--', 'true']).code, 75);
+  const b = bg(t, h, 'b', ['-m', 'check how dibs handles this', 't', '--wait', '--', 'true']);
   await until(() => events(h).some(e => e.kind === 'wait' && e.who === 'b'));
   a.release();
   assert.equal(await b.done, 0, b.err);
@@ -105,7 +105,7 @@ test('the owner\'s boost, cap, answer and hours show in dibs history --json as o
 
 test('a crashed run is recorded as ended, with no exit code, by whoever reads the state next', async t => {
   const h = home(t);
-  const p = bg(t, h, 'gone', ['t', '--', 'sleep', '30']);
+  const p = bg(t, h, 'gone', ['-m', 'check how dibs handles this', 't', '--', 'sleep', '30']);
   await until(() => board(h).held.length === 1);
   p.kill('SIGKILL');
   await p.done;
@@ -118,11 +118,11 @@ test('a crashed run is recorded as ended, with no exit code, by whoever reads th
 test('when the event log can\'t be written, the run still runs and exits with its own code', async t => {
   const h = home(t);
   fs.mkdirSync(path.join(h, 'events.jsonl'));   // a folder where the file goes: every append fails
-  const r = sync(h, 'a', ['t', '--', 'sh', '-c', 'echo ran; exit 4']);
+  const r = sync(h, 'a', ['-m', 'check how dibs handles this', 't', '--', 'sh', '-c', 'echo ran; exit 4']);
   assert.equal(r.code, 4, r.err);
   assert.equal(r.out, 'ran\n');
   const a = await holder(t, h);
-  assert.equal(sync(h, 'late', ['t', '--', 'true']).code, 75);
+  assert.equal(sync(h, 'late', ['-m', 'check how dibs handles this', 't', '--', 'true']).code, 75);
   a.release();
   assert.equal(await a.done, 0);
   const log = fs.readFileSync(path.join(h, 'dibs.log'), 'utf8');
@@ -137,14 +137,14 @@ test('the log rotates past 15 days or 10 MB, so two files keep at most 30 days a
   const file = path.join(h, 'events.jsonl'), older = path.join(h, 'events.1.jsonl');
   const day = 864e5;
   fs.writeFileSync(file, JSON.stringify({ at: Date.now() - 16 * day, kind: 'start', id: 900, res: ['t'], who: 'old' }) + '\n');
-  assert.equal(sync(h, 'a', ['t', '--', 'true']).code, 0);
+  assert.equal(sync(h, 'a', ['-m', 'check how dibs handles this', 't', '--', 'true']).code, 0);
   assert.match(fs.readFileSync(older, 'utf8'), /"who":"old"/);
   assert.deepEqual(events(h).map(e => e.kind), ['start', 'end']);
 
   // A young file past 10 MB rotates too. Sparse, so it takes no disk.
   fs.writeFileSync(file, JSON.stringify({ at: Date.now(), kind: 'start', id: 901, res: ['t'], who: 'big' }) + '\n');
   fs.truncateSync(file, 11 * 1024 ** 2);
-  assert.equal(sync(h, 'a', ['t', '--', 'true']).code, 0);
+  assert.equal(sync(h, 'a', ['-m', 'check how dibs handles this', 't', '--', 'true']).code, 0);
   assert.equal(fs.statSync(older).size, 11 * 1024 ** 2);
   assert.deepEqual(events(h).map(e => e.kind), ['start', 'end']);
   // Nothing older than 30 days is read back, whichever file it's in.
@@ -237,7 +237,7 @@ test('--json has exactly the keys the Mac app reads, and the newest 2000 events'
   const lines = [];
   for (let i = 0; i < 2100; i++) lines.push(JSON.stringify({ at: Date.now() - (2100 - i) * 1000, kind: 'start', id: i, res: ['t'], who: 'x', prio: 'normal', ms: 0 }));
   fs.writeFileSync(path.join(h, 'events.jsonl'), lines.join('\n') + '\n');
-  assert.equal(sync(h, 'a', ['t', '--', 'true']).code, 0);
+  assert.equal(sync(h, 'a', ['-m', 'check how dibs handles this', 't', '--', 'true']).code, 0);
   const r = sync(h, 'viewer', ['history', '--json', '--since', '24h']);
   assert.equal(r.code, 0, r.err);
   const j = JSON.parse(r.out);
@@ -257,7 +257,7 @@ test('--json has exactly the keys the Mac app reads, and the newest 2000 events'
 test('plain history leads with the verdict; a bad --since is refused', async t => {
   const h = home(t);
   const a = await holder(t, h);
-  assert.equal(sync(h, 'late', ['t', '--', 'true']).code, 75);
+  assert.equal(sync(h, 'late', ['-m', 'check how dibs handles this', 't', '--', 'true']).code, 75);
   a.release();
   assert.equal(await a.done, 0);
   const r = sync(h, 'viewer', ['history']);

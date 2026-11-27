@@ -17,6 +17,7 @@ import { event } from './events.mjs';
 import { gb, bytes, now } from './util.mjs';
 import { makeAlive } from './proc.mjs';
 import { withState } from './state.mjs';
+import { described } from './declare.mjs';
 
 const GB = b => gb(b).replace(/G$/, ' GB');
 const SAY_FREED = 0.1 * 1024 ** 3;   // less than shows as 0.0 GB: not worth a line
@@ -109,7 +110,7 @@ function sessions(s, was) {
   for (const q of s.queue || []) if (q.pid && out.has(q.sessionId)) out.get(q.sessionId).waiting.push(q);
   return [...out.values()];
 }
-const job = x => `#${x.id}${x.purpose ? ` ("${x.purpose}")` : ''}`;
+const job = x => `#${x.id} ("${described(x)}")`;
 
 // The note itself. hint: what's growing and the biggest folder (hogs.mjs hogHint), cleaned: clean()'s result.
 export function noteText(x, m, floor, hint, cleaned) {

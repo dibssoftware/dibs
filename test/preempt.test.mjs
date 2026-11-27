@@ -31,7 +31,7 @@ const sync = (h, agent, args) => dibs(h, args, { agent });
 // A job that counts as fast as it can, so a stopped one is easy to see.
 function counter(t, h, agent, res, prio = 'low') {
   const file = path.join(h, `count-${agent}`);
-  const p = spawnDibs(t, h, [res, '-p', prio, '--', 'sh', '-c', `i=0; while :; do i=$((i+1)); echo $i > '${file}'; sleep 0.05; done`], { agent });
+  const p = spawnDibs(t, h, ['-m', 'check how dibs handles this', res, '-p', prio, '--', 'sh', '-c', `i=0; while :; do i=$((i+1)); echo $i > '${file}'; sleep 0.05; done`], { agent });
   p.count = () => { try { return Number(fs.readFileSync(file, 'utf8')) || 0; } catch { return 0; } };
   p.lease = () => board(h).held.find(l => l.who === agent);
   p.agent = agent;
@@ -120,7 +120,7 @@ test('a process in the kernel counts as stopped: a stop already sent takes it as
 test('a low job the first stop missed is raised out of background, stopped again, and lowered when it resumes', { skip: process.platform !== 'darwin' && 'raising a priority back up needs root on Linux, and Windows never pauses' }, async t => {
   const h = home(tmp(t));
   const env = { DIBS_FAKE_UNSTOPPED: '1' };
-  const low = spawnDibs(t, h, ['t', '-p', 'low', '--', 'sh', '-c', 'while :; do sleep 0.05; done'], { agent: 'lo', env });
+  const low = spawnDibs(t, h, ['-m', 'check how dibs handles this', 't', '-p', 'low', '--', 'sh', '-c', 'while :; do sleep 0.05; done'], { agent: 'lo', env });
   low.lease = () => board(h).held.find(l => l.who === 'lo');
   low.agent = 'lo';
   await until(() => low.lease()?.pgid);
@@ -197,7 +197,7 @@ test('the low job resumes when the urgent job crashes, on the next state read', 
   const h = home(tmp(t));
   const low = counter(t, h, 'lo', 't', 'idle');
   await until(() => low.lease()?.pgid);
-  const urgent = spawnDibs(t, h, ['t', '-p', 'high', '-m', 'release', '--', 'sleep', '30'], { agent: 'boss' });
+  const urgent = spawnDibs(t, h, ['t', '-p', 'high', '-m', 'release for this check', '--', 'sleep', '30'], { agent: 'boss' });
   await until(() => board(h).held.some(l => l.who === 'boss'));
   // What dibs decided, not when the stop lands: the stop reaches an idle job only when it next
   // gets a core, and at load 14-16 (2026-11-04) that took over 30 s. Stopped or still pending,
@@ -218,7 +218,7 @@ test('normal work and opted-out resources are never paused', async t => {
   const optout = counter(t, h, 'dep', 'd', 'low');
   await until(() => normal.lease()?.pgid && optout.lease()?.pgid);
   for (const res of ['t', 'd']) {
-    const r = sync(h, 'boss', [res, '-p', 'urgent', '-m', 'now', '--no-wait', '--', 'true']);
+    const r = sync(h, 'boss', [res, '-p', 'urgent', '-m', 'now for this check', '--no-wait', '--', 'true']);
     assert.equal(r.code, 75, res);
   }
   await runs(normal);
@@ -231,7 +231,7 @@ test('nothing pauses when pausing would not let the waiter start', async t => {
   const jobs = [counter(t, h, 'a', 't2'), counter(t, h, 'b', 't2'), counter(t, h, 'n', 'd', 'normal')];
   await until(() => jobs.every(p => p.lease()?.pgid));
   // t2 is free once one job pauses, but d is held by normal work.
-  assert.equal(sync(h, 'boss', ['t2,d', '-p', 'urgent', '-m', 'now', '--no-wait', '--', 'true']).code, 75);
+  assert.equal(sync(h, 'boss', ['t2,d', '-p', 'urgent', '-m', 'now for this check', '--no-wait', '--', 'true']).code, 75);
   assert.ok(board(h).held.every(l => !l.pausedAt));
   for (const p of jobs) await runs(p);
 });
@@ -241,7 +241,7 @@ test('only as many jobs pause as the waiter needs', { skip: posixOnly("pausing n
   const a = counter(t, h, 'a', 't2'), b = counter(t, h, 'b', 't2');
   await until(() => [a, b].every(p => p.lease()?.pgid));
   // Two slots, both held: one pause frees enough. The board shows who while the waiter runs.
-  const urgent = spawnDibs(t, h, ['t2', '-p', 'urgent', '-m', 'now', '--', 'sleep', '30'], { agent: 'boss' });
+  const urgent = spawnDibs(t, h, ['t2', '-p', 'urgent', '-m', 'now for this check', '--', 'sleep', '30'], { agent: 'boss' });
   await until(() => board(h).held.some(l => l.who === 'boss'));
   assert.equal(board(h).held.filter(l => l.pausedAt).length, 1);
   urgent.kill('SIGTERM');
@@ -255,7 +255,7 @@ test('memory pressure pauses idle and low jobs, biggest first, and resumes them 
   const h = home(HOME);
   const cfg = JSON.parse(JSON.stringify({ ...DEFAULT_CONFIG, resources: { ...DEFAULT_CONFIG.resources, ...CONFIG.resources } }));
   const small = counter(t, h, 'small', 't');
-  const big = spawnDibs(t, h, ['t2', '-p', 'low', '--mem', '1G', '--', 'sh', '-c', 'while :; do sleep 0.05; done'], { agent: 'big' });
+  const big = spawnDibs(t, h, ['-m', 'check how dibs handles this', 't2', '-p', 'low', '--mem', '1G', '--', 'sh', '-c', 'while :; do sleep 0.05; done'], { agent: 'big' });
   Object.assign(big, { agent: 'big', lease: () => board(h).held.find(l => l.who === 'big') });
   const norm = counter(t, h, 'norm', 'd', 'normal');
   const lease = who => board(h).held.find(l => l.who === who);
@@ -309,7 +309,7 @@ test('free disk under minDisk with swap still growing pauses running work below 
     jobs[who] = counter(t, h, who, 'w', prio);
     await until(() => lease(who)?.pgid);
   }
-  const boss = spawnDibs(t, h, ['hi', '-p', 'high', '-m', 'release', '--', 'sh', '-c', 'while :; do sleep 0.05; done'], { agent: 'boss' });
+  const boss = spawnDibs(t, h, ['hi', '-p', 'high', '-m', 'release for this check', '--', 'sh', '-c', 'while :; do sleep 0.05; done'], { agent: 'boss' });
   await until(() => lease('boss')?.pgid);
   const tr = { diskOk: 0 };
   let m;

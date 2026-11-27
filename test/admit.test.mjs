@@ -447,15 +447,15 @@ test('how far free disk fell comes from the same readings file as swap growth', 
 test('the real CLI: short of disk for swap, the wait and the board say so in words', async t => {
   const h = tmp(t), cwd = tmp(t, 'job');
   const swap = { env: { DIBS_FAKE_MACHINE: JSON.stringify({ ...MACHINE, swapUsed: 2 * G, swapGrowth: 1 * G, diskFree: 7 * G, diskDrain: 0 }) } };
-  const first = bg(t, h, ['run', 'test', '--', 'sh', '-c', 'while [ ! -f stop ]; do sleep 0.1; done'], { agent: 'a', cwd });
+  const first = bg(t, h, ['run', '-m', 'check how dibs handles this', 'test', '--', 'sh', '-c', 'while [ ! -f stop ]; do sleep 0.1; done'], { agent: 'a', cwd });
   await until(() => board(h).held.length === 1);
-  const r = sync(h, ['run', 'test', '--no-wait', '--', 'true'], { ...swap, agent: 'b' });
+  const r = sync(h, ['run', '-m', 'check how dibs handles this', 'test', '--no-wait', '--', 'true'], { ...swap, agent: 'b' });
   assert.equal(r.code, 75, r.err);
   assert.match(flat(r.err), /Waiting for more free disk for swap to grow into \(7\.0 GB free; while this machine swaps, dibs starts nothing new until 8\.0 GB is free/);
   assert.match(flat(sync(h, [], swap).out), /short of disk for swap to grow into.*Nothing new starts until 8\.0 GB of disk is free for swap to grow into\. Keep waiting: raising the priority is not the fix/s);
   assert.match(sync(h, ['--detail'], swap).out, /disk for swap: disk: 7\.0G free/);
   const drain = { env: { DIBS_FAKE_MACHINE: JSON.stringify({ ...MACHINE, swapUsed: 0, swapGrowth: 0, diskFree: 9 * G, diskDrain: 4 * G }) } };
-  const rd = sync(h, ['run', 'test', '--no-wait', '--', 'true'], { ...drain, agent: 'b' });
+  const rd = sync(h, ['run', '-m', 'check how dibs handles this', 'test', '--no-wait', '--', 'true'], { ...drain, agent: 'b' });
   assert.equal(rd.code, 75, rd.err);
   assert.match(flat(rd.err), /Waiting for free disk to stop falling \(it fell 4\.0 GB in 5 min to 9\.0 GB/);
   assert.match(flat(sync(h, [], drain).out), /disk filling fast \(free disk fell 4\.0 GB in 5 min\).*Nothing new starts until free disk stops falling/s);
@@ -470,20 +470,20 @@ test('the real CLI: swap growing past maxSwap holds new work back, and the wait 
   const swap = { env: { DIBS_FAKE_MACHINE: JSON.stringify({ ...MACHINE, swapUsed: 13.5 * G }) } };
   const cwd = tmp(t, 'job');
   // A job that runs until the test says stop, so nothing depends on timing.
-  const first = bg(t, h, ['run', 'test', '--', 'sh', '-c', 'while [ ! -f stop ]; do sleep 0.1; done'], { agent: 'a', cwd });
+  const first = bg(t, h, ['run', '-m', 'check how dibs handles this', 'test', '--', 'sh', '-c', 'while [ ! -f stop ]; do sleep 0.1; done'], { agent: 'a', cwd });
   await until(() => board(h).held.length === 1);
   // Four minutes ago swap was at 12.3 GB; now it's 13.5. The growth comes from the readings file.
   readings(12.3 * G, 13.5 * G);
-  const r = sync(h, ['run', 'test', '--no-wait', '--', 'true'], { ...swap, agent: 'b' });
+  const r = sync(h, ['run', '-m', 'check how dibs handles this', 'test', '--no-wait', '--', 'true'], { ...swap, agent: 'b' });
   assert.equal(r.code, 75, r.err);
   assert.match(flat(r.err), /this machine to stop swapping \(swap grew 1\.2 GB in 5 min, 14 GB in use,/);
   assert.match(flat(sync(h, [], swap).out), /swapping \(swap grew 1\.2 GB in 5 min, 14 GB in use\).*Nothing new starts until swap stops growing/s);
   assert.match(sync(h, ['--detail'], swap).out, /swapping: swap grew 1\.2G in 5 min, 14G in use \(over maxSwap 4\.0G\)/);
   // The same swap, with no growth on record: it starts.
   readings(13.5 * G, 13.5 * G);
-  assert.equal(sync(h, ['run', 'test', '--no-wait', '--', 'true'], { ...swap, agent: 'b' }).code, 0);
+  assert.equal(sync(h, ['run', '-m', 'check how dibs handles this', 'test', '--no-wait', '--', 'true'], { ...swap, agent: 'b' }).code, 0);
   const p = { env: { DIBS_FAKE_MACHINE: JSON.stringify({ ...MACHINE, vmPressure: 2 }) } };
-  const rp = sync(h, ['run', 'test', '--no-wait', '--', 'true'], { ...p, agent: 'b' });
+  const rp = sync(h, ['run', '-m', 'check how dibs handles this', 'test', '--no-wait', '--', 'true'], { ...p, agent: 'b' });
   assert.equal(rp.code, 75, rp.err);
   assert.match(flat(rp.err), /Waiting for memory pressure to ease/);
   assert.match(flat(sync(h, [], p).out), /memory pressure is high.*Nothing new starts until memory pressure eases/s);
@@ -499,15 +499,15 @@ test('the real CLI: a job that outgrew its number holds the next one back at the
   // Sampling every 300ms instead of 10s, so the test sees a measurement within a tick or two.
   const opts = { env: { DIBS_FAKE_FOOTPRINT: foot, DIBS_SAMPLE_MS: '300' } };
   const cwd = tmp(t, 'job');
-  const first = bg(t, h, ['run', 'test', '--', 'sh', '-c', 'while [ ! -f stop ]; do sleep 0.1; done'], { ...opts, agent: 'a', cwd });
+  const first = bg(t, h, ['run', '-m', 'check how dibs handles this', 'test', '--', 'sh', '-c', 'while [ ! -f stop ]; do sleep 0.1; done'], { ...opts, agent: 'a', cwd });
   await until(() => board(h, opts).held[0]?.pgid);
   // It asked for 2G (test's default) and its tree now uses 7G.
   fs.writeFileSync(foot, JSON.stringify({ [board(h, opts).held[0].pgid]: 7 * G }));
   await until(() => board(h, opts).held[0].use?.mem === 7 * G);
-  const r = sync(h, ['run', 'test', '--no-wait', '--', 'true'], { ...opts, agent: 'b' });
+  const r = sync(h, ['run', '-m', 'check how dibs handles this', 'test', '--no-wait', '--', 'true'], { ...opts, agent: 'b' });
   assert.equal(r.code, 75, r.err);
   // What it needs, what's left, what's really free, and who holds the most, with what each asked for.
-  assert.match(flat(r.err), /Waiting for room in memory: it needs 2\.0 GB; 7\.0 GB of the 8\.0 GB dibs shares out is taken, 1\.0 GB left, and the machine has [\d.]+ GB free or reclaimable\. Taking the most: a #\d+: using 7\.0 GB, asked 2\.0 GB\. Keep waiting: raising the priority is not the fix\./);
+  assert.match(flat(r.err), /Waiting for room in memory: it needs 2\.0 GB; 7\.0 GB of the 8\.0 GB dibs shares out is taken, 1\.0 GB left, and the machine has [\d.]+ GB free or reclaimable\. Taking the most: a #\d+ \("check how dibs handles this"\): using 7\.0 GB, asked 2\.0 GB\. Keep waiting: raising the priority is not the fix\./);
   fs.writeFileSync(path.join(cwd, 'stop'), '');
   assert.equal(await first.done, 0);
 });

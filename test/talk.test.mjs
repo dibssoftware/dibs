@@ -80,18 +80,14 @@ test('dibs tell reaches a session by its name now, after it was renamed and resu
   assert.match(out, /first[\s\S]*second/, 'both reach the session, the one queued under its old name too');
 });
 
-test("the guard's own refusal comes first: the message waits for the next call, and joins a rewrite's context", t => {
+test("the guard's own refusal comes first: the message waits for the next call", t => {
   const w = setup(t, [{ pid: process.pid, sessionId: 'sess-a', name: 'web-app' }]);
   assert.equal(tell(w, 'web-app', 'stop after this build').code, 0);
   const denied = hook(w, bash('sess-a', 'npm test')).hookSpecificOutput;
   assert.equal(denied.permissionDecision, 'deny');
   assert.doesNotMatch(JSON.stringify(denied), /stop after this build/);
-
-  fs.writeFileSync(path.join(w.home, 'config.json'), JSON.stringify({ guard: { rewrite: 'always' } }));
-  const rewritten = hook(w, bash('sess-a', 'npm test')).hookSpecificOutput;
-  assert.equal(rewritten.permissionDecision, 'allow');
-  assert.match(rewritten.updatedInput.command, /dibs.* run test/);
-  assert.match(rewritten.additionalContext, /dibs guard ran this through dibs[\s\S]*\n\ndibs: a message for you, sent with `dibs tell`[^\n]*\nMessage from the person: stop after this build/);
+  const next = hook(w, bash('sess-a', 'ls')).hookSpecificOutput;
+  assert.match(next.additionalContext, /Message from the person: stop after this build/);
 });
 
 test('an agent about to stop is kept going to read the message, once, and never on a stop hook continuation', t => {
@@ -195,9 +191,9 @@ test('dibs threads --json: one thread per agent, newest first, with its question
     [['agent', 'note', 'starting', null, null], ['agent', 'question', 'Rename the app now?', 1, 'answered'], ['person', 'answer', 'no', 1, null],
       ['person', 'message', '(answering your question #1) no', null, 'queued']]);
   // --json names the resource, for the Mac app; the terminal says it like the board does.
-  assert.equal(dibs(w, 'web-app', ['hold', 'sim', '--for', '5m', '-m', 'snapshots']).code, 0);
-  assert.equal(threads(w).find(th => th.to === 'web-app').working, 'using sim for "snapshots"');
-  assert.match(dibs(w, 'viewer', ['threads']).out, /web-app +using the simulator for "snapshots", last heard/);
+  assert.equal(dibs(w, 'web-app', ['hold', 'sim', '--for', '5m', '-m', 'snapshots for this check']).code, 0);
+  assert.equal(threads(w).find(th => th.to === 'web-app').working, 'using sim for "snapshots for this check"');
+  assert.match(dibs(w, 'viewer', ['threads']).out, /web-app +using the simulator for "snapshots for this check", last heard/);
 });
 
 test('install adds the Stop hook, and upgrades a 0.0.70 install that lacks it, once', t => {

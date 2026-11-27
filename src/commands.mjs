@@ -5,7 +5,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { resCfg, machine, HOME, paths, PACES, PACE_OVERLAP, paced, paceKnobs, hardware, writePace, loadConfig } from './config.mjs';
-import { logChange, actor } from './owner.mjs';
+import { logChange } from './owner.mjs';
 import { identity, isMine, tag, makeAlive } from './proc.mjs';
 import { launch, stopTree, processes, descendants, which, starts, scoped, watchdog, OS } from './platform.mjs';
 import { withState, withStateIfRoom, history, record, peakOf, peek, pidsOf, KEEP_PLACE } from './state.mjs';
@@ -22,7 +22,6 @@ import { agentsNow } from './agents.mjs';
 import { forYou } from './questions.mjs';
 import { notesForYou, listeners, listenerPids } from './talk.mjs';
 import { handoffsNow, handoffLine } from './handoffs.mjs';
-import { reviewsNow, reviewLine } from './reviews.mjs';
 import { remoteConf, shortHost } from './remote.mjs';
 import { sample, sized, grewLine, grewPlain, tellOverAsk } from './measure.mjs';
 import { clash, isFiles, short, takeAgent, callKey, sameAgent, fileKey, shellRes, projectKey } from './files.mjs';
@@ -31,12 +30,12 @@ import { laterBoard, laterLines, laterPlain } from './later.mjs';
 import { noticeScan, NOTICE_EVERY, twinOf } from './notices.mjs';
 import { answer, ISSUES } from './answers.mjs';
 import { event } from './events.mjs';
+import { requireDeclaration, described, declared } from './declare.mjs';
 import { scan as scanAlerts, alertLines, onBoard } from './alerts.mjs';
-import { door, briefing, gitHead, isEnv } from './envs.mjs';
 
 const REQUESTS = path.join(HOME, 'requests.jsonl');
 // Exit codes dibs gives its own meaning (AGENTS.md).
-const DIBS_CODES = new Set([1, 2, 3, 70, 74, 75, 76, 77, 78, 127]);
+const DIBS_CODES = new Set([1, 2, 3, 70, 74, 75, 76, 77, 127]);
 const json = x => console.log(JSON.stringify(x, null, 1));
 
 export function freePort() {
@@ -93,13 +92,13 @@ export async function run(o, cfg) {
     event({ kind: 'twin', id: twin.id, res: o.res, who: id.who, agent: id.agent, agentId: o.agentId, label: id.label, cmd: o.cmd.join(' ') });
     die(twin.text, 2);
   }
-  if (!o.cmd || !o.cmd.length) die('nothing to run: put the command after --, like dibs run sim -- ./ui-test.sh');
-  if (!o.res.length) die('which resource? Name it before the --, like dibs run sim -- <command>. The list: dibs help all');
+  if (!o.cmd || !o.cmd.length) die('nothing to run: put the command after --, like dibs run sim -m "check the login screen" -- ./ui-test.sh');
+  if (!o.res.length) die('which resource? Name it before the --, like dibs run sim -m "..." -- <command>. The list: dibs help all');
   if (!which(o.cmd[0])) {
     // dibs run test -- "npm test && npm run lint": the whole line arrived as one program name.
     const line = o.cmd.length === 1 && /[\s;&|<>$]/.test(o.cmd[0]);
     die(`couldn't start ${o.cmd[0]}: it isn't on your PATH. Nothing ran (exit 127).`
-      + `${line ? ` To run a shell line, use: dibs run ${shellRes(o.res.map(r => short(r)))} -- sh -c ${quoted(o.cmd)}` : ''}`, 127);
+      + `${line ? ` To run a shell line, use: dibs run ${shellRes(o.res.map(r => short(r)))} -m ${quoted([o.purpose || '...'])} -- sh -c ${quoted(o.cmd)}` : ''}`, 127);
   }
   // Inside a dibs run that already has these resources (a script that wraps
   // its own steps in dibs), go straight ahead instead of queueing behind yourself.
@@ -108,13 +107,8 @@ export async function run(o, cfg) {
   // over an API inside one run would make every call for free.
   const outer = o.lease ? null : outerLease();
   if (outer && o.res.every(r => !isQuota(r) && outer.res.includes(r))) return o.thin && !o.thin.inline ? o.thin.fat() : runNested(o);
-  // A one-way environment (env:prod) needs the person's yes before the line, not after the wait.
-  if (!o.lease) await door(o, cfg);
   if (o.after) await after(o);
   const lease = await acquire({ ...o, outer }, 'run', cfg);
-  // What the last holder left on each environment, before this command touches it.
-  for (const line of briefing(lease)) say(line);
-  const head = lease.res.some(isEnv) ? gitHead(process.cwd()) : null;
   const env = { ...process.env, DIBS_LEASE: String(lease.id) };
   const sim = await simFor(lease, cfg);
   if (sim) { Object.assign(env, { SIM: sim.udid, SIM_NAME: sim.name }); say(`SIM=${sim.udid} SIM_NAME=${sim.name}`); }
@@ -177,9 +171,10 @@ export async function run(o, cfg) {
     // Over the quick lane's limit: its next runs wait their turn until one comes in under (src/schedule.mjs quickPass).
     const under = cfg.quickUnder == null ? null : ms(cfg.quickUnder);
     if (took != null && under != null && took >= under) say(`this took ${dur(took)}, over the ${dur(under)} the quick lane is for, so its next runs wait their turn until one finishes in under ${dur(under)}.`);
-    // One line that says it all, for an agent that has lost the output above (a compacted context)
-    // and for the person glancing at its session. The id goes last, for agents that look for it.
-    say(endLine(lease, code, ran == null ? null : now() - ran));
+    // A failing command's code can look like one of dibs's own (75, 74, 127), so say whose it is.
+    if (code && code < 128) say(`${path.basename(o.cmd[0])} exited with code ${code}${DIBS_CODES.has(code) ? ". That's your command's code, not dibs's" : ''}.`);
+    // One line that says it all, for an agent that has lost the output above (a compacted context).
+    say(`#${lease.id} ${lease.res.map(r => short(r)).join(',')}, waited ${dur(lease.waited || 0)}, ${ran == null ? 'never started' : `ran ${dur(now() - ran)}`}, exit ${code}`);
     process.exit(code);
   };
   // Signals are handled from here on, before the slow steps below, so one that
@@ -205,7 +200,7 @@ export async function run(o, cfg) {
   const note = facts => s => { const l = s.leases.find(x => x.id === lease.id); if (l) Object.assign(l, facts); };
   const pgstart = child.pid ? starts([child.pid])?.get(child.pid) ?? null : null;
   // requeuable: this dibs run can put its job back in line if the watcher stops it (src/preempt.mjs diskRequeue).
-  try { withState(note({ pgid: child.pid, pgstart, notify, background: BACKGROUND.has(lease.prio) || !!lease.loadPast, requeuable: true, ...(head && { head }) })); } catch (e) {
+  try { withState(note({ pgid: child.pid, pgstart, notify, background: BACKGROUND.has(lease.prio) || !!lease.loadPast, requeuable: true })); } catch (e) {
     if (!noSpace(e)) throw e;
     // Unrecorded, the job couldn't be reaped if dibs died: it doesn't start. The lease goes with this process.
     stopTree(child.pid, 'SIGKILL');
@@ -224,24 +219,6 @@ export async function run(o, cfg) {
   // No last track(): once the child has exited, its process groups are found by the
   // reaping below (finish), and walking the process table here cost 30 ms of every return.
   child.on('exit', (code, sig) => finish(code ?? signalExit(sig)));
-}
-
-// What a run's end says on its own: "tests passed in 2m04s (waited 3s). #26565",
-// "the build failed (exit 65) after 41s. #26566". With -m, its words lead: "Full suite" failed (exit 1) after 3m00s.
-const SUBJECT = { test: ['tests', 'passed', 'failed'], playwright: ['browser tests', 'passed', 'failed'], 'xcode-build': ['the build', 'worked', 'failed'],
-  deploy: ['the deploy', 'worked', 'failed'], sim: ['the simulator run', 'worked', 'failed'], 'sim-own': ['the simulator run', 'worked', 'failed'] };
-export function endLine(lease, code, ranMs) {
-  const res = lease.res.map(r => short(r));
-  const [what, good, bad] = SUBJECT[res.find(r => SUBJECT[r])] || ['it', 'worked', 'failed'];
-  const subject = lease.purpose ? `"${String(lease.purpose).replace(/\s+/g, ' ').trim().slice(0, 80)}"` : what;
-  const waited = (lease.waited || 0) >= 1000 ? ` (waited ${dur(lease.waited)})` : '';
-  // A failing command's code can look like one of dibs's own (75, 74, 127), so say whose it is.
-  const exit = DIBS_CODES.has(code) ? `exit ${code}, your command's code, not dibs's` : `exit ${code}`;
-  const verdict = ranMs == null ? `never started (exit ${code})${waited}`
-    : code === 0 ? `${good} in ${dur(ranMs)}${waited}`
-    : code >= 128 ? `was stopped (exit ${code}) after ${dur(ranMs)}${waited}`
-    : `${bad} (${exit}) after ${dur(ranMs)}${waited}`;
-  return `${subject} ${verdict}. #${lease.id}`;
 }
 
 // A run the watcher stopped while it sat paused for low disk (src/preempt.mjs
@@ -331,7 +308,7 @@ const ALIAS = { simulator: 'sim', simulators: 'sim', simctl: 'sim', xcode: 'xcod
 export function checkNames(res, cfg) {
   const known = Object.keys(cfg.resources);
   for (const r of res) {
-    if (isFiles(r) || isQuota(r) || isEnv(r) || cfg.resources[r]) continue;
+    if (isFiles(r) || isQuota(r) || cfg.resources[r]) continue;
     const near = closeTo(r, known);
     if (near) die(`no resource named ${r}. Did you mean ${near}? (A new name of your own: add it under "resources" in ${paths.config}.)`);
   }
@@ -413,7 +390,7 @@ export async function hold(o, cfg) {
     return mine.map(l => ({ ...l }));
   });
   // Bare `dibs hold` (or the old `dibs renew`) extends every hold you have; with none, it's a slip.
-  if (!o.res.length && !extended.length) die('hold what? dibs hold sim --for 20m -m "why"  (what you have: dibs mine)');
+  if (!o.res.length && !extended.length) die('hold what? dibs hold sim --for 20m -m "check the onboarding screens by hand"  (what you have: dibs mine)');
   // An hour is the most any hold gets, so a longer --for is cut to that, and says so.
   const capped = o.for > HOLD_CAP ? ` (${dur(o.for)} asked; an hour is the most a hold gets. Hold again before it ends to extend.)` : '';
   for (const l of extended) {
@@ -425,10 +402,9 @@ export async function hold(o, cfg) {
   }
   const missing = o.res.filter(r => !extended.some(l => l.res.includes(r)));
   if (!missing.length) return;
-  if (!o.lease) await door({ ...o, res: missing }, cfg);
+  // Asking again for what you hold needs no words; a new hold does, before it gets in line.
+  requireDeclaration({ ...o, res: missing }, 'hold', o.typed || ['hold', ...o.res]);
   const lease = await acquire({ ...o, res: missing }, 'hold', cfg);
-  const head = lease.res.some(isEnv) ? gitHead(process.cwd()) : null;
-  if (head) withStateIfRoom(s => { const l = s.leases.find(x => x.id === lease.id); if (l) l.head = head; });
   const sim = await simFor(lease, cfg);
   const names = shellRes(lease.res.map(r => short(r)));
   console.log(wrap(bold(`Reserved for you until ${clock(lease.expires)}: ${andList(lease.res.map(r => named(cfg, r).the))}.`) + capped
@@ -436,8 +412,7 @@ export async function hold(o, cfg) {
     + (lease.label ? ` (held as ${tag(lease)})` : ''), '  '));
   if (sim) console.log(`  Your simulator: ${sim.name}, udid ${sim.udid}. Runs under this hold get SIM and SIM_NAME.`);
   if (lease.res.some(isFiles)) console.log("  Other agents' edits there are turned away (with dibs guard installed). Yours go through.");
-  for (const line of briefing(lease)) console.log(wrap(`  ${line}`, '    '));
-  console.log(`  Run things on it, no waiting: dibs run ${names} -- <command>`);
+  console.log(`  Run things on it, no waiting: dibs run ${names} -m "..." -- <command>`);
   console.log(`  More time: dibs hold ${names} --for 20m    Done: dibs release ${names}`);
 }
 
@@ -474,7 +449,7 @@ export function when(o, cfg) {
   if (o.json) return json({ resources: res, freeNow: v.ok, start: at, waitMs: at - t, ahead, blockedBy: v.ok ? null : v.rule, why: v.why || null,
     mem: probe.mem, cpu: probe.cpu, askedMem: probe.asked ?? null, askedCpu: probe.askedCpu ?? null });
   const names = andList(res.map(r => named(cfg, r).the));
-  const go = `dibs run ${shellRes(res.map(r => short(r)))} -- <command>`;
+  const go = `dibs run ${shellRes(res.map(r => short(r)))} -m "..." -- <command>`;
   const grew = grewPlain(probe, key.split('|')[1]);
   if (v.ok) {
     console.log(bold(`Free now: ${names}.`) + ` Take ${res.length > 1 ? 'them' : 'it'}: ${go}`);
@@ -583,7 +558,7 @@ export function who(o, cfg) {
       : '';
     const using = held.length ? `${usingText(held.map(l => ({ who: l.who, hold: l.kind === 'hold', ...ends(l, hist, t) })), n)}${perProject}` : `free (${room})${hold ? `, but nothing new starts until ${hold}` : ''}`;
     rows.push([n.label, using, next.length ? nextText(next) : 'Nobody waiting',
-      ...held.map(l => dim(`${l.who}: ${l.purpose ? `"${l.purpose}", ` : ''}${l.cmd ? `running ${l.cmd.slice(0, 40)}` : 'reserved'}, started ${t - l.start < 6e4 ? 'just now' : `${minutes(t - l.start)} ago`}`
+      ...held.map(l => dim(`${l.who}: "${described(l, cfg)}", ${l.cmd ? `running ${l.cmd.slice(0, 40)}` : 'reserved'}, started ${t - l.start < 6e4 ? 'just now' : `${minutes(t - l.start)} ago`}`
         + `${isFiles(r) ? ` (${s.leases.filter(x => x.who === l.who).flatMap(x => x.res.filter(y => clash(y, r))).map(x => short(x).slice('files:'.length)).join(', ')})` : ''}`))]);
   }
   console.log(columns(rows).join('\n'));
@@ -719,8 +694,9 @@ export function boardJson(s, cfg, { hist = history(), m = machine(), t = now(), 
     machine: { ...m, memHandedOut: sum(s.leases, l => l.mem), memBudget: bytes(cfg.budget), coresHandedOut: sum(s.leases.filter(l => !lent(l)), l => l.cpu ?? 1), cores: cfg.cores,
       pace: cfg.pace, maxLoad: cfg.maxLoad, loadAhead: loadAhead(s, m) },
     resets: s.resets || [],
-    held: s.leases.map(l => ({ ...l, remaining: remaining(l, hist, t), idleMs: idleFor(l, t), plain: p.held.get(l.id) })),
-    waiting: order.map((q, i) => ({ place: i + 1, ...q, expectStart: fc.get(q.id) || null, rank: rankParts(q, hist, t),
+    // purpose is what the job is doing in words, its agent's or made from what's known (declared false): screens lead with it.
+    held: s.leases.map(l => ({ ...l, purpose: described(l, cfg), declared: declared(l), remaining: remaining(l, hist, t), idleMs: idleFor(l, t), plain: p.held.get(l.id) })),
+    waiting: order.map((q, i) => ({ place: i + 1, ...q, purpose: described(q, cfg), declared: declared(q), expectStart: fc.get(q.id) || null, rank: rankParts(q, hist, t),
       blocked: q.pid ? waitReason(verdict(s, q, cfg, hist, t)) : null, plain: p.waiting.get(q.id) })),
     lines: p.lines,
     // The board's Limits line, and what holds every new job back ('' when nothing does).
@@ -737,8 +713,6 @@ export function boardJson(s, cfg, { hist = history(), m = machine(), t = now(), 
     halt: halted(s, t),
     // Tasks agents handed over (src/handoffs.mjs), open or taken.
     handoffs: handoffsNow(t),
-    // Reviews agents asked of each other (src/reviews.mjs): open ones, and answers of the last day.
-    reviews: reviewsNow(t),
     later: laterBoard(t),
     // What's wrong, each with its fix (src/alerts.mjs): open ones, then those resolved lately.
     alerts: scanAlerts({ s, cfg, hist, m, t }),
@@ -771,11 +745,7 @@ export async function status(o, cfg) {
   if (o.json) return json(boardJson(s, cfg, { hist, m, t, rc, away }));
   stamp(o, 'status');
   const me = caller(o);
-  // The person at the terminal reads agents first, in plain words; agents keep the board as it was, resources first,
-  // since they read it to plan (src/picture.mjs).
-  const person = !me.agent && !actor().agent;
-  const agentsFirst = person && !o.detail ? (await import('./picture.mjs')).agentLines(t) : null;
-  if (!o.detail) return console.log(plainStatus(s, cfg, hist, m, t, rc, away, broken, me, agentsFirst).join('\n'));
+  if (!o.detail) return console.log(plainStatus(s, cfg, hist, m, t, rc, away, broken, me).join('\n'));
   const b = boardOf(s, cfg, hist, t, me);
   // With other machines to show, this one's section gets its name too.
   const others = (away?.machines || []).some(x => x.name !== rc.name);
@@ -790,8 +760,6 @@ export async function status(o, cfg) {
   if (h) out.unshift(`halted: no new job starts ${haltUntil(h)} (set by ${haltBy(h)}); running ones go on. Lift it: dibs halt off`);
   const handed = handoffsNow(t);
   if (handed.length) out.push(`handoffs: ${handed.map(x => handoffLine(x, t)).join('; ')}`);
-  const asked = reviewsNow(t).filter(x => x.state === 'open');
-  if (asked.length) out.push(`reviews: ${asked.map(x => reviewLine(x, t)).join('; ')}`);
   out.push(`limits: ${limitsLine(s, cfg, m)}`);
   const hot = overLoad(s, cfg, m);
   if (hot) out.push(`over the load ceiling: ${loadWhy(hot, cfg)}`);
@@ -812,17 +780,12 @@ export async function status(o, cfg) {
 
 // Plain `dibs`: the one thing that matters most, then what each line is doing,
 // for someone who's never seen dibs. `dibs --detail` is the full board, with ids and numbers.
-// agentsFirst: the agents' lines the person's board opens with (null for an agent).
-function plainStatus(s, cfg, hist, m, t, rc, away, broken, me, agentsFirst = null) {
+function plainStatus(s, cfg, hist, m, t, rc, away, broken, me) {
   const p = plainBoard(s, cfg, hist, t, m, me);
   const agent = !!me.agent;
-  const out = [...(agentsFirst?.length ? [...agentsFirst, ''] : []), bold(headline(p))];
-  // What's wrong comes before anything else, so it can't be missed. The person sees what has
-  // cleared up as one count, not a line each.
-  const listed = scanAlerts({ s, cfg, hist, m, t }).filter(a => onBoard(a, t));
-  const cleared = agentsFirst ? listed.filter(a => a.resolvedAt) : [];
-  if (cleared.length) out.push(dim(`${cleared.length} alert${cleared.length === 1 ? '' : 's'} cleared since ${clock(Math.min(...cleared.map(a => a.resolvedAt)))}.`));
-  const alerted = alertLines(listed.filter(a => !cleared.includes(a)), t);
+  const out = [bold(headline(p))];
+  // What's wrong comes before anything else, so it can't be missed.
+  const alerted = alertLines(scanAlerts({ s, cfg, hist, m, t }).filter(a => onBoard(a, t)), t);
   if (alerted.length) out.push('', ...alerted, '');
   // An agent reading the board wants its own place first.
   if (agent) {
@@ -876,8 +839,6 @@ function plainStatus(s, cfg, hist, m, t, rc, away, broken, me, agentsFirst = nul
   // Work agents handed to each other (src/handoffs.mjs), open or taken.
   const handed = handoffsNow(t);
   if (handed.length) out.push('', ...columns([['Handoffs', ...handed.map(x => handoffLine(x, t))]]));
-  const reviews = reviewsNow(t);
-  if (reviews.length) out.push('', ...columns([['Reviews', ...reviews.map(x => reviewLine(x, t))]]));
   // Runs scheduled with dibs later, soonest first: what, then when.
   const later = laterBoard(t).map(v => laterPlain(v, cfg));
   if (later.length) out.push('', ...columns([['Later', ...later.flatMap(x => [x.what, dim(`  ${x.when}`)])]]));

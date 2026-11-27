@@ -22,6 +22,7 @@ import { quoted, wrap, width } from './style.mjs';
 import { noticeScan } from './notices.mjs';
 import { notify } from './talk.mjs';
 import { mayShip, loadShipTarget } from './remote.mjs';
+import { described } from './declare.mjs';
 
 const BIN = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'dibs.mjs');
 
@@ -121,7 +122,7 @@ export const idleFor = (l, t = now()) => (l.idleSince && t - l.idleSince > IDLE_
 export function describeLease(l, hist, t = now()) {
   const left = remaining(l, hist, t);
   const idle = idleFor(l, t);
-  return `${tag(l)} for ${dur(t - l.start)}${l.purpose ? ` ("${l.purpose}")` : ''}${l.cmd ? `: ${l.cmd.slice(0, 60)}` : ' (hold)'}`
+  return `${tag(l)} for ${dur(t - l.start)} ("${described(l)}")${l.cmd ? `: ${l.cmd.slice(0, 60)}` : ' (hold)'}`
     + `${left != null ? `, ~${dur(left)} left` : ''}${idle ? `, but its command has used no CPU for ${dur(idle)}` : ''}`
     + `${overBy(l) ? `, using ${gb(l.use.mem)} of the ${gb(l.mem)} it asked for` : ''}`;
 }
@@ -460,7 +461,7 @@ export function step(r, w) {
     w.warnedHolding = true;
     const kept = r.sitting.flatMap(l => l.res).filter(x => !isFiles(x));
     out.say(`you're keeping ${andList(kept.map(x => named(cfg, x).the))} reserved while you wait, so nobody else can use it.`
-      + ` Give it back (dibs release ${kept[0]}) or ask for everything at once: dibs run ${[...new Set([...kept, ...me.res])].join(',')} -- <command>`);
+      + ` Give it back (dibs release ${kept[0]}) or ask for everything at once: dibs run ${[...new Set([...kept, ...me.res])].join(',')} -m "..." -- <command>`);
   }
   // Low disk is waited out, like memory: a person or a job ending frees space, and the run
   // starts the moment there's room, checked again at every poll. Until 0.0.179 a run with
@@ -624,7 +625,7 @@ const ELSEWHERE_WAIT = 1500;
 
 export async function acquire(o, kind, cfg) {
   if (o.lease) return ownLease(o.lease, kind);
-  if (!o.res.length) die('which resource? Name it, like dibs hold sim. The list: dibs help all');
+  if (!o.res.length) die('which resource? Name it, like dibs hold sim -m "...". The list: dibs help all');
   if (o.prio && !(o.prio in PRIORITY_SHIFT)) die(`priority is one of ${PRIORITIES.join(', ')} (or 1-5)`);
   if (NEEDS_REASON.has(o.prio) && !o.purpose) die(`${o.prio} priority needs a reason everyone can see: -m "why"`);
   const id = identity(o);

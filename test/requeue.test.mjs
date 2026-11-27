@@ -23,10 +23,10 @@ const FILLING = JSON.stringify({ ...MACHINE, diskFree: 1 * G, swapUsed: 6 * G, s
 test('a job paused for low disk while swap grows is stopped and run again from the front of its line, in the same call', { skip: posixOnly("Windows has no SIGSTOP: dibs never pauses a job there, so there's no pause to turn into a stop") }, async t => {
   const home = tmp(t), dir = tmp(t, 'job');
   // Something else running, so pausing the job never leaves nothing running.
-  bg(t, home, ['run', 'deploy', '--', 'sleep', '120'], { agent: 'other' });
+  bg(t, home, ['run', '-m', 'check how dibs handles this', 'deploy', '--', 'sleep', '120'], { agent: 'other' });
   await until(() => state(home).leases.some(l => l.res.includes('deploy') && l.pgid));
   // The job: says when it starts, and finishes once the test lets it.
-  const job = track(t, dibsBy(['run', 'test', '-m', 'suite', '--', 'sh', '-c', 'echo start; while [ ! -f gate ]; do sleep 0.1; done; echo done'],
+  const job = track(t, dibsBy(['run', 'test', '-m', 'suite for this check', '--', 'sh', '-c', 'echo start; while [ ! -f gate ]; do sleep 0.1; done; echo done'],
     { env: env(home, { agent: 'me' }), cwd: dir, stdio: ['ignore', 'pipe', 'pipe'] }));
   job.out = ''; job.err = '';
   job.stdout.on('data', d => (job.out += d));
@@ -87,7 +87,7 @@ test('a job running far past its booking while swap fills the disk is stopped, a
   // What the job's processes really use, as measuring reads it.
   const foot = path.join(home, 'footprint.json');
   fs.writeFileSync(foot, '{}');
-  const p = job(t, home, ['run', 'test', '--mem', '1G', '-m', 'suite', '--', ...GATED], { agent: 'me', cwd: dir, env: { DIBS_FAKE_FOOTPRINT: foot, DIBS_SAMPLE_MS: '200' } });
+  const p = job(t, home, ['run', 'test', '--mem', '1G', '-m', 'suite for this check', '--', ...GATED], { agent: 'me', cwd: dir, env: { DIBS_FAKE_FOOTPRINT: foot, DIBS_SAMPLE_MS: '200' } });
   await until(() => p.out.includes('start'));
   const l = state(home).leases.find(x => x.res.includes('test'));
   fs.writeFileSync(foot, JSON.stringify({ [l.pgid]: 12 * G }));
@@ -111,7 +111,7 @@ test('a command that used more than it asks for is booked at what it used, silen
   const home = tmp(t);
   fs.writeFileSync(path.join(home, 'history.jsonl'), JSON.stringify({ key: 'test|true', dur: 1000, who: 'me', at: Date.now(), fit: true, mem: 6 * G, cpu: 6 }) + '\n');
   const opts = { agent: 'me', env: { CLAUDE_CODE_SESSION_ID: 'sess-1' } };
-  const r = spawnSync(process.execPath, [BIN, 'run', 'test', '--mem', '3G', '--cpu', '3', '--', 'true'], { env: env(home, opts), encoding: 'utf8' });
+  const r = spawnSync(process.execPath, [BIN, 'run', '-m', 'check how dibs handles this', 'test', '--mem', '3G', '--cpu', '3', '--', 'true'], { env: env(home, opts), encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr);
   assert.doesNotMatch(r.stderr, /used up to|pass --cpu|pass --mem/, 'came on every merge (2e, 2026-11-03)');
   let msgs = [];

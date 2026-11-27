@@ -19,6 +19,7 @@ import { answeredSince } from './reviews.mjs';
 import { actor } from './owner.mjs';
 import { now, dur, clock, die, deadline } from './util.mjs';
 import { bold, dim, red } from './style.mjs';
+import { described } from './declare.mjs';
 
 const FILE = path.join(HOME, 'recap.json');
 // With no last look on record: about a working day.
@@ -44,7 +45,7 @@ export function recapOf({ since, t = now(), posts, events, questions, threads, r
   const failing = [...lastOf.values()].filter(e => e.code != null && e.code !== 0 && e.code < 128);
   // An agent fixes its own failed runs; one with a deadline (--by) was promised to the person.
   const failed = failing.filter(e => e.due)
-    .map(e => ({ who: e.who, what: e.purpose || e.cmd || (e.res || []).join(','), res: e.res || [], code: e.code, at: e.at, due: e.due }));
+    .map(e => ({ who: e.who, what: described(e), res: e.res || [], code: e.code, at: e.at, due: e.due }));
   const ran = ends.filter(e => e.code === 0).length;
   const decided = questions.filter(q => q.state === 'decided' && (q.answeredAt || q.asked) > since && (q.answeredAt || q.asked) <= t)
     .map(q => ({ who: q.agent || q.who, text: q.text, answer: q.answer, id: q.id, at: q.answeredAt || q.asked }));

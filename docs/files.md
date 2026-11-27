@@ -3,9 +3,9 @@
 Parallel agents editing the same files is the other collision. Instead of pasting ownership lists into every prompt, take a lease:
 
 ```bash
-dibs hold 'files:src/auth/**' -m "auth refactor"         # paths from the git root; * and ? stay in one folder, ** crosses folders
-dibs hold files:src/a.ts,files:docs/api.md --for 30m    # several at once
-dibs run 'files:src/gen/**,test' -- ./codegen.sh        # held for exactly as long as the command runs
+dibs hold 'files:src/auth/**' -m "rework how sessions refresh"   # paths from the git root; * and ? stay in one folder, ** crosses folders
+dibs hold files:src/a.ts,files:docs/api.md --for 30m -m "rename the API fields"   # several at once
+dibs run 'files:src/gen/**,test' -m "regenerate the API client" -- ./codegen.sh   # held for exactly as long as the command runs
 dibs who files:src/auth/login.ts                        # who holds it, or anything overlapping it
 ```
 

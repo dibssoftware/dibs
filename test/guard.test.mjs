@@ -1,4 +1,4 @@
-// dibs guard: which commands get caught, how they're rewritten, and the
+// dibs guard: which commands get caught, the dibs run line it hands back, and the
 // settings.json install, all against throwaway files.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -7,9 +7,10 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 // helpers first: it points DIBS_HOME at a temp folder before any src module loads.
 import { tmp, BIN, HOOK, env as cliEnv, PERSON, realPath } from './helpers.mjs';
-import { check, respond, rulesFrom, install, remove, installed, MATCHER } from '../src/guard.mjs';
+import { check, respond, rulesFrom, install, remove, installed, MATCHER, ASK } from '../src/guard.mjs';
 
-const w = (res, why, rest) => `dibs run ${res} -m '${why}' -- ${rest}`;
+// The line the hook hands back: the agent's own words go where ASK is (the hook can't write them).
+const w = (res, _caught, rest) => `dibs run ${res} -m '${ASK}' -- ${rest}`;
 
 // [command, what it should become (null: left alone)]
 const CAUGHT = [
@@ -162,8 +163,7 @@ const LEFT_ALONE = [
 ];
 
 test('a command in a { ...; } group is caught like any other, and the hook no longer overflows on the braces', () => {
-  const out = respond({ tool_name: 'Bash', tool_input: { command: '{ npm test; } 2>&1 | tail -5' }, permission_mode: 'bypassPermissions' });
-  assert.match(out.hookSpecificOutput.updatedInput.command, /^\{ dibs run test -m '[^']*' -- npm test; \} 2>&1 \| tail -5$/);
+  assert.equal(check('{ npm test; } 2>&1 | tail -5').command, `{ ${w('test', '', 'npm test;')} } 2>&1 | tail -5`);
   assert.equal(respond({ tool_name: 'Bash', tool_input: { command: '{ ls; echo done; }' }, permission_mode: 'bypassPermissions' }), null, 'nothing heavy in it');
 });
 
@@ -194,39 +194,31 @@ const input = (command, mode = 'default', extra = {}) =>
   ({ hook_event_name: 'PreToolUse', tool_name: 'Bash', permission_mode: mode, tool_input: { command, description: 'd', ...extra } });
 const decide = (...args) => respond(...args).hookSpecificOutput;
 
-test('in a bypassPermissions session the command is rewritten to go through dibs', () => {
-  const r = decide(input('npm test', 'bypassPermissions'));
-  assert.equal(r.permissionDecision, 'allow');
-  assert.equal(r.updatedInput.command, w('test', 'guard: npm test', 'npm test'));
-  assert.equal(r.updatedInput.description, 'd');
-  assert.match(r.additionalContext, /dibs run/);
-});
-
-test('in any other session the command is blocked, naming the exact command to run instead', () => {
-  for (const mode of ['default', 'acceptEdits', 'auto', 'plan', 'dontAsk']) {
+// The hook can't write the words every run now needs (src/declare.mjs), so it never runs a command for
+// the agent: before 0.0.191 a bypassPermissions session's command was rewritten and let through.
+test('in every session, bypassPermissions too, a heavy command is turned away with the dibs run line to send, words left to the agent', () => {
+  for (const mode of ['bypassPermissions', 'default', 'acceptEdits', 'auto', 'plan', 'dontAsk']) {
     const d = decide(input('npm test', mode));
     assert.equal(d.permissionDecision, 'deny', mode);
     assert.equal(d.updatedInput, undefined, mode);
-    assert.ok(d.permissionDecisionReason.includes(w('test', 'guard: npm test', 'npm test')), mode);
+    assert.ok(d.permissionDecisionReason.includes(w('test', '', 'npm test')), mode);
+    assert.match(d.permissionDecisionReason, /-m in your own plain words saying what it does and why/, mode);
   }
+  assert.equal(decide(input('npm test', 'default'), { rewrite: 'always' }).permissionDecision, 'deny', 'guard.rewrite is no longer read');
 });
 
-test('guard.rewrite always or never overrides the session mode', () => {
-  assert.equal(decide(input('npm test', 'default'), { rewrite: 'always' }).permissionDecision, 'allow');
-  assert.equal(decide(input('npm test', 'bypassPermissions'), { rewrite: 'never' }).permissionDecision, 'deny');
-});
-
-test("a rewritten command keeps its own timeout: Claude Code moves a long wait to the background", () => {
-  const timeout = extra => decide(input('npm test', 'bypassPermissions', extra)).updatedInput.timeout;
-  assert.equal(timeout({}), undefined);
-  assert.equal(timeout({ timeout: 30000 }), 30000);
+test("the line the guard hands back is refused as it stands: its placeholder isn't words", t => {
+  const home = tmp(t);
+  const r = spawnSync(process.execPath, [BIN, 'run', 'test', '-m', ASK, '--', 'true'], { encoding: 'utf8', env: { ...process.env, DIBS_HOME: home } });
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /is still the placeholder/);
 });
 
 test('a command that reads $SIM runs whole under sh -c, so $SIM is set when it runs', () => {
   assert.equal(check('xcrun simctl boot "$SIM" && xcrun simctl install "$SIM" A.app').command,
-    `dibs run sim-own -m 'guard: simctl boot SIM' -- sh -c 'xcrun simctl boot "$SIM" && xcrun simctl install "$SIM" A.app'`);
+    `dibs run sim-own -m '${ASK}' -- sh -c 'xcrun simctl boot "$SIM" && xcrun simctl install "$SIM" A.app'`);
   assert.equal(check(`cd ios && xcodebuild test -scheme A -destination "id=$SIM"`).command,
-    `dibs run sim-own,xcode-build -m 'guard: xcodebuild test -scheme' -- sh -c 'cd ios && xcodebuild test -scheme A -destination "id=$SIM"'`);
+    `dibs run sim-own,xcode-build -m '${ASK}' -- sh -c 'cd ios && xcodebuild test -scheme A -destination "id=$SIM"'`);
 });
 
 test('nothing to catch, another tool, or the guard switched off: no answer at all', () => {
@@ -283,7 +275,7 @@ test('dibs guard with JSON piped in is the same hook, and a broken config.json d
   const r = spawnSync(process.execPath, [BIN, 'guard'], { input: JSON.stringify(input('npm test', 'bypassPermissions')), encoding: 'utf8',
     env: { ...process.env, DIBS_HOME: home } });
   assert.equal(r.status, 0);
-  assert.equal(JSON.parse(r.stdout).hookSpecificOutput.permissionDecision, 'allow');
+  assert.equal(JSON.parse(r.stdout).hookSpecificOutput.permissionDecision, 'deny');
   assert.ok(!fs.existsSync(path.join(home, 'seen.json')), "the hook shows no what's-new notice");
 });
 
@@ -365,7 +357,7 @@ test('dibs guard install, status and remove from the command line', t => {
   const i = cli('install', '--settings', file);
   assert.equal(i.status, 0, i.stderr);
   assert.ok(installed(file).command.endsWith('dibs-guard.mjs'));
-  assert.match(cli('status', '--settings', file).stdout, /^dibs guard is on \(in .*settings\.json\)\.\n  Heavy commands an agent runs outside dibs: run through dibs/);
+  assert.match(cli('status', '--settings', file).stdout, /^dibs guard is on \(in .*settings\.json\)\.\n  Heavy commands an agent runs outside dibs: turned away, with the dibs run line to send instead/);
   assert.match(cli('remove', '--settings', file).stdout, /removed/);
   assert.match(cli('status', '--settings', file).stderr, /^dibs guard is off: it isn't in .*\. Turn it on: dibs guard install/);
   cli('install', '--settings', file);
@@ -381,16 +373,13 @@ test('dibs guard install, status and remove from the command line', t => {
 
 test('dibs guard status --json says whether the hook is in, on which tools, and the subagent limit, exiting 0 either way', t => {
   const file = path.join(tmp(t), 'settings.json');
-  const env = cliEnv(tmp(t));
+  const env = { ...process.env, DIBS_HOME: tmp(t) };
   const status = () => {
     const r = spawnSync(process.execPath, [BIN, 'guard', 'status', '--json', '--settings', file], { encoding: 'utf8', env });
     assert.equal(r.status, 0, r.stderr);
     return JSON.parse(r.stdout);
   };
-  const off = status();
-  assert.deepEqual(off.tools.map(x => [x.tool, x.installed]), [['codex', false], ['gemini', false], ['cursor', false], ['opencode', false]]);
-  delete off.tools;
-  assert.deepEqual(off, { installed: false, file, command: null, complete: false, matchers: [], rewrite: 'bypass', subagents: null });
+  assert.deepEqual(status(), { installed: false, file, command: null, complete: false, matchers: [], rewrite: 'never', subagents: null });
   install(file);
   const j = status();
   assert.equal(j.installed, true);
@@ -410,9 +399,8 @@ test('a simulator command aimed at a pool device queues for sim-own, not the sha
   // A pool device named by its udid, as `dibs hold sim-own` prints it.
   const home = tmp(t);
   fs.writeFileSync(path.join(home, 'state.json'), JSON.stringify({ pool: [{ name: 'dibs-pool-1', udid: 'AAAA-1111' }] }));
-  fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ guard: { rewrite: 'always' } }));
   const r = hook(t, JSON.stringify(input('xcrun simctl install AAAA-1111 a.app')), home);
-  assert.match(JSON.parse(r.out).hookSpecificOutput.updatedInput.command, / run sim-own -m /);
+  assert.match(JSON.parse(r.out).hookSpecificOutput.permissionDecisionReason, / run sim-own -m /);
 });
 
 test('the hook leaves a line in guard.log when it fails, and still lets the command through', t => {
@@ -467,7 +455,7 @@ test('a new session starts with the rules in a few lines, and each subagent hear
   // The rules that change what an agent does, and nothing else (feedback, 2026-11-03: the long version went unread).
   assert.ok(lines.length >= 5 && lines.length <= 9, `${lines.length} lines`);
   assert.ok(out.additionalContext.length < 1600, `short enough to read: ${out.additionalContext.length}`);
-  assert.match(out.additionalContext, /dibs run <resource> -m "why" -- <command>` \(resources: sim, .*heavy, playwright:web\)/);
+  assert.match(out.additionalContext, /dibs run <resource> -m "<what this does and why>" -- <command>` \(resources: sim, .*heavy, playwright:web\)\. -m is required: plain words for the person, not the command/);
   assert.match(out.additionalContext, /No dibs for .*long jobs that mostly wait on the network .*crawlers, pollers, HTTP checks/);
   assert.match(out.additionalContext, /dibs listen` with run_in_background/);
   assert.match(out.additionalContext, /keep waiting, and never lower `--mem` or raise `-p`/);

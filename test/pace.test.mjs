@@ -53,7 +53,7 @@ test('without a pace or maxLoad, a loaded machine starts work as before', () => 
 test('over maxLoad, normal work waits and says why; urgent work still starts', async t => {
   const h = tmp(t);
   config(h, { maxLoad: 4 });
-  const w = bg(t, h, ['run', 't', '--', 'true'], { agent: 'w', load: 6 });
+  const w = bg(t, h, ['run', '-m', 'check how dibs handles this', 't', '--', 'true'], { agent: 'w', load: 6 });
   await until(() => board(h, { load: 6 }).waiting.length === 1);
   assert.match(sync(h, ['why'], { agent: 'w', load: 6 }).out, /Waiting for the machine to cool down \(load 6\.0; new work waits while it's over 4\)\./);
   assert.match(sync(h, ['why', '--detail'], { agent: 'w', load: 6 }).out, /blocked by load: load 6\.0 is over maxLoad 4/);
@@ -74,7 +74,7 @@ test("a burst of starts can't all slip in under one load reading", async t => {
   // The reading is taken now, for every call: each start counts in full however
   // slowly the six arrive (a Windows runner spreads them over 20s and more).
   const env = { DIBS_FAKE_MACHINE: JSON.stringify({ ...MACHINE, load: 0, at: Date.now() }) };
-  const ps = Array.from({ length: 6 }, (_, i) => bg(t, h, ['run', 'b', '--', 'sh', '-c', `while [ ! -e '${gate}' ]; do sleep 0.05; done`], { agent: `j${i}`, env }));
+  const ps = Array.from({ length: 6 }, (_, i) => bg(t, h, ['run', '-m', 'check how dibs handles this', 'b', '--', 'sh', '-c', `while [ ! -e '${gate}' ]; do sleep 0.05; done`], { agent: `j${i}`, env }));
   // Six arriving at once first queue behind each other, so the count settles
   // over a poll or two: wait for four running, then check nobody else gets in.
   await until(() => { const b = board(h); return b.held.length === 4 && b.waiting.length === 2; });

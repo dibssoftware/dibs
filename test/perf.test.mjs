@@ -43,10 +43,10 @@ test('dibs runs no ps or sysctl while it holds the state lock: the board, why, w
   fs.writeFileSync(path.join(h, 'config.json'), JSON.stringify(CONFIG));
   const { env, calls } = spy(t, h);
   const gate = path.join(h, 'gate');
-  const holder = bg(t, h, ['run', 't', '--', 'sh', '-c', `while [ ! -e ${gate} ]; do sleep 0.05; done`], { agent: 'a', env });
+  const holder = bg(t, h, ['run', '-m', 'check how dibs handles this', 't', '--', 'sh', '-c', `while [ ! -e ${gate} ]; do sleep 0.05; done`], { agent: 'a', env });
   await until(() => board(h).held.some(l => l.who === 'a'));
   // A waiter in Node polls under the lock every second or so.
-  const waiter = bg(t, h, ['run', 't', '--', 'true'], { agent: 'b', env: { ...env, DIBS_THIN: '0' } });
+  const waiter = bg(t, h, ['run', '-m', 'check how dibs handles this', 't', '--', 'true'], { agent: 'b', env: { ...env, DIBS_THIN: '0' } });
   await until(() => board(h).waiting?.some(q => q.who === 'b'));
   for (const args of [[], ['why'], ['when', 't'], ['who', 't']]) assert.equal(sync(h, args, { agent: 'c', env }).code, 0);
   // Two of its polls, at least: the second reads the process table.
@@ -127,7 +127,7 @@ test('history.jsonl past 2 MB moves aside when a run ends, and learned sizes sti
   const big = Array.from({ length: 9000 }, (_, i) => line(i)).join('\n') + '\n';
   assert.ok(big.length > 2 * 1024 ** 2);
   fs.writeFileSync(path.join(h, 'history.jsonl'), big);
-  assert.equal(sync(h, ['run', 't', '-m', 'rotate', '--', 'true']).code, 0);
+  assert.equal(sync(h, ['run', 't', '-m', 'rotate for this check', '--', 'true']).code, 0);
   assert.equal(fs.readFileSync(path.join(h, 'history.1.jsonl'), 'utf8'), big, 'the full file moved aside whole');
   const r = spawnSync(process.execPath, ['--input-type=module', '-e',
     `const { history } = await import(${JSON.stringify(pathToFileURL(STATE_MJS).href)}); const { readRuns } = await import(${JSON.stringify(pathToFileURL(STATS_MJS).href)});`
@@ -147,7 +147,7 @@ test('the board checks its jobs and its listeners with one ps, and finds a Claud
   fs.writeFileSync(path.join(h, 'config.json'), JSON.stringify(CONFIG));
   const { env, calls } = spy(t, h);
   const gate = path.join(h, 'gate');
-  const holder = bg(t, h, ['run', 't', '--', 'sh', '-c', `while [ ! -e ${gate} ]; do sleep 0.05; done`], { agent: 'a' });
+  const holder = bg(t, h, ['run', '-m', 'check how dibs handles this', 't', '--', 'sh', '-c', `while [ ! -e ${gate} ]; do sleep 0.05; done`], { agent: 'a' });
   await until(() => board(h).held.length === 1);
   // A listener on record, and a Claude Code session: live processes this test started.
   const live = spawn('sleep', ['60']);

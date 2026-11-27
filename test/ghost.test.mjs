@@ -42,7 +42,7 @@ const place = (who, cmd, extra) => `s => { s.queue.push({ id: ++s.seq, ticket: '
 // Holds t until the test opens the gate.
 async function holder(t, h) {
   const gate = path.join(tmp(t, 'gate'), 'open');
-  const p = bg(t, h, ['run', 't', '--', 'sh', '-c', `while [ ! -e '${gate}' ]; do sleep 0.05; done`], { agent: 'a' });
+  const p = bg(t, h, ['run', '-m', 'check how dibs handles this', 't', '--', 'sh', '-c', `while [ ! -e '${gate}' ]; do sleep 0.05; done`], { agent: 'a' });
   await until(() => board(h).held.length === 1);
   return { done: p.done, open: () => fs.writeFileSync(gate, '') };
 }
@@ -52,7 +52,7 @@ test('a process that gets in line again takes back its own place: one process ne
   const a = await holder(t, h);
   // This shell's place is already in line under its pid and start time, as a thin waiter's is when its
   // shell becomes Node to wait there; then it becomes Node (exec: same pid, same start time) and gets in line.
-  const p = track(t, spawn('sh', ['-c', `"${process.execPath}" "$1" $$ "$2" && exec "${process.execPath}" "${BIN}" run t -- touch '${ran}'`,
+  const p = track(t, spawn('sh', ['-c', `"${process.execPath}" "$1" $$ "$2" && exec "${process.execPath}" "${BIN}" run t -m 'check how dibs handles this' -- touch '${ran}'`,
     'sh', file, place('b', `touch ${ran}`, 'planted: true')], { env: env(h, { agent: 'b' }), stdio: ['ignore', 'pipe', 'pipe'] }));
   let err = '';
   p.stderr.on('data', d => (err += d));
@@ -74,7 +74,7 @@ test("a place kept for one process's retry in Node is that process's alone, not 
   const shell = track(t, spawn('sleep', ['60'], { stdio: 'ignore' }));
   await edit(h, file, shell.pid, place('b', 'true', 'pid: null, keptFor: PID, keepUntil: NOW + 120000'));
   const kept = queue(h)[0].id;
-  const w = bg(t, h, ['run', 't', '--', 'true'], { agent: 'b' });
+  const w = bg(t, h, ['run', '-m', 'check how dibs handles this', 't', '--', 'true'], { agent: 'b' });
   await until(() => events(h).some(e => e.kind === 'wait' && e.who === 'b'));
   const q = queue(h);
   assert.equal(q.find(x => x.id === kept)?.pid, null, 'still kept for its shell');
@@ -88,14 +88,14 @@ test("a place nobody has looked at for minutes holds nobody back, and leaves the
   // A live process that isn't deciding for its place, ahead of everyone.
   const ghost = track(t, spawn('sleep', ['60'], { stdio: 'ignore' }));
   await edit(h, file, ghost.pid, place('ghost', 'true', `enq: NOW - 4 * ${MIN}, polledAt: NOW - 4 * ${MIN}`));
-  const r = sync(h, ['run', 't', '--', 'echo', 'ran'], { agent: 'b', env: { DIBS_MAX_WAIT: '5s' } });
+  const r = sync(h, ['run', '-m', 'check how dibs handles this', 't', '--', 'echo', 'ran'], { agent: 'b', env: { DIBS_MAX_WAIT: '5s' } });
   assert.equal(r.code, 0, r.err);
   assert.equal(r.out, 'ran\n');
   assert.equal(queue(h).length, 1, 'held nobody back, and still in line');
 
   await edit(h, file, 0, `s => { s.queue[0].polledAt = NOW - 11 * ${MIN}; }`);
   const id = queue(h)[0].id;
-  assert.equal(sync(h, ['run', 't', '--', 'true'], { agent: 'b' }).code, 0);
+  assert.equal(sync(h, ['run', '-m', 'check how dibs handles this', 't', '--', 'true'], { agent: 'b' }).code, 0);
   assert.deepEqual(queue(h), [], 'gone after ten minutes unlooked-at');
   assert.ok(events(h).some(e => e.kind === 'left' && e.id === id && e.why === 'unpolled'), 'and the history says why');
 });
@@ -109,14 +109,14 @@ test('dibs stop takes a place nobody decides for out of line at once, for good',
   assert.equal(r.code, 0, r.err);
   assert.match(r.out, new RegExp(`took #${id} ghost out of line`));
   assert.deepEqual(queue(h), [], 'gone from the state file');
-  assert.equal(sync(h, ['run', 't', '--', 'true'], { agent: 'b' }).code, 0);
+  assert.equal(sync(h, ['run', '-m', 'check how dibs handles this', 't', '--', 'true'], { agent: 'b' }).code, 0);
   assert.deepEqual(queue(h), [], 'and not back');
 });
 
 test("a waiter whose place is gone from the line doesn't run on without it", async t => {
   const h = tmp(t), file = editor(t), ran = path.join(tmp(t, 'ran'), 'ran');
   const a = await holder(t, h);
-  const w = bg(t, h, ['run', 't', '--', 'touch', ran], { agent: 'b' });
+  const w = bg(t, h, ['run', '-m', 'check how dibs handles this', 't', '--', 'touch', ran], { agent: 'b' });
   await until(() => queue(h).some(q => q.pid === w.pid));
   await edit(h, file, 0, `s => { s.queue = s.queue.filter(q => q.who !== 'b'); }`);
   a.open();
@@ -128,7 +128,7 @@ test("a waiter whose place is gone from the line doesn't run on without it", asy
 test("dibs stop on a waiter its dibs is deciding for still ends that waiter, with the stop's words", async t => {
   const h = tmp(t);
   const a = await holder(t, h);
-  const w = bg(t, h, ['run', 't', '--', 'true'], { agent: 'b' });
+  const w = bg(t, h, ['run', '-m', 'check how dibs handles this', 't', '--', 'true'], { agent: 'b' });
   await until(() => queue(h).some(q => q.pid === w.pid));
   const id = String(queue(h).find(q => q.pid === w.pid).id);
   assert.equal(sync(h, ['stop', id, '-m', 'wrong branch'], PERSON).code, 0);
@@ -141,7 +141,7 @@ test("dibs stop on a waiter its dibs is deciding for still ends that waiter, wit
 test('dibs who and the board name each waiter with its job id', async t => {
   const h = tmp(t);
   const a = await holder(t, h);
-  const w = bg(t, h, ['run', 't', '--', 'true'], { agent: 'b' });
+  const w = bg(t, h, ['run', '-m', 'check how dibs handles this', 't', '--', 'true'], { agent: 'b' });
   await until(() => queue(h).some(q => q.pid === w.pid));
   const id = queue(h).find(q => q.pid === w.pid).id;
   assert.match(sync(h, ['who', 't'], { agent: 'c' }).out, new RegExp(`Next: b \\(#${id}\\)`));
@@ -156,7 +156,7 @@ test('two places under one process: the one it stamped last stays, the other lea
   await edit(h, file, shell.pid, place('b', 'true', `polledAt: NOW - 2 * ${MIN}`));
   await edit(h, file, shell.pid, place('b', 'true'));
   const [old, fresh] = queue(h).map(q => q.id);
-  assert.equal(sync(h, ['run', 'u', '--', 'true'], { agent: 'c' }).code, 0);
+  assert.equal(sync(h, ['run', '-m', 'check how dibs handles this', 'u', '--', 'true'], { agent: 'c' }).code, 0);
   assert.deepEqual(queue(h).map(q => q.id), [fresh]);
   assert.ok(events(h).some(e => e.kind === 'left' && e.id === old && e.why === 'duplicate'));
 });
@@ -164,7 +164,7 @@ test('two places under one process: the one it stamped last stays, the other lea
 test('after the machine slept, nobody loses a place for not having looked at it: every waiter gets to look again first', async t => {
   const h = tmp(t);
   const a = await holder(t, h);
-  const w = bg(t, h, ['run', 't', '--', 'true'], { agent: 'b' });
+  const w = bg(t, h, ['run', '-m', 'check how dibs handles this', 't', '--', 'true'], { agent: 'b' });
   await until(() => queue(h).some(q => q.pid === w.pid));
   // As if the machine had slept 11 minutes: the place last stamped then, and the state file
   // untouched for five, written under the state lock so the waiter can't look in between.
@@ -188,9 +188,9 @@ test('a place left unlooked-at across a wake keeps its spot even when the state 
   // The machine woke just now, for every dibs here.
   const woke = { DIBS_FAKE_WAKETIME: String(Date.now()) };
   const gate = path.join(tmp(t, 'gate'), 'open');
-  bg(t, h, ['run', 't', '--', 'sh', '-c', `while [ ! -e '${gate}' ]; do sleep 0.05; done`], { agent: 'a', env: woke });
+  bg(t, h, ['run', '-m', 'check how dibs handles this', 't', '--', 'sh', '-c', `while [ ! -e '${gate}' ]; do sleep 0.05; done`], { agent: 'a', env: woke });
   await until(() => board(h).held.length === 1);
-  const w = bg(t, h, ['run', 't', '--', 'true'], { agent: 'b', env: woke });
+  const w = bg(t, h, ['run', '-m', 'check how dibs handles this', 't', '--', 'true'], { agent: 'b', env: woke });
   await until(() => queue(h).some(q => q.pid === w.pid));
   // Stamped 11 minutes ago, in a state file written just now, under the state lock.
   const lock = path.join(h, 'lock'), file = path.join(h, 'state.json');
@@ -208,7 +208,7 @@ test('a place left unlooked-at across a wake keeps its spot even when the state 
 test('a kept place picked up by its process counts as looked-at from then, however old its last stamp', async t => {
   const h = tmp(t), file = editor(t), ran = path.join(tmp(t, 'ran'), 'ran');
   const a = await holder(t, h);
-  const p = track(t, spawn('sh', ['-c', `"${process.execPath}" "$1" $$ "$2" && exec "${process.execPath}" "${BIN}" run t -- touch '${ran}'`,
+  const p = track(t, spawn('sh', ['-c', `"${process.execPath}" "$1" $$ "$2" && exec "${process.execPath}" "${BIN}" run t -m 'check how dibs handles this' -- touch '${ran}'`,
     'sh', file, place('b', `touch ${ran}`, `pid: null, keptFor: PID, keepUntil: NOW + 120000, polledAt: NOW - 11 * ${MIN}`)],
     { env: env(h, { agent: 'b' }), stdio: ['ignore', 'pipe', 'pipe'] }));
   let err = '';
@@ -216,7 +216,7 @@ test('a kept place picked up by its process counts as looked-at from then, howev
   const done = new Promise(r => p.on('exit', r));
   await until(() => events(h).some(e => e.kind === 'wait' && e.who === 'b'));
   // Another dibs writes the state (and reaps) before this waiter looks again.
-  assert.equal(sync(h, ['run', 'u', '--', 'true'], { agent: 'c' }).code, 0);
+  assert.equal(sync(h, ['run', '-m', 'check how dibs handles this', 'u', '--', 'true'], { agent: 'c' }).code, 0);
   a.open();
   assert.equal(await done, 0, err);
   assert.ok(fs.existsSync(ran));

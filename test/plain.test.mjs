@@ -196,9 +196,9 @@ test('no plain sentence uses the words people would have to learn', () => {
 
 test('dibs --json: lines, and plain on every held and waiting row, shaped like the contract', async t => {
   const h = tmp(t);
-  bg(t, h, 'onboarding', ['-m', 'snapshot tests', 'sim', '--', 'sleep', '30']);
+  bg(t, h, 'onboarding', ['-m', 'snapshot tests for this check', 'sim', '--', 'sleep', '30']);
   await until(() => board(h).held.length === 1);
-  bg(t, h, 'ios-checkout', ['sim', '--', 'true']);
+  bg(t, h, 'ios-checkout', ['-m', 'check how dibs handles this', 'sim', '--', 'true']);
   await until(() => board(h).waiting.length === 1);
   const b = board(h);
   const sim = b.lines[0];
@@ -206,7 +206,7 @@ test('dibs --json: lines, and plain on every held and waiting row, shaped like t
   assert.equal(sim.label, 'Simulator');
   assert.deepEqual(Object.keys(sim).sort(), ['clearsIn', 'label', 'res', 'serving', 'summary', 'waiting']);
   assert.deepEqual(Object.keys(sim.serving[0]).sort(), ['endsIn', 'endsText', 'id', 'label', 'purpose', 'who']);
-  assert.equal(sim.serving[0].purpose, 'snapshot tests');
+  assert.equal(sim.serving[0].purpose, 'snapshot tests for this check');
   assert.equal(sim.summary, '1 in use, 1 waiting');
   assert.deepEqual(sim.waiting, [b.waiting[0].id]);
   assert.deepEqual(Object.keys(b.waiting[0].plain).sort(), ['ahead', 'family', 'headline', 'moves', 'of', 'place', 'res', 'startsIn', 'startsText', 'waitingFor']);
@@ -219,9 +219,9 @@ test('dibs --json: lines, and plain on every held and waiting row, shaped like t
 test('plain dibs leads with the answer, then a column per line; --detail keeps the table', async t => {
   const h = tmp(t);
   assert.match(sync(h, 'viewer', []).out.split('\n')[0], /^Nothing queued\. Everything's free\.$/);
-  bg(t, h, 'onboarding', ['sim', '--', 'sleep', '30']);
+  bg(t, h, 'onboarding', ['-m', 'check how dibs handles this', 'sim', '--', 'sleep', '30']);
   await until(() => board(h).held.length === 1);
-  bg(t, h, 'ios-checkout', ['sim', '--', 'true']);
+  bg(t, h, 'ios-checkout', ['-m', 'check how dibs handles this', 'sim', '--', 'true']);
   await until(() => board(h).waiting.length === 1);
   const out = sync(h, 'viewer', []).out;
   const lines = out.split('\n');
@@ -238,13 +238,13 @@ test('plain dibs leads with the answer, then a column per line; --detail keeps t
 
 test('dibs why says it in sentences, with who to ask; --detail still has the math', async t => {
   const h = tmp(t);
-  bg(t, h, 'onboarding', ['sim', '--', 'sleep', '30']);
+  bg(t, h, 'onboarding', ['-m', 'check how dibs handles this', 'sim', '--', 'sleep', '30']);
   await until(() => board(h).held.length === 1);
   bg(t, h, 'web-app', ['-p', 'urgent', '-m', 'prod is down', 'sim', '--', 'true']);
   await until(() => board(h).waiting.length === 1);
   const plain = sync(h, 'web-app', ['why']).out;
   assert.match(plain, /^You're next in the simulator queue \("prod is down"\)\. Starts as soon as onboarding finishes\.$/m);
-  assert.match(plain, /^ {2}Waiting for onboarding's simulator run to finish\.$/m);
+  assert.match(plain, /^ {2}Waiting for onboarding's check how dibs handles this to finish\.$/m);
   assert.match(plain, /^ {2}Moved ahead because it's urgent: prod is down\.$/m);
   assert.match(plain, /^To go first, ask onboarding to run: dibs yield web-app$/m, "outside Claude Code there's no SendMessage to point at");
   const inClaude = dibs(h, ['why'], { agent: 'web-app', env: { CLAUDECODE: '1' } }).out;
@@ -257,7 +257,7 @@ test('dibs why says it in sentences, with who to ask; --detail still has the mat
 
 test('dibs why points a Claude Code agent at SendMessage only when the one ahead is a Claude Code session too', async t => {
   const h = tmp(t);
-  spawnDibs(t, h, ['sim', '--', 'sleep', '30'], { agent: 'onboarding', env: { CLAUDE_CODE_SESSION_ID: 'sess-o' } });
+  spawnDibs(t, h, ['-m', 'check how dibs handles this', 'sim', '--', 'sleep', '30'], { agent: 'onboarding', env: { CLAUDE_CODE_SESSION_ID: 'sess-o' } });
   await until(() => board(h).held.length === 1);
   spawnDibs(t, h, ['-p', 'urgent', '-m', 'prod is down', 'sim', '--', 'true'], { agent: 'web-app' });
   await until(() => board(h).waiting.length === 1);
@@ -267,8 +267,8 @@ test('dibs why points a Claude Code agent at SendMessage only when the one ahead
 
 test('dibs mine says what you have and where you wait, and exits 1 with nothing', async t => {
   const h = tmp(t);
-  assert.equal(sync(h, 'a', ['hold', 'deploy', '--for', '5m']).code, 0);
-  assert.match(sync(h, 'a', ['mine']).out, /^You've reserved deploys \(#\d+\) until .* \(up to 5 min left\)\. Give it back: dibs release deploy\n$/);
+  assert.equal(sync(h, 'a', ['hold', '-m', 'check how dibs handles this', 'deploy', '--for', '5m']).code, 0);
+  assert.match(sync(h, 'a', ['mine']).out, /^You've reserved deploys \(#\d+, "check how dibs handles this"\) until .* \(up to 5 min left\)\. Give it back: dibs release deploy\n$/);
   const none = sync(h, 'b', ['mine']);
   assert.equal(none.code, 1);
   assert.equal(none.out, "You don't have anything and aren't waiting for anything.\n");
@@ -281,7 +281,7 @@ test('color only on a terminal: piped output is plain, FORCE_COLOR paints it, NO
   assert.match(forced, /^\x1b\[1mNothing queued\. Everything's free\.\x1b\[22m$/m);
   assert.doesNotMatch(dibs(h, [], { agent: 'viewer', env: { FORCE_COLOR: '1', NO_COLOR: '1' } }).out, /\x1b\[/);
   // Errors are red; "not your turn yet" (75) and "nothing matched" (1) aren't errors.
-  assert.match(dibs(h, ['run', '--', 'true'], { agent: 'a', env: { FORCE_COLOR: '1' } }).err, /^\x1b\[31mdibs:\x1b\[39m which resource/m);
+  assert.match(dibs(h, ['run', '-m', 'check how dibs handles this', '--', 'true'], { agent: 'a', env: { FORCE_COLOR: '1' } }).err, /^\x1b\[31mdibs:\x1b\[39m which resource/m);
   assert.match(dibs(h, ['release'], { agent: 'a', env: { FORCE_COLOR: '1' } }).err, /^dibs: you have nothing reserved/m);
 });
 

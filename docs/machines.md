@@ -31,10 +31,10 @@ Without codes: `dibs invite <name>` on the coordinator prints a line to run on t
 ## Send work
 
 ```bash
-dibs run test --anywhere -- npm test                          # whichever machine would start it soonest, maybe this one
-dibs run sim --on mini -- ./ui.sh                             # that machine
-dibs run test --anywhere --bring coverage -- npm run cover    # copy coverage/ back when it ends
-dibs run test --shards 2 -- npx vitest run                    # split a suite across machines, output and exit codes merged
+dibs run test --anywhere -m "unit tests for the date fix" -- npm test   # whichever machine would start it soonest, maybe this one
+dibs run sim --on mini -m "check the onboarding screens" -- ./ui.sh   # that machine
+dibs run test --anywhere --bring coverage -m "coverage report for the API" -- npm run cover   # copy coverage/ back when it ends
+dibs run test --shards 2 -m "full unit suite before merging" -- npx vitest run   # split a suite across machines, output and exit codes merged
 ```
 
 **Where it goes.** The coordinator takes the machines reporting in that can run the job (sim and xcode-build need macOS, and the memory has to fit) and picks the one where it would wait least: the resource's line and slots there, load per core, low memory, jobs it was just sent. A machine that already has a free copy of your project, from an earlier job, gets a head start worth most of a job, so it wins unless a cold one would start a whole job sooner or is much less loaded. The machine you send from counts as the warmest of all and wins a near tie; if it wins, the job runs in place, exactly like a plain `dibs run`.

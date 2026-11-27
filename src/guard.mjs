@@ -329,8 +329,13 @@ export function rulesFrom(guardCfg) {
 // A ~ inside a word stays as typed (Windows short names: C:/Users/RUNNER~1); only a leading one expands.
 const quote = s => (/^[\w@%+=:,./-][\w@%+=:,./~-]*$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`);
 
-// What to do with a command: null to leave it alone, or the rewritten command
-// and what was caught.
+// Where the agent's own words go in the line the hook hands back. dibs run takes
+// only plain words a person can follow (src/declare.mjs), which the hook can't
+// make up, and refuses this placeholder if it's sent as it is.
+export const ASK = '<what this does and why, in plain words>';
+
+// What to do with a command: null to leave it alone, or the command to run
+// instead and what was caught.
 export function check(cmd, { rules = RULES, dibs = 'dibs' } = {}) {
   if (typeof cmd !== 'string') return null;
   const segs = split(cmd);
@@ -354,14 +359,10 @@ export function check(cmd, { rules = RULES, dibs = 'dibs' } = {}) {
   // whole, under one lease for everything it needs.
   if (/\$\{?SIM(_NAME)?\b/.test(cmd)) {
     const res = [...new Set(hits.flatMap(h => h.res.split(',')))].join(',');
-    const why = `guard: ${hits[0].what}`.replace(/[^\w .:/=@,+-]/g, '').slice(0, 50).trim();
-    return { command: `${dibs} run ${res} -m ${quote(why)} -- sh -c ${quote(cmd)}`, hits };
+    return { command: `${dibs} run ${res} -m ${quote(ASK)} -- sh -c ${quote(cmd)}`, hits };
   }
   let out = cmd;
-  for (const h of [...hits].sort((a, b) => b.at - a.at)) {
-    const why = `guard: ${h.what}`.replace(/[^\w .:/=@,+-]/g, '').slice(0, 50).trim();
-    out = `${out.slice(0, h.at)}${dibs} run ${h.res} -m ${quote(why)} -- ${out.slice(h.at)}`;
-  }
+  for (const h of [...hits].sort((a, b) => b.at - a.at)) out = `${out.slice(0, h.at)}${dibs} run ${h.res} -m ${quote(ASK)} -- ${out.slice(h.at)}`;
   return { command: out, hits };
 }
 
@@ -400,10 +401,13 @@ function dibsCommand() {
   return viaNode(path.join(ROOT, 'bin', 'dibs.mjs'));
 }
 
-// Rewrite only where "allow" approves nothing the session wouldn't have run
-// anyway (bypassPermissions), unless guard.rewrite says always or never.
-// Everywhere else, deny with the exact command, so the agent's retry goes
-// through the normal permission checks.
+// A heavy command outside dibs is turned away with the dibs run line to send
+// instead. Before 0.0.191 a bypassPermissions session's command was rewritten
+// and let through, labelled "guard: <its command>"; now every run says in plain
+// words what it does (src/declare.mjs), and only the agent knows that, so the
+// hook never runs anything for it. A denial is an ordinary answer: the agent
+// sends the line again with its own words, through the normal permission checks.
+// guard.rewrite in config.json is no longer read.
 // "guard": false in config.json (or guard.commands false) switches off only
 // the heavy-command half; file leases stay enforced unless guard.files is false.
 export function respond(input, guardCfg = {}, dibs = 'dibs') {
@@ -411,26 +415,15 @@ export function respond(input, guardCfg = {}, dibs = 'dibs') {
   // So does a delete in another session's temp folder, whatever the config says: it's the person's rule.
   const leased = tmpGuard(input, split) || (guardCfg?.files === false ? null : fileGuard(input, split));
   if (leased || input?.tool_name !== 'Bash' || guardCfg === false || guardCfg?.commands === false) return leased;
-  const ti = input.tool_input || {};
-  const plan = check(ti.command, { rules: rulesFrom(guardCfg), dibs });
+  const plan = check(input.tool_input?.command, { rules: rulesFrom(guardCfg), dibs });
   if (!plan) return null;
-  const mode = guardCfg.rewrite || 'bypass';
   const what = [...new Set(plan.hits.map(h => h.what.split(' ')[0]))].join(', ');
-  if (mode === 'always' || (mode === 'bypass' && input.permission_mode === 'bypassPermissions')) {
-    return { hookSpecificOutput: {
-      hookEventName: 'PreToolUse',
-      permissionDecision: 'allow',
-      permissionDecisionReason: `dibs guard wrapped ${what} in dibs run`,
-      updatedInput: { ...ti, command: plan.command },
-      additionalContext: `dibs guard ran this through dibs because ${what} wasn't wrapped: ${plan.command}\n` +
-        'Wrap builds, simulator use, test suites and deploys in dibs run yourself. If this call reaches its timeout while waiting in the queue, Claude Code moves it to the background and tells you when it ends: don\'t run it again.',
-    } };
-  }
   return { hookSpecificOutput: {
     hookEventName: 'PreToolUse',
     permissionDecision: 'deny',
-    permissionDecisionReason: `dibs guard: ${what} has to take its turn through dibs, or it collides with other agents. Run this instead:\n  ${plan.command}\n` +
-      'If it really is a quick read that builds, boots, tests and deploys nothing, put DIBS_GUARD=off in front of it.',
+    permissionDecisionReason: `dibs guard: ${what} has to take its turn through dibs, or it collides with other agents. Run it through dibs, with -m in your own plain words`
+      + ` saying what it does and why (the person reads them; "run the login tests after fixing the redirect", not "npm test"):\n  ${plan.command}\n`
+      + 'If it really is a quick read that builds, boots, tests and deploys nothing, put DIBS_GUARD=off in front of it.',
   } };
 }
 
@@ -630,7 +623,9 @@ export function guardJson(file = SETTINGS) {
   const s = readSettings(file);
   const agents = dibsConfig().agents;
   return { installed: !!h, file, command: h?.command ?? null, complete: !!h && complete(s, h.command),
-    matchers: EVENTS.flatMap(ev => ours(s, ev).map(g => ({ event: ev, matcher: g.matcher ?? null }))), rewrite: guardConfig().rewrite || 'bypass',
+    matchers: EVENTS.flatMap(ev => ours(s, ev).map(g => ({ event: ev, matcher: g.matcher ?? null }))),
+    // Always never since 0.0.191 (respond): kept because the Mac app reads it.
+    rewrite: 'never',
     subagents: Number(agents?.slots) > 0 ? { slots: Number(agents.slots) } : null };
 }
 
@@ -648,13 +643,12 @@ export function guard(args) {
     if (verb === 'remove') { const r = remove(file); return r ? reply(`dibs guard: ${r}`) : reply(`dibs guard: not installed in ${file}`, 1); }
     if (verb === 'status') {
       const h = installed(file);
-      const mode = guardConfig().rewrite || 'bypass';
       const agents = dibsConfig().agents;
       // For the Mac app: the same facts as an object, exit 0 either way.
       if (args.includes('--json')) return reply(JSON.stringify(guardJson(file), null, 1));
       if (!h) return reply(`dibs guard is off: it isn't in ${file}. Turn it on: dibs guard install`, 1);
       return reply([`dibs guard is on (in ${file}).`,
-        `  Heavy commands an agent runs outside dibs: ${guardConfig() === false || guardConfig().commands === false ? 'let through (switched off in config.json)' : mode === 'bypass' ? 'run through dibs in bypassPermissions sessions, turned away in others' : `run through dibs in "${mode}" sessions, turned away in others`}.`,
+        `  Heavy commands an agent runs outside dibs: ${guardConfig() === false || guardConfig().commands === false ? 'let through (switched off in config.json)' : 'turned away, with the dibs run line to send instead'}.`,
         `  Edits to files another agent reserved: ${guardConfig().files === false ? 'let through (guard.files is false in config.json)' : 'turned away'}.`,
         '  New sessions and subagents: told in a few lines how to use dibs. Messages from the person (dibs tell) and notices about their own jobs: handed over on their next tool call.',
         `  Merges into main and pushes to it in a repo whose .dibs.json says "reviewBeforeMerge": ${guardConfig().reviews === false ? 'let through (guard.reviews is false in config.json)' : 'turned away until another agent approves that commit (dibs review)'}.`,

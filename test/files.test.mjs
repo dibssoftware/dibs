@@ -57,13 +57,13 @@ test("braces in a file lease name each file, as the shell would, and their comma
   // resource called __tests__/catalog.test.ts}, which waited on the machine like a job and leased nothing.
   const proj = gitProject(t, { 'src/blocks/catalog.ts': '' });
   const root = realPath(proj);
-  const held = sync(HOME, ['hold', 'files:src/blocks/{catalog.ts,__tests__/catalog.test.ts},test', '--for', '5m', '-m', 'catalog'], { cwd: proj, agent: 'a' });
+  const held = sync(HOME, ['hold', 'files:src/blocks/{catalog.ts,__tests__/catalog.test.ts},test', '--for', '5m', '-m', 'catalog for this check'], { cwd: proj, agent: 'a' });
   t.after(() => sync(HOME, ['release'], { cwd: proj, agent: 'a' }));
   assert.equal(held.code, 0, held.err);
   assert.deepEqual(board(HOME).held.find(l => l.who === 'a').res,
     [`files:${root}/src/blocks/catalog.ts`, `files:${root}/src/blocks/__tests__/catalog.test.ts`, 'test']);
   // Another agent's lease on the second file has to wait.
-  assert.equal(sync(HOME, ['hold', 'files:src/blocks/__tests__/catalog.test.ts', '--no-wait'], { cwd: proj, agent: 'b' }).code, 75);
+  assert.equal(sync(HOME, ['hold', '-m', 'check how dibs handles this', 'files:src/blocks/__tests__/catalog.test.ts', '--no-wait'], { cwd: proj, agent: 'b' }).code, 75);
   // The guard reads the same list.
   assert.deepEqual(dibsCalls("dibs hold 'files:src/{a,b/c}.ts' -m x", split, proj)[0].res, [`files:${root}/src/a.ts`, `files:${root}/src/b/c.ts`]);
 });
@@ -222,7 +222,7 @@ const bash = (cwd, command) => ({ hook_event_name: 'PreToolUse', tool_name: 'Bas
 
 test("an edit under another session's file lease is denied, naming the holder; the holder's own edits and unleased paths go through", t => {
   const home = tmp(t), proj = gitProject(t, { 'src/a.js': '', 'README.md': '' });
-  const h = sync(home, ['hold', 'files:src/**', '-m', 'auth refactor'], { agent: 'bob', cwd: path.join(proj, 'src') });
+  const h = sync(home, ['hold', 'files:src/**', '-m', 'auth refactor for this check'], { agent: 'bob', cwd: path.join(proj, 'src') });
   assert.equal(h.code, 0, h.err);
   assert.match(h.out, /^Reserved for you until .*: files in src\.[\s\S]*\n  Other agents' edits there are turned away/);
   assert.match(h.out, /More time: dibs hold 'files:src\/\*\*' --for 20m {4}Done: dibs release 'files:src\/\*\*'/);
@@ -231,7 +231,7 @@ test("an edit under another session's file lease is denied, naming the holder; t
     const { decision } = hook(home, edit(proj, path.join(proj, 'src', 'a.js'), tool), 'alice');
     assert.equal(decision?.permissionDecision, 'deny', tool);
     const why = decision.permissionDecisionReason;
-    assert.match(why, /src\/a\.js is leased to bob for "auth refactor"/);
+    assert.match(why, /src\/a\.js is leased to bob for "auth refactor for this check"/);
     assert.match(why, /held \d+s, until /);
     assert.match(why, /dibs when 'files:src\/\*\*'/, 'quoted, so zsh leaves the glob alone');
   }
@@ -301,34 +301,34 @@ test('a broken state file lets the edit through and leaves a line in guard.log',
 test('file leases queue like holds: overlapping paths wait, separate ones and your own go straight through, and the board shows them', t => {
   const home = tmp(t), proj = gitProject(t, { 'src/a.js': '', 'docs/x.md': '' });
   const as = (agent, ...args) => sync(home, args, { agent, cwd: proj });
-  assert.equal(as('bob', 'hold', 'files:src/**', '-m', 'refactor').code, 0);
+  assert.equal(as('bob', 'hold', 'files:src/**', '-m', 'refactor for this check').code, 0);
 
-  const blocked = as('alice', 'hold', 'files:src/a.js', '--no-wait');
+  const blocked = as('alice', 'hold', '-m', 'check how dibs handles this', 'files:src/a.js', '--no-wait');
   assert.equal(blocked.code, 75);
   assert.match(blocked.err, /not free yet\. Waiting for bob to finish with the files in src, which include src\/a\.js \(up to \d+ min left\)\. --no-wait doesn't wait/);
-  assert.equal(as('alice', 'hold', 'files:docs/x.md', '--no-wait').code, 0, 'a path nobody holds');
-  assert.equal(as('bob', 'hold', 'files:src/a.js', '--no-wait').code, 0, 'inside your own lease');
+  assert.equal(as('alice', 'hold', '-m', 'check how dibs handles this', 'files:docs/x.md', '--no-wait').code, 0, 'a path nobody holds');
+  assert.equal(as('bob', 'hold', '-m', 'check how dibs handles this', 'files:src/a.js', '--no-wait').code, 0, 'inside your own lease');
 
   const who = as('carol', 'who', 'files:src/a.js');
-  assert.match(who.out, /^Files in src\/a\.js {3}bob has reserved them, up to \d+ min left\n +Nobody waiting\n +bob: "refactor", reserved, started (just now|.* ago) \(src\/\*\*, src\/a\.js\)\n$/);
+  assert.match(who.out, /^Files in src\/a\.js {3}bob has reserved them, up to \d+ min left\n +Nobody waiting\n +bob: "refactor for this check", reserved, started (just now|.* ago) \(src\/\*\*, src\/a\.js\)\n$/);
   assert.match(flat(as('carol', 'when', 'files:src/a.js').out), /^You'd be next in the queue for files in src\/a\.js, as soon as bob finishes\. You'd wait for bob to finish with the files in src, which include src\/a\.js/);
-  assert.match(as('carol', 'when', 'files:README.md').out, /^Free now: files in README\.md\. Take it: dibs run files:README\.md -- <command>\n$/);
+  assert.match(as('carol', 'when', 'files:README.md').out, /^Free now: files in README\.md\. Take it: dibs run files:README\.md -m "\.\.\." -- <command>\n$/);
   const root = realPath(proj);
   const b = board(home, { cwd: proj });
   assert.deepEqual(b.held.map(l => [l.who, l.res]), [['bob', [`files:${root}/src/**`]], ['alice', [`files:${root}/docs/x.md`]], ['bob', [`files:${root}/src/a.js`]]]);
   assert.equal(b.machine.memHandedOut, 0, 'file leases take no memory from the budget');
-  assert.match(as('carol', '--detail').out, /HELD\n {2}files:src\/\*\* +bob .*"refactor"/);
+  assert.match(as('carol', '--detail').out, /HELD\n {2}files:src\/\*\* +bob .*"refactor for this check"/);
 
   assert.equal(as('bob', 'release').code, 0);
-  assert.equal(as('alice', 'hold', 'files:src/a.js', '--no-wait').code, 0);
-  assert.equal(as('alice', 'run', 'files:src/a.js,test', '--', 'true').code, 0, 'a run covered by your own file lease');
-  assert.equal(as('alice', 'run', 'files:src/a.js', '--anywhere', '--', 'true').code, 2, "file leases stay on this machine");
+  assert.equal(as('alice', 'hold', '-m', 'check how dibs handles this', 'files:src/a.js', '--no-wait').code, 0);
+  assert.equal(as('alice', 'run', '-m', 'check how dibs handles this', 'files:src/a.js,test', '--', 'true').code, 0, 'a run covered by your own file lease');
+  assert.equal(as('alice', 'run', '-m', 'check how dibs handles this', 'files:src/a.js', '--anywhere', '--', 'true').code, 2, "file leases stay on this machine");
 });
 
 test("a waiter's board row names the file lease it's waiting on", async t => {
   const home = tmp(t), proj = gitProject(t, { 'src/auth/login.ts': '' });
-  assert.equal(sync(home, ['hold', 'files:src/auth/**', '-m', 'auth'], { agent: 'bob', cwd: proj }).code, 0);
-  bg(t, home, ['hold', 'files:src/auth/login.ts', '--max-wait', '30s'], { agent: 'alice', cwd: proj });
+  assert.equal(sync(home, ['hold', 'files:src/auth/**', '-m', 'auth for this check'], { agent: 'bob', cwd: proj }).code, 0);
+  bg(t, home, ['hold', '-m', 'check how dibs handles this', 'files:src/auth/login.ts', '--max-wait', '30s'], { agent: 'alice', cwd: proj });
   await until(() => board(home, { cwd: proj }).waiting.length === 1);
   assert.match(sync(home, ['--detail'], { agent: 'carol', cwd: proj }).out, /files:src\/auth\/login\.ts +alice .*\[blocked by files: src\/auth\/\*\*\]/);
 });
@@ -360,30 +360,30 @@ test('subagents of one session are separate agents: the one that took a lease ma
   const S = 'session-1', file = path.join(proj, 'src', 'a.js');
   // What Claude Code does: the hook sees the Bash call, then the command runs in the same session.
   const take = (agent, ...args) => {
-    hook(home, from(bash(proj, `dibs ${args.join(' ')}`), S, agent));
+    hook(home, from(bash(proj, `dibs ${args.map(a => (/\s/.test(a) ? `'${a}'` : a)).join(' ')}`), S, agent));
     return sync(home, args, { agent: 'pm', cwd: proj, env: { CLAUDE_CODE_SESSION_ID: S } });
   };
-  const h = take('sub-a', 'hold', 'files:src/**', '-m', 'payments');
+  const h = take('sub-a', 'hold', 'files:src/**', '-m', 'payments for this check');
   assert.equal(h.code, 0, h.err);
   assert.match(flat(h.out), /\(held as pm \(general-purpose\)\)/);
 
   assert.equal(hook(home, from(edit(proj, file), S, 'sub-a')).decision, null, 'the subagent that holds it');
   const sibling = hook(home, from(edit(proj, file), S, 'sub-b')).decision;
   assert.equal(sibling?.permissionDecision, 'deny');
-  assert.match(sibling.permissionDecisionReason, /leased to pm's subagent sub-a \(general-purpose\) for "payments"/);
+  assert.match(sibling.permissionDecisionReason, /leased to pm's subagent sub-a \(general-purpose\) for "payments for this check"/);
   assert.match(sibling.permissionDecisionReason, /Another agent of your own session holds it/);
   assert.equal(hook(home, from(edit(proj, file), S)).decision?.permissionDecision, 'deny', 'the main thread is an agent too');
   assert.equal(hook(home, from(edit(proj, file), 'session-2', 'sub-a')).decision?.permissionDecision, 'deny', 'same agent id, other session');
   assert.equal(hook(home, from(bash(proj, 'rm src/b.js'), S, 'sub-b')).decision?.permissionDecision, 'deny');
 
   // In line: the sibling waits, the holder doesn't, and nobody releases someone else's lease.
-  const waits = take('sub-b', 'hold', 'files:src/b.js', '--no-wait');
+  const waits = take('sub-b', 'hold', '-m', 'check how dibs handles this', 'files:src/b.js', '--no-wait');
   assert.equal(waits.code, 75);
-  assert.match(waits.err, /Waiting for pm\/"payments" to finish with the files in src, which include src\/b\.js/, 'a general-purpose sibling goes by its -m reason, not the session it shares');
-  assert.equal(take('sub-b', 'hold', 'files:docs/x.md', '--no-wait').code, 0);
-  assert.equal(take('sub-a', 'hold', 'files:src/b.js', '--no-wait').code, 0, 'inside its own lease');
+  assert.match(flat(waits.err), /Waiting for pm\/"payments for this check" to finish with the files in src, which include src\/b\.js/, 'a general-purpose sibling goes by its -m reason, not the session it shares');
+  assert.equal(take('sub-b', 'hold', '-m', 'check how dibs handles this', 'files:docs/x.md', '--no-wait').code, 0);
+  assert.equal(take('sub-a', 'hold', '-m', 'check how dibs handles this', 'files:src/b.js', '--no-wait').code, 0, 'inside its own lease');
   assert.equal(take('sub-b', 'release', 'files:src/**').code, 1, "a sibling can't release it");
-  assert.equal(take(null, 'run', 'files:src/a.js', '--no-wait', '--', 'true').code, 75, 'nor can the main thread run under it');
+  assert.equal(take(null, 'run', '-m', 'check how dibs handles this', 'files:src/a.js', '--no-wait', '--', 'true').code, 75, 'nor can the main thread run under it');
   assert.equal(take('sub-a', 'release').code, 0);
   assert.equal(hook(home, from(edit(proj, file), S, 'sub-b')).decision, null, 'free once released');
   assert.equal(hook(home, from(edit(proj, path.join(proj, 'docs', 'x.md')), S, 'sub-a')).decision?.permissionDecision, 'deny', "sub-b's lease still stands");
@@ -393,16 +393,16 @@ test("a lease the main thread took covers its own subagents, but a subagent's le
   const home = tmp(t), proj = gitProject(t, { 'src/a.js': '', 'docs/x.md': '' });
   const S = 'session-1', file = path.join(proj, 'src', 'a.js');
   const take = (agent, ...args) => {
-    hook(home, from(bash(proj, `dibs ${args.join(' ')}`), S, agent));
+    hook(home, from(bash(proj, `dibs ${args.map(a => (/\s/.test(a) ? `'${a}'` : a)).join(' ')}`), S, agent));
     return sync(home, args, { agent: 'pm', cwd: proj, env: { CLAUDE_CODE_SESSION_ID: S } });
   };
-  assert.equal(take(null, 'hold', 'files:src/**', '-m', 'payments').code, 0);
+  assert.equal(take(null, 'hold', 'files:src/**', '-m', 'payments for this check').code, 0);
   for (const agent of [null, 'sub-a', 'sub-b']) assert.equal(hook(home, from(edit(proj, file), S, agent)).decision, null, String(agent));
   assert.equal(hook(home, from(edit(proj, file), 'session-2', 'sub-a')).decision?.permissionDecision, 'deny', 'another session');
-  assert.equal(take('sub-a', 'hold', 'files:src/a.js', '--no-wait').code, 0, "a subagent doesn't wait on its lead's lease");
+  assert.equal(take('sub-a', 'hold', '-m', 'check how dibs handles this', 'files:src/a.js', '--no-wait').code, 0, "a subagent doesn't wait on its lead's lease");
   assert.equal(take('sub-b', 'release', 'files:src/**').code, 1, "but can't release it");
 
-  assert.equal(take('sub-b', 'hold', 'files:docs/**').code, 0);
+  assert.equal(take('sub-b', 'hold', '-m', 'check how dibs handles this', 'files:docs/**').code, 0);
   const lead = hook(home, from(edit(proj, path.join(proj, 'docs', 'x.md')), S)).decision;
   assert.equal(lead?.permissionDecision, 'deny');
   assert.match(lead.permissionDecisionReason, /Your own subagent sub-b holds it: wait for it to finish, or have it run dibs release/);
@@ -410,16 +410,16 @@ test("a lease the main thread took covers its own subagents, but a subagent's le
 
 test('on macOS a path in another letter case is the same file, for edits and for leases', { skip: process.platform !== 'darwin' && "macOS's disks ignore case; Linux's don't" }, t => {
   const home = tmp(t), proj = gitProject(t, { 'src/a.js': '', 'README.md': '' });
-  assert.equal(sync(home, ['hold', 'files:src/a.js,files:README.md'], { agent: 'bob', cwd: proj }).code, 0);
+  assert.equal(sync(home, ['hold', '-m', 'check how dibs handles this', 'files:src/a.js,files:README.md'], { agent: 'bob', cwd: proj }).code, 0);
   for (const input of [edit(proj, path.join(proj, 'SRC', 'A.js')), edit(proj, path.join(proj, 'readme.md'), 'Write'), bash(proj, 'echo x > SRC/a.js')])
     assert.equal(hook(home, input, 'alice').decision?.permissionDecision, 'deny', JSON.stringify(input.tool_input));
-  assert.equal(sync(home, ['hold', 'files:SRC/A.js', '--no-wait'], { agent: 'carol', cwd: proj }).code, 75);
+  assert.equal(sync(home, ['hold', '-m', 'check how dibs handles this', 'files:SRC/A.js', '--no-wait'], { agent: 'carol', cwd: proj }).code, 75);
   assert.equal(overlap('/r/SRC/new.ts', '/r/src/new.ts'), true, "a file that doesn't exist yet");
 });
 
 test('writes through git -C, git checkout ., stash, formatters, prefixes, xargs and subshells are turned away; copies into a leased folder under a new name go through', t => {
   const home = tmp(t), proj = gitProject(t, { 'src/a.js': '', 'docs/x.md': '', 'new.js': '' });
-  assert.equal(sync(home, ['hold', 'files:src/a.js'], { agent: 'bob', cwd: proj }).code, 0);
+  assert.equal(sync(home, ['hold', '-m', 'check how dibs handles this', 'files:src/a.js'], { agent: 'bob', cwd: proj }).code, 0);
   const deny = cmd => hook(home, bash(proj, cmd), 'alice').decision?.permissionDecision;
   for (const cmd of ['git checkout .', 'git checkout src/a.js', 'git stash', 'git reset --hard', 'npx prettier --write src', 'eslint --fix',
     "timeout 5 sed -i '' s/a/b/ src/a.js", 'echo src/a.js | xargs rm', '(cd docs && ls); echo x > src/a.js', 'cp -R docs/ src/'])
@@ -436,7 +436,7 @@ test('a lease taken without the guard seeing it belongs to the whole session, an
   fs.mkdirSync(path.join(home, 'agents'));
   const old = path.join(home, 'agents', '1000-1-x.json');
   fs.writeFileSync(old, JSON.stringify({ at: Date.now() - 11 * 6e4, session: S, agent: 'sub-a', type: null, key: `hold|files:${realPath(proj)}/src/**` }));
-  assert.equal(sync(home, ['hold', 'files:src/**'], { agent: 'pm', cwd: proj, env: { CLAUDE_CODE_SESSION_ID: S } }).code, 0);
+  assert.equal(sync(home, ['hold', '-m', 'check how dibs handles this', 'files:src/**'], { agent: 'pm', cwd: proj, env: { CLAUDE_CODE_SESSION_ID: S } }).code, 0);
   assert.ok(!fs.existsSync(old), 'pruned');
   for (const agent of ['sub-a', 'sub-b', null]) assert.equal(hook(home, from(edit(proj, file), S, agent)).decision, null, String(agent));
   assert.equal(hook(home, from(edit(proj, file), 'session-2', 'sub-a')).decision?.permissionDecision, 'deny');
@@ -597,27 +597,27 @@ test('every worktree of a repo leases a file under one name: the same file, or a
   assert.equal(fileRes(`files:${w.b}/format`, w.main), `files:${w.main}/format`);
 
   const as = (agent, cwd, ...args) => sync(home, args, { agent, cwd });
-  assert.equal(as('bob', w.a, 'hold', 'files:format/SPEC.md', '-m', 'spec').code, 0);
-  const same = as('alice', w.b, 'hold', 'files:format/SPEC.md', '--no-wait');
+  assert.equal(as('bob', w.a, 'hold', 'files:format/SPEC.md', '-m', 'spec for this check').code, 0);
+  const same = as('alice', w.b, 'hold', '-m', 'check how dibs handles this', 'files:format/SPEC.md', '--no-wait');
   assert.equal(same.code, 75);
   assert.match(flat(same.err), /Waiting for bob in another copy of this repo \(wt-a\) to finish with the files in format\/SPEC\.md/);
-  assert.equal(as('alice', w.b, 'hold', 'files:format/**', '--no-wait').code, 75, 'a glob in another worktree');
-  assert.equal(as('carol', w.main, 'hold', 'files:format', '--no-wait').code, 75, 'the folder, from the main worktree');
-  assert.equal(as('alice', w.b, 'hold', 'files:README.md', '--no-wait').code, 0, 'another file');
+  assert.equal(as('alice', w.b, 'hold', '-m', 'check how dibs handles this', 'files:format/**', '--no-wait').code, 75, 'a glob in another worktree');
+  assert.equal(as('carol', w.main, 'hold', '-m', 'check how dibs handles this', 'files:format', '--no-wait').code, 75, 'the folder, from the main worktree');
+  assert.equal(as('alice', w.b, 'hold', '-m', 'check how dibs handles this', 'files:README.md', '--no-wait').code, 0, 'another file');
   assert.match(as('carol', w.b, 'who', 'files:format/SPEC.md').out, /^Files in format\/SPEC\.md\s+bob has reserved them/);
 
   assert.equal(as('bob', w.a, 'release', 'files:format/SPEC.md').code, 0);
-  assert.equal(as('dave', w.b, 'hold', 'files:format/**', '--no-wait').code, 0);
-  assert.equal(as('bob', w.a, 'hold', 'files:format/SPEC.md', '--no-wait').code, 75, 'and the other way round');
+  assert.equal(as('dave', w.b, 'hold', '-m', 'check how dibs handles this', 'files:format/**', '--no-wait').code, 0);
+  assert.equal(as('bob', w.a, 'hold', '-m', 'check how dibs handles this', 'files:format/SPEC.md', '--no-wait').code, 75, 'and the other way round');
 });
 
 test('the guard turns away an edit to a file leased from another worktree, and says where the holder is', t => {
   const home = tmp(t), w = worktrees(t);
-  assert.equal(sync(home, ['hold', 'files:format/**', '-m', 'spec'], { agent: 'bob', cwd: w.a }).code, 0);
+  assert.equal(sync(home, ['hold', 'files:format/**', '-m', 'spec for this check'], { agent: 'bob', cwd: w.a }).code, 0);
   for (const [cwd, file] of [[w.b, path.join(w.b, 'format', 'SPEC.md')], [w.b, 'format/SPEC.md'], [w.main, path.join(w.main, 'format', 'new.md')]]) {
     const d = hook(home, edit(cwd, file, 'Write'), 'alice').decision;
     assert.equal(d?.permissionDecision, 'deny', `${cwd} ${file}`);
-    assert.match(d.permissionDecisionReason, new RegExp(`^dibs: format/(SPEC|new)\\.md is leased to bob in another copy of this repo \\(wt-a\\) for "spec"`));
+    assert.match(d.permissionDecisionReason, new RegExp(`^dibs: format/(SPEC|new)\\.md is leased to bob in another copy of this repo \\(wt-a\\) for "spec for this check"`));
     assert.match(d.permissionDecisionReason, /dibs when 'files:format\/\*\*'/);
   }
   assert.equal(hook(home, bash(w.b, 'echo x > format/SPEC.md'), 'alice').decision?.permissionDecision, 'deny', 'a shell write');
@@ -636,7 +636,7 @@ test('the guard turns away an edit to a file leased from another worktree, and s
 
 test("git's whole-tree writes in one worktree pass a lease taken from another; the same lease still stops them in its own worktree, and edits to the file anywhere", t => {
   const home = tmp(t), w = worktrees(t);
-  assert.equal(sync(home, ['hold', 'files:README.md', '-m', 'readme'], { agent: 'bob', cwd: w.b }).code, 0);
+  assert.equal(sync(home, ['hold', 'files:README.md', '-m', 'readme for this check'], { agent: 'bob', cwd: w.b }).code, 0);
   const whole = ['git stash', 'git stash pop', 'git reset --hard origin/main', 'git checkout .', 'git checkout -f main', 'git switch --discard-changes main',
     'git restore .', 'git clean -fd', 'git pull --autostash', 'git checkout -- README.md'];
   for (const cmd of whole) {
@@ -644,7 +644,7 @@ test("git's whole-tree writes in one worktree pass a lease taken from another; t
     assert.equal(hook(home, bash(w.main, cmd), 'alice').decision, null, `${cmd} in the main worktree`);
     const d = hook(home, bash(w.b, cmd), 'alice').decision;
     assert.equal(d?.permissionDecision, 'deny', `${cmd} in wt-b, where the lease was taken`);
-    assert.match(d.permissionDecisionReason, /is leased to bob for "readme"/);
+    assert.match(d.permissionDecisionReason, /is leased to bob for "readme for this check"/);
   }
   assert.equal(hook(home, bash(w.a, `git -C ${w.b} stash`), 'alice').decision?.permissionDecision, 'deny', 'git -C into wt-b');
   assert.equal(hook(home, bash(w.a, 'echo x > README.md'), 'alice').decision?.permissionDecision, 'deny', 'a shell write to the file in wt-a');
@@ -675,7 +675,7 @@ test('git apply and git am count as edits to each file their patch names, checke
   assert.deepEqual(bashWrites(`git apply ${rename}`, split, w.a).map(x => x.path).sort(), [`${w.a}/format/NEW.md`, `${w.a}/format/SPEC.md`]);
   assert.deepEqual(bashWrites(`git apply -p0 ${plain}`, split, w.a).map(x => x.path), [`${w.a}/README.md.orig`, `${w.a}/README.md`]);
 
-  assert.equal(sync(home, ['hold', 'files:README.md', '-m', 'readme'], { agent: 'bob', cwd: w.b }).code, 0);
+  assert.equal(sync(home, ['hold', 'files:README.md', '-m', 'readme for this check'], { agent: 'bob', cwd: w.b }).code, 0);
   for (const cmd of [`git apply ${readme}`, `git apply -R ${readme}`, `git am ${mbox}`, `git apply -p0 ${plain}`, `cd format && git apply ${readme}`]) {
     const d = hook(home, bash(w.a, cmd), 'alice').decision;
     assert.equal(d?.permissionDecision, 'deny', cmd);
@@ -696,8 +696,8 @@ test('patch -p1 < file counts as edits to the files its patch names, checked acr
   };
   const docx = diff('docx.diff', 'apps/web/src/docx.ts'), helpers = diff('helpers.diff', 'apps/web/src/docx.ts', 'apps/web/tests/helpers.ts');
   const sheet = diff('sheet.diff', 'apps/web/src/sheet.tsx');
-  assert.equal(sync(home, ['hold', 'files:apps/web/tests/helpers.ts', '-m', 'menus'], { agent: 'menus', cwd: w.b }).code, 0);
-  assert.equal(sync(home, ['hold', 'files:apps/web/src/sheet.tsx', '-m', 'sheet'], { agent: 'sheets', cwd: w.main }).code, 0);
+  assert.equal(sync(home, ['hold', 'files:apps/web/tests/helpers.ts', '-m', 'menus for this check'], { agent: 'menus', cwd: w.b }).code, 0);
+  assert.equal(sync(home, ['hold', 'files:apps/web/src/sheet.tsx', '-m', 'sheet for this check'], { agent: 'sheets', cwd: w.main }).code, 0);
 
   for (const cmd of [`patch -p1 < ${docx}`, `patch -p1 -i ${docx}`, `cd apps && patch -p2 < ${docx}`, `patch -d apps/web -p3 < ${docx}`,
     `git -C ${w.a} checkout -q -b x origin/main && git -C ${w.a} apply ${docx}`])
@@ -718,9 +718,9 @@ test('a lease an older dibs took under a worktree path still collides with the s
   const d = hook(home, edit(w.b, path.join(w.b, 'format', 'SPEC.md')), 'alice').decision;
   assert.equal(d?.permissionDecision, 'deny');
   assert.match(d.permissionDecisionReason, /in another copy of this repo \(wt-a\)/);
-  assert.equal(sync(home, ['hold', 'files:format/**', '--no-wait'], { agent: 'alice', cwd: w.main }).code, 75);
+  assert.equal(sync(home, ['hold', '-m', 'check how dibs handles this', 'files:format/**', '--no-wait'], { agent: 'alice', cwd: w.main }).code, 75);
   assert.equal(sync(home, ['release', 'files:format/SPEC.md'], { agent: 'bob', cwd: w.a }).code, 0, 'its holder can give it back');
-  assert.equal(sync(home, ['hold', 'files:format/**', '--no-wait'], { agent: 'alice', cwd: w.main }).code, 0);
+  assert.equal(sync(home, ['hold', '-m', 'check how dibs handles this', 'files:format/**', '--no-wait'], { agent: 'alice', cwd: w.main }).code, 0);
 });
 
 test('paths outside git, submodules and broken .git files keep their own names', t => {

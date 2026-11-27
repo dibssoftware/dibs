@@ -49,7 +49,7 @@ test('the scan leaves each notice in the agent inbox once, however often it runs
 
 test('the same command from the same agent in a second call, while the first still runs: refused with where the first is, exit 2', async t => {
   const h = tmp(t);
-  const cmd = ['run', 'test', '-m', 'unit', '--', 'sleep', '30'];
+  const cmd = ['run', 'test', '-m', 'unit for this check', '--', 'sleep', '30'];
   const claude = { CLAUDECODE: '1' };
   const first = bg(t, h, cmd, { agent: 'web-app', env: claude });
   await until(() => JSON.parse(sync(h, ['--json'], { agent: 'x' }).out).held.length === 1);
@@ -64,7 +64,7 @@ test('the same command from the same agent in a second call, while the first sti
   const other = track(t, spawn('sh', ['-c', `"${process.execPath}" "${BIN}" "$@" & trap 'kill $!; wait $!' TERM; wait`, 'sh', ...cmd], { env: env(h, { agent: 'api', env: claude }), stdio: 'ignore' }));
   await until(() => JSON.parse(sync(h, ['--json'], { agent: 'x' }).out).held.length === 2);
   assert.equal(other.exitCode, null, "another agent's copy isn't a retry: it runs");
-  const purpose = bg(t, h, ['run', 'test', '-m', 'second copy', '--', 'true'], { agent: 'web-app', env: claude });
+  const purpose = bg(t, h, ['run', 'test', '-m', 'second copy for this check', '--', 'true'], { agent: 'web-app', env: claude });
   assert.equal(await purpose.done, 0, 'a different -m asks for a second copy on purpose');
   first.kill('SIGTERM');
 });

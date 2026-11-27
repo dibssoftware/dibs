@@ -230,7 +230,7 @@ export function sims(o, args, cfg, ctl = simctl()) {
       + `(${gb(Math.max(room.free, 0))} free, ${gb(room.keep)} kept free, ${gb(room.per)} each)`);
   }
   for (const d of others) console.log(`  ${d.name.padEnd(13)} ${d.udid.padEnd(36)} ${d.state.padEnd(9)} not made by this dibs (${HOME}); another dibs on this Mac may be using it, so prune leaves it alone`);
-  if (!rows.length && !strays.length) return console.log('no pool devices yet. The first `dibs run sim-own -- <cmd>` creates one.');
+  if (!rows.length && !strays.length) return console.log('no pool devices yet. The first `dibs run sim-own -m "..." -- <cmd>` creates one.');
   for (const d of rows.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))) {
     const use = d.lease ? `in use by ${d.who} for ${dur(t - d.since)}` : d.lastUsed ? `idle ${dur(t - d.lastUsed)}, last used by ${d.lastWho}` : 'never used';
     console.log(`  ${d.name.padEnd(13)} ${String(d.udid || '').padEnd(36)} ${d.state.padEnd(9)} ${use}${d.disk != null ? `, ${size(d.disk)} on disk` : ''}`);

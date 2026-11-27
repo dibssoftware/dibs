@@ -126,9 +126,9 @@ describe('a group where each machine joined with its own token', () => {
   });
 
   test("a job's output belongs to its sender and its bundle to the machine running it", { skip: posixOnly("Windows can't deliver SIGINT: kill() there ends the process outright") }, async t => {
-    const p = bg(t, g.hc, ['run', 'test', '--on', 'alpha', '-m', 'owned', '--', 'sh', '-c', 'echo started; sleep 30'], { cwd: g.proj });
+    const p = bg(t, g.hc, ['run', 'test', '--on', 'alpha', '-m', 'owned for this check', '--', 'sh', '-c', 'echo started; sleep 30'], { cwd: g.proj });
     await until(() => p.out.includes('started'));
-    const id = machinesOf(g.h0).jobs.find(j => j.purpose === 'owned').id;
+    const id = machinesOf(g.h0).jobs.find(j => j.purpose === 'owned for this check').id;
     assert.equal((await api(g, g.tok.beta, 'GET', `/jobs/${id}/out`)).status, 403);
     assert.equal((await api(g, g.tok.beta, 'GET', `/jobs/${id}/bundle`)).status, 403);
     assert.equal((await api(g, g.tok.gamma, 'POST', `/jobs/${id}/done`, { code: 0 })).status, 403);
@@ -157,7 +157,7 @@ describe('a group where each machine joined with its own token', () => {
     t.after(() => sync(g.h0, ['limit', 'beta', '--any'], PERSON));
     assert.match(sync(g.h0, ['limit', 'beta', '--only', 'deploy,heavy'], PERSON).out, /beta now only takes deploy, heavy jobs/);
     const before = machinesOf(g.h0).jobs.length;
-    const r = sync(g.hc, ['run', 'test', '--on', 'beta', '--', 'echo', 'no'], { cwd: g.proj });
+    const r = sync(g.hc, ['run', '-m', 'check how dibs handles this', 'test', '--on', 'beta', '--', 'echo', 'no'], { cwd: g.proj });
     assert.equal(r.code, 2, r.err);
     assert.match(r.err, /beta only takes deploy, heavy jobs \(dibs limit on the coordinator\)/);
     assert.equal(r.out, '');
@@ -175,7 +175,7 @@ describe('a group where each machine joined with its own token', () => {
   test("a limited machine sees other machines' work without its commands or reasons", async t => {
     t.after(() => sync(g.h0, ['limit', 'beta', '--any'], PERSON));
     sync(g.h0, ['limit', 'beta', '--only', 'deploy'], PERSON);
-    const p = bg(t, g.hc, ['run', 'test', '--on', 'alpha', '-m', 'secret reason', '--', 'sh', '-c', 'echo started; sleep 30 # secret-cmd'], { cwd: g.proj });
+    const p = bg(t, g.hc, ['run', 'test', '--on', 'alpha', '-m', 'secret reason for this check', '--', 'sh', '-c', 'echo started; sleep 30 # secret-cmd'], { cwd: g.proj });
     await until(() => p.out.includes('started'));
     const alpha = b => b.json.machines.find(m => m.name === 'alpha').board;
     await until(async () => alpha(await api(g, g.tok.gamma, 'GET', '/board')).held.length === 1);
@@ -202,17 +202,17 @@ describe('a group where each machine joined with its own token', () => {
   test('a limited machine still takes the jobs it allows, and --any lifts the limit', t => {
     t.after(() => sync(g.h0, ['limit', 'beta', '--any'], PERSON));
     sync(g.h0, ['limit', 'beta', '--only', 'deploy'], PERSON);
-    const ok = sync(g.hc, ['run', 'deploy', '--on', 'beta', '--', 'echo', 'yes'], { cwd: g.proj });
+    const ok = sync(g.hc, ['run', '-m', 'check how dibs handles this', 'deploy', '--on', 'beta', '--', 'echo', 'yes'], { cwd: g.proj });
     assert.equal(ok.out, 'yes\n', ok.err);
     assert.match(sync(g.h0, ['limit', 'beta', '--any'], PERSON).out, /beta takes any job again/);
-    assert.equal(sync(g.hc, ['run', 'test', '--on', 'beta', '--', 'echo', 'yes'], { cwd: g.proj }).out, 'yes\n');
+    assert.equal(sync(g.hc, ['run', '-m', 'check how dibs handles this', 'test', '--on', 'beta', '--', 'echo', 'yes'], { cwd: g.proj }).out, 'yes\n');
   });
 
   test('--anywhere with every machine limited away runs here', t => {
     t.after(() => { sync(g.h0, ['limit', 'alpha', '--any'], PERSON); sync(g.h0, ['limit', 'beta', '--any'], PERSON); });
     sync(g.h0, ['limit', 'alpha', '--only', 'deploy'], PERSON);
     sync(g.h0, ['limit', 'beta', '--only', 'deploy'], PERSON);
-    const here = sync(g.hc, ['run', 'test', '--anywhere', '--', 'echo', 'local'], { cwd: g.proj });
+    const here = sync(g.hc, ['run', '-m', 'check how dibs handles this', 'test', '--anywhere', '--', 'echo', 'local'], { cwd: g.proj });
     assert.equal(here.out, 'local\n');
     assert.match(here.err, /running here/);
   });
@@ -222,7 +222,7 @@ describe('a group where each machine joined with its own token', () => {
     fs.writeFileSync(rule, JSON.stringify({ stayOn: ['beta'] }));
     t.after(() => fs.rmSync(rule));
     const before = machinesOf(g.h0).jobs.length;
-    const r = sync(g.hc, ['run', 'test', '--on', 'alpha', '--', 'echo', 'no'], { cwd: path.join(g.proj, 'sub') });
+    const r = sync(g.hc, ['run', '-m', 'check how dibs handles this', 'test', '--on', 'alpha', '--', 'echo', 'no'], { cwd: path.join(g.proj, 'sub') });
     assert.equal(r.code, 2);
     assert.match(r.err, /\.dibs\.json keeps this project on beta, so it can't go to alpha/);
     assert.equal(machinesOf(g.h0).jobs.length, before, 'nothing was sent');
@@ -232,7 +232,7 @@ describe('a group where each machine joined with its own token', () => {
     const rule = path.join(g.proj, '.dibs.json');
     fs.writeFileSync(rule, JSON.stringify({ stayOn: ['beta'] }));
     t.after(() => fs.rmSync(rule));
-    const any = sync(g.hc, ['run', 'test', '--anywhere', '--', 'echo', 'ok'], { cwd: g.proj });
+    const any = sync(g.hc, ['run', '-m', 'check how dibs handles this', 'test', '--anywhere', '--', 'echo', 'ok'], { cwd: g.proj });
     assert.equal(any.out, 'ok\n', any.err);
     assert.match(any.err, /goes to beta/);
   });
@@ -241,10 +241,10 @@ describe('a group where each machine joined with its own token', () => {
     const rule = path.join(g.proj, 'sub', '.dibs.json');
     fs.writeFileSync(rule, JSON.stringify({ stayOn: [] }));
     t.after(() => fs.rmSync(rule));
-    const inner = sync(g.hc, ['run', 'test', '--on', 'beta', '--', 'echo', 'no'], { cwd: g.proj });
+    const inner = sync(g.hc, ['run', '-m', 'check how dibs handles this', 'test', '--on', 'beta', '--', 'echo', 'no'], { cwd: g.proj });
     assert.equal(inner.code, 2);
     assert.match(inner.err, /sub[\\/]\.dibs\.json keeps this project on the machine it lives on, so it can't go to beta/);
-    const home = sync(g.hc, ['run', 'test', '--anywhere', '--', 'echo', 'home'], { cwd: g.proj });
+    const home = sync(g.hc, ['run', '-m', 'check how dibs handles this', 'test', '--anywhere', '--', 'echo', 'home'], { cwd: g.proj });
     assert.equal(home.out, 'home\n');
     assert.match(home.err, /running here/);
   });
@@ -256,8 +256,8 @@ describe('dibs kick, mid-job', () => {
   before(async () => {
     g = await group(s, { invite: true, files: PROJECT });
     const m1 = path.join(tmp(s), 'pid1'), m2 = path.join(tmp(s), 'pid2');
-    toBeta = bg(s, g.hc, ['run', 'test', '--on', 'beta', '--', ...sleeper(m1)], { cwd: g.proj });
-    fromBeta = bg(s, g.hb, ['run', 'test', '--on', 'alpha', '--', ...sleeper(m2)], { cwd: g.proj });
+    toBeta = bg(s, g.hc, ['run', '-m', 'check how dibs handles this', 'test', '--on', 'beta', '--', ...sleeper(m1)], { cwd: g.proj });
+    fromBeta = bg(s, g.hb, ['run', '-m', 'check how dibs handles this', 'test', '--on', 'alpha', '--', ...sleeper(m2)], { cwd: g.proj });
     await until(() => toBeta.out.includes('started') && fromBeta.out.includes('started'));
     pids = [m1, m2].map(f => Number(fs.readFileSync(f, 'utf8')));
     kick = sync(g.h0, ['kick', 'beta'], PERSON);
@@ -298,7 +298,7 @@ describe('dibs kick, mid-job', () => {
     assert.equal(g.wb.exitCode, null, 'the kicked worker is still running');
     assert.equal(g.wb.out.match(/turned this machine away/g).length, 1);
     await until(() => machinesOf(g.h0).machines.some(x => x.name === 'beta'));
-    const again = sync(g.hc, ['run', 'test', '--on', 'beta', '--', 'echo', 'back'], { cwd: g.proj });
+    const again = sync(g.hc, ['run', '-m', 'check how dibs handles this', 'test', '--on', 'beta', '--', 'echo', 'back'], { cwd: g.proj });
     assert.equal(again.out, 'back\n', again.err);
   });
 });
@@ -320,11 +320,11 @@ test('the sender keeps the code even when the coordinator places it somewhere th
   // The fake coordinator lives in this process, so these can't block it with spawnSync.
   const j = bg(t, h, ['join', `127.0.0.1:${fake.address().port}`, 'tok', '--name', 'gamma'], PERSON);
   assert.equal(await j.done, 0, j.err);
-  const any = bg(t, h, ['run', 'test', '--anywhere', '--', 'echo', 'local'], { cwd: proj });
+  const any = bg(t, h, ['run', '-m', 'check how dibs handles this', 'test', '--anywhere', '--', 'echo', 'local'], { cwd: proj });
   assert.equal(await any.done, 0, any.err);
   assert.equal(any.out, 'local\n');
   assert.match(any.err, /keeps this project on alpha, so it can't go to beta; running here/);
-  const on = bg(t, h, ['run', 'test', '--on', 'alpha', '--', 'echo', 'no'], { cwd: proj });
+  const on = bg(t, h, ['run', '-m', 'check how dibs handles this', 'test', '--on', 'alpha', '--', 'echo', 'no'], { cwd: proj });
   assert.equal(await on.done, 2);
   assert.deepEqual(hits.filter(x => !/^(GET \/hello|POST \/place)$/.test(x)), [], 'no job was created and nothing was uploaded');
 });

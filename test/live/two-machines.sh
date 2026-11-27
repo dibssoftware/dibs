@@ -100,31 +100,31 @@ P=$T/proj; mkdir -p "$P"; (cd "$P" && git init -q && echo hi > a.txt && git add 
 both() { d machines 2>&1 | grep -q "2 machines taking jobs"; }
 until_ 30 both && ok "dibs machines here lists both machines ($VMNAME and mac)" || bad "dibs machines lists both" "$(d machines 2>&1)"
 
-out=$(cd "$P" && d run test --on "$VMNAME" -m live -- sh -c 'uname -s; echo shipped > made.txt; echo to-stderr >&2; exit 3' 2>&1); code=$?
+out=$(cd "$P" && d run test --on "$VMNAME" -m "live two-machine check" -- sh -c 'uname -s; echo shipped > made.txt; echo to-stderr >&2; exit 3' 2>&1); code=$?
 check "--on the VM: it runs on Linux" grep -q Linux <<<"$out"
 check "--on the VM: its stderr comes back" grep -q to-stderr <<<"$out"
 check "--on the VM: its exit code comes back (3, got $code)" test "$code" = 3
 
 rm -f "$P/made.txt"
-out=$(cd "$P" && d run test --on "$VMNAME" --bring made.txt -m live -- sh -c 'echo shipped > made.txt' 2>&1); code=$?
+out=$(cd "$P" && d run test --on "$VMNAME" --bring made.txt -m "live two-machine check" -- sh -c 'echo shipped > made.txt' 2>&1); code=$?
 check "--bring: the file the job made comes back (exit $code)" grep -q shipped "$P/made.txt"
 
-out=$(vm "cd /home/user && mkdir -p livep && cd livep && git init -q 2>/dev/null; echo x > x && node $VM_APP/bin/dibs.mjs run test --on mac -m live -- uname -s" 2>&1); code=$?
+out=$(vm "cd /home/user && mkdir -p livep && cd livep && git init -q 2>/dev/null; echo x > x && node $VM_APP/bin/dibs.mjs run test --on mac -m 'live check from the VM' -- uname -s" 2>&1); code=$?
 check "from the VM --on mac: it runs here, on Darwin" grep -q Darwin <<<"$out"
 check "from the VM --on mac: exit 0 (got $code)" test "$code" = 0
 
-out=$(cd "$P" && d run test --anywhere -m live -- sh -c 'echo anywhere-ran' 2>&1); code=$?
+out=$(cd "$P" && d run test --anywhere -m "live two-machine check" -- sh -c 'echo anywhere-ran' 2>&1); code=$?
 check "--anywhere: it runs somewhere and exits 0 (got $code)" sh -c "test $code = 0 && echo \"\$0\" | grep -q anywhere-ran" "$out"
 
 # A worker that dies mid-job: the sender hears 77 (it may have run).
-(cd "$P" && d run test --on "$VMNAME" -m live -- sh -c 'echo started; sleep 120' > "$T/77.out" 2>&1; echo "$?" > "$T/77.code") &
+(cd "$P" && d run test --on "$VMNAME" -m "live two-machine check" -- sh -c 'echo started; sleep 120' > "$T/77.out" 2>&1; echo "$?" > "$T/77.code") &
 until_ 60 grep -q started "$T/77.out" || bad "the long job starts on the VM" "$(cat "$T/77.out")"
 vm "pkill -9 -f '[d]ibs-live/bin/dibs.mjs worker'; pkill -9 -f 'sleep 120'" >/dev/null 2>&1
 until_ 60 test -s "$T/77.code"
 check "a worker killed mid-job: the sender exits 77 (got $(cat "$T/77.code" 2>/dev/null))" test "$(cat "$T/77.code" 2>/dev/null)" = 77
 
 vm "node $VM_APP/bin/dibs.mjs kick mac" > "$T/kick.log" 2>&1
-out=$(cd "$P" && d run test --on "$VMNAME" -m live -- true 2>&1); code=$?
+out=$(cd "$P" && d run test --on "$VMNAME" -m "live two-machine check" -- true 2>&1); code=$?
 check "kicked: this machine can't send any more (exit $code)" test "$code" != 0
 gone() { ! vm "node $VM_APP/bin/dibs.mjs machines" 2>&1 | grep -q '^ *mac '; }
 check "kicked: the VM's dibs machines no longer lists mac" until_ 20 gone
@@ -146,13 +146,13 @@ until_ 30 grep -q "on-demand machines:" "$T/serve.log" || { bad "coordinator her
 eval "DIBS_HOME=$S node \"$BIN\" $(DIBS_HOME=$C node "$BIN" invite sender | grep -o 'dibs join .*' | sed 's/^dibs //')" >/dev/null
 s() { DIBS_HOME=$S node "$BIN" "$@"; }
 t0=$(date +%s)
-out=$(cd "$P" && s run test --on boat-1 -m live -- sh -c 'uname -s; exit 4' 2>&1); code=$?
+out=$(cd "$P" && s run test --on boat-1 -m "live two-machine check" -- sh -c 'uname -s; exit 4' 2>&1); code=$?
 check "--on boat-1 wakes it and runs there ($(( $(date +%s) - t0 ))s, exit $code)" sh -c "test $code = 4 && echo \"\$0\" | grep -q Linux" "$out"
 check "dibs stops it once its queue is empty" until_ 120 stopped
 
 if [ $TEMP = 1 ]; then
   echo "# part 3: a job too big for boat-1 (which says it has 2 GB here) gets a small VM made for it"
-  out=$(cd "$P" && s run test --on boat-1 --mem 3G -m live -- sh -c 'nproc; grep MemTotal /proc/meminfo' 2>&1); code=$?
+  out=$(cd "$P" && s run test --on boat-1 --mem 3G -m "live two-machine check" -- sh -c 'nproc; grep MemTotal /proc/meminfo' 2>&1); code=$?
   check "the job runs on the VM made for it (exit $code)" grep -q MemTotal <<<"$out"
   NEW=$(grep -ho '"act":"create"[^}]*"id":"bx_[a-z0-9]*"' "$C/events.jsonl" | grep -o 'bx_[a-z0-9]*' | tail -1)
   check "it was made small" grep -q '"type":"small"' "$C/events.jsonl"

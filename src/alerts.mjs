@@ -40,6 +40,7 @@ import { useHint } from './diskuse.mjs';
 import { underLock, heldBy } from './lock.mjs';
 import { now, bytes, clock, gb, die } from './util.mjs';
 import { dim, red, amber, wrap } from './style.mjs';
+import { described } from './declare.mjs';
 
 export const FILE = path.join(HOME, 'alerts.json');
 // The throttle watcher's notes on the machine (src/cool.mjs noteCpu).
@@ -100,7 +101,7 @@ export function stamp(at, t = now()) {
   return `${day} ${clock(at)}`;
 }
 
-const what = x => (x.purpose || x.cmd || (x.res || []).join(', ') || 'a job').replace(/\s+/g, ' ').slice(0, 70);
+const what = x => described(x).replace(/\s+/g, ' ').slice(0, 70);
 const job = x => `${x.who}'s #${x.id} (${what(x)})`;
 const personWaits = q => q.prio === 'urgent' || q.prio === 'high' || typeof q.by === 'number';
 const isDeploy = res => (res || []).some(r => r === 'deploy' || r.startsWith('deploy-') || r.startsWith('deploy:'));
@@ -330,7 +331,7 @@ export function detect({ s, cfg, hist, m, t, st, users }) {
   for (const [k, g] of failed) {
     const loud = g.cmd && g.n >= REPEATS;
     out.push({ id: `failed:${hash(k)}`, cause: 'ended', level: loud ? 'warn' : 'note', at: g.first, last: g.at, who: g.who, ...(!loud && { quiet: true }),
-      title: `${g.who}'s ${what(g)} failed${g.n > 1 ? ` ${g.n} times in a row, last` : ''} at ${stamp(g.at, t)} (exit ${g.code})`,
+      title: `${g.who}'s run "${what(g)}" failed${g.n > 1 ? ` ${g.n} times in a row, last` : ''} at ${stamp(g.at, t)} (exit ${g.code})`,
       fix: `${g.who} is the one to fix it; this closes when the same command passes.` });
   }
 

@@ -24,14 +24,14 @@ macOS and Linux, with Node 22.23.4 or newer. No sudo and no dependencies. The in
 An agent puts `dibs run` in front of anything that would collide. It waits for its turn and hands it on the moment the command ends, however it ends. Everything else still runs at once.
 
 ```bash
-dibs run test -- npm test                      # wait for a turn at the test runner, then run the tests
-dibs run sim -- ./ui-test.sh                   # the iPhone simulator, one agent at a time
+dibs run test -m "login tests after the redirect fix" -- npm test   # wait for a turn at the test runner, then run the tests
+dibs run sim -m "check the new onboarding screens" -- ./ui-test.sh   # the iPhone simulator, one agent at a time
 dibs                                           # the board: who has what, who's next, how much memory is left
 dibs tell web-app "use the staging database"   # a message that reaches that agent on its next step
 dibs question "Ship build 123?" --options yes,no --recommend yes --one-way "testers get it at once"
 ```
 
-The last line is the only kind of question that reaches you. Agents decide anything that can be undone themselves, and dibs keeps a record of who did what.
+Every run says in plain words what it's for (`-m`), and that's what you see on the board, the page and your phone, not `npm test`. dibs turns away a run without it. The last line is the only kind of question that reaches you. Agents decide anything that can be undone themselves, and dibs keeps a record of who did what.
 
 With `dibs guard install`, an agent that forgets gets turned away with the exact `dibs run` line to use instead. Nothing is approved on your behalf.
 

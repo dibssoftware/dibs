@@ -48,7 +48,7 @@ export function dibsMd(root = ROOT) {
     `Written by dibs ${VERSION} when it was installed here, and rewritten on every install and upgrade, so edits don't last.`,
     `Docs: https://dibs.cc, and ${path.join(root, 'README.md')}. Every command: \`dibs help all\`.`,
     '',
-    body || 'Run builds, tests, simulators and deploys through dibs: `dibs run <resource> -m "why" -- <command>`. `dibs help` lists everything.',
+    body || 'Run builds, tests, simulators and deploys through dibs: `dibs run <resource> -m "<what this does and why, in plain words>" -- <command>`. `dibs help` lists everything.',
     '',
   ].join('\n');
 }

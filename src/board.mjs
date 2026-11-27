@@ -14,6 +14,7 @@ import { remoteConf, call } from './remote.mjs';
 import { bytes, dur, gb, clock, now, holder, when } from './util.mjs';
 import { short, isFiles, sameAgent } from './files.mjs';
 import { named, about, minutes, usingText, nextText, stuckFor, heldByLoad } from './plain.mjs';
+import { described } from './declare.mjs';
 
 // Why a waiter isn't running, short enough for its board row: the rule and
 // what it's stuck on (a file lease's path, a bucket's name). Disk says the
@@ -55,13 +56,13 @@ export function boardOf(s, cfg, hist, t = now(), me = null) {
     held: [...s.leases].sort((a, b) => a.start - b.start).map(l => ({
       res: l.res.map(r => short(r)), who: l.who, label: l.label, agentId: l.agentId, for: t - l.start, left: remaining(l, hist, t), idle: idleFor(l, t),
       stuck: s.queue.some(q => q.pid) && stuckFor(l, t) > 0,
-      prio: l.prio, paused: pauseLabel(l) || null, alongside: alongsideLabel(l) || (l.breaker ? BREAKER_LINE : l.quick ? QUICK_LINE : null), owner: ownerLabel(l) || null, purpose: l.purpose, cmd: l.cmd ? l.cmd.slice(0, 40) : null,
+      prio: l.prio, paused: pauseLabel(l) || null, alongside: alongsideLabel(l) || (l.breaker ? BREAKER_LINE : l.quick ? QUICK_LINE : null), owner: ownerLabel(l) || null, purpose: described(l, cfg), cmd: l.cmd ? l.cmd.slice(0, 40) : null,
       mem: l.mem, use: l.use?.mem ?? null, over: overBy(l) > 0, grew: grewLine(l) || null, ...you(l) })),
     waiting: [...s.queue].sort(byRank(hist, t)).map(q => ({
       res: q.res.map(r => short(r)), who: q.who, label: q.label, agentId: q.agentId, waited: t - q.enq, in: fc.has(q.id) ? fc.get(q.id) - t : null,
       prio: q.prio, owner: ownerLabel(q) || null, due: q.by ? q.by - t : null, yielded: q.yieldRank != null, kept: !q.pid, holds: q.holding?.res.map(r => short(r)) || null,
       blocked: q.pid ? waitingOn(s, q, cfg, hist, t) : null, capped: cappedLine(q) || null,
-      purpose: q.purpose, ...you(q) })),
+      purpose: described(q, cfg), ...you(q) })),
     free: Object.keys(cfg.resources).map(r => {
       // A per-project resource is free for other projects up to its cap across them (src/schedule.mjs roomFor).
       const c = resCfg(cfg, r), slots = c.exclusiveBy === 'repo' ? c.across ?? c.slots : c.slots;
@@ -96,18 +97,18 @@ export function boardLines(b, t = now(), age = 0, yours = x => x.you) {
   if (b.held.length) {
     out.push('', 'HELD');
     for (const l of b.held)
-      out.push(`  ${l.res.join(',').padEnd(14)} ${holder(l, tag).padEnd(28)} ${dur(l.for + age).padStart(7)}`
+      out.push(`  ${l.res.join(',').padEnd(14)} ${holder(l, tag).padEnd(28)} ${dur(l.for + age).padStart(7)}${l.purpose ? `  "${l.purpose}"` : ''}`
         + `${l.left != null ? `  ~${dur(l.left - age)} left` : ''}${l.prio && l.prio !== 'normal' ? `  [${l.prio}]` : ''}${l.owner ? `  [${l.owner}]` : ''}${l.idle ? `  [idle ${dur(l.idle + age)}${l.stuck ? ', may be stuck' : ''}]` : ''}${l.paused ? `  [${l.paused}]` : ''}${l.alongside ? `  [${l.alongside}]` : ''}`
         + `${l.over ? `  [over: using ${gb(l.use)} of ${gb(l.mem)}]` : l.grew ? `  [${l.grew}]` : ''}`
-        + `${l.purpose ? `  "${l.purpose}"` : ''}${l.cmd ? `  ${l.cmd}` : '  (hold)'}${you(l)}`);
+        + `${l.cmd ? `  ${l.cmd}` : '  (hold)'}${you(l)}`);
   }
   if (b.waiting.length) {
     out.push('', "QUEUE (in the order they'll go)");
     b.waiting.forEach((q, i) => {
       const flags = [q.prio && q.prio !== 'normal' ? q.prio : '', q.owner || '', q.holds ? `holds ${q.holds.join(',')}, goes first` : '', q.blocked || '', q.capped || '', q.due != null ? `due ${clock(t - age + q.due)}` : '',
         q.yielded ? 'let ahead' : '', q.kept ? 'place kept' : ''].filter(Boolean).join(', ');
-      out.push(`  ${String(i + 1).padStart(2)} ${q.res.join(',').padEnd(11)} ${holder(q, tag).padEnd(28)} waited ${dur(q.waited + age).padStart(6)}`
-        + `${q.in != null ? `  starts ~${clock(t - age + q.in)}` : ''}${flags ? `  [${flags}]` : ''}${q.purpose ? `  "${q.purpose}"` : ''}${you(q)}`);
+      out.push(`  ${String(i + 1).padStart(2)} ${q.res.join(',').padEnd(11)} ${holder(q, tag).padEnd(28)} waited ${dur(q.waited + age).padStart(6)}${q.purpose ? `  "${q.purpose}"` : ''}`
+        + `${q.in != null ? `  starts ~${clock(t - age + q.in)}` : ''}${flags ? `  [${flags}]` : ''}${you(q)}`);
     });
   }
   // An id typed from here can be someone else's: acting on it takes the owner by name (src/override.mjs).
@@ -195,7 +196,7 @@ export function elsewhereLines(r, rc, me, t = now()) {
     out.push('', 'SENT BETWEEN MACHINES');
     for (const j of jobs)
       out.push(`  ${j.res.join(',').padEnd(14)} ${(j.agent || j.who).padEnd(20)} ${`${j.from} -> ${j.machine}`.padEnd(24)} ${j.state.padEnd(9)} ${dur(r.now - j.created).padStart(6)}`
-        + `${j.purpose ? `  "${j.purpose}"` : ''}  ${j.cmd.join(' ').slice(0, 40)}`);
+        + `  "${described(j)}"  ${j.cmd.join(' ').slice(0, 40)}`);
   }
   if (out.length) out.push('');
   return out;

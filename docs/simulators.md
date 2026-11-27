@@ -3,9 +3,9 @@
 `sim` is the one shared booted simulator, the one other sessions screenshot. `sim-own` gives your command a simulator nobody else touches:
 
 ```bash
-dibs run sim-own -- sh -c 'xcrun simctl install "$SIM" App.app && xcrun simctl launch "$SIM" com.example.app'
-dibs run sim-own,xcode-build -- sh -c 'xcodebuild test -scheme App -destination "id=$SIM"'   # single quotes: $SIM is set inside the run, not in your shell
-dibs hold sim-own --for 20m        # keep one booted across tool calls; it prints the udid
+dibs run sim-own -m "install and open today's build" -- sh -c 'xcrun simctl install "$SIM" App.app && xcrun simctl launch "$SIM" com.example.app'
+dibs run sim-own,xcode-build -m "UI tests for the checkout flow" -- sh -c 'xcodebuild test -scheme App -destination "id=$SIM"'   # single quotes: $SIM is set inside the run, not in your shell
+dibs hold sim-own --for 20m -m "try the onboarding flow by hand"   # keep one booted across tool calls; it prints the udid
 dibs sims                          # the pool: devices, who has them, disk they use
 dibs sims prune                    # delete the idle ones
 ```

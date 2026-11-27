@@ -39,9 +39,9 @@ test('five runs from one session submitted at once under its own hold: never mor
   const script = `
 import { spawn, spawnSync } from 'node:child_process';
 const dibs = args => spawn(process.execPath, [${JSON.stringify(BIN)}, ...args], { stdio: ['ignore', 'ignore', 'pipe'] });
-const hold = spawnSync(process.execPath, [${JSON.stringify(BIN)}, 'hold', 'pw', '--for', '5m', '-m', 'suite'], { encoding: 'utf8' });
+const hold = spawnSync(process.execPath, [${JSON.stringify(BIN)}, 'hold', 'pw', '--for', '5m', '-m', 'suite for this check'], { encoding: 'utf8' });
 if (hold.status !== 0) { console.error('hold: ' + hold.stderr); process.exit(9); }
-const runs = Array.from({ length: 5 }, () => dibs(['run', 'pw', '--', 'sh', '-c', ${JSON.stringify(job)}]));
+const runs = Array.from({ length: 5 }, () => dibs(['run', '-m', 'check how dibs handles this', 'pw', '--', 'sh', '-c', ${JSON.stringify(job)}]));
 const codes = await Promise.all(runs.map(p => new Promise(r => { let err = ''; p.stderr.on('data', d => (err += d)); p.on('exit', c => r([c, err])); })));
 spawnSync(process.execPath, [${JSON.stringify(BIN)}, 'release', 'pw']);
 console.log(JSON.stringify(codes));`;

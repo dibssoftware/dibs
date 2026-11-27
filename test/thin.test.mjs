@@ -30,7 +30,7 @@ function thin(t, home, args, opts = {}) {
 }
 // Something to wait behind: a hold on deploy (one slot) by another agent.
 function block(home) {
-  const r = sync(home, ['hold', 'deploy', '--for', '10m', '-m', 'blocking'], { agent: 'other' });
+  const r = sync(home, ['hold', 'deploy', '--for', '10m', '-m', 'blocking for this check'], { agent: 'other' });
   assert.equal(r.code, 0, r.err);
 }
 const unblock = home => assert.equal(sync(home, ['release', 'deploy'], { agent: 'other' }).code, 0);
@@ -59,7 +59,7 @@ for (const sh of ['/bin/sh', '/bin/dash']) {
     const home = tmp(t);
     stopBroker(t, home);
     block(home);
-    const p = thin(t, home, ['run', 'deploy', '-m', 'thin', '--', 'sh', '-c', 'echo ran; sleep 3'], { sh });
+    const p = thin(t, home, ['run', 'deploy', '-m', 'thin for this check', '--', 'sh', '-c', 'echo ran; sleep 3'], { sh });
     await inLine(home, p);
     assert.ok(alive(state(home).broker.pid));
     unblock(home);
@@ -78,7 +78,7 @@ for (const sh of ['/bin/sh', '/bin/dash']) {
     stopBroker(t, home);
     block(home);
     for (const [sig, code] of [['SIGINT', 130], ['SIGTERM', 143], ['SIGHUP', 129]]) {
-      const p = thin(t, home, ['run', 'deploy', '--', 'true'], { sh });
+      const p = thin(t, home, ['run', '-m', 'check how dibs handles this', 'deploy', '--', 'true'], { sh });
       await inLine(home, p);
       // Blocked in its read, as a waiter is nearly all the time: nothing of its own running.
       await until(() => !spawnSync('pgrep', ['-P', String(p.pid)]).stdout.toString().trim());
@@ -102,9 +102,9 @@ test('kill -9 of a waiter, thin or in Node: its place leaves the line at the nex
   const home = tmp(t);
   stopBroker(t, home);
   block(home);
-  const p = thin(t, home, ['run', 'deploy', '--', 'true'], { agent: 'thin' });
+  const p = thin(t, home, ['run', '-m', 'check how dibs handles this', 'deploy', '--', 'true'], { agent: 'thin' });
   await inLine(home, p);
-  const fat = spawn(process.execPath, [BIN, 'run', 'deploy', '--', 'true'], { env: env(home, { agent: 'fat' }), stdio: 'ignore' });
+  const fat = spawn(process.execPath, [BIN, 'run', '-m', 'check how dibs handles this', 'deploy', '--', 'true'], { env: env(home, { agent: 'fat' }), stdio: 'ignore' });
   track(t, fat);
   await until(() => entry(home, fat.pid));
   const ids = [entry(home, p.pid).id, entry(home, fat.pid).id];
@@ -121,10 +121,10 @@ test('a thin waiter and an in-process one take turns in arrival order', async t 
   const home = tmp(t);
   stopBroker(t, home);
   block(home);
-  const fat = spawn(process.execPath, [BIN, 'run', 'deploy', '--', 'sleep', '1'], { env: env(home, { agent: 'fat' }), stdio: 'ignore' });
+  const fat = spawn(process.execPath, [BIN, 'run', '-m', 'check how dibs handles this', 'deploy', '--', 'sleep', '1'], { env: env(home, { agent: 'fat' }), stdio: 'ignore' });
   track(t, fat);
   await until(() => entry(home, fat.pid));
-  const p = thin(t, home, ['run', 'deploy', '--', 'true'], { agent: 'thin' });
+  const p = thin(t, home, ['run', '-m', 'check how dibs handles this', 'deploy', '--', 'true'], { agent: 'thin' });
   await inLine(home, p);
   unblock(home);
   assert.equal(await fat.done, 0);
@@ -137,12 +137,12 @@ test('a thin waiter past --max-wait exits 75 and keeps its place', async t => {
   const home = tmp(t);
   stopBroker(t, home);
   block(home);
-  const p = thin(t, home, ['run', 'deploy', '--max-wait', '2s', '--', 'true']);
+  const p = thin(t, home, ['run', '-m', 'check how dibs handles this', 'deploy', '--max-wait', '2s', '--', 'true']);
   await inLine(home, p);
   const id = entry(home, p.pid).id;
   assert.equal(await p.done, 75);
   assert.match(flat(p.err), /gave up after .* Your command did NOT run \(exit 75/);
-  assert.match(p.err, /dibs run deploy --max-wait 2s -- true/);
+  assert.match(p.err, /dibs run -m 'check how dibs handles this' deploy --max-wait 2s -- true/);
   const q = state(home).queue.find(x => x.id === id);
   assert.ok(q && q.pid === null && q.keepUntil, 'place kept');
 });
@@ -150,7 +150,7 @@ test('a thin waiter past --max-wait exits 75 and keeps its place', async t => {
 test('--no-wait through the thin path never reaches the broker', async t => {
   const home = tmp(t);
   block(home);
-  const p = thin(t, home, ['run', 'deploy', '--no-wait', '--', 'true']);
+  const p = thin(t, home, ['run', '-m', 'check how dibs handles this', 'deploy', '--no-wait', '--', 'true']);
   assert.equal(await p.done, 75);
   assert.match(flat(p.err), /--no-wait doesn't wait/);
   assert.equal(state(home).broker, undefined);
@@ -160,9 +160,9 @@ test('a thin waiter short of disk waits, and at its wait limit exits 74', async 
   const home = tmp(t);
   stopBroker(t, home);
   // A hold on something else, so the state is there to read; disk alone holds the waiter.
-  assert.equal(sync(home, ['hold', 't', '--for', '10m'], { agent: 'other' }).code, 0);
+  assert.equal(sync(home, ['hold', '-m', 'check how dibs handles this', 't', '--for', '10m'], { agent: 'other' }).code, 0);
   const low = { env: { DIBS_FAKE_MACHINE: JSON.stringify({ diskFree: 1024 ** 3, swapUsed: 0, memFree: 90, load: 0 }) } };
-  const p = thin(t, home, ['run', 'deploy', '--disk', '2G', '--max-wait', '15s', '--', 'true'], low);
+  const p = thin(t, home, ['run', '-m', 'check how dibs handles this', 'deploy', '--disk', '2G', '--max-wait', '15s', '--', 'true'], low);
   await inLine(home, p);
   assert.equal(await p.done, 74);
   assert.match(flat(p.err), /gave up after .* not enough free disk: 1\.0 GB free, it needs 5\.0 GB: the 5\.0 GB dibs keeps free; --disk 2\.0 GB doesn't lower that.*\. .*did NOT run \(exit 74\)/);
@@ -172,7 +172,7 @@ test('the owner stopping a thin waiter ends it with 143', async t => {
   const home = tmp(t);
   stopBroker(t, home);
   block(home);
-  const p = thin(t, home, ['run', 'deploy', '--', 'true']);
+  const p = thin(t, home, ['run', '-m', 'check how dibs handles this', 'deploy', '--', 'true']);
   await inLine(home, p);
   const r = sync(home, ['stop', String(entry(home, p.pid).id)], PERSON);
   assert.equal(r.code, 0, r.err);
@@ -184,7 +184,7 @@ test('inside Claude Code, the run a thin waiter becomes is not taken for its own
   const home = tmp(t);
   stopBroker(t, home);
   block(home);
-  const p = thin(t, home, ['run', 'deploy', '--', 'echo', 'ran'], { env: { CLAUDECODE: '1', CLAUDE_CODE_SESSION_ID: 's1' } });
+  const p = thin(t, home, ['run', '-m', 'check how dibs handles this', 'deploy', '--', 'echo', 'ran'], { env: { CLAUDECODE: '1', CLAUDE_CODE_SESSION_ID: 's1' } });
   await inLine(home, p);
   unblock(home);
   assert.equal(await p.done, 0, p.err);
@@ -193,7 +193,7 @@ test('inside Claude Code, the run a thin waiter becomes is not taken for its own
 
 test('a thin hold with nothing in its way reserves at once', async t => {
   const home = tmp(t);
-  const p = thin(t, home, ['hold', 'deploy', '-m', 'mine'], { agent: 'me' });
+  const p = thin(t, home, ['hold', 'deploy', '-m', 'mine for this check'], { agent: 'me' });
   assert.equal(await p.done, 0, p.err);
   assert.match(flat(p.out), /Reserved for you until/);
   assert.ok(state(home).leases.some(l => l.kind === 'hold' && l.who === 'me'));
@@ -203,7 +203,7 @@ test('a thin hold waits, then reserves and returns', async t => {
   const home = tmp(t);
   stopBroker(t, home);
   block(home);
-  const p = thin(t, home, ['hold', 'deploy', '-m', 'mine'], { agent: 'me' });
+  const p = thin(t, home, ['hold', 'deploy', '-m', 'mine for this check'], { agent: 'me' });
   await inLine(home, p);
   unblock(home);
   assert.equal(await p.done, 0, p.err);
@@ -221,7 +221,7 @@ test('a broker killed with waiters in line: one waiter starts another, and every
   const opts = { env: { PATH: `${shim}:${process.env.PATH}` } };
   block(home);
   const ps = [];
-  for (let i = 0; i < 6; i++) ps.push(thin(t, home, ['run', 'deploy', '--', 'true'], { ...opts, agent: `w${i}` }));
+  for (let i = 0; i < 6; i++) ps.push(thin(t, home, ['run', '-m', 'check how dibs handles this', 'deploy', '--', 'true'], { ...opts, agent: `w${i}` }));
   await until(() => ps.every(p => waitingThin(home, p)));
   // Wait until the broker has every FIFO open, so each shell sees it die.
   await new Promise(r => setTimeout(r, 2000));
@@ -241,7 +241,7 @@ test('every second a thin waiter waited is named in its start event, across a br
   const home = tmp(t);
   stopBroker(t, home);
   block(home);
-  const p = thin(t, home, ['run', 'deploy', '--', 'true']);
+  const p = thin(t, home, ['run', '-m', 'check how dibs handles this', 'deploy', '--', 'true']);
   await inLine(home, p);
   await settled(p);
   await new Promise(r => setTimeout(r, 2000));
@@ -281,7 +281,7 @@ test('a broker that steps down for a new version of dibs says so, and its waiter
   for (const d of ['bin', 'src', 'test']) fs.cpSync(path.join(path.dirname(BIN), '..', d), path.join(copy, d), { recursive: true });
   const bin = path.join(copy, 'bin', 'dibs.mjs');
   block(home);
-  const p = spawn('/bin/sh', [path.join(copy, 'src', 'thin.sh'), bin, 'run', 'deploy', '--', 'true'], { env: env(home), stdio: ['ignore', 'pipe', 'pipe'] });
+  const p = spawn('/bin/sh', [path.join(copy, 'src', 'thin.sh'), bin, 'run', '-m', 'check how dibs handles this', 'deploy', '--', 'true'], { env: env(home), stdio: ['ignore', 'pipe', 'pipe'] });
   p.out = ''; p.err = '';
   p.stdout.on('data', d => (p.out += d));
   p.stderr.on('data', d => (p.err += d));
@@ -301,7 +301,7 @@ test('with the broker unable to start, a thin waiter waits in Node within second
   fs.mkdirSync(path.join(home, 'ctl'));
   fs.writeFileSync(path.join(home, 'ctl', 'x'), '');
   const t0 = Date.now();
-  const p = thin(t, home, ['run', 'deploy', '--', 'echo', 'ran']);
+  const p = thin(t, home, ['run', '-m', 'check how dibs handles this', 'deploy', '--', 'echo', 'ran']);
   // Waiting in Node now: the same place, its own pid no longer a shell's FIFO.
   // (Its first look is Node too, as the shell itself, before it tries the broker: the fallback is after that.)
   const inNode = () => { const q = state(home).queue.find(x => x.pid === p.pid); return q && !q.wake && asNode(p.pid); };
@@ -313,7 +313,7 @@ test('with the broker unable to start, a thin waiter waits in Node within second
   assert.ok(events(home).some(e => e.kind === 'thin' && /no broker could be started: waiting in Node/.test(e.why) && e.who === 'tester'));
   // The next waiter doesn't try again: it goes to Node at once.
   const t1 = Date.now();
-  const q2 = thin(t, home, ['run', 'deploy', '--', 'true'], { agent: 'second' });
+  const q2 = thin(t, home, ['run', '-m', 'check how dibs handles this', 'deploy', '--', 'true'], { agent: 'second' });
   await until(() => { const q = entry(home, q2.pid); return q && !q.wake && asNode(q2.pid); }, 30e3);
   assert.ok(Date.now() - t1 < 10e3, `second fell back after ${Date.now() - t1} ms`);
   unblock(home);
@@ -350,7 +350,7 @@ test('a broker that dies and cannot be restarted: its waiters move to Node withi
   const home = tmp(t);
   stopBroker(t, home);
   block(home);
-  const p = thin(t, home, ['run', 'deploy', '--', 'echo', 'ran']);
+  const p = thin(t, home, ['run', '-m', 'check how dibs handles this', 'deploy', '--', 'echo', 'ran']);
   await inLine(home, p);
   await new Promise(r => setTimeout(r, 2000));   // a tick or so, so the broker has the FIFO open
   // From now on every broker dies at start.
@@ -371,7 +371,7 @@ test('a stuck broker is replaced by the throttle watcher, and its waiters go on'
   const home = tmp(t);
   stopBroker(t, home);
   block(home);
-  const p = thin(t, home, ['run', 'deploy', '--', 'echo', 'ran']);
+  const p = thin(t, home, ['run', '-m', 'check how dibs handles this', 'deploy', '--', 'echo', 'ran']);
   await inLine(home, p);
   await settled(p);
   // Stuck: alive, holding the FIFO, and not beating for over 30 s.
@@ -410,12 +410,12 @@ test('a broker slow to start isn\'t taken for broken: the next waiter waits thro
   stopBroker(t, home);
   block(home);
   // Given 1 ms to open its FIFO, every broker is slow.
-  const first = thin(t, home, ['run', 'deploy', '--', 'true'], { env: { DIBS_BROKER_START_WAIT: '1' } });
+  const first = thin(t, home, ['run', '-m', 'check how dibs handles this', 'deploy', '--', 'true'], { env: { DIBS_BROKER_START_WAIT: '1' } });
   // Its first look is Node too, as the shell itself: wait for the word on the broker, not for Node.
   await until(() => events(home).some(e => e.kind === 'thin' && /start/.test(e.why)), 60e3);
   assert.ok(events(home).some(e => e.kind === 'thin' && /slow to start/.test(e.why)), JSON.stringify(events(home).filter(e => e.kind === 'thin')));
   assert.ok(!fs.existsSync(path.join(home, 'broker.broken')), 'not marked broken');
-  const second = thin(t, home, ['run', 'deploy', '--', 'true'], { agent: 'second' });
+  const second = thin(t, home, ['run', '-m', 'check how dibs handles this', 'deploy', '--', 'true'], { agent: 'second' });
   await inLine(home, second);
   unblock(home);
   assert.equal(await first.done, 0, first.err);
@@ -426,7 +426,7 @@ test('a stuck broker is replaced within a minute of one that couldn\'t start', a
   const home = tmp(t);
   stopBroker(t, home);
   block(home);
-  const p = thin(t, home, ['run', 'deploy', '--', 'echo', 'ran']);
+  const p = thin(t, home, ['run', '-m', 'check how dibs handles this', 'deploy', '--', 'echo', 'ran']);
   await inLine(home, p);
   await settled(p);
   const old = state(home).broker.pid;
@@ -453,7 +453,7 @@ test('a broker stuck while holding the state lock is replaced in seconds, not af
   const home = tmp(t);
   stopBroker(t, home);
   block(home);
-  const p = thin(t, home, ['run', 'deploy', '--', 'echo', 'ran']);
+  const p = thin(t, home, ['run', '-m', 'check how dibs handles this', 'deploy', '--', 'echo', 'ran']);
   await inLine(home, p);
   await settled(p);
   const old = state(home).broker.pid;
@@ -481,7 +481,7 @@ test('the broker exits once nobody waits', async t => {
   stopBroker(t, home);
   block(home);
   const opts = { env: { DIBS_BROKER_IDLE: '1000' } };
-  const p = thin(t, home, ['run', 'deploy', '--', 'true'], opts);
+  const p = thin(t, home, ['run', '-m', 'check how dibs handles this', 'deploy', '--', 'true'], opts);
   await inLine(home, p);
   const b = state(home).broker.pid;
   unblock(home);
@@ -492,7 +492,7 @@ test('the broker exits once nobody waits', async t => {
 
 test('run --lease refuses a lease that is not this process\'s', async t => {
   const home = tmp(t);
-  const r = sync(home, ['run', '--lease', '999', 'deploy', '--', 'true']);
+  const r = sync(home, ['run', '-m', 'check how dibs handles this', '--lease', '999', 'deploy', '--', 'true']);
   assert.equal(r.code, 75);
   assert.match(flat(r.err), /did NOT run/);
 });
@@ -500,7 +500,7 @@ test('run --lease refuses a lease that is not this process\'s', async t => {
 test('waiters in other states don\'t wake a broker: nothing is started for an in-process wait', async t => {
   const home = tmp(t);
   block(home);
-  const fat = spawn(process.execPath, [BIN, 'run', 'deploy', '--', 'true'], { env: env(home), stdio: 'ignore' });
+  const fat = spawn(process.execPath, [BIN, 'run', '-m', 'check how dibs handles this', 'deploy', '--', 'true'], { env: env(home), stdio: 'ignore' });
   track(t, fat);
   await until(() => entry(home, fat.pid));
   await new Promise(r => setTimeout(r, 1500));   // a poll or so: long enough for a broker to have been started, if anything would
@@ -513,7 +513,7 @@ test('waiters in other states don\'t wake a broker: nothing is started for an in
 test('nothing is left behind: execFileSync of the thin shell with a bad flag exits 2 and removes its FIFO', t => {
   const home = tmp(t);
   let code = 0;
-  try { execFileSync('/bin/sh', [THIN, BIN, 'run', 'deploy', '--bogus', '--', 'true'], { env: env(home), stdio: 'ignore' }); } catch (e) { code = e.status; }
+  try { execFileSync('/bin/sh', [THIN, BIN, 'run', '-m', 'check how dibs handles this', 'deploy', '--bogus', '--', 'true'], { env: env(home), stdio: 'ignore' }); } catch (e) { code = e.status; }
   assert.equal(code, 2);
   const w = path.join(home, 'w');
   assert.deepEqual(fs.existsSync(w) ? fs.readdirSync(w) : [], []);
@@ -536,7 +536,7 @@ test('with "waits": "thin", dibs run waits as a shell, through a link too', asyn
   block(home);
   const link = path.join(tmp(t, 'bin'), 'dibs');
   fs.symlinkSync(BIN, link);
-  const p = dibs(t, home, ['run', 'deploy', '--', 'echo', 'ran'], { bin: link });
+  const p = dibs(t, home, ['run', '-m', 'check how dibs handles this', 'deploy', '--', 'echo', 'ran'], { bin: link });
   await inLine(home, p);
   unblock(home);
   assert.equal(await p.done, 0, p.err);
@@ -548,17 +548,17 @@ test('waits are thin by default; "fat", "node", DIBS_THIN=0 and node bin/dibs.mj
   stopBroker(t, home);
   block(home);
   const node = p => { const q = entry(home, p.pid); return q && !q.wake && asNode(p.pid); };
-  const byDefault = dibs(t, home, ['run', 'deploy', '--', 'true'], { agent: 'a' });
+  const byDefault = dibs(t, home, ['run', '-m', 'check how dibs handles this', 'deploy', '--', 'true'], { agent: 'a' });
   await inLine(home, byDefault);
-  const off = dibs(t, home, ['run', 'deploy', '--', 'true'], { agent: 'b', env: { DIBS_THIN: '0' } });
+  const off = dibs(t, home, ['run', '-m', 'check how dibs handles this', 'deploy', '--', 'true'], { agent: 'b', env: { DIBS_THIN: '0' } });
   await until(() => node(off));
-  const direct = spawn(process.execPath, [BIN, 'run', 'deploy', '--', 'true'], { env: env(home, { agent: 'c' }), stdio: 'ignore' });
+  const direct = spawn(process.execPath, [BIN, 'run', '-m', 'check how dibs handles this', 'deploy', '--', 'true'], { env: env(home, { agent: 'c' }), stdio: 'ignore' });
   track(t, direct);
   await until(() => node(direct));
   const ps = [byDefault, off, direct];
   for (const word of ['fat', 'node']) {
     fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ waits: word }));
-    const p = dibs(t, home, ['run', 'deploy', '--', 'true'], { agent: word });
+    const p = dibs(t, home, ['run', '-m', 'check how dibs handles this', 'deploy', '--', 'true'], { agent: word });
     await until(() => node(p));
     ps.push(p);
   }
@@ -569,11 +569,11 @@ test('waits are thin by default; "fat", "node", DIBS_THIN=0 and node bin/dibs.mj
 test('through the thin entry, exit codes are the ones agents know', async t => {
   const home = tmp(t);
   thinOn(home);
-  assert.equal((await dibs(t, home, ['run', 'deploy', '--bogus', '--', 'true']).done), 2);
-  assert.equal((await dibs(t, home, ['run', 'deploy', '--', 'no-such-program-here']).done), 127);
-  assert.equal((await dibs(t, home, ['run', 'deploy', '--', 'sh', '-c', 'exit 3']).done), 3);
+  assert.equal((await dibs(t, home, ['run', '-m', 'check how dibs handles this', 'deploy', '--bogus', '--', 'true']).done), 2);
+  assert.equal((await dibs(t, home, ['run', '-m', 'check how dibs handles this', 'deploy', '--', 'no-such-program-here']).done), 127);
+  assert.equal((await dibs(t, home, ['run', '-m', 'check how dibs handles this', 'deploy', '--', 'sh', '-c', 'exit 3']).done), 3);
   block(home);
-  assert.equal((await dibs(t, home, ['run', 'deploy', '--no-wait', '--', 'true']).done), 75);
+  assert.equal((await dibs(t, home, ['run', '-m', 'check how dibs handles this', 'deploy', '--no-wait', '--', 'true']).done), 75);
   const v = spawnSync(BIN, ['--version'], { env: env(home), encoding: 'utf8' });
   assert.match(v.stdout, /^\d+\.\d+\.\d+/);
 });
@@ -598,7 +598,7 @@ test("thin waiters and the broker count as dibs's own memory", async t => {
   const home = tmp(t);
   stopBroker(t, home);
   block(home);
-  const p = thin(t, home, ['run', 'deploy', '--', 'true']);
+  const p = thin(t, home, ['run', '-m', 'check how dibs handles this', 'deploy', '--', 'true']);
   await inLine(home, p);
   const mine = processes().filter(x => x.pid === p.pid || x.pid === state(home).broker.pid);
   assert.equal(mine.length, 2);
@@ -610,11 +610,11 @@ test('waiters joining while a broker runs all get in line: its first words never
   const home = tmp(t);
   stopBroker(t, home);
   block(home);
-  const first = thin(t, home, ['run', 'deploy', '--', 'true'], { agent: 'w0' });
+  const first = thin(t, home, ['run', '-m', 'check how dibs handles this', 'deploy', '--', 'true'], { agent: 'w0' });
   await inLine(home, first);
   // Each of these kicks a running broker, which writes to the new FIFO at once.
   const ps = [];
-  for (let i = 1; i <= 8; i++) ps.push(thin(t, home, ['run', 'deploy', '--', 'true'], { agent: `w${i}` }));
+  for (let i = 1; i <= 8; i++) ps.push(thin(t, home, ['run', '-m', 'check how dibs handles this', 'deploy', '--', 'true'], { agent: `w${i}` }));
   for (const p of ps) await inLine(home, p);
   unblock(home);
   for (const p of [first, ...ps]) assert.equal(await p.done, 0, p.err);
@@ -627,7 +627,7 @@ test('a bad answer from getting in line ends the wait with 70 and leaves a thin 
   const shim = tmp(t, 'shim');
   fs.writeFileSync(path.join(shim, 'node'), `#!/bin/sh\n[ "$3" = _enqueue ] && [ -p "$6" ] && { echo nonsense >"$6"; exit 0; }\nexec "${process.execPath}" "$@"\n`, { mode: 0o755 });
   block(home);
-  const p = thin(t, home, ['run', 'deploy', '--', 'true'], { env: { PATH: `${shim}:${process.env.PATH}` } });
+  const p = thin(t, home, ['run', '-m', 'check how dibs handles this', 'deploy', '--', 'true'], { env: { PATH: `${shim}:${process.env.PATH}` } });
   assert.equal(await p.done, 70);
   assert.ok(events(home).some(e => e.kind === 'thin' && e.why === 'no answer from getting in line' && e.shell === p.pid));
 });
@@ -641,7 +641,7 @@ test('a thin waiter killed while it moves to Node leaves no place behind', async
   // ...and its Node is slow to start, which holds it in the window where its place is kept for it.
   const shim = tmp(t, 'shim');
   fs.writeFileSync(path.join(shim, 'node'), `#!/bin/sh\n[ "$3" = run ] && exec sleep 30\nexec "${process.execPath}" "$@"\n`, { mode: 0o755 });
-  const p = thin(t, home, ['run', 'deploy', '--', 'true'], { env: { PATH: `${shim}:${process.env.PATH}` } });
+  const p = thin(t, home, ['run', '-m', 'check how dibs handles this', 'deploy', '--', 'true'], { env: { PATH: `${shim}:${process.env.PATH}` } });
   // Its place, kept with nobody waiting on it while its Node starts.
   await until(() => state(home).queue.some(q => q.who === 'tester' && q.pid === null) && /^\S*sleep\b/.test(comm(p.pid)));
   const id = state(home).queue.find(q => q.who === 'tester').id;
@@ -660,15 +660,15 @@ test('--notify from a thin wait: one line however the wait ends', async t => {
   const file = path.join(tmp(t, 'notify'), 'n.jsonl');
   const lines = () => fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim().split('\n').filter(Boolean).map(l => JSON.parse(l)) : [];
   // Timed out in line: written by the broker.
-  const late = thin(t, home, ['run', 'deploy', '--max-wait', '2s', '--notify', file, '--', 'true'], { agent: 'late' });
+  const late = thin(t, home, ['run', '-m', 'check how dibs handles this', 'deploy', '--max-wait', '2s', '--notify', file, '--', 'true'], { agent: 'late' });
   assert.equal(await late.done, 75);
   // Interrupted in line: written by _leave.
-  const cut = thin(t, home, ['run', 'deploy', '--notify', file, '--', 'true'], { agent: 'cut' });
+  const cut = thin(t, home, ['run', '-m', 'check how dibs handles this', 'deploy', '--notify', file, '--', 'true'], { agent: 'cut' });
   await inLine(home, cut);
   cut.kill('SIGTERM');
   assert.equal(await cut.done, 143);
   // Its turn: written by the run it became.
-  const ran = thin(t, home, ['run', 'deploy', '--notify', file, '--', 'true'], { agent: 'ran' });
+  const ran = thin(t, home, ['run', '-m', 'check how dibs handles this', 'deploy', '--notify', file, '--', 'true'], { agent: 'ran' });
   await inLine(home, ran);
   unblock(home);
   assert.equal(await ran.done, 0);
@@ -719,11 +719,11 @@ test('a waiter in Node carries on as the new dibs after a release, in the same p
     return p;
   };
   fs.writeFileSync(path.join(h, 'config.json'), JSON.stringify({ resources: { one: { slots: 1 } } }));
-  const first = run('a', ['run', 'one', '--', 'sh', '-c', 'while [ ! -f stop ]; do sleep 0.1; done']);
+  const first = run('a', ['run', '-m', 'check how dibs handles this', 'one', '--', 'sh', '-c', 'while [ ! -f stop ]; do sleep 0.1; done']);
   await until(() => board(h).held.length === 1 || first.exitCode != null).catch(() => {});
   assert.equal(first.exitCode, null, first.err);
   await until(() => board(h).held.length === 1);
-  const second = run('b', ['run', 'one', '--', 'true'], { DIBS_THIN: '0' });
+  const second = run('b', ['run', '-m', 'check how dibs handles this', 'one', '--', 'true'], { DIBS_THIN: '0' });
   await until(() => board(h).waiting.length === 1);
   const id = board(h).waiting[0].id ?? JSON.parse(fs.readFileSync(path.join(h, 'state.json'), 'utf8')).queue[0].id;
   const v = path.join(copy, 'src', 'version.mjs');
@@ -742,7 +742,7 @@ test('a full disk while thin waiters wait: the broker tells them and keeps waiti
   stopBroker(t, home);
   block(home);
   const fake = path.join(home, 'full');
-  const p = thin(t, home, ['run', 'deploy', '--', 'echo', 'ran'], { env: { DIBS_FAKE_ENOSPC: fake, CLAUDE_CODE_CHILD_SESSION: '1' } });
+  const p = thin(t, home, ['run', '-m', 'check how dibs handles this', 'deploy', '--', 'echo', 'ran'], { env: { DIBS_FAKE_ENOSPC: fake, CLAUDE_CODE_CHILD_SESSION: '1' } });
   await inLine(home, p);
   await settled(p);
   const b = state(home).broker.pid;

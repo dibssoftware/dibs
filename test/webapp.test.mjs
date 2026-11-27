@@ -59,9 +59,9 @@ test('every page action needs the page\'s session: no token, a wrong one and an 
 
 test('boost, pause, resume and stop from the page change the job as the CLI would, and the history says the person did it', { skip: posixOnly("pausing needs SIGSTOP, which Windows doesn't have") }, async t => {
   const w = await server(t);
-  bg(t, w.home, ['run', 'test', '-p', 'low', '-m', 'parity fixtures', '--', 'sleep', '60'], { agent: 'a1' });
+  bg(t, w.home, ['run', 'test', '-p', 'low', '-m', 'parity fixtures for this check', '--', 'sleep', '60'], { agent: 'a1' });
   let job;
-  await until(async () => (job = (await w.get('/api/board')).json.jobs.find(j => j.purpose === 'parity fixtures' && j.state === 'running')));
+  await until(async () => (job = (await w.get('/api/board')).json.jobs.find(j => j.purpose === 'parity fixtures for this check' && j.state === 'running')));
 
   const b = await w.post(`/api/jobs/${job.id}/boost`, { prio: 'urgent', reason: 'the person is waiting on it' });
   assert.equal(b.status, 200, JSON.stringify(b.json));
@@ -170,11 +170,11 @@ test('cap, pace, hours, the hook and a scheduled run from the page', async t => 
   assert.equal((await w.post('/api/hook')).status, 200);
   assert.equal(JSON.parse(sync(w.home, ['guard', 'status', '--json'], { env: { DIBS_CLAUDE_SETTINGS: settings } }).out).installed, true);
 
-  const made = sync(w.home, ['later', 'test', '--in', '3h', '-m', 'nightly suite', '--env', 'API_TOKEN=hunter2', '--', 'sleep', '1'], { agent: 'a1' });
+  const made = sync(w.home, ['later', 'test', '--in', '3h', '-m', 'nightly suite for this check', '--env', 'API_TOKEN=hunter2', '--', 'sleep', '1'], { agent: 'a1' });
   assert.equal(made.code, 0, made.err);
   const id = made.out.match(/^(l\d+)/)[1];
   const jobs = (await w.get('/api/later')).json;
-  assert.equal(jobs[0].purpose, 'nightly suite');
+  assert.equal(jobs[0].purpose, 'nightly suite for this check');
   assert.ok(!JSON.stringify(jobs).includes('hunter2'), 'a scheduled run\'s environment stays on this machine');
   assert.equal((await w.post(`/api/later/${id}/cancel`)).status, 200);
   assert.equal(JSON.parse(sync(w.home, ['later', 'list', '--json']).out).jobs.find(j => j.id === id).state, 'cancelled');
@@ -317,8 +317,8 @@ test('the page\'s stats and history, and the MCP stats tool, read the same numbe
 
 test('the page reads what the CLI reads, in its own process: the board, questions, threads, later runs and settings match the CLI\'s JSON', async t => {
   const w = await server(t);
-  bg(t, w.home, ['run', 'test', '-m', 'same everywhere', '--', 'sleep', '60'], { agent: 'a1' });
-  await until(async () => (await w.get('/api/board')).json.jobs.some(j => j.purpose === 'same everywhere'));
+  bg(t, w.home, ['run', 'test', '-m', 'same everywhere for this check', '--', 'sleep', '60'], { agent: 'a1' });
+  await until(async () => (await w.get('/api/board')).json.jobs.some(j => j.purpose === 'same everywhere for this check'));
   sync(w.home, ['say', 'a note for the person'], { agent: 'a1' });
   // The page caches a read for a moment; past it, the next read is fresh.
   await until(async () => (await w.get('/api/board')).json.notes === 1);
@@ -346,17 +346,19 @@ test('the board can leave the posts apart for the Progress view: ?posts=0 carrie
 
 test("the board carries the day's finished runs for the phone, newest first, with what they were for and how they ended, never the command", async t => {
   const w = await server(t);
-  assert.equal(sync(w.home, ['run', 'test', '-m', 'login tests', '--', 'node', '-e', 'process.exit(0)'], { agent: 'a1' }).code, 0);
+  assert.equal(sync(w.home, ['run', 'test', '-m', 'login tests for this check', '--', 'node', '-e', 'process.exit(0)'], { agent: 'a1' }).code, 0);
   assert.equal(sync(w.home, ['run', 'deploy', '-m', 'ship the docs', '--', 'node', '-e', 'process.exit(3)', 'TOKEN=abc123'], { agent: 'a2' }).code, 3);
   const recent = (await w.get('/api/board?posts=0')).json.recent;
-  assert.deepEqual(recent.map(r => [r.who, r.res, r.purpose, r.code]), [['a2', ['deploy'], 'ship the docs', 3], ['a1', ['test'], 'login tests', 0]]);
+  assert.deepEqual(recent.map(r => [r.who, r.res, r.purpose, r.code]), [['a2', ['deploy'], 'ship the docs', 3], ['a1', ['test'], 'login tests for this check', 0]]);
   assert.ok(recent.every(r => typeof r.ms === 'number' && r.at > Date.now() - 60e3));
   assert.doesNotMatch(JSON.stringify(recent), /abc123/, 'a command line can carry a token');
+  // Before 0.0.191 the guard labelled a run it wrapped with its command's first words: that's no description.
   assert.equal(sync(w.home, ['run', 'sim', '-m', 'guard: simctl ui F5A521E8-BB0F-44BC-882F-6E994151A', '--', 'node', '-e', '0'], { agent: 'a3' }).code, 0);
   // The board caches the day's runs for a few seconds.
   let auto;
   await until(async () => (auto = (await w.get('/api/board?posts=0')).json.recent[0]).who === 'a3');
-  assert.deepEqual([auto.purpose, auto.auto], ['simctl ui', true], "a run the guard wrapped shows the tool, not a simulator's id");
+  assert.deepEqual([auto.purpose, auto.declared], ['Using the simulator, not described', false], "a guard label shows what the run was doing, not a simulator's id");
+  assert.equal(recent.find(r => r.who === 'a1').declared, true);
 });
 
 // 2026-11-02: once, /api/threads answered 502, which reads as a proxy failing and names nothing to do.

@@ -14,10 +14,10 @@ const WEB = { 'playwright:web': { res: 'playwright', ports: ['WEB', 'API'], mem:
 test('a profile gives a run its resource, its ports and its size', async t => {
   const h = tmp(t), cwd = tmp(t, 'job');
   config(h, { profiles: WEB });
-  const r = sync(h, ['run', 'playwright:web', '--', 'sh', '-c', 'echo "ports $WEB $API"'], { cwd });
+  const r = sync(h, ['run', '-m', 'check how dibs handles this', 'playwright:web', '--', 'sh', '-c', 'echo "ports $WEB $API"'], { cwd });
   assert.equal(r.code, 0, r.err);
   assert.match(r.out, /^ports \d+ \d+$/m);
-  const job = bg(t, h, ['run', 'playwright:web', '--', 'sh', '-c', 'while [ ! -f stop ]; do sleep 0.1; done'], { cwd });
+  const job = bg(t, h, ['run', '-m', 'check how dibs handles this', 'playwright:web', '--', 'sh', '-c', 'while [ ! -f stop ]; do sleep 0.1; done'], { cwd });
   await until(() => board(h).held.length === 1);
   const l = board(h).held[0];
   assert.deepEqual(l.res, ['playwright']);
@@ -41,7 +41,7 @@ test('a bad profile fails with its key named, before anything queues', t => {
   ];
   for (const [profiles, msg] of cases) {
     config(h, { profiles });
-    const r = sync(h, ['run', 'web:x', '--', 'true']);
+    const r = sync(h, ['run', '-m', 'check how dibs handles this', 'web:x', '--', 'true']);
     assert.equal(r.code, 2, JSON.stringify(profiles));
     assert.match(r.err, msg);
   }
@@ -50,12 +50,12 @@ test('a bad profile fails with its key named, before anything queues', t => {
 test('minDisk null means no floor; a budget that is not a size names its key', t => {
   const h = tmp(t);
   config(h, { minDisk: null });
-  const r = sync(h, ['run', 'test', '--', 'true']);
+  const r = sync(h, ['run', '-m', 'check how dibs handles this', 'test', '--', 'true']);
   assert.equal(r.code, 0, r.err);
   config(h, { budget: null });
-  const b = sync(h, ['run', 'test', '--', 'true']);
+  const b = sync(h, ['run', '-m', 'check how dibs handles this', 'test', '--', 'true']);
   assert.equal(b.code, 2);
   assert.match(b.err, /budget in .*config\.json is a size like 8G/);
   config(h, { minDisk: 'big' });
-  assert.match(sync(h, ['run', 'test', '--', 'true']).err, /minDisk in .*config\.json is a size like 5G, or null for no floor, not "big"/);
+  assert.match(sync(h, ['run', '-m', 'check how dibs handles this', 'test', '--', 'true']).err, /minDisk in .*config\.json is a size like 5G, or null for no floor, not "big"/);
 });

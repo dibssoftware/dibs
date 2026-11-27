@@ -94,8 +94,11 @@ struct GuardStatus: Decodable, Sendable {
         matchers.filter { $0.event == "PreToolUse" }.compactMap(\.matcher).flatMap { $0.split(separator: "|").map(String.init) }
     }
 
+    // dibs before 0.0.191 rewrote commands in some sessions; since then every run
+    // needs the agent's own words for what it does, so the hook only blocks.
     var rewriteLine: String {
-        rewrite == "bypass" ? "Rewrites commands in bypassPermissions sessions, blocks them otherwise."
+        rewrite == "never" ? "Blocks them and hands the agent the dibs run line to send, with its own words."
+            : rewrite == "bypass" ? "Rewrites commands in bypassPermissions sessions, blocks them otherwise."
             : "Rewrites commands in \"\(rewrite)\" mode, blocks them otherwise."
     }
 }
