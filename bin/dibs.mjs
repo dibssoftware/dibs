@@ -264,6 +264,8 @@ ask the person (one-way doors only)
   dibs poll "question" --option A --option B [--multi] [--to <agent>]
                                            a poll for the person (or that agent); every vote reaches you as a message
   dibs poll vote <id> <option>...          vote (again to change it); dibs poll results <id> [--json]; dibs poll close <id>
+  dibs pending [--mine] [--json]           everything waiting on the person: open questions, polls, needs-you notes
+                                           (--mine: what you asked); dibs pending clear <id> dismisses one
 
 money (the ledger is what agents and dibs record; dibs reads no bills)
   dibs spend check <amount> --on <category> -m "why" [--project p] [--recommend yes|no] [--timeout 10m] [--no-wait]

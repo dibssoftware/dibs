@@ -381,3 +381,13 @@ esac
   assert.ok(fs.existsSync(loaded), 'loaded again');
   assert.ok(fs.existsSync(path.join(agents, 'dev.dibs.worker.plist')));
 });
+
+// dibs pending (0.0.191) dispatched and was in the docs, but help all never named it.
+test('every command dibs dispatches is in dibs help all', t => {
+  const src = fs.readFileSync(new URL('../bin/dibs.mjs', import.meta.url), 'utf8');
+  const commands = [...new Set([...src.matchAll(/^\s*case '([a-z][a-z-]*)'/gm)].map(m => m[1]))];
+  // Older reads the board and the Mac app use, not meant for agents to type.
+  const internal = new Set(['requests', 'status']);
+  const help = dibs(tmp(t), ['help', 'all']).out;
+  assert.deepEqual(commands.filter(c => !internal.has(c) && !new RegExp(`dibs ${c}\\b`).test(help)), []);
+});
