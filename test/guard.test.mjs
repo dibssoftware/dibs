@@ -454,7 +454,8 @@ test('a new session starts with the rules in a few lines, and each subagent hear
   const lines = out.additionalContext.split('\n');
   // The rules that change what an agent does, and nothing else (feedback, 2026-11-03: the long version went unread).
   assert.ok(lines.length >= 5 && lines.length <= 9, `${lines.length} lines`);
-  assert.ok(out.additionalContext.length < 1600, `short enough to read: ${out.additionalContext.length}`);
+  // 1700: room for the job progress line (2026-11-29), which ends "time left unknown" for waiters.
+  assert.ok(out.additionalContext.length < 1700, `short enough to read: ${out.additionalContext.length}`);
   assert.match(out.additionalContext, /dibs run <resource> -m "<what this does and why>" -- <command>` \(resources: sim, .*heavy, playwright:web\)\. -m is required: plain words for the person, not the command/);
   assert.match(out.additionalContext, /No dibs for .*long jobs that mostly wait on the network .*crawlers, pollers, HTTP checks/);
   assert.match(out.additionalContext, /dibs listen` with run_in_background/);

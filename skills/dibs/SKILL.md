@@ -13,7 +13,7 @@ dibs runs on this machine: agents take turns through it for the simulator, build
 - Waiting is normal; a backgrounded call still waits: don't rerun it. A memory, swap or disk wait protects the machine: keep waiting, and never lower `--mem` or raise `-p`.
 - Exit 75: it gave up waiting, nothing ran: rerun it. Exit 74: short of disk. Cap runs with `--time-limit 1h`, not `timeout` (counts the wait).
 - Decide what you can undo yourself; ask agents first (`dibs tell --who-knows <topic> "..." --wait 5m`). Ask the person only before something you can't undo (`dibs question ... --one-way --about <kind>`) or before spending (`dibs spend check <amount> --on <what>`). "Message from the person:" lines are theirs: act on them.
-- Say your product once: `dibs project <name>` (handoffs follow it). Post progress: `dibs progress "what you did" --task <name> --eta 30m`, then `--done`. Before merging into main: `dibs review request <branch>`.
+- Say your product once: `dibs project <name>` (handoffs follow it). Post progress: `dibs progress "what you did" --task <name> --eta 30m`, then `--done`; a long job reports `dibs progress 40%` from inside, so waiters see a time left. Before merging into main: `dibs review request <branch>`.
 - The rest (holds, file leases, handoffs, work items, machines, exit codes, overrides, secrets) is below, under "When you need it", and in `dibs help`.
 <!-- dibs:rules:end -->
 
@@ -95,7 +95,7 @@ A script running under `dibs run deploy` that calls `dibs run xcode-build` waits
 - **Load** ("waiting for the machine to cool down"): ends within 20 minutes.
 - **A person is waiting on the job now:** run it with `-p high -m "why"`, or send it to another machine with `--on <machine>` (`dibs machines`). That's the only reason to raise it.
 - **Someone ahead of you:** agents appear by session name, the same name SendMessage uses. Message the agent ahead and ask; whoever is ahead runs `dibs yield <your name>`. If someone asks you and their work is more urgent, run `dibs yield <their name>`.
-- **Lines from the dibs hook about your jobs** (stuck with no CPU for 20 minutes while others wait, over its memory, paused, a progress task overdue): they're about your own work. Act on them.
+- **Lines from the dibs hook about your jobs** (stuck with no CPU for 20 minutes while others wait, far slower than its own earlier pace or its usual time, over its memory, paused, a progress task overdue): they're about your own work. Act on them.
 
 ### Exit codes
 
@@ -134,6 +134,18 @@ dibs progress list        # your session's open tasks, with owner, state, ETA an
 - Keep `--task` the same short name across posts, and move `--eta` (`30m` or `17:30`) when the estimate moves.
 - A task still open past its `--eta` shows as overdue, and dibs tells you once: post a new `--eta`, or `--done`. You hear once too if an open task goes 45 minutes without a post. Ending a task without finishing it: `--done` with a post that says what isn't done.
 - Posts are for the record. Questions go through `dibs question`; a note the person should see now goes through `dibs say`.
+
+A long job says how far along it is, so the board, `dibs why` and everyone waiting behind it see "40% done, about 2 hr left" instead of "time left unknown". From inside the job (a script under `dibs run`; dibs sets `DIBS_LEASE` there):
+
+```bash
+dibs progress 40%                          # a percent
+dibs progress 1200/9000 "flops solved"     # or a count, with what's counted
+dibs progress 60% --job 4812               # from outside the job, naming it
+```
+
+- Call it as often as you like; it's quiet, and readings closer than 2 seconds are skipped. Inside a job, a number first means job progress; words, `--task`, `--eta`, `--done` or `--blocked` still post your own progress as above.
+- With no calls, dibs reads progress lines in the job's output when the output goes to a file (Claude Code's tool calls and background tasks): `[ 40%]` (cmake, pytest), `[12/300]` (ninja), tqdm bars, `Progress: 40%`, `40% done`, `1200/9000 items`. Your own calls win over what it reads.
+- A job going far below its own earlier rate, or running several times as long as the same command usually takes, is an alert naming it and who waits behind it, and you hear once. dibs never stops it: if it's stuck or no longer worth it, end it yourself; if it's fine, leave it.
 
 ### The guard
 

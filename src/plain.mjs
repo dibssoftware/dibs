@@ -13,6 +13,7 @@ import { isFiles, short, elsewhere } from './files.mjs';
 import { machine, resCfg } from './config.mjs';
 import { hogHint } from './hogs.mjs';
 import { useHint } from './diskuse.mjs';
+import { progressOf, slowness, cpuLeft } from './jobprogress.mjs';
 import { gb, clock, now, bytes, inClaudeCode, agentLabel } from './util.mjs';
 
 const MIN = 6e4;
@@ -92,10 +93,42 @@ const who = x => {
 const MOVE_SHOWN = MIN;
 
 // When a running job ends. A hold's end is only its longest: it may be given back sooner.
+// A job that says how far it is (src/jobprogress.mjs) leads with that: "40% done, about 2 hr left".
+// One far off its own pace says how, so a job hogging a line reads as one.
 export function ends(l, hist, t) {
   if (l.kind === 'hold') { const left = Math.max(l.expires - t, 0); return { endsIn: left, endsText: `up to ${minutes(left)} left` }; }
   const left = remaining(l, hist, t);
-  return left == null ? { endsIn: null, endsText: 'time left unknown' } : { endsIn: left, endsText: `${about(left)} left` };
+  const pr = progressOf(l, t), sl = slowness(l, hist, t);
+  const pace = sl?.stalled ? `no progress for ${minutes(sl.quiet)}` : sl?.share ? `going at ${shareText(sl.share)} of its earlier speed` : '';
+  // Past several times its usual run, with nothing but the clock to go on, "under a minute left" is no estimate.
+  const own = pr?.left != null || cpuLeft(l, hist, t) != null;
+  const time = !own && sl?.times ? `running ${Math.round(sl.times)} times as long as usual (${minutes(sl.usual)})` : left == null ? (pr ? '' : 'time left unknown') : `${about(left)} left`;
+  return { endsIn: left, endsText: [pr ? doneText(pr) : '', time, pace, sl?.cpu != null ? cpuText(sl) : ''].filter(Boolean).join(', ') };
+}
+
+// The CPU a job gets against what its own runs usually get, with the numbers:
+// "getting about a sixth of its usual processing (0.3 of the 1.8 cores its runs usually get)".
+const cpuText = sl => `getting ${sl.starved ? `about ${shareText(sl.cpu / sl.usualCpu)} of its usual` : 'almost no'} processing`
+  + ` (${sl.cpu.toFixed(1)} of the ${sl.usualCpu.toFixed(1)} cores its runs usually get)`;
+
+// A job's own count in words: "13% done, 1200/9000 flops solved". Never 100% before it is.
+// No parentheses: it goes inside them in a wait line.
+export function doneText(pr) {
+  const pct = pr.pct >= 100 ? '100%' : pr.pct < 1 ? 'under 1%' : `${Math.floor(pr.pct)}%`;
+  return `${pct} done${pr.total != null ? `, ${pr.done}/${pr.total}${pr.unit ? ` ${pr.unit}` : ''}` : ''}`;
+}
+// A rate as a share of an earlier one: "a sixth". slowness only reports under a quarter.
+const SHARES = { 2: 'half', 3: 'a third', 4: 'a quarter', 5: 'a fifth', 6: 'a sixth', 7: 'a seventh', 8: 'an eighth', 9: 'a ninth', 10: 'a tenth' };
+const shareText = share => { const n = Math.round(1 / share); return n > 10 ? 'under a tenth' : SHARES[n] || 'a quarter'; };
+// How a job is off its pace (src/jobprogress.mjs slowness), to follow its name:
+// "is going at a sixth of its earlier speed (40% done after 7 hr)".
+export function slowText(sl) {
+  const parts = [];
+  if (sl.stalled) parts.push(`has made no progress for ${minutes(sl.quiet)} (${Math.floor(sl.pct)}% done)`);
+  else if (sl.share) parts.push(`is going at ${shareText(sl.share)} of its earlier speed (${Math.floor(sl.pct)}% done after ${minutes(sl.ran)})`);
+  if (sl.times) parts.push(`has run ${minutes(sl.ran)}, ${Math.round(sl.times)} times as long as it usually takes (${minutes(sl.usual)})`);
+  if (sl.cpu != null) parts.push(`${sl.starved ? 'is starved' : 'looks stuck'}, ${cpuText(sl)}`);
+  return andList(parts);
 }
 
 // Who has a line now. rows: { who, endsIn, endsText, hold }.

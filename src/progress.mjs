@@ -12,8 +12,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { HOME } from './config.mjs';
 import { identity, sessionFiles } from './proc.mjs';
-import { die, now, deadline, dur, clock, codexThread } from './util.mjs';
+import { die, now, deadline, dur, clock, codexThread, say } from './util.mjs';
 import { bold, dim } from './style.mjs';
+import { looksLike, parse as parseDone, note, WRITE_GAP, MAX_UNIT } from './jobprogress.mjs';
 
 export const FILE = path.join(HOME, 'progress.jsonl');
 const OLDER = path.join(HOME, 'progress.1.jsonl');
@@ -42,6 +43,7 @@ function parse(args) {
     else if (a === '--eta') o.eta = val();
     else if (a === '--done') o.state = 'done';
     else if (a === '--blocked') o.state = 'blocked';
+    else if (a === '--job') o.job = val();
     else if (a === '--as') o.as = val();
     else if (a === '--agent') o.agent = val();
     else if (a === '-n') o.n = Number(val());
@@ -73,6 +75,12 @@ function branch(dir) {
 
 export async function post(args) {
   const o = parse(args);
+  // How far a job is (src/jobprogress.mjs): dibs progress 40% inside a dibs run, or --job <id> from anywhere.
+  // Inside a run, words or --task, --eta, --done or --blocked still post an agent's progress, as before.
+  const inJob = process.env.DIBS_LEASE && !o.task && !o.state && !o.eta && looksLike(o.words[0]);
+  if (o.job != null || inJob) return job(o, o.job ?? process.env.DIBS_LEASE, o.job != null);
+  if (o.words.length === 1 && looksLike(o.words[0]))
+    die(`dibs progress ${o.words[0]} says how far a job is, from inside it (dibs run sets DIBS_LEASE there). From outside, name the job: dibs progress ${o.words[0]} --job <id> (dibs mine lists yours). Nothing was posted.`, 2);
   // dibs progress list: the open tasks. One word "list" is the command, never a post (2026-11-03: crews kept typing it).
   if (o.words.length === 1 && o.words[0] === 'list' && !o.task && !o.state && !o.eta) return openTasks(o);
   if (o.all) die('--all goes with dibs progress list');
@@ -134,6 +142,34 @@ export function read({ since = 0, agent = null, limit = Infinity } = {}) {
     out.push(p);
   }
   return Number.isFinite(limit) ? out.slice(-limit) : out;
+}
+
+// dibs progress 40% | 1200/9000 ["what's counted"] [--job <id>]: put how far a running job is
+// on its lease. Quiet inside the job, which may report in a loop; said back when named with --job.
+// A loop reporting faster than WRITE_GAP has its in-between readings skipped, not written.
+async function job(o, which, named) {
+  if (o.task || o.state || o.eta) die('--job goes with how far the job is (dibs progress 40% --job 12), not with --task, --eta, --done or --blocked. Nothing was recorded.');
+  const id = Number(String(which).replace(/^#/, ''));
+  if (!Number.isInteger(id) || id <= 0) die(`--job takes a job number from the board, like --job 42 (dibs mine lists yours), not ${which}. Nothing was recorded.`);
+  const [spec, ...rest] = o.words;
+  const p = parseDone(spec);
+  if (!p) die(`say how far the job is as a percent up to 100 or a count: dibs progress 40%, or dibs progress 1200/9000 "flops solved"${spec ? `, not ${spec}` : ''}. Nothing was recorded.`);
+  const unit = rest.join(' ').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, MAX_UNIT);
+  if (unit) p.unit = unit;
+  const { peek, withStateIfRoom } = await import('./state.mjs');
+  const t = now();
+  const was = (peek().leases || []).find(l => l.id === id && l.kind === 'run');
+  const skip = was?.progress?.src === 'job' && t - was.progress.at < WRITE_GAP && p.pct < 100 && Math.abs(p.pct - was.progress.pct) < 1;
+  const r = skip ? 'ok' : withStateIfRoom(s => {
+    const l = s.leases.find(x => x.id === id && x.kind === 'run');
+    if (!l) return 'gone';
+    note(l, p, t, 'job');
+    return 'ok';
+  });
+  // Never fails the job over a full disk: its progress is worth less than its work.
+  if (r === undefined) return say('the disk is full, so this progress went unrecorded. The job carries on.');
+  if (r === 'gone') die(`job #${id} isn't running here (it may have ended, or it's a hold). Nothing was recorded. dibs mine lists your running jobs.`, 1);
+  if (named) console.log(`#${id}: ${Math.floor(p.pct)}% done${p.total != null ? `, ${p.done}/${p.total}${unit ? ` ${unit}` : ''}` : ''}. The board shows it, with a time left once it has a rate.`);
 }
 
 // Each agent's tasks, from its posts: the latest word on each, when it started,

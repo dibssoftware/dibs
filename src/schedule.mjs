@@ -7,6 +7,7 @@ import { isFiles, overlap, short, clash, coversAgent, elsewhere } from './files.
 import { poolBlock } from './simpool.mjs';
 import { dibsMem } from './platform.mjs';
 import { alongside, merge, onTop } from './overlap.mjs';
+import { progressOf, cpuLeft } from './jobprogress.mjs';
 
 const MIN = 6e4;
 
@@ -140,9 +141,13 @@ export const lent = (l, r) => !!l.pauses?.some(p => p.lease != null && (!r || !p
 const OVER_SLACK = 0.1;
 export const overBy = l => { const m = Math.max(l.mem, l.usual || 0); return l.use && l.use.mem > m * (1 + OVER_SLACK) ? l.use.mem - m : 0; };
 
-// Time left on a lease, or null when there's nothing to go on.
+// Time left on a lease, or null when there's nothing to go on. The job's own
+// progress, once it has a rate, says more than any history; then the CPU its own
+// runs usually take against what it has had (src/jobprogress.mjs); then their clock time.
 export function remaining(l, hist, t = now()) {
   if (l.kind === 'hold') return Math.max(l.expires - t, 0);
+  const own = progressOf(l, t)?.left ?? cpuLeft(l, hist, t);
+  if (own != null) return Math.max(own, MIN_LEFT);
   const e = typical(hist, l.key) || l.est;
   return e == null ? null : Math.max(e - (t - l.start - pausedFor(l, t)), MIN_LEFT);
 }

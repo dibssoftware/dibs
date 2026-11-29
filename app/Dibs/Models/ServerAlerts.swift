@@ -30,7 +30,7 @@ struct DibsAlert: Decodable, Sendable, Hashable, Identifiable {
     var kind: Need.Kind {
         switch cause {
         case "wait": .stuck
-        case "idle": .idle
+        case "idle", "slow": .idle
         case "disk": .disk
         case "memory": .memory
         case "ended": .ended

@@ -311,6 +311,8 @@ export function snapshot(j, t = now()) {
       cmd: short(masked(l.cmd)), project: base(l.cwd), kind: l.kind, started: l.start || null, endsAt: l.remaining > 0 ? t + l.remaining : null,
       headline: l.plain?.headline || null, ends: l.plain?.endsText || null, paused: l.plain?.paused || null, mem: l.mem || null,
       prio: l.prio || 'normal', idleMs: l.kind === 'hold' ? null : l.idleMs || null,
+      // How far the job says it is (src/jobprogress.mjs): ends already says it in words.
+      progress: l.progress ? { pct: l.progress.pct, done: l.progress.done ?? null, total: l.progress.total ?? null, unit: oneLine(short(l.progress.unit, 40)) } : null,
     })),
     ...(j.waiting || []).map(q => ({
       id: q.id, state: 'waiting', who: q.agent || q.who, label: q.label || null, res: q.res, purpose: q.purpose || null, declared: q.declared ?? null, cmd: short(masked(q.cmd)),
@@ -923,7 +925,7 @@ const when = (at, t = now()) => (at ? `${clock(at)} (${at > t ? `in ${dur(at - t
 function jobText(x, t = now()) {
   const what = oneLine(x.purpose || x.cmd || '(no reason given)');
   if (x.state === 'waiting') return `#${x.id} waiting for ${x.res.join(',')} (place ${x.place}${x.blocked ? `, ${x.blocked}` : ''}): ${what}. Queued ${when(x.queued, t)}; expected to start ${x.startsAt ? when(x.startsAt, t) : 'unknown'}.`;
-  return `#${x.id} ${x.state} on ${x.res.join(',')}: ${what}. Started ${when(x.started, t)}; ${x.endsAt ? `expected to end ${when(x.endsAt, t)}` : x.ends || 'end unknown'}.${x.paused ? ` Paused: ${x.paused}.` : ''}`;
+  return `#${x.id} ${x.state} on ${x.res.join(',')}: ${what}. Started ${when(x.started, t)}; ${x.progress && x.ends ? `${x.ends}; ` : ''}${x.endsAt ? `expected to end ${when(x.endsAt, t)}` : x.progress ? '' : x.ends || 'end unknown'}.${x.paused ? ` Paused: ${x.paused}.` : ''}`;
 }
 function taskText(k, t = now()) {
   return `${oneLine(k.task) || 'untitled'}${k.project ? ` in ${oneLine(k.project)}${k.branch ? `@${oneLine(k.branch)}` : ''}` : ''}: ${k.state}, started ${when(k.started, t)}`

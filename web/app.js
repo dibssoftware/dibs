@@ -178,6 +178,8 @@
     return b;
   }
   const clock = t => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  // How far a running job says it is, to lead its times: "40% done, ". Never 100% before it is.
+  const doneOf = j => (j.progress ? `${j.progress.pct >= 100 ? 100 : j.progress.pct < 1 ? 'under 1' : Math.floor(j.progress.pct)}% done, ` : '');
   const dayName = t => new Date(t).toLocaleDateString([], { weekday: 'short', day: 'numeric' });
   function ago(ms) {
     const m = Math.round(ms / 6e4);
@@ -595,7 +597,7 @@
             when: j.startsAt ? `starts ~${clock(j.startsAt)}` : `waiting, #${j.place} in line`, tip: j.blocked || j.headline || '' });
         } else {
           items.push({ job: j, who: a.who, kind: j.state === 'paused' ? 'paused' : 'run', what, res: j.res, from: j.started || now, to: j.endsAt || now, open: !j.endsAt,
-            when: j.state === 'paused' ? 'paused' : j.endsAt ? `ends ~${clock(j.endsAt)}` : `running ${inFor(now - (j.started || now))}`, tip: j.paused || j.ends || '' });
+            when: j.state === 'paused' ? 'paused' : `${doneOf(j)}${j.endsAt ? `ends ~${clock(j.endsAt)}` : `running ${inFor(now - (j.started || now))}`}`, tip: j.paused || j.ends || '' });
         }
       }
       for (const k of a.tasks) {
@@ -1165,7 +1167,7 @@
         tr.append(...cells);
         return tr;
       };
-      for (const j of q.serving) body.append(row(j, j.state === 'paused' ? 'Paused' : 'Now', j.endsAt ? `ends ~${clock(j.endsAt)}` : `for ${inFor(now - (j.started || now))}`));
+      for (const j of q.serving) body.append(row(j, j.state === 'paused' ? 'Paused' : 'Now', `${doneOf(j)}${j.endsAt ? `ends ~${clock(j.endsAt)}` : `for ${inFor(now - (j.started || now))}`}`));
       q.waiting.forEach((j, i) => body.append(row(j, ordinal(i + 1), j.startsAt && j.startsAt > now ? `~${clock(j.startsAt)}` : j.startsText && j.startsText !== 'unknown' ? j.startsText : 'not known yet')));
       tb.append(body);
       t.append(tb);
@@ -1358,7 +1360,7 @@
     if (j) {
       const what = j.purpose || j.cmd || '';
       const when = j.state === 'waiting' ? `waiting, #${j.place} in line${j.startsAt ? `, starts ~${clock(j.startsAt)}` : ''}`
-        : `started ${clock(j.started || p.from)}${j.endsAt ? `, ends ~${clock(j.endsAt)}` : ''}, ${inFor(data.now - (j.started || p.from))} so far${j.state === 'paused' ? ', paused' : ''}`;
+        : `${doneOf(j)}started ${clock(j.started || p.from)}${j.endsAt ? `, ends ~${clock(j.endsAt)}` : ''}, ${inFor(data.now - (j.started || p.from))} so far${j.state === 'paused' ? ', paused' : ''}`;
       return `${j.who}: #${j.id}${what ? ` ${what}` : ''}\n${when}`;
     }
     const n = p.runs.length, failed = p.runs.filter(x => x.kind === 'failed').length;
@@ -1398,6 +1400,7 @@
     fact('Command', j.cmd);
     fact('Folder', j.project);
     fact(wait ? 'Waiting' : 'Started', wait ? `${j.queued ? `since ${clock(j.queued)}, ` : ''}#${j.place} in line${j.startsAt ? `, starts ~${clock(j.startsAt)}` : ''}` : j.started ? `${clock(j.started)}, ${inFor(data.now - j.started)} ago` : '');
+    fact('Progress', !wait && j.progress && j.ends);
     fact('Ends', !wait && (j.endsAt ? `~${clock(j.endsAt)}` : j.ends));
     fact('Why', j.blocked || j.headline);
     // dibs why and dibs when, for this one job: what it waits for, and how its place was worked out.

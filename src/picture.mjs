@@ -20,7 +20,8 @@ import { read as readPosts, tasks } from './progress.mjs';
 import { workFor, about } from './about.mjs';
 import { codexWork } from './codex.mjs';
 import { firstSentence } from './outcome.mjs';
-import { named, minutes, ordinal } from './plain.mjs';
+import { named, minutes, ordinal, doneText, about as aboutTime } from './plain.mjs';
+import { progressOf } from './jobprogress.mjs';
 import { short } from './files.mjs';
 import { now, die } from './util.mjs';
 import { bold, dim, wrap } from './style.mjs';
@@ -157,6 +158,12 @@ function planOf(work, own, t) {
   return { done: items.filter(x => x.status === 'done').length, total: items.length, from: 'progress', at: Math.max(...ks.map(k => k.last)), items };
 }
 
+// How far a running job says it is (src/jobprogress.mjs), to follow what it does: ", 40% done, about 2 hr left".
+function jobAlong(l, t) {
+  const pr = progressOf(l, t);
+  return pr ? `, ${doneText(pr)}${pr.left ? `, ${aboutTime(pr.left)} left` : ''}` : '';
+}
+
 function picture(th, ctx, t) {
   const { s, cfg, ks, runs, codexOf } = ctx;
   const main = th.agentId === MAIN;
@@ -194,7 +201,7 @@ function picture(th, ctx, t) {
   const nowText = doingItem && fresh(work.plan.at) ? { text: cut(doingItem.active || doingItem.text), from: 'plan', at: work.plan.at }
     : post && fresh(post.last) ? { text: line(post.text), from: 'progress', at: post.last }
     : said && /\.$/.test(said) && fresh(work.said.at) ? { text: said, from: 'said', at: work.said.at }
-    : running ? { text: running.purpose ? cut(running.purpose) : named(cfg, running.res[0]).doing, from: 'job', at: running.start, job: running.id }
+    : running ? { text: `${running.purpose ? cut(running.purpose) : named(cfg, running.res[0]).doing}${jobAlong(running, t)}`, from: 'job', at: running.start, job: running.id }
     : null;
 
   const results = [];

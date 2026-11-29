@@ -182,7 +182,8 @@ export function bareBusy(busy) {
   }
   return out;
 }
-export const bare = x => ({ ...x, cmd: x.cmd == null ? x.cmd : Array.isArray(x.cmd) ? [] : '', purpose: '',
+// A job's progress keeps its percent and loses its words ("13% done, 1200/9000 flops solved" reads "13% done").
+export const bare = x => ({ ...x, cmd: x.cmd == null ? x.cmd : Array.isArray(x.cmd) ? [] : '', purpose: '', ...(typeof x.done === 'string' && { done: x.done.replace(/,.*$/, '') }),
   ...(Array.isArray(x.res) ? { res: x.res.map(hidePath) } : {}), ...(Array.isArray(x.holds) ? { holds: x.holds.map(hidePath) } : {}) });
 
 // What a client sees of an on-demand machine: its state and how long it takes to wake.

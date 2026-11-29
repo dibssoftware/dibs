@@ -18,11 +18,15 @@ import { processes, footprints, OS } from './platform.mjs';
 import { withStateIfRoom } from './state.mjs';
 import { gb, now, bytes, runsOf, say, KEY_SPLIT } from './util.mjs';
 import { event } from './events.mjs';
+import { noteCpu } from './jobprogress.mjs';
 
 // top costs about 0.3s of CPU per call, so 10s keeps it near 3% of one core
 // while anything runs, and nothing while nothing does. A build's peak lasts
 // longer than that; a spike shorter than it can be missed.
 export const SAMPLE_EVERY = Number(process.env.DIBS_SAMPLE_MS) || 10e3;
+// A measurement counts the CPU a job had since the one before for at most this long: three
+// slots, or three of a run's 3-second ticks when the slots are shorter than those.
+const CPU_GAP_MAX = Math.max(3 * SAMPLE_EVERY, 9e3);
 // The learned size is the most any of the last few measured runs used: one
 // light run doesn't undo a heavy one, and a command that got lighter is
 // believed after this many runs.
@@ -161,6 +165,11 @@ export function sample(t = now()) {
     for (const l of s.leases) {
       const u = got.get(l.id);
       if (!u) continue;
+      // What it has had of the CPU, added up: the work it got done, where its clock time is only time
+      // (src/jobprogress.mjs). A long gap (the machine asleep) or a pause adds nothing it can't vouch for.
+      if (l.cpuAt && !l.pausedAt) l.cpuMs = (l.cpuMs || 0) + u.cpu * Math.min(t - l.cpuAt, CPU_GAP_MAX);
+      l.cpuAt = t;
+      noteCpu(l, t);
       l.use = { ...u, at: t };
       // When its memory last rose past what it had reached: a job let in by the
       // stall breaker counts as settled once this is a while ago (schedule.mjs).

@@ -35,6 +35,7 @@ import { event } from './events.mjs';
 import { requireDeclaration, described, declared } from './declare.mjs';
 import { scan as scanAlerts, alertLines, onBoard } from './alerts.mjs';
 import { door, briefing, gitHead, isEnv } from './envs.mjs';
+import { outputWatch, note as noteProgress, progressOf } from './jobprogress.mjs';
 
 const REQUESTS = path.join(HOME, 'requests.jsonl');
 // Exit codes dibs gives its own meaning (AGENTS.md).
@@ -220,13 +221,22 @@ export async function run(o, cfg) {
     wd.done();
     die(`the disk is full, so dibs couldn't record your job before starting it. Your command did NOT run (exit 74). Free some disk space, then run it again. ${OFF_LIMITS}`, 74);
   }
+  // Progress the job prints, when its output goes to a file (src/jobprogress.mjs), until it reports its own.
+  let output = outputWatch();
+  const progressed = () => {
+    const p = output?.();
+    if (!p) return;
+    const t = now();
+    const r = withStateIfRoom(s => { const l = s.leases.find(x => x.id === lease.id); if (l?.progress?.src === 'job') return 'job'; if (l) noteProgress(l, p, t, 'output'); });
+    if (r === 'job') output = null;
+  };
   child.go();
   started = true;
   ran = now();
   if (child.pid) wd.add(child.pid);
   if (child.pid && !pgstart) withStateIfRoom(note({ pgstart: starts([child.pid])?.get(child.pid) ?? null }));
   // Each tick also measures every lease on the machine, when it's this run's turn (src/measure.mjs).
-  tracker = setInterval(() => { track(); sample(); if (!notify) heard(); }, 3000);
+  tracker = setInterval(() => { track(); sample(); if (!notify) heard(); progressed(); }, 3000);
   tracker.unref();
   // --time-limit counts from here, the start, never the wait; time dibs kept it paused doesn't count either.
   if (o.timeLimit) {
@@ -745,7 +755,7 @@ export function boardJson(s, cfg, { hist = history(), m = machine(), t = now(), 
       pace: cfg.pace, maxLoad: cfg.maxLoad, loadAhead: loadAhead(s, m) },
     resets: s.resets || [],
     // purpose is what the job is doing in words, its agent's or made from what's known (declared false): screens lead with it.
-    held: s.leases.map(l => ({ ...l, purpose: described(l, cfg), declared: declared(l), remaining: remaining(l, hist, t), idleMs: idleFor(l, t), plain: p.held.get(l.id) })),
+    held: s.leases.map(l => ({ ...l, purpose: described(l, cfg), declared: declared(l), remaining: remaining(l, hist, t), idleMs: idleFor(l, t), progress: progressOf(l, t), plain: p.held.get(l.id) })),
     waiting: order.map((q, i) => ({ place: i + 1, ...q, purpose: described(q, cfg), declared: declared(q), expectStart: fc.get(q.id) || null, rank: rankParts(q, hist, t),
       blocked: q.pid ? waitReason(verdict(s, q, cfg, hist, t)) : null, plain: p.waiting.get(q.id) })),
     lines: p.lines,

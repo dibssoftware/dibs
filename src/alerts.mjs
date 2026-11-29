@@ -7,10 +7,11 @@
 // list; the app turns a new one into a notification, at most one per cause
 // every 30 minutes.
 //
-// Seven causes:
+// Eight causes:
 //   wait      a job waiting far longer than usual, worst when a person waits on it
 //   memory    memory pressure or swap holding new jobs back, with what to close
 //   idle      a slot held by a job that has done nothing for a long time
+//   slow      a job far off its own pace, or running several times its usual time (src/jobprogress.mjs)
 //   ended     jobs that failed, were stopped, or were lost on another machine
 //   dibs      dibs itself: a service down or restarting, a crash, the hook failing
 //   disk      free disk under the floor
@@ -27,7 +28,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { HOME, paths, machine } from './config.mjs';
 import { verdict } from './schedule.mjs';
-import { stuckFor, minutes, andList, waitingText } from './plain.mjs';
+import { stuckFor, minutes, andList, waitingText, slowText } from './plain.mjs';
+import { slowness } from './jobprogress.mjs';
 import { processesNow, memoryUse } from './platform.mjs';
 import { treeOf } from './measure.mjs';
 import { withState, history } from './state.mjs';
@@ -290,6 +292,21 @@ export function detect({ s, cfg, hist, m, t, st, users }) {
     out.push({ id: `idle:#${l.id}`, cause: 'idle', level: behind.some(personWaits) ? 'urgent' : 'warn', job: l.id, who: l.who, at: l.idleSince,
       title: `${job(l)} has held ${l.res.join(', ')} for ${minutes(t - l.start)} and used no CPU for ${minutes(idle)}, while ${behind.length} job${behind.length > 1 ? 's wait' : ' waits'}`,
       fix: "If it's stuck, stopping it lets the next one start. If it's working somewhere dibs can't see, leave it.", run: `dibs stop ${l.id}` });
+  }
+
+  // A job far below its own earlier rate, or running several times as long as the same
+  // command usually takes (src/jobprogress.mjs slowness, which needs real history and a
+  // big gap). On 2026-11-27 a solver held the machine 7 hours at a sixth of its speed
+  // while a test waited 6 behind it, and nobody knew. dibs never stops it: whoever owns it decides.
+  for (const l of s.leases || []) {
+    const sl = slowness(l, hist, t);
+    if (!sl) continue;
+    const behind = waiting.filter(q => q.res.some(r => l.res.includes(r)));
+    const names = andList([...behind.slice(0, 2).map(job), ...(behind.length > 2 ? [`${behind.length - 2} more`] : [])]);
+    out.push({ id: `slow:#${l.id}`, cause: 'slow', level: behind.some(personWaits) ? 'urgent' : behind.length ? 'warn' : 'note', job: l.id, who: l.who,
+      title: `${job(l)} ${slowText(sl)}${behind.length ? `, while ${names} ${behind.length > 1 ? 'wait' : 'waits'} behind it` : ''}`,
+      fix: `dibs won't stop it. ${l.who} decides: if it's stuck or no longer worth the wait, stopping it lets ${behind.length ? 'the next one' : 'other work'} start; if it's working, leave it.`,
+      run: `dibs stop ${l.id} --owner ${l.who}` });
   }
 
   // Jobs that failed, were stopped, or were lost, and dibs's own crashes. An

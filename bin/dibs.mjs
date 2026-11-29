@@ -289,6 +289,9 @@ progress (post as often as you commit)
                                            reads every post live; other agents read them too. Post at each step, not at the end
   dibs progress [--agent <name>] [-n 50] [--json]   recent posts
   dibs progress list [--all] [--json]      your session's open tasks (--all: every session's), owner, state, ETA, last post
+  dibs progress 40% | 1200/9000 ["what's counted"] [--job <id>]
+                                           from inside a long dibs run job (it sets DIBS_LEASE): how far along it is, so
+                                           the board and waiters see a time left. --job names the job from outside it
 
 the person's page and MCP server
   dibs web [--port 7421] [--bind <address>] every agent's jobs, tasks and posts at http://127.0.0.1:7421, and the same as

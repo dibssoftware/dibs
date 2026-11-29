@@ -292,8 +292,9 @@ function tail(file, need) {
 // only: its time says nothing about a run's (schedule.mjs typical skips it).
 // Run times are worth less than the run: on a full disk this one goes unrecorded.
 // A lease's peak for its history line, marked when the watcher cleared caches during it.
-export const peakOf = l => (l.cleaned && l.peak ? { ...l.peak, cleaned: true } : l.peak);
+// cpuMs: the CPU it had in all (src/measure.mjs), so a later run of the same command is judged against its own.
+export const peakOf = l => (l.peak ? { ...l.peak, ...(l.cleaned && { cleaned: true }), ...(l.cpuMs != null && { cpuMs: l.cpuMs }) } : l.peak);
 export function record(key, duration, who, peak, failed = false) {
-  try { fs.appendFileSync(paths.history, JSON.stringify({ key, dur: duration, who, at: now(), ...(peak ? { mem: peak.mem, cpu: peak.cpu, ...(peak.fit && { fit: true }), ...(peak.in != null && { peakIn: Math.round(peak.in) }), ...(peak.ate != null && { ate: Math.round(peak.ate) }), ...(peak.cleaned && { cleaned: true }) } : {}), ...(failed && { failed: true }) }) + '\n'); }
+  try { fs.appendFileSync(paths.history, JSON.stringify({ key, dur: duration, who, at: now(), ...(peak ? { mem: peak.mem, cpu: peak.cpu, ...(peak.fit && { fit: true }), ...(peak.in != null && { peakIn: Math.round(peak.in) }), ...(peak.ate != null && { ate: Math.round(peak.ate) }), ...(peak.cleaned && { cleaned: true }), ...(peak.cpuMs != null && { cpuMs: Math.round(peak.cpuMs) }) } : {}), ...(failed && { failed: true }) }) + '\n'); }
   catch (e) { if (!noSpace(e)) throw e; }
 }
