@@ -19,7 +19,7 @@ import { pressureStep, pressurePause, pressureRequeue, pressureResume, diskStep,
 import { inversions, lift } from './override.mjs';
 import { swapGrowing } from './schedule.mjs';
 import { event } from './events.mjs';
-import { notify } from './talk.mjs';
+import { notify, unheardScan } from './talk.mjs';
 import { watchBroker } from './broker.mjs';
 import { progressScan, unsaidScan } from './notices.mjs';
 import { scan as scanAlerts, CPU_FILE } from './alerts.mjs';
@@ -256,6 +256,8 @@ export async function throttle(o, cfg) {
       nudged = now();
       progressScan();
       unsaidScan();
+      // Messages between agents that sat undelivered a while: their senders hear (src/talk.mjs).
+      unheardScan();
       // Sessions that ended mid-task: their work becomes a handoff (src/carry.mjs). Loaded only here, and not waited on: it reads git.
       import('./carry.mjs').then(m => m.sweepSoon()).catch(e => fs.appendFileSync(LOG, `${new Date().toISOString()} couldn't look for work left unfinished: ${e.message}\n`));
     }

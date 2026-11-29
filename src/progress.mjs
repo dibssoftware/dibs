@@ -188,6 +188,8 @@ export function tasks(posts, at = now()) {
     if (p.eta) t.eta = p.eta;
     if (p.state === 'doing' && t.state === 'doing' && t.doneAt) delete t.doneAt;
     if (p.state === 'done') t.doneAt = p.at;
+    // Closed by dibs, not its agent (src/notices.mjs: a subagent that ended with it open): not news of work done.
+    if (p.by === 'dibs') t.closedBy = 'dibs'; else delete t.closedBy;
     t.posts++;
   }
   for (const k of by.values()) {

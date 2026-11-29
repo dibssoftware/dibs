@@ -334,11 +334,13 @@ talk with your agents
   dibs tell <agent> "..."                  a message for that agent: it gets it with its next tool call, or as it
                                            finishes its turn (needs dibs guard install). From an agent, it says which agent sent it
   dibs tell desk "..."                     to the agent config.json names as "desk": it answers with dibs say --to person
-  dibs listen [--for 30m] [--json]         waits until a message, an answer, a notice you should act on or a work item offered
-                                           to you is queued, prints all of it and exits 0; no time limit unless --for (exit 3:
+  dibs listen [--for 30m] [--json]         waits until a message, an answer, a vote, work handed to you or a notice you should
+                                           act on is queued, gathers for a moment, prints all of it and exits 0; no time limit unless --for (exit 3:
                                            none in time), and it ends quietly with your session. A dibs update doesn't end it,
                                            and a second one waits behind the first instead of ending it. Start it with run_in_background at the start of
                                            a session and again each time it exits: its exit wakes you even while idle
+  dibs listen --stream                     the same, but it never exits for a message: one line per message, and it keeps
+                                           listening. For Claude Code's Monitor tool, where each line is a notification
   dibs council "question" [--voices a,b] [--via claude,codex] [--mode merge|critique|debate]
                                            ask several headless agents at once, each with its own system prompt and model,
                                            and combine their answers with the disagreements kept (dibs council help)

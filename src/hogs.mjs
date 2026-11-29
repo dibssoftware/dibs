@@ -182,7 +182,7 @@ export async function hogsOnce(cfg, m, t = now()) {
     const size = await sizes([...folders, ...Object.values(places())]);
     const big = bigFolders(folders, size);
     const waiting = (s.queue || []).filter(q => q.pid).length;
-    const x = { ...(was?.cleaned && { cleaned: was.cleaned, cleanedCritical: was.cleanedCritical }), ...(was?.warned && { warned: was.warned }), under: true, drop, at: t, free: m.diskFree, floor, waiting, folders: big, ...await withSwap(readings(folders, size, m, was, t), s) };
+    const x = { ...(was?.cleaned && { cleaned: was.cleaned, cleanedCritical: was.cleanedCritical }), ...(was?.warned && { warned: was.warned }), ...(was?.fall && { fall: was.fall }), under: true, drop, at: t, free: m.diskFree, floor, waiting, folders: big, ...await withSwap(readings(folders, size, m, was, t), s) };
     write(x);
     const keep = await warnOnce(cfg, m, x, hintOf(x), t);
     if (Object.keys(keep).length) write({ ...x, ...keep });

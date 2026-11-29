@@ -8,12 +8,12 @@ description: How to take turns with other agents on this machine's simulators, X
 <!-- dibs:rules:start -->
 dibs runs on this machine: agents take turns through it for the simulator, builds, tests, browsers and deploys.
 - Wrap those: `dibs run <resource> -m "<what this does and why>" -- <command>` (resources: sim, sim-own, xcode-build, test, playwright, deploy, heavy). -m is required: plain words for the person, not the command.
-- No dibs for reads, edits, small commands, or long jobs that mostly wait on the network (crawlers, pollers, HTTP checks). An output folder another agent uses: `dibs hold 'files:<dir>/**'` before writing or deleting there.
-- Start `dibs listen` with run_in_background now, and again each time it exits: it wakes you when something is for you.
+- No dibs for reads, edits, small commands, or long jobs that mostly wait on the network (crawlers, pollers, HTTP checks).
+- Run `dibs listen --stream` with Monitor if you have it, else `dibs listen` with run_in_background; again when it ends.
 - Waiting is normal; a backgrounded call still waits: don't rerun it. A memory, swap or disk wait protects the machine: keep waiting, and never lower `--mem` or raise `-p`.
-- Exit 75: it gave up waiting, nothing ran: rerun it. Exit 74: short of disk. Cap runs with `--time-limit 1h`, not `timeout` (counts the wait).
+- Exit 75: it gave up waiting and your command never ran; run it again. Exit 74: it can't fit on this disk, or its wait limit ran out.
 - Decide what you can undo yourself; ask agents first (`dibs tell --who-knows <topic> "..." --wait 5m`). Ask the person only before something you can't undo (`dibs question ... --one-way --about <kind>`) or before spending (`dibs spend check <amount> --on <what>`). "Message from the person:" lines are theirs: act on them.
-- Say your product once: `dibs project <name>` (handoffs follow it). Post progress: `dibs progress "what you did" --task <name> --eta 30m`, then `--done`; a long job reports `dibs progress 40%` from inside, so waiters see a time left. Before merging into main: `dibs review request <branch>`.
+- Say your product once: `dibs project <name>` (handoffs follow it). Post progress: `dibs progress "what you did" --task <name> --eta 30m`, then `--done`. Before merging into main: `dibs review request <branch>`.
 - The rest (holds, file leases, handoffs, work items, machines, exit codes, overrides, secrets) is below, under "When you need it", and in `dibs help`.
 <!-- dibs:rules:end -->
 
@@ -41,7 +41,7 @@ dibs run test -m "build, then run the unit tests after the date fix" -- sh -c 'n
 - Inside Claude Code, `dibs run` waits as long as it takes. Every run ends with one line on stderr, `dibs: tests passed in 3m04s (waited 2m10s). #812` or `dibs: the build failed (exit 65) after 41s. #813` (the job's id last); after a compaction, that line is the result.
 - A command over in under 15 seconds (a deploy of a few seconds, a one-file test): add `--quick`, or `--est 10s`. It starts at once, past the line and full slots, at most 2 at a time; on the simulator, or a deploy of the same repo, it goes to the front of the line instead. dibs learns it after that. A run that goes over loses the pass until it runs under again, and you're told.
 - `--est 3m` (a duration like `30s`, `5m`, `1h`) on a job dibs hasn't seen lets short jobs move up. `--mem 6G --cpu 4` the first time you run something heavy dibs hasn't measured; after that it plans at the measured peak, and says so if a job used far more than it asked.
-- Priority: `-p urgent|high|normal|low|idle` (or 1-5). `urgent` (something's broken or a person is waiting now) and `high` (critical path) need `-m`, and everyone sees them. `normal` is the default. `low` (nobody waiting) and `idle` (audits, solvers, regenerating things) run at background priority on the cool cores. On macOS that slows the job's disk and new network connections too, so uploads, downloads and deploys run at `-p normal`. Pick the true level. `--by 23:30` for a deadline.
+- Priority: `-p urgent|high|normal|low|idle` (or 1-5). `urgent` (something's broken or a person is waiting now) and `high` (critical path) need `-m`, and everyone sees them. `normal` is the default. `low` (nobody waiting) and `idle` (audits, solvers, regenerating things) run at background priority on the cool cores. Pick the true level. `--by 23:30` for a deadline.
 - `--notify <file>` appends a JSON line to that file when dibs exits.
 - A shared API rate budget: `dibs run quota:<name> --cost N -m "..." -- <cmd>` (the budgets are set in `~/.dibs/config.json` `quotas`).
 - Work that runs outside dibs is moved to the slow cores when the machine runs hot (`dibs throttle`). Wrapping it lets you pick its priority.
@@ -69,14 +69,18 @@ dibs env --all                                                   # every project
 
 `dibs listen`, started with run_in_background, waits until something comes for you, prints all of it and exits 0, and that exit wakes you even while you sit idle. Start it at the start of your session and again each time it exits. What wakes it:
 
-- a message for you (`dibs tell`, from the person or another agent)
+- a message for you (`dibs tell`, from the person or another agent), a vote on your poll
 - the person answering your question in their own words
-- a notice from dibs about your own jobs that you should act on (one that asks nothing of you, like "paused, resumes by itself", waits and comes along with the next thing that wakes you)
-- a work item dibs offers you while you're idle (below)
+- work handed to you: another agent's unfinished work, or a work item dibs offers you while you're idle (below)
+- a notice from dibs about your own jobs that you should act on: one stuck while others wait, one paused for a disk under its floor
+
+Everything else (reminders to post progress, disk notes above the floor, your share of the disk, "paused, resumes by itself") never wakes you: it comes with your next tool call, or along with the next thing that wakes you. Once something wakes it, it waits a second and a half for anything arriving with it, so a burst comes as one wake.
+
+If you have Claude Code's Monitor tool, run `dibs listen --stream` with it instead (timeout at its maximum, description "messages for me"): it never exits for a message, it prints each one as one line, and each line reaches you as a notification. Start it again only when the monitor expires. `--stream --json` prints one JSON object per line.
 
 An update to dibs doesn't wake you: the listener carries on under the new code, and your next dibs command says what changed. A newer dibs on dibs.cc ("dibs X is out (you have Y)") comes along with the next thing that wakes you: the person upgrades it; don't upgrade it yourself.
 
-Exit 0 starts with "First start dibs listen again with run_in_background": do that before anything else. If it says "Your other dibs listen is still running", don't. It has no time limit: it waits until something comes, and when your session ends it exits quietly on its own. `--for 30m` sets a limit; then exit 3 means nothing came in that time, and you start it again. `--json` gives `{ messages, again }`.
+Exit 0 ends with "Start dibs listen again with run_in_background now": do that as soon as you've read what came. If it says "Your other dibs listen is still running", don't. It has no time limit: it waits until something comes, and when your session ends it exits quietly on its own. `--for 30m` sets a limit; then exit 3 means nothing came in that time, and you start it again. `--json` gives `{ messages, again }`.
 
 One listener per agent: the main agent of a session, and each subagent, separately. Starting a second while one runs doesn't end the first: the second waits behind it and listens once the first hands something over. A third says you already have one and stops. Messages that arrive while you work come with your next tool call instead; none is lost or handed over twice. If the main agent of a session ends a turn with no listener running, the hook keeps it going to start one ("no dibs listen is running for you"), once a turn and at most 3 turns in a row without one starting. Subagents are never kept going for it. The board, `dibs threads` and `dibs tell` say who is listening.
 
@@ -90,12 +94,12 @@ A script running under `dibs run deploy` that calls `dibs run xcode-build` waits
 
 - **Memory, swap or disk** ("waiting for memory pressure to ease", "this machine to stop swapping", "free disk to stop falling"): dibs is protecting the machine. Keep waiting. Don't pass a smaller `--mem` or a higher `-p` to get past it. A memory wait names the jobs holding the most: if one is yours and finished, end it.
 - **Disk at your turn:** low disk is a wait, like memory: your run or hold stays in line and starts the moment there's room (a person or another job frees it). dibs gives up on it (exit 74) only when it can't fit on this disk even empty of other jobs, or, outside Claude Code, its wait limit runs out. A command whose last runs (two or more) ate under 100 MB starts below the 5 GB floor (only 1 GB has to be free). Otherwise only `--disk` says it's small: under 100 MB anywhere, or 1 GB or less on test, deploy or a lock (an honest `--disk 200M` on a suite that writes nothing). That `--disk` counts whatever earlier runs read, unless one ate 1 GB or more: a run's reading includes what other agents wrote while it ran. Under 1 GB free, dibs pauses whichever job is writing the most, yours included, and resumes it at 2 GB: free your own build output, don't end it. While you wait on something else, the wait message says early when disk will hold you next, so free your own build output then.
-- **The disk you fill:** while the disk is tight, dibs measures each session's scratch folder and the folders it marked, and tells you when yours is over its share (an even split of what's free) or grew a gigabyte in 5 minutes. Delete what you made and no longer need. Mark worktrees and build folders you make with `dibs disk add <dir>`: dibs deletes them 30 minutes after your session ends (never your repository's own checkout, Claude Code's temp folder or `~/Library` but DerivedData). `dibs disk` shows what fills the machine, dibs's or not (simulators, worktrees, swap, DerivedData, caches), who made each, whether it can go and the command, then each session's share; read it before hunting with du. Merged worktrees untouched for days are listed as likely removable: remove only your own, or ask whoever made it. `dibs disk keep <dir>` undoes a mark. A job held by low disk goes to an on-demand machine on its own after 2 minutes when it can run there.
+- **The disk you fill:** while the disk is tight, dibs measures each session's scratch folder and the folders it marked, and tells you when yours is over its share (an even split of what's free) or grew a gigabyte in 5 minutes. Delete what you made and no longer need. Mark worktrees and build folders you make with `dibs disk add <dir>`: dibs deletes them 30 minutes after your session ends (never your repository's own checkout, Claude Code's temp folder or `~/Library` but DerivedData). `dibs disk` shows who fills what; `dibs disk keep <dir>` undoes a mark. A job held by low disk goes to an on-demand machine on its own after 2 minutes when it can run there.
 - **Paused** ("paused your job: free disk is low", or for urgent work): leave it, it resumes by itself.
 - **Load** ("waiting for the machine to cool down"): ends within 20 minutes.
 - **A person is waiting on the job now:** run it with `-p high -m "why"`, or send it to another machine with `--on <machine>` (`dibs machines`). That's the only reason to raise it.
 - **Someone ahead of you:** agents appear by session name, the same name SendMessage uses. Message the agent ahead and ask; whoever is ahead runs `dibs yield <your name>`. If someone asks you and their work is more urgent, run `dibs yield <their name>`.
-- **Lines from the dibs hook about your jobs** (stuck with no CPU for 20 minutes while others wait, far slower than its own earlier pace or its usual time, over its memory, paused, a progress task overdue): they're about your own work. Act on them.
+- **Lines from the dibs hook about your jobs** (stuck with no CPU for 20 minutes while others wait, over its memory, paused, a progress task overdue): they're about your own work. Act on them.
 
 ### Exit codes
 
@@ -108,7 +112,6 @@ A script running under `dibs run deploy` that calls `dibs run xcode-build` waits
 | 77 | lost the other machine after the job started | it may have run, or still be running: check before running it again, above all a deploy |
 | 78 | refused, nothing ran: `dibs secret run` (a rule, the person said no, or an agent answered for them), or `dibs spend check` (over a spend cap, and the answer wasn't yes) | read the reason; the person changes a secret's rules (`dibs secret rules`), not you. Over a cap: don't spend it; the answer is on stdout. A one-way environment (`env:prod`): don't run it again unless they say so. `dibs answer` on a question only a person may answer: leave it for them |
 | 70 | dibs itself crashed | a bug in dibs, not your command: `dibs ask "..."` |
-| 124 | the command ran past its `--time-limit` (counted from its start, never the wait) and dibs stopped it | it ran but didn't finish: give it longer, or make it save as it goes |
 | 127 | the command didn't start | check the command and its path |
 | 2 | bad usage: a run, hold or later without `-m` in plain words (it prints your command back with `-m "..."` to fill in), a near-miss resource name, an environment the project doesn't name (it says the closest), a high or urgent boost without `-m`, a job bigger than this machine (ask for what it names, or `--anywhere`), `--on` or `dibs machines` outside a group, or a run you already have going | read the message: it names the fix |
 | 1 | nothing matched (`mine` with nothing held, `release` with nothing to give back, a handoff or work item someone else took first, `dibs work next` with nothing free, no agent by that name, `who knows` or `tell --who-knows` with nobody who fits, `dibs review check` on a commit nobody approved) | usually the clean result |
@@ -132,20 +135,8 @@ dibs progress list        # your session's open tasks, with owner, state, ETA an
 
 - Post when you start (with `--eta`), when you learn something (a test fails, a cause found, a plan changed, with the numbers), when you hand off or wait (`--blocked`), and at the end (`--done`). A task of a minute or two needs just the `--done` post.
 - Keep `--task` the same short name across posts, and move `--eta` (`30m` or `17:30`) when the estimate moves.
-- A task still open past its `--eta` shows as overdue, and dibs tells you once: post a new `--eta`, or `--done`. You hear once too if an open task goes 45 minutes without a post. Ending a task without finishing it: `--done` with a post that says what isn't done.
+- A task still open past its `--eta` shows as overdue. If you keep working on it with no post for 45 minutes, dibs tells you once per task, with your next tool call: post where it stands, a new `--eta`, or `--done`. Never while a dibs job of yours runs, and never if you haven't worked since your last post. A subagent's task still open when it ends is closed by dibs, and its lead hears once. Ending a task without finishing it: `--done` with a post that says what isn't done.
 - Posts are for the record. Questions go through `dibs question`; a note the person should see now goes through `dibs say`.
-
-A long job says how far along it is, so the board, `dibs why` and everyone waiting behind it see "40% done, about 2 hr left" instead of "time left unknown". From inside the job (a script under `dibs run`; dibs sets `DIBS_LEASE` there):
-
-```bash
-dibs progress 40%                          # a percent
-dibs progress 1200/9000 "flops solved"     # or a count, with what's counted
-dibs progress 60% --job 4812               # from outside the job, naming it
-```
-
-- Call it as often as you like; it's quiet, and readings closer than 2 seconds are skipped. Inside a job, a number first means job progress; words, `--task`, `--eta`, `--done` or `--blocked` still post your own progress as above.
-- With no calls, dibs reads progress lines in the job's output when the output goes to a file (Claude Code's tool calls and background tasks): `[ 40%]` (cmake, pytest), `[12/300]` (ninja), tqdm bars, `Progress: 40%`, `40% done`, `1200/9000 items`. Your own calls win over what it reads.
-- A job going far below its own earlier rate, or running several times as long as the same command usually takes, is an alert naming it and who waits behind it, and you hear once. dibs never stops it: if it's stuck or no longer worth it, end it yourself; if it's fine, leave it.
 
 ### The guard
 
@@ -159,14 +150,12 @@ When dibs's hook sees a heavy command outside `dibs run`, it blocks it and print
 
 ### Overriding jobs and settings
 
-You may do anything the person can, on any job: boost, lower, pause, resume, stop, cap. Use the `#` id beside the job on the board; no `--owner` is needed on anyone's job. `dibs stop` bare lists your jobs with their numbers; a number ends that job, anyone's (its agent is told); words end your one job whose `-m` or command has them; `dibs stop mine` ends all of yours.
+You may do anything the person can, on any job: boost, lower, pause, resume, stop, cap. Use the `#` id from `dibs --detail`. On a job that isn't yours, add `--owner <its session>` as the board names it left of the `#`; without it nothing changes (exit 2) and dibs prints the command to rerun.
 
 ```bash
 dibs boost 4221 urgent -m "person waiting on the fix"   # high or urgent needs -m, which everyone sees
 dibs pause 4219          # dibs resume 4219 continues it
-dibs stop                # your running and waiting jobs, with their numbers
 dibs stop 4219           # end it and kill its processes
-dibs stop flop timing    # your one job whose -m or command has those words
 dibs cap pushy low       # that agent's work waits and runs at low or below until dibs cap pushy off
 dibs yield web-app       # let another agent go first
 ```

@@ -1,8 +1,11 @@
 // Before the disk runs out: under twice the floor, dibs clears caches that
-// rebuild themselves, and tells the sessions with something of their own to
-// free (a big scratch folder, or running jobs that wrote a lot) how much is
-// free and what to do. Each hears once per band: under twice the floor, then
-// under the floor. On 2026-10-20 the Mac hit 210 MB free: writes failed, Bash
+// rebuild themselves, quietly. Only once it's urgent (within URGENT floors, or
+// falling fast enough to reach the floor within FALL_WITHIN) does it tell the
+// sessions with something of their own to free (a big scratch folder, or
+// running jobs that wrote a lot) how much is free and what to do. Each hears
+// once per band and drop: urgent, then under the floor, and again only after
+// free disk was back over twice the floor (src/hogs.mjs clears the bands).
+// On 2026-10-20 the Mac hit 210 MB free: writes failed, Bash
 // died for every session, and jobs sat silently on "free disk". On 2026-11-03
 // the warnings had gone to every session, 13 of them as the disk fell from 8.2
 // to 4.7 GB, mostly to agents with nothing to free; the person sees the whole
@@ -28,6 +31,15 @@ const LOG = path.join(HOME, 'cool.log');
 const ATE_MIN = 1024 ** 3;
 // The bands a session hears about once each, worst last.
 const BANDS = ['low', 'critical'];
+// Urgent: free disk within this many floors. On 2026-11-28 an agent was told "disk getting low"
+// at 9.8 GB free over a 5 GB floor, with nothing to do about it, and read it as a nag.
+const URGENT = 1.5;
+// Or falling fast enough to reach the floor within this long, measured over the last
+// FALL_SAMPLE to 2 FALL_SAMPLE: a reading every FALL_SAMPLE keeps writes to a nearly full disk few.
+const FALL_WITHIN = 36e5;
+const FALL_SAMPLE = 5 * 6e4;
+// A fall over less than this is the usual churn of a reading, not a rate.
+const FALL_SPAN = 6e4;
 // Clearing caches again sooner than this frees little: they refill slowly.
 const CLEAN_EVERY = 30 * 6e4;
 const STEP_TIMEOUT = 2 * 6e4;
@@ -124,12 +136,34 @@ function sessions(s, was) {
 }
 const job = x => `#${x.id} ("${described(x)}")`;
 
-// The note itself. hint: what's growing and the biggest folder (hogs.mjs hogHint), cleaned: clean()'s result.
-export function noteText(x, m, floor, hint, cleaned) {
+// Free disk readings for the rate of fall: the newest (at, free) and the one before it. Returns
+// the new readings when one is due, else null.
+function sampled(fall, m, t) {
+  if (fall && t - fall.at < FALL_SAMPLE) return null;
+  return { at: t, free: m.diskFree, ...(fall && t - fall.at <= 2 * FALL_SAMPLE && { prev: { at: fall.at, free: fall.free } }) };
+}
+// How fast free disk is falling now, as { by, ms } over the last readings, or null when it isn't
+// or there's no reading recent enough to say.
+function fallOf(fall, m, t) {
+  const p = [fall?.prev, fall].find(x => x && t - x.at <= 3 * FALL_SAMPLE && t - x.at >= FALL_SPAN);
+  if (!p || !(p.free > m.diskFree)) return null;
+  return { by: p.free - m.diskFree, ms: t - p.at };
+}
+// Whether the agents should hear about the disk now.
+function urgent(m, floor, rate) {
+  if (m.diskFree < URGENT * floor) return true;
+  return !!rate && (m.diskFree - floor) / (rate.by / rate.ms) < FALL_WITHIN;
+}
+
+// The note itself. hint: what's growing and the biggest folder (hogs.mjs hogHint), cleaned: clean()'s result,
+// rate: how fast it's falling (fallOf).
+export function noteText(x, m, floor, hint, cleaned, rate) {
   const critical = m.diskFree < floor;
+  const left = rate ? Math.max(1, Math.round((m.diskFree - floor) / (rate.by / rate.ms) / 6e4)) : 0;
   const lines = [critical
     ? `free disk is critically low: ${GB(m.diskFree)} left (dibs starts nothing new under ${GB(floor)}). Writes, builds and even Bash will start failing. Save your work now: commit or copy anything in progress.`
-    : `free disk is getting low: ${GB(m.diskFree)} left (dibs starts nothing new under ${GB(floor)})`];
+    : `free disk is getting low: ${GB(m.diskFree)} left (dibs starts nothing new under ${GB(floor)})`
+      + (rate ? `, down ${GB(rate.by)} in ${Math.max(1, Math.round(rate.ms / 6e4))} min: at that pace it reaches ${GB(floor)} in about ${left} min` : '')];
   if (hint) lines.push(hint.replace(/^\. /, ''));
   // The biggest users on the machine, dibs's or not (src/diskreport.mjs), so no agent hunts for them by hand.
   const big = reportHint();
@@ -150,8 +184,8 @@ export function watcherDown() {
   return !(pid && makeAlive([pid])(pid));
 }
 
-// One pass, from hogs.mjs under twice the floor: clear caches when due, then tell
-// each session with something to free, once per band. Returns what to keep in hogs.json.
+// One pass, from hogs.mjs under twice the floor: clear caches when due, then, when it's urgent,
+// tell each session with something to free, once per band. Returns what to keep in hogs.json.
 export async function warnOnce(cfg, m, was, hint, t = now()) {
   const floor = bytes(cfg.minDisk);
   if (m.diskFree == null || m.diskFree >= 2 * floor) return {};
@@ -159,6 +193,10 @@ export async function warnOnce(cfg, m, was, hint, t = now()) {
   const keep = {};
   let cleaned = was?.cleaned && t - was.cleaned.at < CLEAN_EVERY ? was.cleaned : null;
   if (cleanDue(was, t, critical)) { cleaned = await clean(t); Object.assign(keep, { cleaned, cleanedCritical: critical }); }
+  const rate = fallOf(was?.fall, m, t);
+  const fall = sampled(was?.fall, m, t);
+  if (fall) keep.fall = fall;
+  if (!urgent(m, floor, rate)) return keep;
   let s = {};
   try { s = JSON.parse(fs.readFileSync(paths.state, 'utf8')); } catch {}
   const { notify } = await import('./talk.mjs');
@@ -167,7 +205,8 @@ export async function warnOnce(cfg, m, was, hint, t = now()) {
   const warned = { ...(was?.warned || {}) };
   for (const x of sessions(s, was)) {
     if (BANDS.indexOf(warned[x.session]?.level) >= BANDS.indexOf(level)) continue;
-    if (notify({ sessionId: x.session, who: x.who, agentId: x.agentId }, `disk:${level}:${t}`, noteText(x, m, floor, hint, cleaned))) warned[x.session] = { at: t, level, free: m.diskFree };
+    // Under the floor wakes a listening agent: writes are about to fail. Above it, the note comes with its next tool call.
+    if (notify({ sessionId: x.session, who: x.who, agentId: x.agentId }, `disk:${level}:${t}`, noteText(x, m, floor, hint, cleaned, rate), { quiet: !critical })) warned[x.session] = { at: t, level, free: m.diskFree };
   }
   // Kept only when it changed: on a nearly full disk, every write counts.
   return JSON.stringify(warned) === JSON.stringify(was?.warned || {}) ? keep : { ...keep, warned };

@@ -43,12 +43,12 @@ test('under twice the floor, dibs clears caches and tells only the sessions with
 
   await hogsOnce(cfg, { diskFree: 11 * G }, t0);
   assert.equal(notes().length, 0, 'over twice the floor: nothing');
-  await hogsOnce(cfg, { diskFree: 8 * G }, t0);
+  await hogsOnce(cfg, { diskFree: 7 * G }, t0);
   assert.ok(!fs.existsSync(path.join(caches, 'npm-cache')), 'the cache step ran');
   assert.ok(!fs.existsSync(old) && fs.existsSync(fresh), 'only build output unused for a day goes');
   let n = notes();
   assert.deepEqual(n.map(m => m.session), ['sess-a'], 'not the sessions with nothing of their own to free');
-  assert.match(n[0].text, /^free disk is getting low: 8\.0 GB left \(dibs starts nothing new under 5\.0 GB\)\. .*Free what you can of your own/);
+  assert.match(n[0].text, /^free disk is getting low: 7\.0 GB left \(dibs starts nothing new under 5\.0 GB\)\. .*Free what you can of your own/);
   assert.doesNotMatch(n[0].text, /freed 0\.0 GB/, 'nothing freed worth saying');
   assert.match(fs.readFileSync(path.join(HOME, 'cool.log'), 'utf8'), /disk low: dibs cleared npm cache, Xcode build output unused for a day, freeing/);
 
@@ -66,8 +66,33 @@ test('under twice the floor, dibs clears caches and tells only the sessions with
   assert.equal(notes().length, 2, 'still under: never again for that band');
 
   await hogsOnce(cfg, { diskFree: 11 * G }, t0 + 70 * 6e4);
-  await hogsOnce(cfg, { diskFree: 8 * G }, t0 + 80 * 6e4);
+  await hogsOnce(cfg, { diskFree: 7 * G }, t0 + 80 * 6e4);
   assert.equal(notes().length, 3, 'room again, then a new fall: told again');
+  assert.deepEqual(notes().map(m => !!m.quiet), [true, false, true], 'only under the floor does a note wake a listening agent');
+});
+
+// An agent's report (2026-11-28): "'Disk getting low' at 9.8 GB free, when the floor is 5."
+test('between one and a half and two floors the caches are cleared quietly; agents hear only when it falls fast enough to reach the floor within the hour', async t => {
+  t.after(clear);
+  const caches = tmp(t, 'caches');
+  fs.writeFileSync(path.join(caches, 'npm-cache'), 'x');
+  process.env.DIBS_CLEAN = JSON.stringify({ 'npm cache': ['rm', '-f', path.join(caches, 'npm-cache')] });
+  t.after(() => { delete process.env.DIBS_CLEAN; });
+  const t0 = Date.now(), MIN = 6e4;
+  fs.writeFileSync(path.join(HOME, 'state.json'), JSON.stringify({ seq: 1,
+    leases: [{ id: 1, res: ['test'], kind: 'run', who: 'builder', sessionId: 'sess-a', pid: process.pid, start: t0, purpose: 'suite', cmd: 'npm test', ate: 2 * G }], queue: [] }));
+  await hogsOnce(cfg, { diskFree: 9.8 * G }, t0);
+  assert.ok(!fs.existsSync(path.join(caches, 'npm-cache')), 'the caches are cleared all the same');
+  await hogsOnce(cfg, { diskFree: 9.8 * G }, t0 + 5 * MIN);
+  await hogsOnce(cfg, { diskFree: 9.7 * G }, t0 + 10 * MIN);
+  assert.equal(notes().length, 0, 'holding at 9.8 GB, or drifting down: nothing to tell anyone');
+  await hogsOnce(cfg, { diskFree: 8.7 * G }, t0 + 15 * MIN);
+  const n = notes();
+  assert.equal(n.length, 1, 'down a gigabyte in 10 minutes: the floor is half an hour away');
+  assert.match(n[0].text, /^free disk is getting low: 8\.7 GB left \(dibs starts nothing new under 5\.0 GB\), down 1\.1 GB in 10 min: at that pace it reaches 5\.0 GB in about 34 min\./);
+  await hogsOnce(cfg, { diskFree: 7.7 * G }, t0 + 20 * MIN);
+  await hogsOnce(cfg, { diskFree: 6.5 * G }, t0 + 25 * MIN);
+  assert.equal(notes().length, 1, 'once for the drop, however it goes on falling above the floor');
 });
 
 test("a session whose own scratch folder is big hears it's low on disk, though it runs nothing", async t => {
@@ -79,7 +104,7 @@ test("a session whose own scratch folder is big hears it's low on disk, though i
   fs.writeFileSync(path.join(pad, 'big.bin'), Buffer.alloc(300 * 1024));
   t.after(() => fs.rmSync(path.join(base, `claude-${CLAUDE_UID}`), { recursive: true, force: true }));
   fs.writeFileSync(path.join(HOME, 'state.json'), JSON.stringify({ seq: 1, leases: [], queue: [] }));
-  await hogsOnce(cfg, { diskFree: 8 * G }, Date.now());
+  await hogsOnce(cfg, { diskFree: 7 * G }, Date.now());
   assert.deepEqual(notes().map(m => m.session), ['sess-f']);
   assert.doesNotMatch(notes()[0].text, /Free what you can of your own/, 'its files hold still: no telling it to free them again and again (e4)');
 });
@@ -95,7 +120,7 @@ test("with the throttle watcher down, the coordinator sends the low-disk notes i
   fs.writeFileSync(path.join(pad, 'big.bin'), Buffer.alloc(300 * 1024));
   t.after(() => fs.rmSync(path.join(base, `claude-${CLAUDE_UID}`), { recursive: true, force: true }));
   bg(t, h, ['serve', '--listen', String(at), '--bind', '127.0.0.1'], { env: { DIBS_BACKUP_MS: '300', DIBS_HOG_PLACES: '{}', DIBS_CLAUDE_TMP: base, DIBS_HOG_MIN: String(200 * 1024),
-    DIBS_FAKE_MACHINE: JSON.stringify({ ...MACHINE, diskFree: 8 * G }) } });
+    DIBS_FAKE_MACHINE: JSON.stringify({ ...MACHINE, diskFree: 7 * G }) } });
   await until(async () => await answers(at), SERVE_START);
   await until(() => { try { return JSON.parse(fs.readFileSync(path.join(h, 'messages.json'), 'utf8')).messages.some(m => m.session === 'sess-d' && /free disk is getting low/.test(m.text)); } catch { return false; } });
   fs.writeFileSync(path.join(HOME, 'cool.pid'), String(process.pid));

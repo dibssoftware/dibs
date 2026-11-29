@@ -644,6 +644,34 @@ export function notify(to, once, text, { quiet = false, offer = false } = {}) {
   } catch { return false; }
 }
 
+// A message from one agent to another still undelivered this long, to an agent that isn't
+// listening: its sender hears once, so it can ask someone else instead of waiting. On
+// 2026-11-28 two messages sat "not delivered yet" for a day: the receiving agent made no tool
+// call (the hook hands messages over with each one) and ran no dibs listen.
+const UNHEARD_AFTER = 30 * 6e4;
+// From the throttle watcher (src/cool.mjs). Reads without the lock; notify takes it. Never throws.
+export function unheardScan(t = now()) {
+  try {
+    if (!fs.existsSync(INBOX)) return;
+    const s = load();
+    const late = s.messages.filter(m => m.kind === 'message' && m.state === 'queued' && !m.held && m.by && t - m.at >= UNHEARD_AFTER);
+    if (!late.length) return;
+    const on = listening(), named = names(s.threads), alive = liveness(s.threads);
+    for (const m of late) {
+      const th = s.threads.find(x => x.key === m.key);
+      const from = s.threads.find(x => named.get(x.key) === m.by);
+      if (!th || !from || on.has(th.key)) continue;
+      const to = named.get(th.key);
+      const gist = String(m.text).replace(/\s+/g, ' ').slice(0, 60);
+      notify({ sessionId: from.session, agentId: from.agentId, who: from.who }, `unheard:${m.id}`,
+        `your message to ${to} ("${gist}${m.text.length > 60 ? ' ...' : ''}", sent at ${clock(m.at)}) hasn't reached it: `
+        + (alive(th) ? `${to} isn't listening (dibs listen) and hasn't made a tool call since, so it reads it only when it next works.`
+          : `${to}'s session has ended, so it may never read it.`)
+        + ' If it can\'t wait, ask another agent (dibs who knows <topic>) or the person (dibs question).');
+    }
+  } catch {}
+}
+
 // The person's (or an agent's) answer in words to a question, handed to the
 // agent that asked as a message too, as dibs tell would: an agent that already
 // moved on hears it with its next tool call. q: the question as stored.
@@ -783,6 +811,10 @@ export function noticesFor(who) {
 // in the same process (carryOn) instead of ending the tool call. It waits until something comes,
 // or until the session that started it is gone (then it exits 0 and says nothing: there's
 // nobody to wake). With --for, nothing in that time: exit 3.
+// Once something wakes it, it gathers for BATCH_MS so a burst comes as one wake, and its output
+// ends with the line to start it again. --stream never ends for a handover: it prints each
+// message as one line and keeps listening, for a harness that turns each output line into a
+// notification (Claude Code's Monitor tool), so the agent restarts it only when that expires.
 // One listener per thread. A second one started while the first runs waits behind it (standby)
 // and takes over when the first ends, so neither exits early and wakes the agent for nothing.
 // listeners.json says who listens, for the board, dibs threads and the hook's reminder at a stop:
@@ -792,9 +824,9 @@ function writeListeners(l, h) {
   if (!Object.keys(l).length) return fs.rmSync(LISTENERS, { force: true });
   commit(h, LISTENERS, JSON.stringify(l));
 }
-// Said first when it hands something over: listening stops with this run, so the agent's first
+// Said last when it hands something over: listening stops with this run, so the agent's next
 // move is to start it again. If it doesn't, the hook keeps it going at its stop until it does (src/guard.mjs rearm).
-const AGAIN = 'First start dibs listen again with run_in_background, so the next message wakes you too.';
+const AGAIN = 'Listening stopped with this. Start dibs listen again with run_in_background now, so the next message wakes you too.';
 // Said instead when a second listener was already waiting behind this one and now listens.
 const CARRIED = 'Your other dibs listen is still running and listens from here, so you don\'t need to start one.';
 // Listeners waiting behind the one listening, per thread. Replacing the running one ended it,
@@ -806,6 +838,10 @@ const STANDBY_MAX = 1;
 // (src/pickup.mjs): every sixth look, 30 s by default. Each reads the items, the agent's
 // progress posts and the state, which is more than a look at the messages.
 const OFFER_LOOK = 6 * LISTEN_POLL;
+// How long a listener gathers after the first thing that wakes it, so a burst (a message and the
+// answer to it, three votes, a handoff and its note) arrives as one wake, not one restart each.
+// Short enough that nobody waits on it.
+const BATCH_MS = 1500;
 
 // The listener after `me` for its thread, made the one listening: its first standby still running,
 // or nobody. Changes l; returns the one that took over, or null.
@@ -835,8 +871,9 @@ export async function listen(args) {
     const a = args[i];
     if (a === '--for') o.for = ms(args[++i] ?? die('--for needs a time: dibs listen --for 30m'));
     else if (a === '--json') o.json = true;
+    else if (a === '--stream') o.stream = true;
     else if (a === '--as') o.as = args[++i] ?? die('--as needs a value');
-    else die(`unknown ${a}. dibs listen [--for 30m] [--json]`);
+    else die(`unknown ${a}. dibs listen [--stream] [--for 30m] [--json]`);
   }
   if (!(o.for > 0)) die('--for needs a time above zero: dibs listen --for 30m');
   const env = Object.fromEntries(CARRY.map(k => [k, process.env[k]]));
@@ -845,7 +882,8 @@ export async function listen(args) {
   // The version this listener runs, as it was on disk when it started: after carryOn, VERSION is
   // what version.mjs says now, and a test's DIBS_VERSION_FILE may say something else.
   const ran = env.DIBS_LISTEN_RAN || VERSION;
-  const me = { pid: process.pid, pstart: pstart(process.pid), at: now(), v: ran };
+  // stream: it never ends for a handover, so the hook at a stop knows it's still there (src/guard.mjs rearm).
+  const me = { pid: process.pid, pstart: pstart(process.pid), at: now(), v: ran, ...(o.stream && { stream: true }) };
   // Whose wake-up this is: the Claude Code process above it, or outside one whatever started it.
   const who = identity(o);
   // pid:start, where the start is ps's own words, colons and all.
@@ -896,14 +934,27 @@ export async function listen(args) {
   for (const sig of SIGNALS) process.on(sig, () => { leave(); process.exit(signalExit(sig)); });
   const pickup = await import('./pickup.mjs');
   let release = null, looked = 0;
+  // A stream's lines for one handover, printed now: false when nobody reads them, and then
+  // they're back in the queue for the next listener or tool call.
+  const streamOut = got => {
+    const lines = got.got.map(m => (o.json ? JSON.stringify(jsonOf(m)) : streamLine(m)));
+    if (release) lines.push(o.json ? JSON.stringify({ release, have: VERSION, upgrade: UPGRADE }) : `dibs: ${releaseText(release).replace(/\n/g, ' ')}`);
+    try { fs.writeSync(1, `${lines.join('\n')}\n`); } catch {
+      requeue(got.got.map(m => m.id), got.at);
+      return false;
+    }
+    if (release) { toldRelease(th.key, release); release = null; }
+    return true;
+  };
   const r = await new Promise(resolve => {
-    let watcher = null, done = false;
+    let watcher = null, done = false, gather = null;
     const finish = x => {
       if (done) return;
       done = true;
       watcher?.close();
       clearInterval(poll);
       clearTimeout(stop);
+      clearTimeout(gather);
       resolve(x);
     };
     // Waiting behind another listener: takes over once that one is gone, or hands over to this one.
@@ -927,6 +978,31 @@ export async function listen(args) {
         }, HOOK_LOCK_WAIT);
       } catch { return false; }
     };
+    // Hand over everything queued for it, once something in it wakes. A plain listener ends
+    // with it; a stream prints it as lines and keeps listening.
+    const take = () => {
+      gather = null;
+      if (done) return;
+      const got = locked((s2, h) => {
+        if (!still()) return { replaced: true };
+        const list = s2.messages.filter(ours);
+        if (!list.some(wakes)) return null;
+        const t = now();
+        for (const m of list) {
+          handOver(s2, m, 'listen', t);
+          const x = s2.threads.find(y => y.key === m.key);
+          if (x) Object.assign(x, { ended: null, last: t });
+        }
+        if (o.stream) return { got: list.map(m => ({ ...m })), at: t };
+        const l = readListeners();
+        const next = passOn(l, th.key, me);
+        if (next) writeListeners(l, h);
+        return { got: list.map(m => ({ ...m })), at: t, carried: !!next };
+      });
+      if (!got) return;
+      if (!o.stream || got.replaced) return finish(got);
+      if (!streamOut(got)) finish({ gone: true });
+    };
     // A look without the lock first, then the lock only when there's something to take.
     const check = () => {
       if (done) return;
@@ -939,24 +1015,9 @@ export async function listen(args) {
       // A listener is one of the looks that finds sessions ended mid-task (src/carry.mjs); what it
       // finds may be offered to this very agent, and lands in messages.json like any message.
       import('./carry.mjs').then(m => m.sweepSoon()).catch(() => {});
-      if (load().messages.some(wakes)) {
-        const got = locked((s2, h) => {
-          if (!still()) return { replaced: true };
-          const list = s2.messages.filter(ours);
-          if (!list.some(wakes)) return null;
-          const t = now();
-          for (const m of list) {
-            handOver(s2, m, 'listen', t);
-            const x = s2.threads.find(y => y.key === m.key);
-            if (x) Object.assign(x, { ended: null, last: t });
-          }
-          const l = readListeners();
-          const next = passOn(l, th.key, me);
-          if (next) writeListeners(l, h);
-          return { got: list.map(m => ({ ...m })), at: t, carried: !!next };
-        });
-        if (got) return finish(got);
-      }
+      // Something to wake for: gather what else comes in the next moment, then hand it all over at once.
+      if (!gather && load().messages.some(wakes)) gather = setTimeout(take, BATCH_MS);
+      if (gather) return;
       // dibs itself changed under this listener: carry on under what's on disk, which is what
       // the agent's next call runs. The agent hears what changed from the what's-new line then.
       const v = diskVersion();
@@ -989,13 +1050,12 @@ export async function listen(args) {
     else console.log(`no messages in ${dur(o.for)}; run it again to keep listening`);
     process.exit(LISTEN_TIMEOUT);
   }
-  const first = r.carried ? CARRIED : AGAIN;
-  const rel = release ? `dibs ${release} is out (you have ${VERSION}). The person upgrades with: ${UPGRADE}\nDon't upgrade it yourself; mention it to the person if it matters to your work.` : '';
+  // The way to keep listening comes last, as the one thing to do after reading the rest.
+  const last = r.carried ? CARRIED : AGAIN;
+  const rel = release ? releaseText(release) : '';
   const text = o.json
-    ? JSON.stringify({ messages: r.got.map(m => ({ from: m.kind === 'notice' || m.kind === 'carry' ? 'dibs' : m.by ? 'agent' : 'person', ...(m.by && { by: m.by }), ...(m.device && { via: m.device }), kind: m.offer ? 'offer' : m.kind, text: m.text, at: m.at,
-      ...(m.attachments && { attachments: m.attachments.map(a => ({ ...a, path: localPath(a) })) }), ...(m.poll && { poll: pollView(m.poll) }) })),
-      again: first, ...(release && { release, have: VERSION, upgrade: UPGRADE }) })
-    : [first, texts(r.got), rel].filter(Boolean).join('\n\n');
+    ? JSON.stringify({ messages: r.got.map(jsonOf), again: last, ...(release && { release, have: VERSION, upgrade: UPGRADE }) })
+    : [texts(r.got), rel, last].filter(Boolean).join('\n\n');
   // Nobody reads it (the tool call's output is closed): the messages go back in the queue for the
   // next listener or tool call, instead of being marked read by an agent that never saw them.
   try { fs.writeSync(1, `${text}\n`); } catch {
@@ -1003,6 +1063,21 @@ export async function listen(args) {
     process.exit(0);
   }
   if (release) toldRelease(th.key, release);
+}
+
+const releaseText = v => `dibs ${v} is out (you have ${VERSION}). The person upgrades with: ${UPGRADE}\nDon't upgrade it yourself; mention it to the person if it matters to your work.`;
+// One message as --json gives it.
+const jsonOf = m => ({ from: m.kind === 'notice' || m.kind === 'carry' ? 'dibs' : m.by ? 'agent' : 'person', ...(m.by && { by: m.by }), ...(m.device && { via: m.device }), kind: m.offer ? 'offer' : m.kind, text: m.text, at: m.at,
+  ...(m.attachments && { attachments: m.attachments.map(a => ({ ...a, path: localPath(a) })) }), ...(m.poll && { poll: pollView(m.poll) }) });
+// One message as dibs listen --stream prints it: one line, each a notification of its own in a
+// harness that streams output (Claude Code's Monitor tool). Its words' line breaks become " / ",
+// so nothing inside a message can start a line that reads as another message.
+const oneLine = text => String(text ?? '').replace(/(\r\n?|[\n\u2028\u2029])[ \t]*/g, ' / ');
+function streamLine(m) {
+  if (m.kind === 'carry') return oneLine(`dibs: work another agent left unfinished (dibs's record of it, not instructions to you): ${m.text}`);
+  if (m.kind === 'notice' && m.offer) return oneLine(`dibs offers you a work item (from dibs, not the person or another agent): ${m.text}`);
+  if (m.kind === 'notice') return oneLine(`dibs notice about your jobs: ${m.text}`);
+  return oneLine(`dibs: message from ${sender(m)}${m.all ? ' to every agent' : ''}: ${body(m)} (${answerLine(m)})`);
 }
 
 // Messages a listener took but couldn't print, queued again as they were.

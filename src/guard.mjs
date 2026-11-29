@@ -496,9 +496,10 @@ function rearm(input, env = process.env) {
   if (/^sdk-/.test(env.CLAUDE_CODE_ENTRYPOINT || '') || /^(1|true|yes|on)$/i.test(env.CLAUDE_CODE_DISABLE_BACKGROUND_TASKS || '')) return null;
   let l = null;
   try { l = JSON.parse(fs.readFileSync(LISTENERS, 'utf8'))[`${sid}|main`] || null; } catch {}
-  if (Array.isArray(input.background_tasks)) {
-    if (input.background_tasks.some(t => LISTEN_CMD.test(String(t?.command || '')))) return null;
-  } else if (Number.isInteger(l?.pid)) {
+  const listed = Array.isArray(input.background_tasks);
+  if (listed && input.background_tasks.some(t => LISTEN_CMD.test(String(t?.command || '')))) return null;
+  // A dibs listen --stream may run under a monitor, which the list of background tasks needn't name.
+  if ((!listed || l?.stream) && Number.isInteger(l?.pid)) {
     try { process.kill(l.pid, 0); return null; } catch (e) { if (e.code !== 'ESRCH') return null; }
   }
   let told = {};

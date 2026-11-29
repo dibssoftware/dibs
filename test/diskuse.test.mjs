@@ -93,6 +93,30 @@ test("an agent hears when its session fills more than its share, once each time 
   assert.ok(json.rows[0].bytes >= 600 * KB);
 });
 
+// The share moves with what every session fills, so a session at its line crossed it back and
+// forth, and each crossing was a new notice. Back under means well under now.
+test("a session hovering at its share hears once; its notices never wake a listening agent", async t => {
+  const a = standIn(t), c = standIn(t);
+  t.after(() => { for (const f of ['messages.json', 'diskuse.json']) fs.rmSync(path.join(HOME, f), { force: true }); fs.rmSync(root, { recursive: true, force: true }); for (const f of fs.readdirSync(sessions)) fs.rmSync(path.join(sessions, f)); });
+  session('sess-big', a.pid, 'alex-d5');
+  session('sess-other', c.pid, 'web-app');
+  const big = path.join(root, 'sess-big', 'scratchpad'), other = path.join(root, 'sess-other', 'scratchpad');
+  fill(other, 400 * KB);
+  fill(big, 450 * KB);
+  const cfg = { minDisk: '5G' }, m = { diskFree: 4.4 * G }, t0 = Date.now() - 40 * 6e4;
+  const mine = () => notices().filter(n => n.session === 'sess-big');
+  await useOnce(cfg, m, t0);
+  assert.equal(mine().length, 1, 'over its share');
+  assert.ok(notices().every(n => n.quiet), 'quiet: they come with the next tool call');
+  // Just under the share (it moves with what both fill), then just over again.
+  fs.rmSync(big, { recursive: true, force: true });
+  fill(big, 390 * KB);
+  await useOnce(cfg, m, t0 + 5 * 6e4);
+  fill(big, 60 * KB);
+  await useOnce(cfg, m, t0 + 10 * 6e4);
+  assert.equal(mine().length, 1, 'never far under: still the same time over');
+});
+
 // The live state, a session's record and a stand-in process, for dibs disk add from that session.
 const from = (id, agent) => ({ agent, env: { ...shared, DIBS_NO_SESSION: undefined, CLAUDE_CODE_SESSION_ID: id } });
 

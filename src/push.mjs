@@ -106,7 +106,7 @@ export function gather(cfg = loadConfig(), t = now()) {
   // What agents finished, and what they say they're stuck on: the person shouldn't have to look.
   for (const k of tasks(readPosts({ since: t - TASK_NEWS - 864e5 }), t)) {
     const at = k.state === 'done' ? k.doneAt : k.state === 'blocked' ? k.last : 0;
-    if (!at || t - at > TASK_NEWS) continue;
+    if (!at || t - at > TASK_NEWS || k.closedBy) continue;
     const kind = k.state === 'done' ? 'done' : 'stuck';
     out.push({ key: `${kind}:${k.who}:${k.agentId || ''}:${k.task || k.project || ''}:${at}`, kind, who: k.who, text: k.task ? `${k.task}: ${k.text}` : k.text, thread: k.who, held: off });
   }
