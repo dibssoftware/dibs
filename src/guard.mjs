@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { tmpGuard, fileGuard, resList } from './files.mjs';
+import { tmpGuard, fileGuard, resList, sharedNudge } from './files.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const HOOK_BIN = path.join(ROOT, 'bin', 'dibs-guard.mjs');
@@ -37,6 +37,8 @@ const REARM_MAX = 3;
 const LISTEN_CMD = /(^|[\s;&|(/'"])dibs(\.mjs)?['"]?\s+listen\b/;
 // The threads themselves, which the hook only searches for a subagent's id.
 const MESSAGES = path.join(DIBS_HOME, 'messages.json');
+// Fingerprints of stored secrets (src/prints.mjs). Absent when none is stored, and then the hook loads nothing more.
+const PRINTS = path.join(DIBS_HOME, 'prints.json');
 const SETTINGS = process.env.DIBS_CLAUDE_SETTINGS || path.join(os.homedir(), '.claude', 'settings.json');
 
 // What counts as heavy: the command's first words, once env, npx, time, cd and
@@ -370,7 +372,7 @@ export function check(cmd, { rules = RULES, dibs = 'dibs' } = {}) {
 // here so the failure isn't invisible. Writing it may fail too; nothing to do then.
 // Where in dibs it broke and on what kind of call, never the command itself
 // (it can hold secrets): enough to find the bug, as `dibs alerts` reports it.
-function logError(e, input) {
+export function logError(e, input) {
   // A full disk is no bug in dibs: the call goes through, and the board already says the disk is full.
   if (e?.code === 'ENOSPC' || e?.code === 'EDQUOT') return;
   const at = String(e?.stack || '').split('\n').find(l => l.includes('/src/'))?.match(/\/(src\/[\w.]+:\d+)/)?.[1];
@@ -382,12 +384,16 @@ function dibsConfig() {
   try { return JSON.parse(fs.readFileSync(CONFIG, 'utf8')); }
   catch (e) { if (e.code !== 'ENOENT') logError(`${CONFIG}: ${e.message}`); return {}; }
 }
-const guardConfig = () => dibsConfig().guard ?? {};
+export const guardConfig = () => dibsConfig().guard ?? {};
 
 // Subagent spawns, starts and stops go to the subagent limit (src/agents.mjs),
 // loaded only for those: a Bash call still pays for this module alone.
 const AGENT_EVENT = input => ['Agent', 'Task'].includes(input?.tool_name) || ['SubagentStart', 'SubagentStop'].includes(input?.hook_event_name);
 
+// A Bash command that may be a milestone for the trail (src/trailnote.mjs, loaded only for these):
+// a commit, push, merge or tag, a GitHub release or pull request, an upload to App Store Connect,
+// a publish. Loose on purpose: a near miss costs one small module, a miss costs the person a line.
+const TRAIL_HINT = /\bgit\b[^\n;|&]*\b(commit|push|merge|tag)\b|\bgh\s+(release|pr)\s|-exportArchive|\baltool\b|\basc\s+(builds\s+upload|publish)\b|\bfastlane\b|\beas\s+submit\b|\b(npm|pnpm|yarn)\b[^\n;|&]*\bpublish\b/;
 // A Bash command that may merge or push: the review gate (src/reviewgate.mjs, loaded only for these)
 // checks whether the project asks for an approving review first. Loose on purpose: a near miss costs
 // one small module and a few file reads, a miss lets an unreviewed change into main.
@@ -395,7 +401,7 @@ const MERGE_HINT = /\bgit\b[^\n;|&]*\b(merge|push)\b|\bgh\b[^\n;|&]*\bpr\s+merge
 
 // `dibs` when it's on PATH, so the rewritten command reads the way agents
 // write it; otherwise this copy's full path.
-function dibsCommand() {
+export function dibsCommand() {
   for (const dir of (process.env.PATH || '').split(path.delimiter))
     if (dir && fs.existsSync(path.join(dir, 'dibs'))) return 'dibs';
   return viaNode(path.join(ROOT, 'bin', 'dibs.mjs'));
@@ -411,6 +417,14 @@ function dibsCommand() {
 // "guard": false in config.json (or guard.commands false) switches off only
 // the heavy-command half; file leases stay enforced unless guard.files is false.
 export function respond(input, guardCfg = {}, dibs = 'dibs') {
+  // Codex (and OpenCode) edit through one patch: each file it touches is checked as a Write.
+  if (input?.tool_name === 'apply_patch') {
+    for (const file of patchFiles(input.tool_input?.command)) {
+      const r = respond({ ...input, tool_name: 'Write', tool_input: { file_path: file } }, guardCfg, dibs);
+      if (r) return r;
+    }
+    return null;
+  }
   // Another session's file lease (src/files.mjs) turns a write away before anything else.
   // So does a delete in another session's temp folder, whatever the config says: it's the person's rule.
   const leased = tmpGuard(input, split) || (guardCfg?.files === false ? null : fileGuard(input, split));
@@ -425,6 +439,27 @@ export function respond(input, guardCfg = {}, dibs = 'dibs') {
       + ` saying what it does and why (the person reads them; "run the login tests after fixing the redirect", not "npm test"):\n  ${plan.command}\n`
       + 'If it really is a quick read that builds, boots, tests and deploys nothing, put DIBS_GUARD=off in front of it.',
   } };
+}
+
+// The files a patch in Codex's apply_patch format adds, changes, deletes or moves to.
+const PATCH_FILE = /^\*\*\* (?:(?:Add|Update|Delete) File|Move to): (.+)$/;
+export function patchFiles(text) {
+  if (typeof text !== 'string') return [];
+  return text.split(/\r?\n/).map(l => l.match(PATCH_FILE)?.[1].trim()).filter(Boolean);
+}
+
+// Which agent tool sent the call. Codex sends Claude Code's format (its calls carry
+// turn_id, and it edits with apply_patch); Gemini CLI, Cursor and the OpenCode plugin
+// are told apart by their own event names and fields (src/vendors.mjs reads them).
+export function vendorOf(input, env = process.env) {
+  const ev = input?.hook_event_name;
+  if (typeof ev !== 'string') return 'claude';
+  if (ev.startsWith('opencode.')) return 'opencode';
+  if ('cursor_version' in input || /^[a-z]/.test(ev)) return 'cursor';
+  if (ev === 'BeforeTool' || ev === 'AfterTool' || (ev === 'SessionStart' && (env.GEMINI_SESSION_ID || 'timestamp' in input))) return 'gemini';
+  // Codex's SessionStart has no turn_id; its transcript is a rollout-*.jsonl (Codex 0.167.1, captured).
+  if ('turn_id' in input || input.tool_name === 'apply_patch' || /[\\/]rollout-[^\\/]*\.jsonl$/.test(String(input.transcript_path || ''))) return 'codex';
+  return 'claude';
 }
 
 const STOP_EVENT = input => ['Stop', 'SubagentStop'].includes(input?.hook_event_name);
@@ -501,19 +536,53 @@ export async function hook() {
   if (out) process.stdout.write(JSON.stringify(out) + '\n');
 }
 
+// A command or an edit that holds a stored secret's value would leave it in the transcript, the
+// shell history or a file. Turned away with the way to use it unseen (src/vault.mjs).
+const WRITES = { Bash: ti => [ti.command], Write: ti => [ti.content], Edit: ti => [ti.new_string], MultiEdit: ti => (ti.edits || []).map(e => e?.new_string),
+  NotebookEdit: ti => [ti.new_source] };
+async function secretGuard(input) {
+  const texts = WRITES[input?.tool_name];
+  if (!texts || !fs.existsSync(PRINTS)) return null;
+  const { find } = await import('./prints.mjs');
+  const names = [...new Set(texts(input.tool_input || {}).filter(t => typeof t === 'string').flatMap(t => find(t).map(h => h.name)))];
+  if (!names.length) return null;
+  const n = names[0];
+  const why = input.tool_name === 'Bash'
+    ? `this command has the value of the secret ${names.join(', ')} in it, so it would sit in your transcript and the shell's history. Use it without seeing it:\n  dibs secret run ${names.join(',')} -- <the command, reading $${n}>`
+    : `this edit writes the value of the secret ${names.join(', ')} into ${input.tool_input?.file_path || input.tool_input?.notebook_path || 'a file'}. Read it at run time instead (dibs secret run ${n} -- <command reading $${n}>), or ask the person where it belongs.`;
+  return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: `dibs guard: ${why}` } };
+}
+
 // What the hook answers for one event, or null to say nothing. The resident
 // guard (src/guardd.mjs) runs this too, in a fresh worker per call.
 export async function decide(input) {
+  const vendor = vendorOf(input);
+  // Gemini CLI, Cursor and OpenCode: the same rules, read from and answered in their own formats.
+  if (vendor !== 'claude' && vendor !== 'codex') {
+    try { return await (await import('./vendors.mjs')).decideFor(vendor, input); } catch (e) { logError(e, input); return null; }
+  }
   let out = null;
   try {
     if (AGENT_EVENT(input)) out = (await import('./agents.mjs')).agentHook(input, dibsConfig());
-    else if (!STOP_EVENT(input) && !START_EVENT(input)) out = respond(input, guardConfig(), dibsCommand());
+    else if (!STOP_EVENT(input) && !START_EVENT(input)) out = (await secretGuard(input)) || respond(input, guardConfig(), dibsCommand());
   } catch (e) { logError(e, input); }
   // A merge into main, or a push to it, with no approving review, where the project asks for one, is turned away
   // before it runs. A call already turned away stays as it is.
   try {
     if (input?.tool_name === 'Bash' && MERGE_HINT.test(input.tool_input?.command || '') && out?.hookSpecificOutput?.permissionDecision !== 'deny'
       && guardConfig().reviews !== false) out = (await import('./reviewgate.mjs')).gate(input, split) || out;
+  } catch (e) { logError(e, input); }
+  // What may be a milestone goes on the trail, unless the guard turned the command away: then it never runs.
+  try {
+    if (input?.tool_name === 'Bash' && TRAIL_HINT.test(input.tool_input?.command || '') && out?.hookSpecificOutput?.permissionDecision !== 'deny'
+      && guardConfig().trail !== false) (await import('./trailnote.mjs')).note(input, split);
+  } catch (e) { logError(e, input); }
+  // A command that writes or deletes in a folder another agent wrote into lately hears who (src/files.mjs).
+  try {
+    if (out?.hookSpecificOutput?.permissionDecision !== 'deny' && guardConfig()?.files !== false) {
+      const nudge = sharedNudge(input, split);
+      if (nudge) out = { ...out, hookSpecificOutput: { hookEventName: 'PreToolUse', ...out?.hookSpecificOutput, additionalContext: [out?.hookSpecificOutput?.additionalContext, nudge].filter(Boolean).join('\n\n') } };
+    }
   } catch (e) { logError(e, input); }
   // A new session, or a subagent's first start, hears the few rules that keep it out of trouble (src/primer.mjs).
   try { if (START_EVENT(input)) out = (await import('./primer.mjs')).primer(input, out); } catch (e) { logError(e, input); }
@@ -522,12 +591,15 @@ export async function decide(input) {
     else if (input?.hook_event_name === 'SubagentStop' && talked(input)) (await import('./talk.mjs')).finished(input);
   } catch (e) { logError(e, input); }
   try { out = withRearm(input, out); } catch (e) { logError(e, input); }
+  // A Codex session isn't one Claude Code knows, so its messages wait under its name, as for a terminal's.
+  try { if (vendor === 'codex') out = await (await import('./vendors.mjs')).codexAnswer(input, out); } catch (e) { logError(e, input); }
   return out;
 }
 
-const isGuard = h => h?.type === 'command' && /dibs-guard\.mjs['"]?$|\bdibs(\.mjs)?['"]? guard['"]?$/.test(String(h.command || '').trim());
+// Cursor's hooks.json leaves type out; it means a command there.
+const isGuard = h => (h?.type ?? 'command') === 'command' && /dibs-guard\.mjs['"]?$|\bdibs(\.mjs)?['"]? guard['"]?$/.test(String(h?.command || '').trim());
 
-function readSettings(file) {
+export function readSettings(file) {
   if (!fs.existsSync(file)) return {};
   const text = fs.readFileSync(file, 'utf8');
   if (!text.trim()) return {};
@@ -536,7 +608,7 @@ function readSettings(file) {
 
 // Back up the old file once per change, then swap the new one in whole.
 // Returns where the backup went, if there was a file to back up.
-function writeSettings(file, s) {
+export function writeSettings(file, s) {
   const had = fs.existsSync(file);
   const real = had ? fs.realpathSync(file) : file;
   fs.mkdirSync(path.dirname(real), { recursive: true });
@@ -556,16 +628,23 @@ function writeSettings(file, s) {
 // SessionStart (no matcher: startup, resume, clear and compact all need it) tells a session the rules.
 const ENTRIES = [['PreToolUse', 'Bash|Edit|Write|MultiEdit|NotebookEdit'], ['PreToolUse', 'Agent|Task'], ['SubagentStart', null], ['SubagentStop', null], ['Stop', null],
   ['SessionStart', null]];
-const EVENTS = [...new Set(ENTRIES.map(e => e[0]))];
+
+// A tool's hook file: its events and matchers, one handler, and whether its groups
+// hold a list of handlers (Claude Code, Codex, Gemini CLI) or are the handler (Cursor).
+// src/vendors.mjs has the others.
+export const CLAUDE = { name: 'Claude Code', entries: ENTRIES, handler: command => ({ type: 'command', command, timeout: 5 }) };
+const events = t => [...new Set(t.entries.map(e => e[0]))];
+const handlers = (t, g) => (t.flat ? [g].filter(isGuard) : Array.isArray(g?.hooks) ? g.hooks.filter(isGuard) : []);
 
 // Take our hook out of every event, dropping groups and lists it leaves empty.
-function strip(s) {
+function strip(s, t = CLAUDE) {
   let found = false;
-  for (const ev of EVENTS) {
+  for (const ev of events(t)) {
     const groups = s.hooks?.[ev];
     if (!Array.isArray(groups)) continue;
     const kept = [];
     for (const g of groups) {
+      if (t.flat) { if (isGuard(g)) found = true; else kept.push(g); continue; }
       const hs = Array.isArray(g?.hooks) ? g.hooks.filter(h => !isGuard(h)) : g?.hooks;
       if (Array.isArray(g?.hooks) && hs.length !== g.hooks.length) found = true;
       if (!Array.isArray(hs) || hs.length) kept.push(Array.isArray(g?.hooks) ? { ...g, hooks: hs } : g);
@@ -580,86 +659,124 @@ function strip(s) {
 export const MATCHER = ENTRIES[0][1];
 
 // Our groups in one event.
-const ours = (s, ev = 'PreToolUse') => (s.hooks?.[ev] || []).filter(g => Array.isArray(g?.hooks) && g.hooks.some(isGuard));
+const ours = (s, ev, t = CLAUDE) => (Array.isArray(s.hooks?.[ev]) ? s.hooks[ev] : []).filter(g => handlers(t, g).length);
 // Every entry there with this command, and nothing else of ours: an older
 // install (Bash alone, or no subagent events) is replaced, not added to.
-const complete = (s, command) => EVENTS.every(ev => ours(s, ev).length === ENTRIES.filter(e => e[0] === ev).length)
-  && ENTRIES.every(([ev, matcher]) => ours(s, ev).some(g => (g.matcher ?? null) === matcher && g.hooks.some(h => isGuard(h) && h.command === command)));
+const complete = (s, command, t = CLAUDE) => events(t).every(ev => ours(s, ev, t).length === t.entries.filter(e => e[0] === ev).length)
+  && t.entries.every(([ev, matcher]) => ours(s, ev, t).some(g => (g.matcher ?? null) === matcher && handlers(t, g).some(h => h.command === command)));
 
-export function installed(file = SETTINGS) {
-  return ours(readSettings(file)).flatMap(g => g.hooks).find(isGuard) || null;
+export function installed(file = SETTINGS, t = CLAUDE) {
+  return ours(readSettings(file), t.entries[0][0], t).flatMap(g => handlers(t, g))[0] || null;
 }
 
-export function install(file = SETTINGS, command = viaNode(HOOK_BIN)) {
+export const HOOK_COMMAND = viaNode(HOOK_BIN);
+
+export function install(file = SETTINGS, command = HOOK_COMMAND, t = CLAUDE) {
   const s = readSettings(file);
-  const had = installed(file);
-  if (complete(s, command)) return `already installed in ${file}`;
-  strip(s);
+  const had = installed(file, t);
+  if (complete(s, command, t)) return `already installed in ${file}`;
+  strip(s, t);
+  Object.assign(s, { ...t.top, ...s });
   s.hooks ||= {};
-  for (const [ev, matcher] of ENTRIES)
-    (s.hooks[ev] ||= []).push({ ...(matcher ? { matcher } : {}), hooks: [{ type: 'command', command, timeout: 5 }] });
+  for (const [ev, matcher] of t.entries) {
+    const m = matcher ? { matcher } : {};
+    (s.hooks[ev] ||= []).push(t.flat ? { ...m, ...t.handler(command) } : { ...m, hooks: [t.handler(command)] });
+  }
   const backup = writeSettings(file, s);
   return `${had ? 'updated' : 'installed'} in ${file}${backup ? ` (old file in ${backup})` : ''}`;
 }
 
-export function remove(file = SETTINGS) {
+export function remove(file = SETTINGS, t = CLAUDE) {
   const s = readSettings(file);
-  if (!strip(s)) return null;
+  if (!strip(s, t)) return null;
   writeSettings(file, s);
   return `removed from ${file} (old file in ${file}.dibs-backup)`;
 }
 
-const USAGE = `dibs guard: catch heavy commands an agent runs outside dibs, turn away edits to files another session leased, cap subagents running at once when you set a limit, and hand agents the person's messages (dibs tell) (a Claude Code hook)
-  dibs guard install [--settings file]   add the hook to ~/.claude/settings.json (backup kept)
-  dibs guard remove [--settings file]    take it out again
-  dibs guard status [--settings file] [--json]   is it installed (exit 1 if not; --json always exits 0)
+// Whether the hook in file is this version's whole set of entries.
+export const isComplete = (file, t = CLAUDE) => { const h = installed(file, t); return !!h && complete(readSettings(file), h.command, t); };
+
+const USAGE = `dibs guard: catch heavy commands an agent runs outside dibs, turn away edits to files another session leased, cap subagents running at once when you set a limit, and hand agents the person's messages (dibs tell). A hook for Claude Code, Codex, Gemini CLI and Cursor, and a plugin for OpenCode
+  dibs guard install [--for tools] [--settings file]   add the hook to ~/.claude/settings.json (backup kept)
+         --for codex,gemini,cursor,opencode (and claude): each tool's own hooks file instead, or OpenCode's plugins folder
+  dibs guard remove [--for tools] [--settings file]    take it out again
+  dibs guard status [--for tools] [--settings file] [--json]   which tools it covers (exit 1 if none; --json always exits 0)
   dibs guard check "<command>"           what the hook would do with a command
   dibs guard serve                       answer the hook from one running process (dibs service install guard keeps it up)
-The hook reads Claude Code's JSON on stdin: dibs guard < input.json`;
+The hook reads Claude Code's JSON on stdin (or Codex's, Gemini CLI's, Cursor's): dibs guard < input.json`;
 
-// What `dibs guard status --json` prints, for dibs web too.
-export function guardJson(file = SETTINGS) {
+// What `dibs guard status --json` prints, for dibs web too. tools: the other agent tools, when asked for.
+export function guardJson(file = SETTINGS, tools = null) {
   const h = installed(file);
   const s = readSettings(file);
   const agents = dibsConfig().agents;
   return { installed: !!h, file, command: h?.command ?? null, complete: !!h && complete(s, h.command),
-    matchers: EVENTS.flatMap(ev => ours(s, ev).map(g => ({ event: ev, matcher: g.matcher ?? null }))),
+    matchers: events(CLAUDE).flatMap(ev => ours(s, ev).map(g => ({ event: ev, matcher: g.matcher ?? null }))),
     // Always never since 0.0.191 (respond): kept because the Mac app reads it.
     rewrite: 'never',
-    subagents: Number(agents?.slots) > 0 ? { slots: Number(agents.slots) } : null };
+    subagents: Number(agents?.slots) > 0 ? { slots: Number(agents.slots) } : null, ...(tools && { tools }) };
 }
 
+// The Claude Code half of dibs guard status.
+function claudeStatus(file, h) {
+  const agents = dibsConfig().agents;
+  if (!h) return `dibs guard is off: it isn't in ${file}. Turn it on: dibs guard install`;
+  return [`dibs guard is on (in ${file}).`,
+    `  Heavy commands an agent runs outside dibs: ${guardConfig() === false || guardConfig().commands === false ? 'let through (switched off in config.json)' : 'turned away, with the dibs run line to send instead'}.`,
+    `  Edits to files another agent reserved: ${guardConfig().files === false ? 'let through (guard.files is false in config.json)' : 'turned away'}.`,
+    '  New sessions and subagents: told in a few lines how to use dibs. Messages from the person (dibs tell) and notices about their own jobs: handed over on their next tool call.',
+    `  Merges into main and pushes to it in a repo whose .dibs.json says "reviewBeforeMerge": ${guardConfig().reviews === false ? 'let through (guard.reviews is false in config.json)' : 'turned away until another agent approves that commit (dibs review)'}.`,
+    `  Subagents: ${Number(agents?.slots) > 0 ? `at most ${agents.slots} at once across every session` : 'no limit (set agents.slots in config.json to add one)'}.`,
+    ...(complete(readSettings(file), h.command) ? [] : ['  This is an older install without the file checks, the subagent limit, messages from the person or the new-session primer. Add them: dibs guard install']),
+    `  The hook: ${h.command}`].join('\n');
+}
+
+// One line for each other tool.
+const toolLine = st => (st.installed
+  ? `${st.name}: on (in ${st.file}).${st.complete ? '' : ` An older install: dibs guard install --for ${st.tool}.`}${st.note ? ` ${st.note}.` : ''}`
+  : st.viaClaude ? `${st.name}: on through the Claude Code hook (cursor-agent runs the hooks in Claude Code's settings.json too). ${st.note}.`
+    : `${st.name}: off. Turn it on: dibs guard install --for ${st.tool}`);
+
 // dibs guard [install|remove|status|check]. With no verb and JSON piped in, be the hook.
-export function guard(args) {
+export async function guard(args) {
   const reply = (msg, code = 0) => { (code ? process.stderr : process.stdout).write(`${msg}\n`); process.exitCode = code; };
   const at = args.indexOf('--settings');
-  const file = at >= 0 ? args[at + 1] : SETTINGS;
-  if (at >= 0 && !file) return reply('--settings needs a path', 2);
+  const given = at >= 0 ? args[at + 1] : null;
+  if (at >= 0 && !given) return reply('--settings needs a path', 2);
+  const fi = args.indexOf('--for');
+  const tools = fi >= 0 ? String(args[fi + 1] || '').split(',').filter(Boolean) : null;
   const verb = args[0];
   try {
     if (!verb) return process.stdin.isTTY ? reply(USAGE) : hook();
     if (verb === 'serve') return import('./guardd.mjs').then(m => m.serveGuard());
-    if (verb === 'install') return reply(`dibs guard: ${install(file)}`);
-    if (verb === 'remove') { const r = remove(file); return r ? reply(`dibs guard: ${r}`) : reply(`dibs guard: not installed in ${file}`, 1); }
-    if (verb === 'status') {
-      const h = installed(file);
-      const agents = dibsConfig().agents;
-      // For the Mac app: the same facts as an object, exit 0 either way.
-      if (args.includes('--json')) return reply(JSON.stringify(guardJson(file), null, 1));
-      if (!h) return reply(`dibs guard is off: it isn't in ${file}. Turn it on: dibs guard install`, 1);
-      return reply([`dibs guard is on (in ${file}).`,
-        `  Heavy commands an agent runs outside dibs: ${guardConfig() === false || guardConfig().commands === false ? 'let through (switched off in config.json)' : 'turned away, with the dibs run line to send instead'}.`,
-        `  Edits to files another agent reserved: ${guardConfig().files === false ? 'let through (guard.files is false in config.json)' : 'turned away'}.`,
-        '  New sessions and subagents: told in a few lines how to use dibs. Messages from the person (dibs tell) and notices about their own jobs: handed over on their next tool call.',
-        `  Merges into main and pushes to it in a repo whose .dibs.json says "reviewBeforeMerge": ${guardConfig().reviews === false ? 'let through (guard.reviews is false in config.json)' : 'turned away until another agent approves that commit (dibs review)'}.`,
-        `  Subagents: ${Number(agents?.slots) > 0 ? `at most ${agents.slots} at once across every session` : 'no limit (set agents.slots in config.json to add one)'}.`,
-        ...(complete(readSettings(file), h.command) ? [] : ['  This is an older install without the file checks, the subagent limit, messages from the person or the new-session primer. Add them: dibs guard install']),
-        `  The hook: ${h.command}`].join('\n'));
-    }
     if (verb === 'check') {
       const plan = check(args.slice(1).join(' '), { rules: rulesFrom(guardConfig()) });
       return reply(plan ? `${plan.hits.map(h => h.res).join(' + ')}: ${plan.command}` : 'leave alone');
     }
-    return reply(USAGE, 2);
+    if (!['install', 'remove', 'status'].includes(verb)) return reply(USAGE, 2);
+    const v = await import('./vendors.mjs');
+    const known = ['claude', ...v.NAMES];
+    if (tools && (!tools.length || tools.some(x => !known.includes(x)))) return reply(`--for takes ${known.join(', ')}, or several with commas`, 2);
+    if (given && tools?.length > 1) return reply('--settings names one file: give --for one tool with it', 2);
+    const only = tools || ['claude'];
+    // --settings names Claude Code's file, or the one tool --for names.
+    const fileOf = x => (given && (tools ? tools[0] === x : x === 'claude') ? given : x === 'claude' ? SETTINGS : v.TOOLS[x].file());
+    if (verb === 'install') return reply(only.map(x => `dibs guard${x === 'claude' ? '' : ` for ${v.TOOLS[x].name}`}: ${x === 'claude' ? install(fileOf(x)) : v.installFor(x, fileOf(x))}`
+      + (v.TOOLS[x]?.note ? `. ${v.TOOLS[x].note}` : '')).join('\n'));
+    if (verb === 'remove') {
+      const done = only.map(x => [x, x === 'claude' ? remove(fileOf(x)) : v.removeFor(x, fileOf(x))]);
+      const lines = done.map(([x, r]) => `dibs guard${x === 'claude' ? '' : ` for ${v.TOOLS[x].name}`}: ${r || `not installed in ${fileOf(x)}`}`);
+      return reply(lines.join('\n'), done.every(([, r]) => r) ? 0 : 1);
+    }
+    // status: Claude Code first, as before, then each other tool; with --for, only those.
+    const shown = tools || known;
+    const others = shown.filter(x => x !== 'claude').map(x => v.statusFor(x, fileOf(x)));
+    const file = fileOf('claude');
+    const h = installed(file);
+    if (args.includes('--json')) return reply(JSON.stringify(guardJson(file, others), null, 1));
+    const lines = [...(shown.includes('claude') ? [claudeStatus(file, h)] : []), ...others.map(st => (tools ? '' : '  ') + toolLine(st))];
+    if (!tools && others.length) lines.splice(1, 0, 'Other agent tools:');
+    const any = (shown.includes('claude') && h) || others.some(st => st.installed || st.viaClaude);
+    return reply(lines.join('\n'), any ? 0 : 1);
   } catch (e) { return reply(`dibs guard: ${e.message}`, 1); }
 }

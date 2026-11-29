@@ -81,7 +81,8 @@ Look around
   dibs who sim  |  dibs mine  |  dibs history   who has it, what you have (exit 1: nothing), what happened this week
   dibs recap --since 2h                      what the other agents finished, got stuck on and decided lately
   dibs trail --since 2h                      what agents committed, merged, shipped and tested, as dibs saw it
-  dibs disk                                  who fills the disk: each session's scratch and marked folders, against its share
+  dibs disk                                  what fills the disk: the biggest folders (simulators, worktrees, swap, caches), who made
+                                           each, whether it can go and the command; and each session's share
   dibs disk add <dir>                        a folder you made that dibs may delete 30 minutes after your session ends
   dibs yield web-app                         let another agent go first
 
@@ -92,6 +93,7 @@ Set up
   dibs machines                              other machines in the group
 
 Priority: -p urgent|high|normal|low|idle (urgent and high need -m "why"). Due by a time: --by 23:30.
+low and idle run at background priority, which on macOS also slows disk and network: uploads and deploys at -p normal.
 Exit 75: your command never ran (you gave up waiting) and didn't fail. Run the same command again within 2 minutes.
 Everything else: dibs help all`;
 
@@ -137,9 +139,13 @@ ask without joining the queue
   dibs alerts [--json] [--all]             what's wrong, each with its fix: long waits, memory holding work back, stuck or failed
                                            jobs, dibs's services and hook, a full disk. dibs alerts dismiss <id|all> closes one for a day
   dibs history [--since 7d] [--json]       what happened: busy time, waits and who waited, by resource, agent and hour
-  dibs disk [--json]                       who fills the disk: each session's scratch folder and the folders it marked, what
-                                           grew lately, and each running session's share (an even split of what's free above
-                                           minDisk, or diskShare in config.json). Over it, or growing 1 GB between readings, its agent is told
+  dibs disk [--json] [--fresh]             what fills the disk. First the biggest folders on the machine, dibs's or not (simulators,
+                                           agents' worktrees, swap, DerivedData, caches, Claude Code's temp folder): what each is, who
+                                           made it, when it was last used, whether it's safe to delete and the command. Merged worktrees
+                                           untouched for days are listed as likely removable. dibs deletes none of it. Measured at most
+                                           every 10 minutes (--fresh: now), a minute at most. Then each session's scratch folder and the
+                                           folders it marked, what grew lately, and each running session's share (an even split of
+                                           what's free above minDisk, or diskShare in config.json). Over it, or growing 1 GB between readings, its agent is told
   dibs disk add <dir> [<dir>...]           a folder your session made (a worktree, build output) that dibs deletes 30 minutes
                                            after your session ends. Never in Claude Code's temp folder, ~/Library (but a
                                            DerivedData folder), your home folder's own, or a repository's checkout (worktrees are fine)
@@ -389,7 +395,9 @@ flags
                       normal (3)  arrival order
                       low    (4)  10 min back    nobody is waiting on it; runs at background priority
                       idle   (5)  60 min back    only when nobody else waits; runs at background priority
-                    low and idle runs may be paused (not killed) for urgent or high work, or under memory pressure
+                    low and idle runs may be paused (not killed) for urgent or high work, or under memory pressure.
+                    On macOS background priority slows a job's disk and its new network connections too, not just CPU:
+                    an upload, download or deploy runs at -p normal
   --by 23:30|20m    deadline: as it nears you move up the queue (up to an hour), and you're warned if it's at risk
   --est 5m          how long the job takes, when dibs has no history for it. Short jobs move up a little
   --quick           it takes under 15 s (quickUnder): it starts at once, past the line and full slots, at most 2 at a time.

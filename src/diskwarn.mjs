@@ -19,6 +19,7 @@ import { makeAlive } from './proc.mjs';
 import { withState } from './state.mjs';
 import { described } from './declare.mjs';
 import { eraseIdle } from './simpool.mjs';
+import { reportHint } from './diskreport.mjs';
 
 const GB = b => gb(b).replace(/G$/, ' GB');
 const SAY_FREED = 0.1 * 1024 ** 3;   // less than shows as 0.0 GB: not worth a line
@@ -130,6 +131,9 @@ export function noteText(x, m, floor, hint, cleaned) {
     ? `free disk is critically low: ${GB(m.diskFree)} left (dibs starts nothing new under ${GB(floor)}). Writes, builds and even Bash will start failing. Save your work now: commit or copy anything in progress.`
     : `free disk is getting low: ${GB(m.diskFree)} left (dibs starts nothing new under ${GB(floor)})`];
   if (hint) lines.push(hint.replace(/^\. /, ''));
+  // The biggest users on the machine, dibs's or not (src/diskreport.mjs), so no agent hunts for them by hand.
+  const big = reportHint();
+  if (big) lines.push(big.replace(/^\. /, ''));
   if (cleaned?.freed >= SAY_FREED) lines.push(`dibs cleared caches that rebuild themselves and freed ${GB(cleaned.freed)} (${cleaned.steps.filter(d => d.freed >= SAY_FREED).map(d => `${d.label} ${GB(d.freed)}`).join(', ')})`);
   if (critical && x.running.length) lines.push(`Your running dibs ${x.running.length === 1 ? 'job' : 'jobs'} ${x.running.map(job).join(', ')} may fail writing: save what it has done if you can`);
   // Over the floor a waiter is held by something else, not the disk.

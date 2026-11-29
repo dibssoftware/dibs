@@ -13,6 +13,8 @@ import { withState, history, peek } from './state.mjs';
 import { singleInstance } from './proc.mjs';
 import { processes, lower, memPressure, isDibs, runtimes } from './platform.mjs';
 import { hogsOnce, hogHint } from './hogs.mjs';
+import { useOnce } from './diskuse.mjs';
+import { reportOnce } from './diskreport.mjs';
 import { pressureStep, pressurePause, pressureRequeue, pressureResume, diskStep, diskPause, diskPausesPerPass, diskLine, diskCritical, adoptPauses, diskRequeue, measured, hardStop, hardResume, HARD_STOP, HARD_RESUME } from './preempt.mjs';
 import { inversions, lift } from './override.mjs';
 import { swapGrowing } from './schedule.mjs';
@@ -21,7 +23,7 @@ import { notify } from './talk.mjs';
 import { watchBroker } from './broker.mjs';
 import { progressScan, unsaidScan } from './notices.mjs';
 import { scan as scanAlerts, CPU_FILE } from './alerts.mjs';
-import { say, sleep, now, noSpace, gb } from './util.mjs';
+import { say, sleep, now, noSpace, gb, bytes } from './util.mjs';
 import { described } from './declare.mjs';
 
 const PIDFILE = path.join(HOME, 'cool.pid');
@@ -116,7 +118,7 @@ export function pressureOnce(cfg, track, read = memPressure) {
       event({ kind: 'requeue', id: l.id, res: l.res, who: l.who, agent: l.agent, prio: l.prio || 'normal', why: 'memory', mem: used, booked: l.mem });
       notify(l, `requeue:#${l.id}`, `your job #${l.id} ("${described(l)}", ${l.cmd.slice(0, 60)}) was paused for memory pressure, and pausing frees no memory`
         + ` (a stopped job's memory goes to swap), so with the pressure still critical dibs stopped it. Its dibs run put it back at the front of its line and runs it again`
-        + ` from the start once there's room. Don't run it again yourself, and don't end it: the same tool call carries on.`);
+        + ` from the start once there's room. Don't run it again yourself, and don't end it: the same tool call carries on.`, { quiet: true });
       return { act: 'requeue', leases: [l] };
     }
   }
@@ -150,7 +152,7 @@ export function diskOnce(cfg, track, m = machine()) {
           + ` Its dibs run put it back at the front of its line booked at what it really used, and runs it again from the start once that much memory is really free.`
         : `${job} was paused for low disk, and while it sat paused its memory was going to swap and filling the disk it was waiting for, so dibs stopped it.`
           + ` Its dibs run put it back at the front of its line and runs it again from the start when there's room.`)
-        + ` Don't run it again yourself, and don't end it: the same tool call carries on.`);
+        + ` Don't run it again yourself, and don't end it: the same tool call carries on.`, { quiet: true });
       return { act: 'requeue', leases: [l] };
     }
   }
@@ -175,7 +177,7 @@ function hardOnce(m) {
   for (const l of r.resumed) {
     fs.appendFileSync(LOG, `${new Date().toISOString()} disk back to ${free}: resumed ${l.who} ${l.res.join(',')} (${l.prio || 'normal'}): ${l.cmd.slice(0, 60)}\n`);
     event({ kind: 'resume', id: l.id, res: l.res, who: l.who, why: 'hard stop over', diskFree: m.diskFree });
-    notify(l, `hardresume:#${l.id}:${now()}`, `your job #${l.id} (${l.cmd.slice(0, 60)}) is running again: free disk is back to ${free}.`);
+    notify(l, `hardresume:#${l.id}:${now()}`, `your job #${l.id} (${l.cmd.slice(0, 60)}) is running again: free disk is back to ${free}.`, { quiet: true });
   }
   const l = r.paused;
   if (l) {
@@ -242,11 +244,21 @@ export async function throttle(o, cfg) {
     try { lift(withState(s => inversions(s, cfg))); } catch (e) { if (!noSpace(e)) throw e; }
     // Not awaited: measuring a full temp folder can take a minute, and this loop keeps the machine's pace meanwhile.
     hogsOnce(cfg, machine());
+    // Each session's share of the disk, and the folders of sessions that ended (src/diskuse.mjs). Not awaited either.
+    useOnce(cfg, machine());
+    // Under twice the floor, the report of the biggest users the notices and the alert name (src/diskreport.mjs). Not awaited.
+    reportOnce(bytes(cfg.minDisk || '0'), machine());
     // Alerts open and close even while nobody looks at the board (src/alerts.mjs); the scan itself keeps its pace.
     scanAlerts({ s: peek(), cfg, hist: history(), watcher: true });
     // Open progress tasks gone quiet or past their ETA: their agents hear about it (src/notices.mjs).
     // And agents at work a while without a word about what on (unsaidScan): not awaited, it reads transcripts.
-    if (now() - nudged >= SAMPLE_EVERY) { nudged = now(); progressScan(); unsaidScan(); }
+    if (now() - nudged >= SAMPLE_EVERY) {
+      nudged = now();
+      progressScan();
+      unsaidScan();
+      // Sessions that ended mid-task: their work becomes a handoff (src/carry.mjs). Loaded only here, and not waited on: it reads git.
+      import('./carry.mjs').then(m => m.sweepSoon()).catch(e => fs.appendFileSync(LOG, `${new Date().toISOString()} couldn't look for work left unfinished: ${e.message}\n`));
+    }
     if (now() - sampled >= SAMPLE_EVERY) {
       sampled = now();
       const m = machine();

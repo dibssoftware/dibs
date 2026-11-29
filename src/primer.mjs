@@ -40,7 +40,7 @@ export function rules(res = resources(), more = 'is in dibs.md beside dibs (the 
   return [
     'dibs runs on this machine: agents take turns through it for the simulator, builds, tests, browsers and deploys.',
     `- Wrap those: \`dibs run <resource> -m "<what this does and why>" -- <command>\` (resources: ${res}). -m is required: plain words for the person, not the command.`,
-    '- No dibs for reads, edits, small commands, or long jobs that mostly wait on the network (crawlers, pollers, HTTP checks).',
+    '- No dibs for reads, edits, small commands, or long jobs that mostly wait on the network (crawlers, pollers, HTTP checks). An output folder another agent uses: `dibs hold \'files:<dir>/**\'` before writing or deleting there.',
     '- Start `dibs listen` with run_in_background now, and again each time it exits: it wakes you when something is for you.',
     '- Waiting is normal; a backgrounded call still waits: don\'t rerun it. A memory, swap or disk wait protects the machine: keep waiting, and never lower `--mem` or raise `-p`.',
     '- Exit 75: it gave up waiting, nothing ran: rerun it. Exit 74: short of disk. Cap runs with `--time-limit 1h`, not `timeout` (counts the wait).',

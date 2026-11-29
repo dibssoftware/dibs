@@ -357,6 +357,11 @@ export function runningIn(groups) {
 
 // Lower a running process's priority: background QoS on macOS (efficiency
 // cores on Apple silicon), nice 10 on Linux, below normal on Windows.
+// macOS's background state (PRIO_DARWIN_BG, setpriority(2)) also throttles disk
+// I/O and every socket opened after it, so a low job's uploads crawl. macOS has
+// nothing that lowers CPU and disk but not network on a running process
+// (taskpolicy -c and -d work only at launch, and couldn't be undone by dibs
+// boost), so dibs help run says to upload at -p normal instead.
 export function lower(pid) {
   try {
     if (OS === 'macos') execFileSync('taskpolicy', ['-b', '-p', String(pid)], { stdio: 'ignore' });

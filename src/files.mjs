@@ -1086,3 +1086,114 @@ export function fileGuard(input, split) {
   }
   return null;
 }
+
+// ----- shared output folders -----
+// A file lease keeps other agents' guarded writes out, but only if someone takes it. An old web
+// agent's preview server once wrote into a folder another agent kept its screenshots in, and
+// deleted them; neither had held it. So the hook keeps a short note of which agent wrote into
+// which folder lately (writers.json, a few kilobytes), and a Bash command that writes or deletes
+// in a folder another agent wrote into within WRITER_LIFE hears who, with the hold that makes
+// them take turns. Only a nudge, never a refusal: the other agent may be done there. One read of
+// that file per call, and a write only when this agent's own note there is new or stale.
+const writersPath = () => path.join(dibsHome(), 'writers.json');
+// A writer silent this long has likely moved on.
+const WRITER_LIFE = 15 * 6e4;
+// The same agent hears about the same folder and writer at most this often.
+const WRITER_AGAIN = 30 * 6e4;
+// An agent's own note in a folder is rewritten at most this often for files it already named there.
+const WRITER_NOTE = 60e3;
+const WRITER_FOLDERS = 300, WRITER_FILES = 6;
+const REMOVERS = new Set(['rm', 'rmdir', 'unlink', 'shred', 'find', 'truncate', 'git clean']);
+
+// Folders where everyone's files mix by design: a note there would fire on every temp file.
+function common(dir) {
+  const h = os.homedir();
+  if (dir === '/' || dir === h || path.dirname(dir) === '/' || dir === dibsHome() || dir.startsWith(dibsHome() + '/')) return true;
+  if (['/tmp', '/private/tmp', '/var/tmp', '/private/var/tmp', os.tmpdir(), real(os.tmpdir())].includes(dir)) return true;
+  // Claude Code's temp folders are each session's own, and the person's rule already guards them (tmpGuard).
+  return claudeTmp().some(r => dir === r || dir.startsWith(r + '/'));
+}
+
+// The words for the hook to add to this call, or null. Edits are noted, never nudged: the nudge is
+// for commands, whose writes (a server's output, a cleanup) an agent can't see file by file.
+export function sharedNudge(input, split) {
+  if (!EDITS.has(input?.tool_name) && input?.tool_name !== 'Bash') return null;
+  if (typeof input.session_id !== 'string' || !input.session_id) return null;
+  const me = `${input.session_id}|${agentOf(input)}`;
+  const written = targets(input, split).filter(x => x.guess == null && x.path);
+  if (!written.length) return null;
+  const t = Date.now();
+  let book = {};
+  try { book = JSON.parse(fs.readFileSync(writersPath(), 'utf8')); } catch {}
+  const dirs = book.dirs || {}, told = book.told || {};
+  let changed = false;
+  const hits = [];
+  for (const x of written) {
+    const p = canon(real(x.path));
+    const gone = REMOVERS.has(x.why) || x.recursive;
+    const g = p.search(GLOB);
+    // What it touches: a deleted folder and all under it, a glob's folder, or a file's folder.
+    const dir = g >= 0 ? p.slice(0, g).replace(/\/[^/]*$/, '') : gone && x.recursive ? p : path.dirname(p);
+    if (!dir || common(dir)) continue;
+    const under = gone && x.recursive && g < 0 ? f => f === dir || f.startsWith(dir + '/') : f => f === dir;
+    if (input.tool_name === 'Bash') {
+      for (const [f, ws] of Object.entries(dirs)) {
+        if (!under(f)) continue;
+        for (const [k, w] of Object.entries(ws)) {
+          const key = `${me}>${k}@${f}`;
+          if (k === me || t - w.at >= WRITER_LIFE || t - (told[key] || 0) < WRITER_AGAIN || hits.some(h => h.k === k && h.f === f)) continue;
+          hits.push({ f, k, w, gone });
+          told[key] = t;
+          changed = true;
+        }
+      }
+    }
+    if (gone) continue;
+    const name = path.basename(p);
+    const mine = (dirs[dir] ||= {})[me];
+    if (mine && t - mine.at < WRITER_NOTE && mine.files?.includes(name)) continue;
+    dirs[dir][me] = { at: t, ...(input.agent_type && { label: String(input.agent_type).slice(0, 40) }), files: [name, ...(mine?.files || []).filter(n => n !== name)].slice(0, WRITER_FILES) };
+    changed = true;
+  }
+  if (changed) {
+    // Old notes go, and the oldest folders past WRITER_FOLDERS, so the file stays a few kilobytes.
+    const keep = Object.entries(dirs).map(([f, ws]) => [f, Object.fromEntries(Object.entries(ws).filter(([, w]) => t - w.at < WRITER_LIFE))])
+      .filter(([, ws]) => Object.keys(ws).length).sort((a, b) => Math.max(...Object.values(b[1]).map(w => w.at)) - Math.max(...Object.values(a[1]).map(w => w.at))).slice(0, WRITER_FOLDERS);
+    const toldKept = Object.fromEntries(Object.entries(told).filter(([, at]) => t - at < WRITER_AGAIN));
+    // Best effort: a full disk or two hooks at once cost a note, never the call.
+    try {
+      fs.mkdirSync(dibsHome(), { recursive: true });
+      const tmp = `${writersPath()}.${process.pid}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify({ dirs: Object.fromEntries(keep), told: toldKept }));
+      fs.renameSync(tmp, writersPath());
+    } catch {}
+  }
+  if (!hits.length) return null;
+  const cwd = canon(real(typeof input.cwd === 'string' ? slash(input.cwd) : cwdNow()));
+  const h = hits[0];
+  const [sid, agent] = h.k.split('|');
+  const who = writerName(sid, agent, h.w.label, input.session_id);
+  const others = hits.length > 1 ? ` (and ${hits.length - 1} more agent${hits.length > 2 ? 's' : ''} or folder${hits.length > 2 ? 's' : ''})` : '';
+  const shownDir = short(FILES + h.f, cwd).slice(FILES.length);
+  return `dibs: ${who} wrote into ${shownDir} ${t - h.w.at < 6e4 ? 'just now' : `${dur(t - h.w.at)} ago`} (${h.w.files.slice(0, 3).join(', ')})${others}, and this command ${h.gone ? 'deletes' : 'writes'} there, so it may take or overwrite that agent's files. `
+    + `If you share the folder, take turns: dibs hold ${shellRes(short(FILES + h.f + '/**', cwd))} -m "what you'll write there", or ask them. Or use a folder of your own.`;
+}
+
+// Another agent as the nudge names it: its session's name from Claude Code's records, read only now.
+function writerName(sid, agent, label, mine) {
+  let name = null;
+  try {
+    const dir = process.env.DIBS_SESSIONS || path.join(os.homedir(), '.claude', 'sessions');
+    for (const n of fs.readdirSync(dir)) {
+      if (!n.endsWith('.json')) continue;
+      const text = fs.readFileSync(path.join(dir, n), 'utf8');
+      if (!text.includes(`"${sid}"`)) continue;
+      name = JSON.parse(text).name || null;
+      break;
+    }
+  } catch {}
+  const sub = agent !== 'main' ? `subagent ${label || agent}` : null;
+  if (sid === mine) return sub ? `another agent of your session (${sub})` : 'your main thread';
+  const base = name || `session ${sid.slice(0, 8)}`;
+  return sub ? `${base}'s ${sub}` : base;
+}

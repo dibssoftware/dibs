@@ -373,13 +373,16 @@ test('dibs guard install, status and remove from the command line', t => {
 
 test('dibs guard status --json says whether the hook is in, on which tools, and the subagent limit, exiting 0 either way', t => {
   const file = path.join(tmp(t), 'settings.json');
-  const env = { ...process.env, DIBS_HOME: tmp(t) };
+  const env = cliEnv(tmp(t));
   const status = () => {
     const r = spawnSync(process.execPath, [BIN, 'guard', 'status', '--json', '--settings', file], { encoding: 'utf8', env });
     assert.equal(r.status, 0, r.stderr);
     return JSON.parse(r.stdout);
   };
-  assert.deepEqual(status(), { installed: false, file, command: null, complete: false, matchers: [], rewrite: 'never', subagents: null });
+  const off = status();
+  assert.deepEqual(off.tools.map(x => [x.tool, x.installed]), [['codex', false], ['gemini', false], ['cursor', false], ['opencode', false]]);
+  delete off.tools;
+  assert.deepEqual(off, { installed: false, file, command: null, complete: false, matchers: [], rewrite: 'never', subagents: null });
   install(file);
   const j = status();
   assert.equal(j.installed, true);
@@ -454,7 +457,7 @@ test('a new session starts with the rules in a few lines, and each subagent hear
   const lines = out.additionalContext.split('\n');
   // The rules that change what an agent does, and nothing else (feedback, 2026-11-03: the long version went unread).
   assert.ok(lines.length >= 5 && lines.length <= 9, `${lines.length} lines`);
-  // 1700: room for the job progress line (2026-11-29), which ends "time left unknown" for waiters.
+  // 1700: room for the line on shared output folders (2026-11-29), the one rule a deleted folder of screenshots added.
   assert.ok(out.additionalContext.length < 1700, `short enough to read: ${out.additionalContext.length}`);
   assert.match(out.additionalContext, /dibs run <resource> -m "<what this does and why>" -- <command>` \(resources: sim, .*heavy, playwright:web\)\. -m is required: plain words for the person, not the command/);
   assert.match(out.additionalContext, /No dibs for .*long jobs that mostly wait on the network .*crawlers, pollers, HTTP checks/);
