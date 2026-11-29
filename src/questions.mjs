@@ -32,6 +32,7 @@ import { takeAgent, talkKey } from './files.mjs';
 import { messageAsker } from './talk.mjs';
 import { precedent, rememberQuestion, projectHere, cite, verdict } from './decisions.mjs';
 import { ruleFor, noteHit, describeRule, ABOUT } from './rules.mjs';
+import { doorOf, yesFromAnswer, KINDS } from './doors.mjs';
 import { underLock, commit } from './lock.mjs';
 import { clock, die, dur, ms, now, say, sleep, fakeFull, SCHEMA } from './util.mjs';
 import { bold, dim, amber, wrap } from './style.mjs';
@@ -223,6 +224,10 @@ function junk(o) {
 export async function question(args, cfg, { print = true, personOnly = false } = {}) {
   const out = x => { if (print) console.log(x); };
   const o = parseAsk(args);
+  // With dibs doors on, a question about a kind of door (deploy, testflight, ...) can't be undone whatever the
+  // asker says, and only the person's answer counts: their yes is what lets the command through (src/doors.mjs).
+  const door = o.needsYou == null ? doorOf(cfg, o.about) : null;
+  if (door) { o.oneWay ??= KINDS[door].cant; personOnly = true; }
   const bad = junk(o);
   if (bad) die(bad);
   if (o.options) o.recommend = o.options.find(x => x.toLowerCase() === o.recommend.toLowerCase());
@@ -249,7 +254,7 @@ export async function question(args, cfg, { print = true, personOnly = false } =
   // hasn't read, is that one again: asking without --wait and later with it
   // collects the answer, and a wait that gave up picks its question back up.
   const q = locked(s => {
-    let q = s.questions.find(x => x.text === o.text && isMine(x, id) && (x.state === OPEN || x.state === DECIDED || (!x.collected && x.state !== 'expired')));
+    let q = s.questions.find(x => x.text === o.text && isMine(x, id) && (!door || x.door === door) && (x.state === OPEN || x.state === DECIDED || (!x.collected && x.state !== 'expired')));
     if (!q) {
       // Which of the session's agents asked, when the guard saw it, so the question lands in that agent's thread.
       const by = process.env.CLAUDE_CODE_SESSION_ID ? takeAgent('question', [], talkKey('question', args)) : null;
@@ -260,7 +265,7 @@ export async function question(args, cfg, { print = true, personOnly = false } =
             oneWay: o.oneWay != null || o.needsYou != null, cantUndo: o.oneWay ?? null, ...(o.needsYou != null && { needsYou: o.needsYou }),
             ...(o.about && { about: o.about }), ...(ruled.clash && { ruleClash: ruled.clash.map(r => r.id) }),
             ...(owner && { owner }), ...(forWho && { for: forWho }), ...(o.for != null && { onlyFor: true }),
-            ...(personOnly && { personOnly: true }), ...(supersedes && { supersedes }) };
+            ...(personOnly && { personOnly: true }), ...(door && { door }), ...(supersedes && { supersedes }) };
       q.project = projectHere();
       // A rule covers it: nobody is asked, and the rule's answer is the answer, now.
       if (byRule) Object.assign(q, byRule, { answeredAt: t });
@@ -421,7 +426,7 @@ function close(idArg, verb, change) {
     }
     // Agents may answer what the person can, except where only the person's word counts.
     if (q.personOnly && who.agent && verb === 'answer')
-      return { no: [`only the person can answer question ${n} (${tag(q)} needs the person's own word: spending past a cap, or a one-way environment). You're an agent (${who.name}), so nothing was answered and it stays open for them (exit 78: refused).`, REFUSED] };
+      return { no: [`only the person can answer question ${n} (${tag(q)} needs the person's own word: spending past a cap, a one-way environment, or a command that can't be undone). You're an agent (${who.name}), so nothing was answered and it stays open for them (exit 78: refused).`, REFUSED] };
     const no = change(q);
     if (no) return { no: [no, 2] };
     q.answeredAt = now();
@@ -439,7 +444,7 @@ function close(idArg, verb, change) {
 // dibs answer <id> <text>: one of its options, or any words. Words that pick
 // no option are the answer too, and reach the asker as a message as well, so
 // the person can reply in words instead of picking.
-export function answer(args) {
+export async function answer(args) {
   const [idArg, ...rest] = args;
   const text = rest.join(' ').trim();
   if (!text) die('answer with what? dibs answer <id> <text>');
@@ -453,7 +458,8 @@ export function answer(args) {
   // names the question and the option, so it can't be taken for an answer to something else.
   const told = q.freeText || !q.pid;
   if (told) messageAsker(q, q.answer);
-  console.log(`answered question ${q.id} for ${tag(q)}: ${q.answer}${told ? '. It reaches them as a message, with their next tool call.' : ''}`);
+  const opens = await yesFromAnswer(q);
+  console.log(`answered question ${q.id} for ${tag(q)}: ${q.answer}${told ? '. It reaches them as a message, with their next tool call.' : ''}${opens ? `${told ? '' : '.'} ${opens[0].toUpperCase()}${opens.slice(1)}.` : ''}`);
 }
 
 function dismiss(args) {

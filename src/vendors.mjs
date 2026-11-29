@@ -21,7 +21,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { respond, guardConfig, dibsCommand, logError, installed, install, remove, isComplete, HOOK_COMMAND } from './guard.mjs';
+import { respond, guardConfig, dibsConfig, dibsCommand, logError, installed, install, remove, isComplete, HOOK_COMMAND, split, DOOR_HINT } from './guard.mjs';
 
 const DIBS_HOME = process.env.DIBS_HOME || path.join(os.homedir(), '.dibs');
 const INBOX = path.join(DIBS_HOME, 'inbox.json');
@@ -69,8 +69,11 @@ export const NAMES = Object.keys(TOOLS);
 // ----- answering a call -----
 
 // What the guard says about one call in Claude Code's shape: { deny }, { command } or null.
-function judge(call) {
-  const h = respond(call, guardConfig(), dibsCommand())?.hookSpecificOutput;
+// A command that can't be undone waits for the person's yes, when they turned dibs doors on (src/doors.mjs).
+async function judge(call, vendor) {
+  let h = respond(call, guardConfig(), dibsCommand())?.hookSpecificOutput;
+  const cmd = call.tool_name === 'Bash' ? call.tool_input?.command || '' : '';
+  if (!h && cmd && DOOR_HINT.test(cmd) && dibsConfig().doors?.on === true) h = (await import('./doors.mjs')).gate(call, split, dibsConfig(), { vendor })?.hookSpecificOutput;
   if (h?.permissionDecision === 'deny') return { deny: outside(h.permissionDecisionReason) };
   if (typeof h?.updatedInput?.command === 'string') return { command: h.updatedInput.command };
   return null;
@@ -141,7 +144,7 @@ export async function decideFor(vendor, input) {
   try {
     if (kind === 'tool') {
       const call = a.call(input);
-      const r = call && judge(call);
+      const r = call && await judge(call, vendor);
       if (r) out = a.tool(r, input);
     } else if (kind === 'after') {
       const text = await pending();

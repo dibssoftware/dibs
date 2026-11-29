@@ -42,6 +42,28 @@ A `git push` that updates one of those branches is checked the same way: `HEAD:m
 
 It costs nothing on other commands: the hook loads the check only for a command that mentions `git ... merge`, `git ... push` or `gh pr merge`, reads `.dibs.json` files from the repo up, and asks git one `rev-parse` only where one asks for reviews. Anything it can't make out lets the merge through. `"guard": { "reviews": false }` in `~/.dibs/config.json` switches it off on this machine. It's a hook on agents' tool calls, so the person merging in a terminal is never stopped.
 
+## Commands that can't be undone (opt-in)
+
+An agent decides for itself whether something is a one-way door, and one that wrongly calls a deploy reversible never asks you. `dibs doors on` has the guard recognize those commands itself. It's off by default, since Claude Code and Codex have permission systems of their own, and while it's off the hook doesn't load any of it.
+
+With it on, an agent's command of one of these kinds is denied until you say yes:
+
+| kind | what the hook recognizes |
+|---|---|
+| `force-push` | `git push --force`, `-f`, `--force-with-lease`, `--mirror` or a `+ref` over main, master or a branch the repo's `reviewBeforeMerge` names |
+| `remote-delete` | `git push --delete`, `git push origin :branch`, `gh repo delete` |
+| `deploy` | `wrangler deploy` and `pages deploy` (not `--env staging`, not a preview `--branch`), `vercel --prod` and `promote`, `fly deploy`, `firebase deploy`, `netlify deploy --prod`, `dibs run deploy` of a command told `production` |
+| `testflight` | `altool --upload-app`, `asc builds upload`, `asc publish testflight`, `xcodebuild -exportArchive` with an upload destination, `fastlane pilot`, `eas submit` |
+| `appstore` | `asc publish appstore --submit`, `asc review submit`, `asc versions release`, `fastlane deliver` |
+| `publish` | `npm`, `pnpm`, `yarn`, `bun`, `cargo`, `poetry` and `uv publish`, `twine upload`, `gem push`, `gh release create` (not `--draft`) |
+| `delete` | `rm -r` of `/`, a top-level folder, your home folder or a folder directly in it (not `/tmp`) |
+| `database` | `DROP DATABASE`, `SCHEMA` or `TABLE` and `TRUNCATE` through `psql -c` or `mysql -e` to a server that isn't local, `wrangler d1 execute --remote`, deleting a D1 database, R2 bucket or KV namespace, `neon ... delete`, `reset` and `restore`, `supabase projects delete`, `db reset --linked`, `storage rm`, `turso db destroy` |
+| `purchase` | `vercel domains buy`, `gcloud domains registrations register`, `aws route53domains register-domain`, a `stripe ... --live` create, confirm, capture or pay |
+
+Only the command itself counts: words inside quotes (a commit message, an `echo`) and heredocs are data, and `--dry-run` passes. The denial gives the agent the question to ask, `dibs question "..." --about <kind> --wait`. With doors on, a question about one of these kinds goes to you whatever the agent says about it, and only your answer counts: an agent's `dibs answer` exits 78, and no standing rule or past decision answers it. Your yes lets one such command through, in that project, within the hour. `DIBS_GUARD=off` doesn't skip it.
+
+Routine doors you've already approved shouldn't nag: `dibs doors allow testflight` is a standing yes, everywhere unless `--repo <dir>`, for commands with given words with `--match`, until a time with `--for 30d`. `dibs doors block <kind>` takes a kind's yeses back, `dibs doors off <kind>` stops checking a kind, and `dibs doors` lists it all. Only you may loosen (turn it off, stop checking a kind, say yes); agents may turn it on, check a kind again and take yeses back. Every change is logged with who made it, and every command that went through under a yes is on the trail and in `dibs history` with the yes it used. It's a hook on agents' tool calls (it checks only calls that carry an agent tool's environment), so your own terminal is never stopped.
+
 ## The subagent limit
 
 Fan-outs that start together hit the account's usage limit together and die mid-edit. So the hook also counts subagents running at once across every Claude Code session on the machine, through the Agent tool (Task in older Claude Code) and the SubagentStart and SubagentStop events. It's off unless you set a limit. Past `agents.slots`, a spawn is denied with who is running how many. A denied spawn started nothing and isn't a failure: wait for one of your own subagents to report back, then spawn again. A session with none running can always start one, so a big fan-out elsewhere can't starve it. The board shows `subagents: 5 of 8 running (web-app x3, api x2)`.

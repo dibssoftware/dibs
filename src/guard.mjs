@@ -380,7 +380,7 @@ export function logError(e, input) {
   try { fs.appendFileSync(LOG, `${new Date().toISOString()} ${String(e?.message || e).split('\n')[0]}${at ? ` at ${at}` : ''}${on}\n`); } catch {}
 }
 
-function dibsConfig() {
+export function dibsConfig() {
   try { return JSON.parse(fs.readFileSync(CONFIG, 'utf8')); }
   catch (e) { if (e.code !== 'ENOENT') logError(`${CONFIG}: ${e.message}`); return {}; }
 }
@@ -398,6 +398,9 @@ const TRAIL_HINT = /\bgit\b[^\n;|&]*\b(commit|push|merge|tag)\b|\bgh\s+(release|
 // checks whether the project asks for an approving review first. Loose on purpose: a near miss costs
 // one small module and a few file reads, a miss lets an unreviewed change into main.
 const MERGE_HINT = /\bgit\b[^\n;|&]*\b(merge|push)\b|\bgh\b[^\n;|&]*\bpr\s+merge\b/;
+// A Bash command that may be a one-way door (src/doors.mjs, loaded only for these, and only when the
+// person turned dibs doors on). Loose on purpose: a near miss costs one small module.
+export const DOOR_HINT = /\bpush\b|deploy|publish|promote|altool|\basc\b|-exportArchive|fastlane|\beas\b|upload|\brm\b|drop|truncate|delete|reset|restore|destroy|\bbuy\b|purchase|register|--live|\brelease\b/i;
 
 // `dibs` when it's on PATH, so the rewritten command reads the way agents
 // write it; otherwise this copy's full path.
@@ -563,20 +566,29 @@ export async function decide(input) {
     try { return await (await import('./vendors.mjs')).decideFor(vendor, input); } catch (e) { logError(e, input); return null; }
   }
   let out = null;
+  // config.json, read once for the whole call.
+  let cfg = null;
+  const conf = () => (cfg ??= dibsConfig());
+  const gcfg = () => conf().guard ?? {};
   try {
-    if (AGENT_EVENT(input)) out = (await import('./agents.mjs')).agentHook(input, dibsConfig());
-    else if (!STOP_EVENT(input) && !START_EVENT(input)) out = (await secretGuard(input)) || respond(input, guardConfig(), dibsCommand());
+    if (AGENT_EVENT(input)) out = (await import('./agents.mjs')).agentHook(input, conf());
+    else if (!STOP_EVENT(input) && !START_EVENT(input)) out = (await secretGuard(input)) || respond(input, gcfg(), dibsCommand());
   } catch (e) { logError(e, input); }
+  const cmd = input?.tool_name === 'Bash' ? input.tool_input?.command || '' : '';
+  const denied = () => out?.hookSpecificOutput?.permissionDecision === 'deny';
   // A merge into main, or a push to it, with no approving review, where the project asks for one, is turned away
   // before it runs. A call already turned away stays as it is.
   try {
-    if (input?.tool_name === 'Bash' && MERGE_HINT.test(input.tool_input?.command || '') && out?.hookSpecificOutput?.permissionDecision !== 'deny'
-      && guardConfig().reviews !== false) out = (await import('./reviewgate.mjs')).gate(input, split) || out;
+    if (cmd && MERGE_HINT.test(cmd) && !denied() && gcfg().reviews !== false) out = (await import('./reviewgate.mjs')).gate(input, split) || out;
+  } catch (e) { logError(e, input); }
+  // A command that can't be undone waits for the person's yes, when they turned dibs doors on. Last of
+  // the checks, so a once-only yes is used up only by a command that goes ahead.
+  try {
+    if (cmd && conf().doors?.on === true && DOOR_HINT.test(cmd) && !denied()) out = (await import('./doors.mjs')).gate(input, split, conf(), { vendor }) || out;
   } catch (e) { logError(e, input); }
   // What may be a milestone goes on the trail, unless the guard turned the command away: then it never runs.
   try {
-    if (input?.tool_name === 'Bash' && TRAIL_HINT.test(input.tool_input?.command || '') && out?.hookSpecificOutput?.permissionDecision !== 'deny'
-      && guardConfig().trail !== false) (await import('./trailnote.mjs')).note(input, split);
+    if (cmd && TRAIL_HINT.test(cmd) && !denied() && gcfg().trail !== false) (await import('./trailnote.mjs')).note(input, split);
   } catch (e) { logError(e, input); }
   // A command that writes or deletes in a folder another agent wrote into lately hears who (src/files.mjs).
   try {

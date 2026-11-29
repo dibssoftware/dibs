@@ -17,7 +17,7 @@ import { identity } from '../src/proc.mjs';
 import { changelog, seenBy, markSeen, newer } from '../src/news.mjs';
 import { PRIORITY_SHIFT, PRIORITIES, priority } from '../src/schedule.mjs';
 import { VERSION } from '../src/version.mjs';
-import { run, notifyOnExit, hold, release, when, why, mine, jobs, who, yieldTo, ask, requests, status, freePort, pace, checkNames, nearest } from '../src/commands.mjs';
+import { run, notifyOnExit, hold, release, when, why, mine, who, yieldTo, ask, requests, status, freePort, pace, checkNames, nearest } from '../src/commands.mjs';
 import { remoteRun, join, machines } from '../src/remote.mjs';
 import { sims } from '../src/simpool.mjs';
 import { question, questions, answer, hoursCmd, attentionCmd } from '../src/questions.mjs';
@@ -132,13 +132,8 @@ ask without joining the queue
   dibs [--detail]                          the board: what each resource is doing and who's next (--detail: ids and numbers)
   dibs who <res>                           who holds it, until when, who's next
   dibs when <res>[,<res>]                  when you'd get it if you asked now
-  dibs why [--detail] [--json]             why you're waiting, in sentences (--detail: how your place was worked out)
-  dibs mine [<res>] [--json]               what you hold and wait for (exit 1 if nothing: "do I hold sim?")
-  dibs jobs [--since 1h] [--json]          every job here: running, paused, waiting, and those that ended lately with
-                                           their exit codes. The ids are what dibs stop, boost and pause take
-  dibs help json                           data instead of sentences: --json on dibs, why, mine, jobs, questions, threads,
-                                           disk and history, in one documented layout (schema 1). dibs run --json (or
-                                           DIBS_JSON=1): its end as one JSON line on stderr, after the end line
+  dibs why [--detail]                      why you're waiting, in sentences (--detail: how your place was worked out)
+  dibs mine [<res>]                        what you hold and wait for (exit 1 if nothing: "do I hold sim?")
   dibs alerts [--json] [--all]             what's wrong, each with its fix: long waits, memory holding work back, stuck or failed
                                            jobs, dibs's services and hook, a full disk. dibs alerts dismiss <id|all> closes one for a day
   dibs history [--since 7d] [--json]       what happened: busy time, waits and who waited, by resource, agent and hour
@@ -253,6 +248,11 @@ ask the person (one-way doors only)
   dibs rules test "..." --about <kind> [--options a,b] [--one-way "..."] [--at 19:00]
                                            would a rule answer it, and why each rule of that kind steps aside (exit 1: none would)
   dibs rules remove <id>                   that kind of question goes the usual way again
+  dibs doors on|off [--json]               opt-in, off by default: the guard turns away an agent's commands that can't be undone
+                                           (force pushes over main, production deploys, TestFlight and App Store uploads,
+                                           publishes, rm -r of home-level folders, DROP TABLE, purchases) until the person
+                                           answers yes to dibs question --about <kind>. dibs doors allow|block <kind>: standing
+                                           yeses (the person only); dibs doors check "<command>"; dibs doors help
   dibs attention [<n>|off] [--json]        phone notifications an hour at most (default 6). Past it, only urgent questions
                                            buzz; the rest wait for the next batch, or the recap
   dibs people [--json]                     who's here. With two or more, dibs says who asked, answered and sent each message
@@ -389,8 +389,7 @@ flags
                       normal (3)  arrival order
                       low    (4)  10 min back    nobody is waiting on it; runs at background priority
                       idle   (5)  60 min back    only when nobody else waits; runs at background priority
-                    low and idle runs may be paused (not killed) for urgent or high work, or under memory pressure;
-                    any other job only with --pausable
+                    low and idle runs may be paused (not killed) for urgent or high work, or under memory pressure
   --by 23:30|20m    deadline: as it nears you move up the queue (up to an hour), and you're warned if it's at risk
   --est 5m          how long the job takes, when dibs has no history for it. Short jobs move up a little
   --quick           it takes under 15 s (quickUnder): it starts at once, past the line and full slots, at most 2 at a time.
@@ -398,13 +397,8 @@ flags
                     first time; a run that goes over loses the pass until it runs under again. A command dibs has seen run
                     under 15 s gets it without the flag
   --cost 3          tokens a quota:<name> job takes from its bucket (default 1)
-  --mem 4G          memory the job needs (default from the resource): a first guess. dibs measures what it
-                    really uses, and once this command has run in this repo it plans at that peak plus a margin,
-                    more or less than --mem
-  --pausable        dibs run: this job is safe to pause, or to stop at its next checkpoint. Urgent or high work,
-                    or work that has waited 20 min, may pause it for a slot (it resumes after), or for memory send
-                    it SIGUSR1 ($DIBS_CHECKPOINT_SIGNAL): save your progress and exit 0, and dibs runs the same
-                    command again behind that job. Not out in 2 min, it's ended. Never done to a job without it
+  --mem 4G          memory the job needs (default from the resource). dibs measures what it really uses
+                    and plans the next run at that when it's more
   --cpu 2           cores the job keeps busy (default from the resource)
   --disk 10G        free disk the job needs
   --port NAME       put a free port in env NAME for the command (repeatable)
@@ -460,7 +454,6 @@ function parse(argv) {
     else if (a === '--by') o.by = deadline(next());
     else if (a === '--est') o.est = ms(next());
     else if (a === '--quick') o.quick = true;
-    else if (a === '--pausable') o.pausable = true;
     else if (a === '--cost') { o.cost = Number(next()); if (!(o.cost > 0)) die('--cost takes a number of tokens above 0'); }
     else if (a === '--mem') o.mem = bytes(next());
     else if (a === '--cpu') { o.cpu = Number(next()); if (!(o.cpu >= 0)) die('--cpu takes a number of cores'); }
@@ -538,8 +531,8 @@ function notices() {
 const ALIASES = { done: 'release', renew: 'hold', news: 'changes', cool: 'throttle', ls: 'status', board: 'status' };
 const VERBS = new Set(['run', 'hold', 'release', 'when', 'why', 'mine', 'who', 'yield', 'ask', 'requests', 'port', 'throttle', 'changes', 'status', 'help',
   'machines', 'serve', 'join', 'leave', 'worker', 'service', 'invite', 'kick', 'limit', 'guard', 'sims', 'pace', 'setup', 'history', 'stats',
-  'jobs', 'question', 'questions', 'answer', 'hours', 'say', 'tell', 'threads', 'listen', 'boost', 'pause', 'resume', 'stop', 'cap', 'later',
-  'progress', 'web', 'pair', 'relay', 'connect', 'alerts', 'init', 'halt', 'handoff', 'council', 'recap', 'decide', 'decisions', 'trail', 'rules', 'attention', 'work', 'secret', 'people', 'project', 'spend', 'review', 'disk', 'env', 'agents', 'poll', 'pending']);
+  'question', 'questions', 'answer', 'hours', 'say', 'tell', 'threads', 'listen', 'boost', 'pause', 'resume', 'stop', 'cap', 'later',
+  'progress', 'web', 'pair', 'relay', 'connect', 'alerts', 'init', 'halt', 'handoff', 'council', 'recap', 'decide', 'decisions', 'trail', 'rules', 'attention', 'work', 'secret', 'people', 'project', 'spend', 'review', 'disk', 'env', 'agents', 'poll', 'pending', 'doors']);
 
 // A job sent from another machine ends when the worker that started it does,
 // even if the worker was killed outright and couldn't say so.
@@ -578,8 +571,6 @@ async function main() {
   if (verb === '--version' || verb === '-v' || verb === 'version') return console.log(VERSION);
   if (verb === '-h' || verb === '--help') verb = 'help';
   verb = ALIASES[verb] || verb;
-  // dibs help json: the documented --json layout, as docs/json.md has it.
-  if (verb === 'help' && argv[1] === 'json') return console.log(fs.readFileSync(path.join(ROOT, 'docs', 'json.md'), 'utf8').trimEnd());
   if (verb === 'help') return console.log(argv[1] === 'all' ? HELP_ALL : HELP);
   if (verb === 'changes') return console.log(changelog().slice(0, 3).map(c => `${c.version}\n${c.body}`).join('\n\n'));
   // The hook runs on every Bash call: no config file writes, no what's-new notice.
@@ -658,7 +649,6 @@ async function main() {
     case 'when': { const o = profiled(parse(rest), cfg); checkNames(o.res, cfg); return when(o, cfg); }
     case 'why': return why(parse(rest), cfg);
     case 'mine': return mine(parse(rest), cfg);
-    case 'jobs': return jobs(parse(rest), cfg);
     case 'who': return rest[0] === 'knows' ? (await lazy('route')).whoKnows(rest.slice(1)) : who(parse(rest), cfg);
     case 'yield': return yieldTo(parse(rest));
     case 'ask': return ask(rest, cfg);
@@ -680,6 +670,7 @@ async function main() {
     case 'decisions': return (await lazy('decisions')).decisions(rest);
     case 'attention': return attentionCmd(rest, cfg);
     case 'rules': return (await lazy('rules')).rulesCmd(rest);
+    case 'doors': return (await lazy('doors')).doors(rest);
     case 'people': return (await lazy('people')).peopleCmd(rest);
     case 'say': return say(rest);
     case 'progress': return (await lazy('progress')).post(rest);
@@ -724,7 +715,6 @@ async function readOne(argv) {
   const only = (...want) => rest.length === want.length && want.every((w, i) => (w instanceof RegExp ? w.test(rest[i]) : w === rest[i]));
   if (verb === '--version' && !rest.length) return console.log(VERSION);
   if (verb === '--json' && !rest.length) return status(parse(argv), cfg);
-  if (verb === 'jobs' && only('--json')) return jobs(parse(rest), cfg);
   if (verb === 'questions' && only('--json')) return questions(rest, cfg);
   if (verb === 'threads' && only('--json')) return threads(rest);
   if (verb === 'progress' && (only('--json') || only('--json', '-n', COUNT))) return (await lazy('progress')).post(rest);

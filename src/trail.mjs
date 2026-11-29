@@ -161,6 +161,8 @@ export function settle(n, t = now(), until = Infinity) {
     prmerge: ok => (ok ? `merged pull request ${cut(n.name || '', 20)}`.trim() : null),
     upload: ok => (ok ? 'uploaded a build to App Store Connect' : 'tried to upload a build to App Store Connect, and it failed'),
     publish: ok => (ok ? 'published a package' : 'tried to publish a package, and it failed'),
+    // A command the guard let through only because the person said yes (src/doors.mjs).
+    door: ok => `${ok ? 'ran' : 'tried, and failed at,'} ${cut(n.what || n.door || 'a one-way command', 80)} under ${n.yesBy || 'the person'}'s yes (${n.yes})`,
   }[n.kind];
   const text = sentence?.(r.ok);
   if (!text) return { final: true, items: [] };

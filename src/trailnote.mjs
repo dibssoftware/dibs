@@ -181,17 +181,28 @@ export function note(input, split) {
   const se = sessionOf(input.session_id);
   const tx = transcriptOf(input);
   const at = Date.now();
-  const lines = found.map(({ dir, ...m }) => {
-    const repo = repoOf(dir);
-    return JSON.stringify({
-      at, sid: input.session_id, ...(input.agent_id && { agentId: String(input.agent_id) }), ...(input.agent_type && { label: word(input.agent_type) }),
-      ...(se?.name ? { who: se.name } : se?.pid ? { who: `${path.basename(dir)}#${se.pid}` } : {}),
-      ...m, dir: repo?.root || dir, ...(repo && { gd: repo.gd, cd: repo.cd, ...(repo.branch && { branch: repo.branch }), ...(repo.head && { head: repo.head }) }),
-      // A tag that's there already isn't this command's.
-      ...(m.kind === 'tag' && repo && shaOf(repo.cd, `refs/tags/${m.name}`) && { had: true }),
-      ...(typeof input.tool_use_id === 'string' && { tool: input.tool_use_id }), ...tx,
-    });
+  append(found.map(({ dir, ...m }) => entry(input, se, tx, at, m, dir)));
+}
+
+// A door the guard let through under the person's yes (src/doors.mjs), with that yes: { door, what, yes, yesBy, dir }.
+export function noteDoor(input, { dir, ...m }) {
+  if (typeof input?.session_id !== 'string') return;
+  append([entry(input, sessionOf(input.session_id), transcriptOf(input), Date.now(), { kind: 'door', ...m, what: word(m.what) }, dir)]);
+}
+
+function entry(input, se, tx, at, m, dir) {
+  const repo = repoOf(dir);
+  return JSON.stringify({
+    at, sid: input.session_id, ...(input.agent_id && { agentId: String(input.agent_id) }), ...(input.agent_type && { label: word(input.agent_type) }),
+    ...(se?.name ? { who: se.name } : se?.pid ? { who: `${path.basename(dir)}#${se.pid}` } : {}),
+    ...m, dir: repo?.root || dir, ...(repo && { gd: repo.gd, cd: repo.cd, ...(repo.branch && { branch: repo.branch }), ...(repo.head && { head: repo.head }) }),
+    // A tag that's there already isn't this command's.
+    ...(m.kind === 'tag' && repo && shaOf(repo.cd, `refs/tags/${m.name}`) && { had: true }),
+    ...(typeof input.tool_use_id === 'string' && { tool: input.tool_use_id }), ...tx,
   });
+}
+
+function append(lines) {
   fs.mkdirSync(DIBS_HOME, { recursive: true });
   fs.appendFileSync(TRAIL, lines.join('\n') + '\n');
   try { if (fs.statSync(TRAIL).size > MAX_FILE) fs.renameSync(TRAIL, TRAIL_OLDER); } catch {}

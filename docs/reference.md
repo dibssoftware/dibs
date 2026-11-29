@@ -56,6 +56,7 @@ dibs decide "use Postgres 16 for staging" -m "matches production"   # kept for t
 dibs decisions --project --about "postgres"   # what's decided here, closest first; dibs decisions revoke <id> takes one back
 dibs rules add --about testflight --answer yes   # a standing rule: every question asked --about testflight gets yes at once
 dibs rules              # the rules, who set each and what each answered; dibs rules remove r1, dibs rules test "..." --about <kind>
+dibs doors on           # opt-in, off by default: the guard turns away agents' commands that can't be undone until you say yes (docs/guard.md)
 dibs attention 6        # your phone buzzes at most 6 times an hour (the default); past it only urgent questions do
 dibs people add sam --user sam   # two or more people: questions go to each agent's owner, messages name who sent them (docs/questions.md)
 dibs threads            # one thread per agent: its notes and questions, your messages; dibs threads read <agent>
