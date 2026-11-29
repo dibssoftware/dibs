@@ -2,7 +2,9 @@
 //
 //   dibs.md     the agent instructions, made from skills/dibs/SKILL.md (one source,
 //               no second copy to drift), in the folder dibs is installed in.
-//               Rewritten on every install and upgrade, so it matches the version.
+//               Rewritten on every install and upgrade, and by any dibs command
+//               that finds it missing or older than the code (keep()): a git
+//               checkout updates by merges, which run no installer.
 //   the block   a few marked lines in the agents' own instruction files saying to
 //               read dibs.md before builds, tests, simulators or deploys:
 //                 ~/.claude/CLAUDE.md          when ~/.claude exists (made if missing)
@@ -12,8 +14,8 @@
 //               Cursor keeps its user rules in its settings, not a file: it reads the
 //               repo's AGENTS.md below.
 //                 CLAUDE.md and AGENTS.md at the root of the git repo dibs runs in,
-//                 when that isn't the home folder: only files already there, unless
-//                 asked with dibs init --repo
+//                 when that isn't the home folder or dibs's own source: only files
+//                 already there, unless asked with dibs init --repo
 //
 // Only what's between the markers is ever written; the rest of a file stays byte for
 // byte. Each write goes to a temp file beside the real one, with its mode, then is
@@ -45,8 +47,8 @@ export function dibsMd(root = ROOT) {
   return [
     '# dibs: instructions for coding agents',
     '',
-    `Written by dibs ${VERSION} when it was installed here, and rewritten on every install and upgrade, so edits don't last.`,
-    `Docs: https://dibs.cc, and ${path.join(root, 'README.md')}. Every command: \`dibs help all\`.`,
+    `Written by dibs ${VERSION}, and rewritten whenever dibs changes, so edits don't last.`,
+    `The full agent reference: ${path.join(root, 'docs', 'agents.md')}. Every command: \`dibs help all\`. Docs: https://dibs.cc`,
     '',
     body || 'Run builds, tests, simulators and deploys through dibs: `dibs run <resource> -m "<what this does and why, in plain words>" -- <command>`. `dibs help` lists everything.',
     '',
@@ -90,11 +92,17 @@ export function withoutBlock(text) {
   return before + after;
 }
 
-// The git repo the command runs in, unless it's the home folder itself.
+// dibs's own source (this checkout, a worktree of it, a clone): its AGENTS.md and CLAUDE.md
+// are tracked instructions for working on dibs, and a note in them would be committed.
+function dibsSource(top) {
+  try { return JSON.parse(fs.readFileSync(path.join(top, 'package.json'), 'utf8')).name === '@dibssoftware/dibs'; } catch { return false; }
+}
+
+// The git repo the command runs in, unless it's the home folder itself or dibs's own source.
 function repoRoot(cwd) {
   try {
     const top = execFileSync('git', ['rev-parse', '--show-toplevel'], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 3000 }).trim();
-    return top && path.resolve(top) !== path.resolve(os.homedir()) ? top : null;
+    return top && path.resolve(top) !== path.resolve(os.homedir()) && !dibsSource(top) ? top : null;
   } catch { return null; }
 }
 
@@ -120,6 +128,32 @@ function targets(cwd, repo) {
 function mdPlace(root) {
   const f = path.join(root, 'dibs.md');
   try { fs.accessSync(root, fs.constants.W_OK); return f; } catch { return path.join(HOME, 'dibs.md'); }
+}
+
+const mtime = f => { try { return fs.statSync(f).mtimeMs; } catch { return 0; } };
+
+// dibs.md present and current, from any dibs command: three stats when it is, which is
+// nearly always. It's behind when the skill or the version changed after it was written (a
+// git merge in the checkout dibs runs from, an upgrade), or gone (a fresh clone: it's
+// gitignored). Only dibs.md: the notes in the agents' files name its place, which this
+// doesn't move, and they're dibs init's to write. Never throws: the command comes first.
+// DIBS_KEEP_MD=0 turns it off (test/helpers.mjs, so tests don't race on the checkout's copy).
+export function keep(root = ROOT) {
+  if (off() || process.env.DIBS_KEEP_MD === '0') return null;
+  try {
+    const md = mdPlace(root);
+    const at = mtime(md);
+    const versionFile = path.join(root, 'src', 'version.mjs');
+    if (at && at > mtime(path.join(root, 'skills', 'dibs', 'SKILL.md')) && at > mtime(versionFile)) return null;
+    // A process started before an update would write the old version's number: the next one writes it.
+    if (/VERSION = '([^']+)'/.exec(fs.readFileSync(versionFile, 'utf8'))?.[1] !== VERSION) return null;
+    const text = dibsMd(root);
+    let old = null;
+    try { old = fs.readFileSync(md, 'utf8'); } catch {}
+    if (old === text) { const t = new Date(); fs.utimesSync(md, t, t); return null; }
+    writeAtomic(md, text);
+    return md;
+  } catch { return null; }
 }
 
 // Write dibs.md and the blocks. Returns the files that changed.

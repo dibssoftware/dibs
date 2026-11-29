@@ -74,7 +74,7 @@ test('the guard turns away a command or an edit that holds a stored value, and l
   assert.equal(denied.permissionDecision, 'deny');
   assert.match(denied.permissionDecisionReason, /value of the secret API_KEY.*dibs secret run API_KEY -- /s);
   assert.ok(!denied.permissionDecisionReason.includes(VALUE));
-  assert.equal(hook({ tool_name: 'Bash', tool_input: { command: 'dibs secret run API_KEY -- sh -c \'curl -H "Authorization: Bearer $API_KEY" x\'' } }), null);
+  assert.equal(hook({ tool_name: 'Bash', tool_input: { command: 'dibs secret run API_KEY -- sh -c \'curl -H "Authorization: Bearer $API_KEY" x\'' } })?.permissionDecision, undefined);
   const edit = hook({ tool_name: 'Write', tool_input: { file_path: '/tmp/app/.env.example', content: `API_KEY=${VALUE}\n` } });
   assert.equal(edit.permissionDecision, 'deny');
   assert.match(edit.permissionDecisionReason, /writes the value of the secret API_KEY into \/tmp\/app\/.env.example/);

@@ -39,6 +39,11 @@ const LISTEN_CMD = /(^|[\s;&|(/'"])dibs(\.mjs)?['"]?\s+listen\b/;
 const MESSAGES = path.join(DIBS_HOME, 'messages.json');
 // Fingerprints of stored secrets (src/prints.mjs). Absent when none is stored, and then the hook loads nothing more.
 const PRINTS = path.join(DIBS_HOME, 'prints.json');
+// Who has heard the rest of the rules (src/primer.mjs firstUse): read on a dibs call, and
+// primer.mjs loaded only when this session and agent isn't in it yet.
+const FIRST_USE = path.join(DIBS_HOME, 'firstuse.json');
+// A Bash command that calls dibs, however it was named: dibs, ~/bin/dibs, dibs.mjs.
+const DIBS_CALL = /(^|[\s;&|(/'"])dibs(\.mjs)?['"]?(\s|$)/;
 const SETTINGS = process.env.DIBS_CLAUDE_SETTINGS || path.join(os.homedir(), '.claude', 'settings.json');
 
 // What counts as heavy: the command's first words, once env, npx, time, cd and
@@ -531,6 +536,16 @@ function withRearm(input, out) {
   return { ...out, hookSpecificOutput: { ...out?.hookSpecificOutput, hookEventName: 'Stop', additionalContext: [prev, line].filter(Boolean).join('\n\n') } };
 }
 
+// Whether this Bash call is the session's first use of dibs that hasn't been told the rest of
+// the rules yet: a dibs command, or a heavy command the guard turned away. Claude Code only:
+// the other tools hear every rule at their start (src/vendors.mjs).
+function firstUse(input, out) {
+  if (input?.tool_name !== 'Bash' || typeof input.session_id !== 'string' || !input.session_id) return false;
+  const turned = /has to take its turn through dibs/.test(out?.hookSpecificOutput?.permissionDecisionReason || '');
+  if (!turned && !DIBS_CALL.test(String(input.tool_input?.command || ''))) return false;
+  try { return !JSON.parse(fs.readFileSync(FIRST_USE, 'utf8')).includes(`${input.session_id}|${input.agent_id || 'main'}`); } catch { return true; }
+}
+
 // The hook itself: Claude Code's JSON on stdin, a decision on stdout. Any
 // failure prints nothing, which leaves the command to the normal permission flow.
 export async function hook() {
@@ -603,6 +618,8 @@ export async function decide(input) {
     if (queuedFor(input)) out = (await import('./talk.mjs')).deliver(input, out);
     else if (input?.hook_event_name === 'SubagentStop' && talked(input)) (await import('./talk.mjs')).finished(input);
   } catch (e) { logError(e, input); }
+  // The first dibs call of a session (or a subagent) hears the rules it didn't need at its start.
+  try { if (vendor === 'claude' && firstUse(input, out)) out = (await import('./primer.mjs')).firstUse(input, out); } catch (e) { logError(e, input); }
   try { out = withRearm(input, out); } catch (e) { logError(e, input); }
   // A Codex session isn't one Claude Code knows, so its messages wait under its name, as for a terminal's.
   try { if (vendor === 'codex') out = await (await import('./vendors.mjs')).codexAnswer(input, out); } catch (e) { logError(e, input); }

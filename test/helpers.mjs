@@ -86,6 +86,8 @@ const TERM_GRACE = 5000;
 // ~/.dibs or this Mac's memory.
 export const HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'dibs-inprocess-'));
 process.env.DIBS_HOME = HOME;
+// And no dibs a test starts, with env() or without, rewrites the checkout's own dibs.md (see env()).
+process.env.DIBS_KEEP_MD = '0';
 process.env.DIBS_FAKE_MACHINE = JSON.stringify(MACHINE);
 for (const k of ['DIBS_LEASE', 'DIBS_REMOTE_JOB', 'DIBS_LATER_JOB']) delete process.env[k];
 // src/simctl.mjs picks the fake when it loads, so no test, in-process or spawned,
@@ -154,6 +156,9 @@ export function env(home, opts = {}) {
     DIBS_CODEX_HOOKS: path.join(home, 'codex-hooks.json'), DIBS_GEMINI_SETTINGS: path.join(home, 'gemini-settings.json'),
     DIBS_CURSOR_HOOKS: path.join(home, 'cursor-hooks.json'), DIBS_OPENCODE_PLUGINS: path.join(home, 'opencode-plugins'),
     DIBS_CLAUDE_SETTINGS: path.join(home, 'claude-settings.json'),
+    // Nor does every dibs a test starts rewrite the checkout's own dibs.md (src/notes.mjs keep()):
+    // tests that check dibs.md would race with them. Those set DIBS_KEEP_MD=1 on a copy.
+    DIBS_KEEP_MD: '0',
     DIBS_HOME: home, DIBS_NO_SESSION: '1', DIBS_CLAUDE_PROJECTS: path.join(home, 'claude-projects'), DIBS_AGENT: opts.agent ?? 'tester', DIBS_SERVE_TIMING: TIMING,
     DIBS_FAKE_MACHINE: JSON.stringify({ ...MACHINE, load: opts.load || 0 }), ...opts.env };
   for (const k of Object.keys(e)) if (e[k] === undefined) delete e[k];

@@ -133,7 +133,7 @@ test("the subagent ledger and file lease notes share one DIBS_HOME without touch
   // A subagent's Bash call taking a file lease: the guard leaves a note in agents/ for dibs to claim.
   const out = hook(home, { session_id: 'sess-a', agent_id: 'a1', agent_type: 'Explore', cwd: home, hook_event_name: 'PreToolUse',
     tool_name: 'Bash', tool_input: { command: 'dibs hold files:src/x.ts -m why' } });
-  assert.equal(out, null);
+  assert.equal(out?.hookSpecificOutput?.permissionDecision, undefined, 'let through: its first dibs call only brings the rest of the rules');
   assert.equal(fs.readdirSync(path.join(home, 'agents')).filter(n => n.endsWith('.json')).length, 1);
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(home, 'agents.json'), 'utf8')).agents.map(a => a.id), ['a1']);
   hook(home, stopped('sess-a', 'a1'));

@@ -14,7 +14,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadConfig, paths, profiled, isEnv } from '../src/config.mjs';
 import { identity } from '../src/proc.mjs';
-import { changelog, seenBy, markSeen, newer } from '../src/news.mjs';
+import { changelog, seenBy, markSeen, newer, whatsNew } from '../src/news.mjs';
 import { PRIORITY_SHIFT, PRIORITIES, priority } from '../src/schedule.mjs';
 import { VERSION } from '../src/version.mjs';
 import { run, notifyOnExit, hold, release, when, why, mine, who, yieldTo, ask, requests, status, freePort, pace, checkNames, nearest } from '../src/commands.mjs';
@@ -37,32 +37,47 @@ const lazy = name => import(`../src/${name}.mjs`);
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 
+// dibs help <topic>: the section of dibs help all whose heading starts with this. exit is the
+// exit codes' paragraph, which has no heading of its own.
+const TOPICS = { run: 'get a turn', env: 'environments and accounts', look: 'ask without joining', later: 'run it later',
+  agents: 'work with other agents', work: 'shared work', question: 'ask the person', money: 'money', progress: 'progress',
+  page: "the person's page", talk: 'talk with your agents', machines: 'several machines', stop: 'priorities and pauses',
+  other: 'other', flags: 'flags', exit: 'Exit codes:' };
+const TOPIC_ALIASES = { spend: 'money', questions: 'question', person: 'question', priority: 'stop', pause: 'stop', boost: 'stop',
+  tell: 'agents', handoff: 'agents', review: 'agents', disk: 'look', env: 'env', envs: 'env', exits: 'exit', codes: 'exit', files: 'run', hold: 'run' };
+
 const HELP = `dibs ${VERSION}: agents take turns on this machine's simulator, builds, test runs and deploys.
 
-Wait your turn (-m is required: what this does and why, in plain words the person reads instead of your command)
-  dibs run test -m "login tests after the redirect fix" -- npm test
-                                             wait for a turn, run, give it back when it exits
+What agents use (-m on run and hold is required: what it does and why, in plain words the person reads)
+  dibs run test -m "login tests after the redirect fix" -- npm test   wait for a turn, run, give it back when it exits
+  dibs hold sim --for 20m -m "check the onboarding screens by hand"   keep it across commands (dibs release sim gives it back)
+  dibs listen                                start it with run_in_background: it wakes you when something is for you
+  dibs say "done: tests pass"                a note to the person; dibs tell <agent> "..." messages another agent
+  dibs question "Ship 123?" --recommend yes -m why --one-way "testers get it"   only for what can't be undone
+  dibs progress "what you did" --task <name> --eta 30m   as often as you commit; then --blocked or --done
+  dibs why                                   why you're waiting, in sentences
+  dibs mine  |  dibs stop <id>               your jobs with their #ids  |  end one and kill its processes
+  dibs disk                                  who fills the disk; dibs disk add <dir> marks a folder you made
+  dibs help <topic>  |  dibs help all        one topic, below  |  every command and flag
+
+Exit 75: your command never ran (you gave up waiting) and didn't fail: run it again within 2 minutes.
+Exit 74: it can't fit on this disk. Exit 78: refused, nothing ran: don't retry it.
+Topics: ${Object.keys(TOPICS).join(', ')}
+
+More ways to wait your turn
   dibs run sim,xcode-build -m "..." -- <command>   need two things? ask for both at once
-  dibs hold sim --for 20m -m "check the onboarding screens by hand"
-                                             keep it across several commands, each still in dibs run sim -m "..." -- <cmd>
-                                             (no wait under your hold); give it back: dibs release sim
   dibs hold 'files:src/auth/**' -m "rework the session refresh"   keep other agents' edits off these files
   dibs run test --anywhere -m "..." -- <command>   on whichever machine in the group starts it soonest (--on <machine>: that one)
   dibs run deploy --quick -m "ship the docs fix" -- ./ship.sh   a command over in under 15 s starts at once (or --est 10s)
+  Priority: -p urgent|high|normal|low|idle (urgent and high need -m "why"). Due by a time: --by 23:30.
 
-Tell the person
-  dibs progress "what you did or found" --task <name> --eta 30m    as often as you commit; then --blocked or --done
-  dibs question "Ship 123 now?" --options yes,no --recommend yes -m why --one-way "testers get it at once"
-                                             only one-way doors reach the person; the same command plus --wait reads the answer
-                                             add --about <kind> (testflight, deploy) so the person's standing rules can answer it
+More for the person
   dibs decisions --project --about "words"   what's already decided for this project; dibs question answers from it first
-  dibs say "done: tests pass"                an FYI in your thread, no question
   dibs spend check 50 --on apple-ads -m why  before committing money: exit 0 within the caps, else the person decides
   dibs say "the chart" --file chart.png      with files (--file, --report r.md) or a live file or folder (--link <path>)
   dibs poll "which one?" --option A --option B   choices the person taps; each vote reaches you as a message
 
 Other agents and their jobs
-  dibs tell <agent> "..."                    a message that reaches it with its next tool call (or dibs say --to <agent>)
   dibs tell <agent> "..." --wait 5m          ...and wait for its answer, which it prints (exit 75: none in time)
   dibs who knows src/payments                which agents edited, held, ran or posted about it lately, best first
   dibs tell --who-knows src/payments "..."   ask the best of them that's running, in place of a name (exit 1: nobody)
@@ -73,27 +88,21 @@ Other agents and their jobs
   dibs work next                             claim the next piece of shared work; dibs work done <id> closes it with proof
   dibs halt --for 7m -m "why"                no new dibs job starts until then; running ones go on (dibs halt off lifts it)
   dibs boost <id> high -m "why"              move a job up (urgent|high|normal|low|idle); --owner <its session> if not yours
+  dibs yield web-app                         let another agent go first
 
 Look around
   dibs                                       what each resource is doing and who's next
-  dibs why                                   where you are in the queue and what you're waiting for
   dibs when sim                              when you'd get it, without joining the queue
-  dibs who sim  |  dibs mine  |  dibs history   who has it, what you have (exit 1: nothing), what happened this week
+  dibs who sim  |  dibs history              who has it  |  what happened this week
   dibs recap --since 2h                      what the other agents finished, got stuck on and decided lately
   dibs trail --since 2h                      what agents committed, merged, shipped and tested, as dibs saw it
-  dibs disk                                  who fills the disk: each session's scratch and marked folders, against its share
-  dibs disk add <dir>                        a folder you made that dibs may delete 30 minutes after your session ends
-  dibs yield web-app                         let another agent go first
+  dibs news                                  what changed in dibs lately
 
 Set up
   dibs pace quiet|normal|max                 how hard dibs drives this machine
   dibs guard install [--for tool]            make agents use dibs when they forget: Claude Code, or codex, gemini, cursor, opencode
   dibs init                                  point your agents' instruction files at dibs.md (install does it)
-  dibs machines                              other machines in the group
-
-Priority: -p urgent|high|normal|low|idle (urgent and high need -m "why"). Due by a time: --by 23:30.
-Exit 75: your command never ran (you gave up waiting) and didn't fail. Run the same command again within 2 minutes.
-Everything else: dibs help all`;
+  dibs machines                              other machines in the group`;
 
 const LATER_HELP = `run it later
   dibs later <res> --at 02:00 -m "..." -- <cmd>   schedule a run for a time (at most 7 days out); returns at once with its id
@@ -443,6 +452,16 @@ A job sent to another machine takes the git working copy (tracked files plus new
 outside git, the folder minus build output). .env files, keys and certificates never leave this machine.
 Config: ${paths.config}`;
 
+// One topic of dibs help all, or null. A section runs to the next blank line; exit codes
+// run from their own line to the paragraph after them.
+function helpTopic(name) {
+  const head = TOPICS[TOPIC_ALIASES[name] || name];
+  if (!head) return null;
+  if (head === 'Exit codes:') return HELP_ALL.slice(HELP_ALL.indexOf(head), HELP_ALL.indexOf('\nA job sent to another machine'));
+  if (head === 'run it later') return LATER_HELP;
+  return HELP_ALL.split('\n\n').find(b => b.startsWith(head)) || null;
+}
+
 function parse(argv) {
   const o = { res: [], cmd: null, ports: [], bring: [] };
   const dd = argv.indexOf('--');
@@ -493,8 +512,8 @@ function parse(argv) {
   return o;
 }
 
-// The first time each agent session runs a new version, one line pointing at
-// what changed. Only for an agent that ran an older one here: a brand-new
+// The first time each agent session runs a new version, a few lines on what to do
+// differently (src/news.mjs whatsNew), and dibs news for the rest. Only for an agent that ran an older one here: a brand-new
 // install, or a session that never ran dibs before, has nothing to compare.
 // Written to stderr, so it never lands in output a script reads.
 function announce() {
@@ -505,7 +524,7 @@ function announce() {
   // process hasn't been replaced by yet): nothing to say, and never move it back.
   if (before === VERSION || (before && newer(before, VERSION))) return;
   markSeen(key, VERSION);
-  if (before) process.stderr.write(`dibs was updated to ${VERSION}: see \`dibs changes\`\n`);
+  if (before) process.stderr.write(`${whatsNew(before, VERSION).join('\n')}\n`);
 }
 
 // An npm install has no install script (the package runs none, by design), so the first
@@ -571,7 +590,13 @@ async function main() {
   if (verb === '--version' || verb === '-v' || verb === 'version') return console.log(VERSION);
   if (verb === '-h' || verb === '--help') verb = 'help';
   verb = ALIASES[verb] || verb;
-  if (verb === 'help') return console.log(argv[1] === 'all' ? HELP_ALL : HELP);
+  if (verb === 'help') {
+    if (!argv[1]) return console.log(HELP);
+    if (argv[1] === 'all') return console.log(HELP_ALL);
+    const text = helpTopic(argv[1]);
+    if (!text) die(`no help topic ${argv[1]}. Topics: ${Object.keys(TOPICS).join(', ')}. Everything: dibs help all`);
+    return console.log(text);
+  }
   if (verb === 'changes') return console.log(changelog().slice(0, 3).map(c => `${c.version}\n${c.body}`).join('\n\n'));
   // The hook runs on every Bash call: no config file writes, no what's-new notice.
   if (verb === 'guard') {
@@ -599,8 +624,15 @@ async function main() {
   // Services, jobs sent from another machine and scheduled ones have nobody to read the notes.
   // A thin waiter's turn has had them already, when it got in line.
   const lease = argv.slice(0, argv.indexOf('--') >>> 0).includes('--lease');
-  if (!process.env.DIBS_REMOTE_JOB && !process.env.DIBS_LATER_JOB && !lease && !['serve', 'worker', 'service', 'relay', 'init'].includes(verb)) { announce(); notices(); }
-  if (verb !== 'init') await npmNotes();
+  // dibs listen starts with every session, used or not: what's new waits for a call that uses dibs.
+  if (!process.env.DIBS_REMOTE_JOB && !process.env.DIBS_LATER_JOB && !lease && !['serve', 'worker', 'service', 'relay', 'init'].includes(verb)) {
+    if (verb !== 'listen') announce();
+    notices();
+  }
+  if (verb !== 'init') {
+    await npmNotes();
+    (await lazy('notes')).keep();
+  }
   // `dibs sim -- cmd` (no verb) means run; a bare `dibs` or `dibs --json` is the board.
   // `dibs -m why sim -- cmd` is a run too: anything with a command after -- is.
   if (!verb || (verb.startsWith('-') && verb !== '--' && !argv.includes('--'))) return status(parse(argv), cfg);

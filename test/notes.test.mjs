@@ -5,6 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 // helpers first: it points DIBS_HOME at a temp folder before any src module loads.
 import { tmp, sync, gitProject, BIN, posixOnly } from './helpers.mjs';
 
@@ -156,4 +157,69 @@ test('an npm install writes dibs.md and the notes on its first command after an 
   assert.doesNotMatch(run().err, /wrote/, 'the next command writes nothing');
   // The checkout these tests run from isn't an npm install: it never writes on its own.
   assert.doesNotMatch(sync(tmp(t, 'home2'), ['mine'], { cwd, env: homeEnv(home) }).err, /wrote/);
+});
+
+// ~/.claude/CLAUDE.md told every agent to read ~/dibs/dibs.md, and it wasn't there: dibs.md is
+// gitignored, and a checkout updated by git merges never ran install.sh or dibs init (2026-11-28).
+test('any dibs command puts back a missing dibs.md, and rewrites it after an update or a git merge in the checkout', t => {
+  const home = tmp(t, 'home');
+  fs.mkdirSync(path.join(home, '.claude'));
+  const claude = path.join(home, '.claude', 'CLAUDE.md');
+  fs.writeFileSync(claude, '# mine\n');
+  const co = tmp(t, 'checkout');
+  // test/fake-simctl.mjs too: the test environment points dibs at it.
+  for (const f of ['bin', 'src', 'skills', 'docs', 'README.md', 'CHANGELOG.md', 'package.json', 'test/fake-simctl.mjs']) fs.cpSync(path.join(ROOT, f), path.join(co, f), { recursive: true });
+  fs.writeFileSync(path.join(co, '.gitignore'), 'dibs.md\n');
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: co, stdio: 'pipe' });
+  git('init', '-q', '-b', 'main');
+  git('add', '-A');
+  git('commit', '-qm', 'dibs');
+  const md = path.join(co, 'dibs.md');
+  const cwd = tmp(t, 'somewhere');
+  const run = () => sync(home, ['mine'], { cwd, env: { ...homeEnv(home), DIBS_KEEP_MD: '1' }, bin: path.join(co, 'bin', 'dibs.mjs') });
+
+  assert.equal(fs.existsSync(md), false);
+  run();
+  assert.match(read(md), /^# dibs: instructions for coding agents\n/);
+  assert.match(read(md), /## When you need it/);
+  assert.equal(read(claude), '# mine\n', 'only dibs.md: the notes in the agents\' files are dibs init\'s');
+  const at = fs.statSync(md).mtimeMs;
+  run();
+  assert.equal(fs.statSync(md).mtimeMs, at, 'a current dibs.md is left alone');
+
+  // An update: the version on disk moves on, and the next command writes it.
+  const vf = path.join(co, 'src', 'version.mjs');
+  fs.writeFileSync(vf, read(vf).replace(/VERSION = '[^']+'/, "VERSION = '9.9.9'"));
+  run();
+  assert.match(read(md), /Written by dibs 9\.9\.9/);
+
+  // A merge that changes the skill.
+  git('checkout', '-qb', 'docs');
+  fs.appendFileSync(path.join(co, 'skills', 'dibs', 'SKILL.md'), '\nA line from the merged branch.\n');
+  git('commit', '-qam', 'skill');
+  git('checkout', '-q', 'main');
+  assert.doesNotMatch(read(md), /merged branch/);
+  git('merge', '-q', 'docs');
+  run();
+  assert.match(read(md), /A line from the merged branch\./);
+
+  // Gone (a fresh clone, a cleanup): back on the next command.
+  fs.rmSync(md);
+  run();
+  assert.ok(fs.existsSync(md));
+});
+
+test('dibs init in dibs\'s own source leaves its tracked AGENTS.md and CLAUDE.md alone', t => {
+  const home = tmp(t, 'home');
+  fs.mkdirSync(path.join(home, '.claude'));
+  const files = { 'AGENTS.md': '# Working on dibs\n', 'CLAUDE.md': '@AGENTS.md\n', 'package.json': JSON.stringify({ name: '@dibssoftware/dibs', version: '0.0.1' }) };
+  const repo = fs.realpathSync.native(gitProject(t, files));
+  t.after(() => fs.rmSync(MD, { force: true }));
+  for (const args of [[], ['--repo']]) {
+    const r = sync(home, ['init', ...args], { cwd: repo, env: homeEnv(home) });
+    assert.equal(r.code, 0, r.err);
+    assert.equal(read(path.join(repo, 'AGENTS.md')), files['AGENTS.md']);
+    assert.equal(read(path.join(repo, 'CLAUDE.md')), files['CLAUDE.md']);
+  }
+  assert.equal(blocks(read(path.join(home, '.claude', 'CLAUDE.md'))), 1, 'the agents\' own files still get the note');
 });

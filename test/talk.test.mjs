@@ -111,7 +111,8 @@ test("a subagent's thread is its own: a message to it skips the main agent and r
   const w = setup(t, [{ pid: process.pid, sessionId: 'sess-a', name: 'web-app' }]);
   const sub = { agent_id: 'agent-7f3e9c', agent_type: 'Explore' };
   // The guard sees which agent runs dibs say; dibs say claims that note.
-  assert.equal(hook(w, bash('sess-a', 'dibs say "found the bug in auth.ts"', sub)), null);
+  // Its first dibs call brings the rest of the rules (src/primer.mjs firstUse), and nothing else.
+  assert.match(hook(w, bash('sess-a', 'dibs say "found the bug in auth.ts"', sub)).hookSpecificOutput.additionalContext, /^dibs, the first time you use it here:[^]*dibs help`\.$/);
   const said = dibs(w, 'web-app', ['say', 'found the bug in auth.ts'], { env: { CLAUDE_CODE_SESSION_ID: 'sess-a' } });
   assert.equal(said.code, 0, said.err);
   assert.equal(dibs(w, 'web-app', ['say', 'starting the fix'], { env: { CLAUDE_CODE_SESSION_ID: 'sess-a' } }).code, 0);

@@ -276,15 +276,57 @@ fs.writeFileSync = (p, ...rest) => {
   assert.equal(r.out, 'ran\n');
 });
 
-test('the update notice: one line, once per agent per version, and never on a fresh install', t => {
+test('the update notice: a few lines on what to do differently, once per agent per version, and never on a fresh install', t => {
   const h = tmp(t);
   assert.equal(sync(h, 'a', []).err, '', 'a brand-new install has nothing to announce');
   const seen = path.join(h, 'seen.json');
   fs.writeFileSync(seen, JSON.stringify({ ...JSON.parse(fs.readFileSync(seen, 'utf8')), a: '0.0.1', b: '0.0.1' }));
-  assert.equal(sync(h, 'a', []).err, `dibs was updated to ${VERSION}: see \`dibs changes\`\n`);
+  // Every version since 0.0.1 changed something, and each session paid for all of it: now 3 at most.
+  const lines = sync(h, 'a', []).err.trimEnd().split('\n');
+  assert.equal(lines[0], `dibs was updated to ${VERSION}. What to do differently (all of it: dibs news):`);
+  assert.equal(lines.length, 4, lines.join('\n'));
+  const top = fs.readFileSync(new URL('../CHANGELOG.md', import.meta.url), 'utf8').split(/^## /m)[1].split('\n').find(l => l.startsWith('- '));
+  assert.ok(top.startsWith(lines[1].replace(/ \.\.\.$/, '')), 'the newest version\'s first change first');
+  for (const l of lines.slice(1)) assert.ok(l.length <= 170, `one sentence each: ${l}`);
   assert.doesNotMatch(sync(h, 'a', []).err, /updated to/);
   assert.match(sync(h, 'b', ['why']).err, /^dibs was updated to/, 'every agent that ran the old version sees it once');
   assert.doesNotMatch(sync(h, 'c', []).err, /updated to/, 'an agent new to dibs has nothing to compare');
+});
+
+test('dibs listen, which every session starts, never shows the update notice: the first call that uses dibs does', t => {
+  const h = tmp(t);
+  sync(h, 'a', []);
+  const seen = path.join(h, 'seen.json');
+  fs.writeFileSync(seen, JSON.stringify({ ...JSON.parse(fs.readFileSync(seen, 'utf8')), a: '0.0.1' }));
+  assert.doesNotMatch(sync(h, 'a', ['listen', '--for', '1s']).err, /updated to/);
+  assert.match(sync(h, 'a', ['mine']).err, /^dibs was updated to/);
+});
+
+test('dibs news is the whole of what changed lately', t => {
+  const r = dibs(tmp(t), ['news']);
+  assert.equal(r.code, 0, r.err);
+  assert.match(r.out, new RegExp(`^${VERSION.replace(/\./g, '\\.')}\\n- `));
+});
+
+// "57 top-level commands, 340 lines of help all": agents read the first screen and stopped.
+test('dibs help leads with the commands agents use, keeps every other one below, and dibs help <topic> prints one part', t => {
+  const help = dibs(tmp(t), ['help']).out;
+  const first = help.split('\n').slice(0, 18).join('\n');
+  for (const c of ['run', 'hold', 'listen', 'say', 'tell', 'question', 'progress', 'why', 'stop', 'disk', 'help'])
+    assert.match(first, new RegExp(`dibs ${c}\\b`), `${c} on the first screen`);
+  assert.match(first, /Exit 75: .*\nExit 74: .*Exit 78: /);
+  for (const c of ['handoff', 'review request', 'work next', 'halt', 'boost', 'recap', 'trail', 'pace', 'guard install', 'init', 'machines', 'poll',
+    'spend check', 'decisions', 'who knows', 'yield', 'when', 'who', 'history', 'project', 'news'])
+    assert.match(help, new RegExp(`dibs ${c}\\b`), `${c} is still in dibs help`);
+  const work = dibs(tmp(t), ['help', 'work']);
+  assert.equal(work.code, 0);
+  assert.match(work.out, /^shared work /);
+  assert.match(work.out, /dibs work next/);
+  assert.doesNotMatch(work.out, /ask the person/, 'that part only');
+  assert.match(dibs(tmp(t), ['help', 'exit']).out, /^Exit codes: [\s\S]*\n78 refused/);
+  const bad = dibs(tmp(t), ['help', 'frobnicate']);
+  assert.equal(bad.code, 2);
+  assert.match(bad.err, /no help topic frobnicate\. Topics: run, .*work.*\. Everything: dibs help all/);
 });
 
 // 2026-11-02: dibs web 0.0.169 read the CLI's --json output, and one read just after an update

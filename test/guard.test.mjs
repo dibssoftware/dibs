@@ -448,37 +448,61 @@ test('with nothing queued, the hook loads only the guard and file leases, plus t
   assert.ok(loads(home, { ...stop, agent_id: 'a2' }).mods.includes('talk'));
 });
 
-test('a new session starts with the rules in a few lines, and each subagent hears them once', t => {
+test('a new session starts with three lines on dibs, and each subagent hears its two once', t => {
   const home = tmp(t);
   fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ resources: { 'playwright:web': { slots: 1 } } }));
   const start = loads(home, { hook_event_name: 'SessionStart', session_id: 's1', source: 'startup', cwd: home });
   const out = JSON.parse(start.out).hookSpecificOutput;
   assert.equal(out.hookEventName, 'SessionStart');
+  // Every session pays for these before its first prompt, whether it uses dibs or not (the person, 2026-11-29).
   const lines = out.additionalContext.split('\n');
-  // The rules that change what an agent does, and nothing else (feedback, 2026-11-03: the long version went unread).
-  assert.ok(lines.length >= 5 && lines.length <= 9, `${lines.length} lines`);
-  // 1650 since --pausable and the measured --mem joined the waiting rule (the person, 2026-11-28).
-  assert.ok(out.additionalContext.length < 1650, `short enough to read: ${out.additionalContext.length}`);
+  assert.equal(lines.length, 3, out.additionalContext);
+  assert.ok(out.additionalContext.length < 600, `short: ${out.additionalContext.length}`);
+  assert.match(lines[0], /^dibs runs on this machine/);
   assert.match(out.additionalContext, /dibs run <resource> -m "<what this does and why>" -- <command>` \(resources: sim, .*heavy, playwright:web\)\. -m is required: plain words for the person, not the command/);
-  assert.match(out.additionalContext, /No dibs for .*long jobs that mostly wait on the network .*crawlers, pollers, HTTP checks/);
   assert.match(out.additionalContext, /dibs listen` with run_in_background/);
-  assert.match(out.additionalContext, /keep waiting, never raise `-p`\. `--mem` is a first guess; dibs learns real use\. `--pausable`: it saves and exits 0 on SIGUSR1/);
-  assert.match(out.additionalContext, /Exit 75: .*Exit 74: /);
-  assert.doesNotMatch(out.additionalContext, /\b7[067]\b/, 'the other exit codes are reference');
-  assert.match(out.additionalContext, /Ask the person only before something you can't undo/);
-  assert.match(out.additionalContext, /dibs progress /);
-  assert.doesNotMatch(out.additionalContext, /dibs later|quota|dibs pair|MCP/, 'what nobody used stays out of the first read');
+  assert.doesNotMatch(out.additionalContext, /Exit 75|--mem|dibs progress|dibs question/, 'the rest waits for the first dibs call');
   assert.ok(!start.mods.includes('talk') && !start.mods.includes('commands'), `the primer loads no more of dibs: ${start.mods}`);
 
   const sub = { hook_event_name: 'SubagentStart', session_id: 's1', agent_id: 'a1', agent_type: 'Explore' };
   const subText = JSON.parse(loads(home, sub).out).hookSpecificOutput.additionalContext;
   assert.match(subText, /^dibs runs on this machine/);
+  assert.equal(subText.split('\n').length, 2);
   assert.doesNotMatch(subText, /dibs listen/, 'a subagent ends with its task: no listener');
   assert.equal(loads(home, sub).out, '', 'a teammate taking its next message is not told again');
   assert.equal(JSON.parse(loads(home, { ...sub, agent_id: 'a2' }).out).hookSpecificOutput.hookEventName, 'SubagentStart');
   // A broken config still starts the session, with the rules.
   fs.writeFileSync(path.join(home, 'config.json'), '{ nope');
   assert.match(JSON.parse(loads(home, { hook_event_name: 'SessionStart', session_id: 's2', source: 'compact' }).out).hookSpecificOutput.additionalContext, /resources: sim,/);
+});
+
+test('the first dibs command of a session or subagent brings the rest of the rules, once; other commands never do', t => {
+  const home = tmp(t);
+  const bash = (command, more = {}) => ({ hook_event_name: 'PreToolUse', session_id: 's1', tool_name: 'Bash', tool_input: { command }, cwd: home, ...more });
+  const ls = loads(home, bash('ls -la'));
+  assert.equal(ls.out, '', 'a session that never calls dibs hears nothing more');
+  assert.ok(!ls.mods.includes('primer'));
+
+  const first = loads(home, bash('~/bin/dibs mine'));
+  const text = JSON.parse(first.out).hookSpecificOutput.additionalContext;
+  assert.match(text, /^dibs, the first time you use it here:/);
+  assert.match(text, /No dibs for .*long jobs that mostly wait on the network .*crawlers, pollers, HTTP checks/);
+  assert.match(text, /keep waiting, and never lower `--mem` or raise `-p`/);
+  assert.match(text, /Exit 75: .*Exit 74: /);
+  assert.match(text, /Ask the person only before something you can't undo/);
+  assert.match(text, /dibs progress /);
+  assert.doesNotMatch(text, /\b7[067]\b/, 'the other exit codes are reference');
+  assert.doesNotMatch(text, /dibs later|quota|dibs pair|MCP/, 'what nobody used stays out');
+  assert.doesNotMatch(text, /dibs listen` with run_in_background/, 'heard at the start already');
+
+  const again = loads(home, bash('dibs why'));
+  assert.equal(again.out, '', 'once per session');
+  assert.deepEqual(again.mods, ['dibs-guard', 'files', 'guard', 'util'], 'and after that a dibs call loads nothing more');
+  // A subagent of the same session hears it with its own first call, here a heavy command turned away.
+  const heavy = JSON.parse(loads(home, bash('xcodebuild -scheme App build', { agent_id: 'a1' })).out).hookSpecificOutput;
+  assert.equal(heavy.permissionDecision, 'deny');
+  assert.match(heavy.permissionDecisionReason, /has to take its turn through dibs[\s\S]*\n\ndibs, the first time you use it here:[\s\S]*Exit 75/);
+  assert.doesNotMatch(loads(home, bash('xcodebuild -scheme App build', { agent_id: 'a1' })).out, /first time you use it/);
 });
 
 test('dibs guard status calls a 0.0.74 install, which had no Stop hook, older, and install finishes it', t => {

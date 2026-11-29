@@ -37,6 +37,37 @@ export function changelog() {
 // The sections after from, up to and including to, oldest first.
 export const since = (from, to) => changelog().filter(c => /^\d/.test(c.version) && newer(c.version, from) && !newer(c.version, to)).reverse();
 
+// The what's-new notice every agent session reads once per version is at most this many
+// changes: each version's notes run to a dozen lines, and every session paid for all of them.
+export const NEWS_LINES = 3;
+// A change is cut to its first sentence, and a long first sentence to this.
+const NEWS_WIDTH = 160;
+
+// The first sentence of a change: up to the first full stop outside backticks.
+function headline(line) {
+  const text = line.replace(/^-\s*/, '').trim();
+  let tick = false, end = text.length;
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] === '`') tick = !tick;
+    else if (!tick && text[i] === '.' && (i + 1 === text.length || text[i + 1] === ' ')) { end = i + 1; break; }
+  }
+  const first = text.slice(0, end);
+  if (first.length <= NEWS_WIDTH) return first;
+  let cut = first.slice(0, NEWS_WIDTH).replace(/\s+\S*$/, '');
+  // Never leave a code span open.
+  if ((cut.match(/`/g) || []).length % 2) cut = cut.slice(0, cut.lastIndexOf('`')).trimEnd();
+  return `${cut} ...`;
+}
+
+// What an agent that last ran from hears on its first command under to: the first change of
+// each version since, newest first, which the changelog puts first because it's what changes
+// what an agent does. At most NEWS_LINES of them; dibs news has the rest.
+export function whatsNew(from, to) {
+  const firsts = since(from, to).reverse().map(c => c.body.split('\n').find(l => /^-\s/.test(l))).filter(Boolean);
+  const shown = firsts.slice(0, NEWS_LINES).map(l => `- ${headline(l)}`);
+  return [`dibs was updated to ${to}. What to do differently (all of it: dibs news):`, ...shown];
+}
+
 const readSeen = () => { try { return JSON.parse(fs.readFileSync(paths.seen, 'utf8')); } catch { return {}; } };
 export const seenBy = key => readSeen()[key] || null;
 export function markSeen(key, version) {

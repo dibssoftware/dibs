@@ -544,7 +544,8 @@ test('a folder a program made in the scratchpad is recorded as made by the agent
   const fill = (dir, n) => { fs.mkdirSync(dir, { recursive: true }); for (let i = 0; i < n; i++) fs.writeFileSync(path.posix.join(dir, `f${i}`), ''); };
   // fix-app's build on 2026-10-18: xcodebuild, not a write dibs can see, made 0.5 GB under scratchpad/dd-flip.
   const dd = path.posix.join(pad, 'dd-flip');
-  assert.equal(call('afix-app-12345', bash('/Users/x/app', `~/bin/dibs run xcode-build -m "flip build" -- xcodebuild -project App.xcodeproj -scheme App -derivedDataPath ${dd} build`)), null);
+  // Let through: its first dibs call only brings the rest of the rules (src/primer.mjs firstUse).
+  assert.equal(call('afix-app-12345', bash('/Users/x/app', `~/bin/dibs run xcode-build -m "flip build" -- xcodebuild -project App.xcodeproj -scheme App -derivedDataPath ${dd} build`))?.permissionDecision, undefined);
   fill(path.posix.join(dd, 'Build', 'Products'), 30);
   assert.deepEqual([made('dd-flip')?.agent, made('dd-flip')?.type], ['afix-app-12345', 'fix-app']);
 

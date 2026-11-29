@@ -151,7 +151,7 @@ export async function decideFor(vendor, input) {
       if (text) out = a.context(text, input);
     } else if (kind === 'start') {
       // Without dibs listen: only Claude Code keeps a background task running between turns.
-      out = a.context((await import('./primer.mjs')).primerText({ subagent: true }), input);
+      out = a.context((await import('./primer.mjs')).primerText({ subagent: true, full: true }), input);
     }
   } catch (e) { logError(e, input); }
   return out ?? a.quiet?.(kind) ?? null;
@@ -181,7 +181,7 @@ export async function pending() {
 export async function codexAnswer(input, out) {
   const h = out?.hookSpecificOutput;
   if (h && input.hook_event_name === 'SessionStart') {
-    return { ...out, hookSpecificOutput: { ...h, additionalContext: (await import('./primer.mjs')).primerText({ subagent: true }) } };
+    return { ...out, hookSpecificOutput: { ...h, additionalContext: (await import('./primer.mjs')).primerText({ subagent: true, full: true }) } };
   }
   if (input.hook_event_name !== 'PreToolUse') return out;
   if (h?.permissionDecision === 'deny') return { ...out, hookSpecificOutput: { ...h, permissionDecisionReason: outside(h.permissionDecisionReason) } };

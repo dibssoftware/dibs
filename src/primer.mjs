@@ -1,9 +1,13 @@
-// What every new agent session hears about dibs before its first prompt, from
-// the guard hook's SessionStart (and a subagent's SubagentStart). Most agents
-// never read the docs, and many have nobody relaying messages, so the few
-// rules that keep them out of trouble arrive with the session. Loaded only
-// for those events; it reads config.json for the resource names, and decisions.json
-// for what's already decided in the session's project, and nothing else.
+// What an agent session hears about dibs from the guard hook. Most agents never
+// read the docs, and many have nobody relaying messages, so the rules arrive by
+// themselves, in two parts. Every session pays for the first before its first
+// prompt, whether it uses dibs or not, so it's three lines: dibs is here, wrap
+// heavy work in dibs run, keep dibs listen running (SessionStart, and a
+// subagent's first SubagentStart, without the listener). The rest comes once
+// per session and agent with its first dibs command or the first heavy command
+// the guard turns away (firstUse). Loaded only for those; it reads config.json
+// for the resource names, and decisions.json for what's already decided in the
+// session's project, writes firstuse.json, and nothing else.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -68,8 +72,20 @@ function decided(cwd) {
   return [`- ${here.length} decision${here.length > 1 ? 's' : ''} already made for this project, latest "${quote}": see \`dibs decisions --project\` before asking.`];
 }
 
-// A subagent ends with its task, so it isn't told to keep a listener running.
-export const primerText = ({ subagent = false, cwd } = {}) => [...rules().filter(l => !(subagent && l.includes('dibs listen'))), ...decided(cwd), ...peopleLine()].join('\n');
+// The lines of rules() a session hears at its start: what dibs is, how to wrap, the listener.
+const START = [0, 1, 3];
+// A subagent ends with its task, so it isn't told to keep a listener running. full: every rule at
+// once, for tools whose hook can't add a line to an allowed call (Gemini CLI, Cursor, OpenCode, Codex).
+export function primerText({ subagent = false, cwd, full = false } = {}) {
+  const all = rules();
+  const lines = full ? [...all, ...decided(cwd), ...peopleLine()] : all.filter((l, i) => START.includes(i));
+  return lines.filter(l => !(subagent && l.includes('dibs listen'))).join('\n');
+}
+
+// The rest of the rules, for an agent's first dibs command or its first heavy command the guard
+// turned away: what it needs now that it uses dibs, and nothing it heard at the start.
+export const firstUseText = ({ cwd } = {}) =>
+  ['dibs, the first time you use it here:', ...rules().filter((l, i) => !START.includes(i)), ...decided(cwd), ...peopleLine()].join('\n');
 
 // The rules as the skill and docs/reference.md carry them, between their markers, with the
 // built-in resources (a machine's config adds its own; the primer names those).
@@ -90,6 +106,32 @@ export function writeRules(root = ROOT) {
   }
 }
 
+
+// Who has heard firstUseText: "session|agent" keys, newest last. The hook reads it on each dibs
+// call (src/guard.mjs toldFirstUse) and loads this module only for a key that isn't in it.
+const FIRST_USE = path.join(DIBS_HOME, 'firstuse.json');
+export const FIRST_USE_KEEP = 500;
+
+// The hook's answer for a first dibs call: the rest of the rules added to it once. A call turned
+// away carries them in its reason, which is all the agent reads of it; any other in additionalContext.
+export function firstUse(input, out) {
+  const key = `${input.session_id}|${input.agent_id || 'main'}`;
+  let told = [];
+  try { told = JSON.parse(fs.readFileSync(FIRST_USE, 'utf8')); } catch {}
+  if (!Array.isArray(told)) told = [];
+  if (told.includes(key)) return out;
+  told.push(key);
+  try {
+    fs.mkdirSync(DIBS_HOME, { recursive: true });
+    fs.writeFileSync(`${FIRST_USE}.${process.pid}`, JSON.stringify(told.slice(-FIRST_USE_KEEP)));
+    fs.renameSync(`${FIRST_USE}.${process.pid}`, FIRST_USE);
+  } catch {}
+  const text = firstUseText({ cwd: input.cwd });
+  const h = out?.hookSpecificOutput;
+  if (h?.permissionDecision === 'deny') return { ...out, hookSpecificOutput: { ...h, permissionDecisionReason: `${h.permissionDecisionReason}\n\n${text}` } };
+  if (!h) return { hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: text } };
+  return { ...out, hookSpecificOutput: { ...h, additionalContext: [h.additionalContext, text].filter(Boolean).join('\n\n') } };
+}
 
 // Each subagent hears it once: SubagentStart also fires every time an agent
 // team teammate takes a new message. A short list of ids it was told, newest last.

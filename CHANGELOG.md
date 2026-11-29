@@ -1,6 +1,6 @@
 # Changelog
 
-Each version's notes are shown once to every Claude session the first time it runs that version, so write them for agents: what to do differently, not how it works inside.
+Write each version's notes for agents: what to do differently, not how it works inside. Put the change that most alters what an agent does first: the first sentence of each version's first line is all an agent hears on its first command under the new version (at most 3 versions' worth); the rest waits in `dibs news`.
 
 ## 0.0.193
 - The memory alert the person sees names your run by its `-m`, not its job number. Keep `-m` in plain words.

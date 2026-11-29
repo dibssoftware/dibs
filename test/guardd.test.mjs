@@ -18,6 +18,9 @@ const NO_CURL = WIN || !which('curl');
 const input = (command, mode = 'default') => JSON.stringify({ session_id: 'gd-session', hook_event_name: 'PreToolUse', tool_name: 'Bash',
   permission_mode: mode, cwd: '/tmp', tool_input: { command } });
 // The hook run the way Claude Code runs it: the file itself, so sh reads line 2.
+// The session has heard the rest of the rules already (src/primer.mjs firstUse), so the
+// first of two calls compared doesn't answer differently from the second.
+const told = home => fs.writeFileSync(path.join(home, 'firstuse.json'), JSON.stringify(['gd-session|main']));
 const viaScript = (home, json, extra = {}) => spawnSync(HOOK, [], { input: json, env: { ...env(home), ...extra }, encoding: 'utf8', timeout: 30000 });
 const viaNode = (home, json, extra = {}) => spawnSync(process.execPath, [HOOK], { input: json, env: { ...env(home), ...extra }, encoding: 'utf8', timeout: 30000 });
 
@@ -44,6 +47,7 @@ const CASES = [
 
 test('the resident guard answers every call exactly as the Node hook does, without starting Node', { skip: NO_CURL }, async t => {
   const home = tmp(t);
+  told(home);
   await service(t, home);
   const PATH = noNode(t);
   for (const [what, json] of CASES) {
@@ -61,6 +65,7 @@ test('the resident guard answers every call exactly as the Node hook does, witho
 
 test('with no service running, the hook starts Node and answers as before', { skip: WIN }, t => {
   const home = tmp(t);
+  told(home);
   const r = viaScript(home, input('npm test'));
   assert.equal(r.status, 0, r.stderr);
   assert.equal(r.stdout, viaNode(home, input('npm test')).stdout);

@@ -140,10 +140,12 @@ test('decide refuses a decision without a sentence or a reason', t => {
   assert.deepEqual(kept(h), []);
 });
 
-test('a new session in a project with decisions hears one line about them; one elsewhere hears nothing more', t => {
+test('a session in a project with decisions hears one line about them with its first dibs call; one elsewhere hears nothing more', t => {
   const h = tmp(t), app = gitProject(t), other = gitProject(t);
+  let n = 0;
+  // A new session each time: the rest of the rules come once a session, with its first dibs command.
   const start = cwd => {
-    const r = spawnSync(process.execPath, [HOOK], { input: JSON.stringify({ hook_event_name: 'SessionStart', session_id: `s-${cwd}`, source: 'startup', cwd }),
+    const r = spawnSync(process.execPath, [HOOK], { input: JSON.stringify({ hook_event_name: 'PreToolUse', session_id: `s${++n}`, tool_name: 'Bash', tool_input: { command: 'dibs mine' }, cwd }),
       encoding: 'utf8', env: { ...process.env, DIBS_HOME: h } });
     return JSON.parse(r.stdout).hookSpecificOutput.additionalContext;
   };

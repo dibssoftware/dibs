@@ -9,7 +9,7 @@ import path from 'node:path';
 // helpers first: it points DIBS_HOME at a temp folder before any src module loads.
 import { tmp, sync, bg, until, HOME, AGENT } from './helpers.mjs';
 import { recapOf } from '../src/recap.mjs';
-import { primerText, rules } from '../src/primer.mjs';
+import { primerText, firstUseText } from '../src/primer.mjs';
 import * as web from '../src/web.mjs';
 
 const ME = os.userInfo().username;
@@ -171,16 +171,19 @@ test('the page shows the person on a paired phone their own agents first, and ac
   } finally { fs.writeFileSync(cfg, before); }
 });
 
-test('a new session hears that several people share the machine only when they do', () => {
+test('an agent hears that several people share the machine, with its first dibs call, only when they do', () => {
   const cfg = path.join(HOME, 'config.json');
   sync(HOME, ['status']);
   const before = fs.readFileSync(cfg, 'utf8');
   try {
-    assert.equal(primerText(), rules().join('\n'));
+    const plain = firstUseText();
+    assert.doesNotMatch(plain, /people share this machine/);
     fs.writeFileSync(cfg, JSON.stringify({ ...JSON.parse(before), people: { jordan: {} } }));
-    assert.equal(primerText(), rules().join('\n'));
+    assert.equal(firstUseText(), plain);
     fs.writeFileSync(cfg, JSON.stringify({ ...JSON.parse(before), people: { jordan: {}, sam: {} } }));
-    assert.match(primerText(), /2 people share this machine: jordan, sam\. .*dibs people me/);
+    assert.match(firstUseText(), /2 people share this machine: jordan, sam\. .*dibs people me/);
+    assert.match(primerText({ full: true }), /2 people share this machine/, 'tools that hear every rule at the start hear it there');
+    assert.doesNotMatch(primerText(), /people share/, 'not in the three lines every session pays for');
   } finally { fs.writeFileSync(cfg, before); }
 });
 

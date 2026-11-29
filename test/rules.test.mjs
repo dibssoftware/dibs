@@ -27,11 +27,28 @@ test('exit 78 (refused, nothing ran) is explained once each in dibs help all, th
   }
 });
 
-test('the skill opens with the rules, and everything else is reference below them', () => {
+test('the skill opens with the rules, then what agents get wrong, and everything else is reference below them', () => {
   const skill = fs.readFileSync(path.join(ROOT, 'skills', 'dibs', 'SKILL.md'), 'utf8');
   const fold = skill.indexOf('## When you need it');
   assert.ok(fold > 0);
-  assert.equal(skill.slice(0, fold).match(/^## /gm)?.length || 0, 0, 'no section above the fold');
-  for (const later of ['dibs later', 'dibs pair', '--one-way "', '| 76 |']) assert.ok(skill.indexOf(later) > fold, later);
+  assert.ok(skill.indexOf('<!-- dibs:rules:end -->') < skill.search(/^## /m), 'the rules come before any section');
+  for (const later of ['dibs later <res> --at', 'dibs pair', '--one-way "', '| 76 |']) assert.ok(skill.indexOf(later) > fold, later);
   assert.doesNotMatch(dibsMd(ROOT), /dibs:rules/, 'dibs.md has no markers in it');
+});
+
+// "The instructions every agent is told to read": 288 lines, and agents still got --mem, time
+// limits and long jobs wrong, since none of it was near the top (the person's review, 2026-11-28).
+test('dibs.md is short and leads with what agents get wrong', () => {
+  const md = dibsMd(ROOT);
+  const lines = md.split('\n');
+  assert.ok(lines.length < 120, `${lines.length} lines`);
+  const fold = md.indexOf('## When you need it');
+  const at = re => md.search(re);
+  for (const re of [/^### Choosing the resource/m, /^### -m$/m, /^### --mem, and how dibs measures memory/m, /^### Time limits/m,
+    /^### Long jobs: run them in the background/m, /^### Checkpoints and progress/m, /^### Finding and stopping a job/m,
+    /^### Exit codes you will hit/m, /^### Shared output folders: file leases/m]) {
+    assert.ok(at(re) > 0 && at(re) < fold, `${re} above "When you need it"`);
+  }
+  for (const code of ['75', '74', '78']) assert.ok(md.indexOf(`| ${code} |`) < fold, `exit ${code} up top`);
+  assert.match(md, /docs[\\/]agents\.md/, 'it says where the rest is');
 });
