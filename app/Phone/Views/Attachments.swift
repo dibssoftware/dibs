@@ -45,6 +45,28 @@ enum Cellular {
     }()
 
     static var now: Bool { monitor.currentPath.isExpensive }
+    // Low Data Mode: nothing is fetched before it's asked for.
+    static var constrained: Bool { monitor.currentPath.isConstrained }
+}
+
+// A download running for a file: a ring that fills as the pieces arrive, so a tap is never dead.
+struct Fetching: View {
+    let fraction: Double
+
+    static func words(_ fraction: Double?) -> String? { fraction.map { "Downloading \(Int($0 * 100))%" } }
+
+    var body: some View {
+        ZStack {
+            Circle().stroke(Palette.hairline, lineWidth: 3)
+            Circle().trim(from: 0, to: max(0.04, fraction))
+                .stroke(Palette.ink, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+        }
+        .frame(width: 22, height: 22)
+        .animation(.linear(duration: 0.2), value: fraction)
+        .accessibilityElement()
+        .accessibilityLabel("Downloading, \(Int(fraction * 100)) percent")
+    }
 }
 
 // One picture at its own shape; two to four in a two-column grid; more as four tiles, "+3" on the last.
@@ -94,7 +116,9 @@ private struct Thumb: View {
                 if let image {
                     Image(uiImage: image).resizable().scaledToFill()
                 } else {
-                    Palette.sunken.overlay { ProgressView() }
+                    Palette.sunken.overlay {
+                        if let f = store.progress(attachment) { Fetching(fraction: f) } else { ProgressView() }
+                    }
                 }
             }
             .frame(width: single ? size.0 : 128, height: single ? size.1 : 128, alignment: .top)
@@ -178,6 +202,7 @@ struct AttachmentCard: View {
 
 // A PDF: page 1 on top, then the red PDF mark, the name, "12 pages · 1.2 MB".
 private struct PDFCard: View {
+    @Environment(PhoneStore.self) private var store
     let attachment: Attachment
 
     var body: some View {
@@ -194,9 +219,11 @@ private struct PDFCard: View {
                     .background(Color(uiColor: Palette.rgb(0xD93025)), in: .rect(cornerRadius: 4))
                 VStack(alignment: .leading, spacing: 1) {
                     Text(attachment.title ?? attachment.name).font(Typeface.callout.weight(.semibold)).foregroundStyle(Palette.ink).lineLimit(1)
-                    Text(FileWords.card(attachment)).font(Typeface.footnote).foregroundStyle(Palette.ink3)
+                    Text(Fetching.words(store.progress(attachment)) ?? FileWords.card(attachment)).font(Typeface.footnote).foregroundStyle(Palette.ink3)
+                        .contentTransition(.numericText())
                 }
                 Spacer(minLength: 0)
+                if let f = store.progress(attachment) { Fetching(fraction: f) }
             }
             .padding(12)
         }
@@ -290,10 +317,11 @@ private struct FileLine: View {
             Image(systemName: attachment.icon).font(.body).foregroundStyle(attachment.kind == .folder ? Palette.yellowInk : Palette.ink2).frame(width: 22)
             VStack(alignment: .leading, spacing: 1) {
                 Text(attachment.name).font(Typeface.callout.weight(.medium)).foregroundStyle(Palette.ink).lineLimit(1)
-                Text([FileWords.shortPath(attachment.path), FileWords.card(attachment).nilIfEmpty].compactMap { $0 }.joined(separator: " · "))
+                Text(Fetching.words(store.progress(attachment)) ?? [FileWords.shortPath(attachment.path), FileWords.card(attachment).nilIfEmpty].compactMap { $0 }.joined(separator: " · "))
                     .font(Typeface.footnote).foregroundStyle(Palette.ink3).lineLimit(1)
             }
             Spacer(minLength: 0)
+            if let f = store.progress(attachment) { Fetching(fraction: f) }
             if attachment.live {
                 Circle().fill(store.connection == .ready ? Palette.working : Palette.ink3.opacity(0.4)).frame(width: 7, height: 7)
                     .accessibilityLabel(store.connection == .ready ? "On the Mac now" : "The Mac isn't answering")

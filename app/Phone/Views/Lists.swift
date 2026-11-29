@@ -817,6 +817,13 @@ struct TightLabel: LabelStyle {
     }
 }
 
+// Words first, then the icon: "Show all of it" with its chevron after.
+struct TrailingIcon: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 5) { configuration.title; configuration.icon.imageScale(.small) }
+    }
+}
+
 // The bar above the tabs floats over the screen: while it shows, a list keeps that much room at
 // its foot, so its last row and its buttons can always be scrolled clear of it.
 private struct BarRoom: ViewModifier {

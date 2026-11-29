@@ -94,6 +94,25 @@ extension Demo {
         return out
     }
 
+    // The Mac's /api/file answers for `bytes`, slowly, the second piece dropped once, as a session
+    // that cycles mid-transfer would.
+    static func slowRelay(_ bytes: Data) -> @Sendable (String) async throws -> Download.Answer {
+        let dropped = Dropped()
+        return { range in
+            try await Task.sleep(for: .milliseconds(800))
+            let parts = range.split(separator: "-").compactMap { Int($0) }
+            let start = parts.first ?? 0, end = min(bytes.count - 1, parts.count > 1 ? parts[1] : bytes.count - 1)
+            if start > 0, await dropped.once() { throw URLError(.networkConnectionLost) }
+            let json: [String: Any] = ["start": start, "end": end, "size": bytes.count, "data": bytes.subdata(in: start ..< end + 1).base64EncodedString()]
+            return Download.Answer(status: start == 0 && end == bytes.count - 1 ? 200 : 206, json: try JSONSerialization.data(withJSONObject: json))
+        }
+    }
+
+    private actor Dropped {
+        private var done = false
+        func once() -> Bool { defer { done = true }; return !done }
+    }
+
     static func folder(_ a: Attachment, path: String) -> FolderListing {
         if path.isEmpty {
             return FolderListing(name: a.name, path: "", entries: [

@@ -67,4 +67,42 @@ struct TimelineTests {
         #expect(Timeline.quickReplies([text("What should the title say?", .note, at: 0)]).isEmpty)
         #expect(Timeline.quickReplies([text("Tests pass.", .note, at: 0)]).isEmpty)
     }
+
+    // TestFlight, build 15: "yes and no I don't see a question".
+    @Test func theYesAndNoButtonsComeWithTheQuestionTheyAnswer() {
+        let long = "Rebuilt the parser. All 214 hands import now, and the GG files keep their timestamps.\n\nWant me to add those 5 at the same $3 bid? Yes or no."
+        let asked = Timeline.asked([text(long, .note, at: 0)])
+        #expect(asked?.id == long)
+        #expect(asked?.line == "Want me to add those 5 at the same $3 bid?")
+        // Too short to stand alone: the sentence before comes with it.
+        #expect(Timeline.question("Tests pass on all three. Ship it?") == "Tests pass on all three. Ship it?")
+        #expect(Timeline.question("Should I merge **phoneui** into main?") == "Should I merge phoneui into main?")
+        // No buttons, no line.
+        #expect(Timeline.asked([text("Staging or prod?", .note, at: 0)]) == nil)
+        #expect(Timeline.asked([text("Should I ship it?", .note, at: 0), text("Yes", .mine, at: 1)]) == nil)
+    }
+
+    // TestFlight, build 15: "This More is hard to read" on a two-line reply.
+    @Test func onlyALongMessageFoldsAndFoldedItStillShowsItsFirstLines() {
+        #expect(Timeline.folded("Got it, all moving:", body: "- the parser\n- the importer\n- the hand view") == nil)
+        let medium = (1 ... 15).map { "- step \($0) of the plan" }.joined(separator: "\n")
+        #expect(Timeline.folded("Here's the plan:", body: medium) == nil)
+        let long = (1 ... 40).map { "- step \($0) of the plan" }.joined(separator: "\n")
+        let start = Timeline.folded("Here's the plan:", body: long)
+        #expect(start?.split(separator: "\n").count == 9)
+        #expect(start?.hasPrefix("- step 1 of the plan") == true)
+        // One huge paragraph is cut at a word, not shown whole or as nothing.
+        let wall = Array(repeating: "word", count: 400).joined(separator: " ")
+        let cut = Timeline.folded("Findings", body: wall)
+        #expect(cut?.hasSuffix("word...") == true)
+        #expect((cut?.count ?? 0) <= 9 * Timeline.lineChars + 3)
+        // A heading, then a long paragraph: the preview shows the paragraph's start, not the heading alone.
+        let para = Array(repeating: "token", count: 120).joined(separator: " ")
+        let report = Timeline.folded("How the index works", body: "## What changed\n\n" + para + "\n\n" + para)
+        #expect(report?.hasPrefix("## What changed\n\ntoken token") == true)
+        #expect(report?.hasSuffix("token...") == true)
+        // A code block cut partway is closed, so the rest of the bubble isn't read as code.
+        let code = "```\n" + (1 ... 40).map { "line \($0)" }.joined(separator: "\n") + "\n```"
+        #expect(Timeline.folded("Log", body: code)?.hasSuffix("\n```") == true)
+    }
 }

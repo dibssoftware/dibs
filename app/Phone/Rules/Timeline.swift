@@ -14,6 +14,12 @@ enum Timeline {
     static let postsAlone = 4
     // A body longer than this opens the reader instead of expanding in place.
     static let longBody = 1500
+    // A message folds only past this many lines, and folded still shows this many, so the reader
+    // knows what it is (TestFlight, build 15: a short reply showed as one line and a More).
+    static let foldOver = 25
+    static let foldShows = 10
+    // Characters on one line of a bubble at the default text size: lines are counted, not laid out.
+    static let lineChars = 36
 
     enum Side: Hashable { case mine, theirs, middle }
 
@@ -176,6 +182,76 @@ enum Timeline {
     static func quickReplies(_ items: [ChatItem]) -> [String] {
         guard let last = items.last(where: { $0.kind != .decided && !folds($0) }), last.kind == .note, last.options.isEmpty, last.poll == nil else { return [] }
         return yesNo(last.text) ? ["Yes", "No"] : []
+    }
+
+    // The question one-tap answers answer, for the line right above the buttons: they never show
+    // without it (TestFlight, build 15: "yes and no I don't see a question"). id is the message's,
+    // to scroll to it.
+    struct Asked: Hashable {
+        var id: String
+        var line: String
+    }
+
+    static func asked(_ items: [ChatItem]) -> Asked? {
+        guard !quickReplies(items).isEmpty, let last = items.last(where: { $0.kind != .decided && !folds($0) }) else { return nil }
+        return Asked(id: last.id, line: question(last.text))
+    }
+
+    // The question a text ends on: its last sentence, the one before it too when the last is only
+    // a "Yes or no?" tag or too short to stand alone ("Ship it?").
+    static func question(_ text: String) -> String {
+        let plain = text.replacingOccurrences(of: "**", with: "").replacingOccurrences(of: "`", with: "")
+        var sentences: [String] = []
+        var cur = ""
+        for (i, c) in zip(plain.indices, plain) {
+            cur.append(c)
+            let next = plain.index(after: i)
+            let ends = c == "\n" || (".!?".contains(c) && (next == plain.endIndex || plain[next].isWhitespace))
+            if ends {
+                let t = cur.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !t.isEmpty { sentences.append(t) }
+                cur = ""
+            }
+        }
+        let rest = cur.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !rest.isEmpty { sentences.append(rest) }
+        guard var line = sentences.popLast() else { return text }
+        let tags = ["yes or no?", "yes or no.", "yes or no", "(yes/no)", "y/n?"]
+        if tags.contains(line.lowercased()), let before = sentences.popLast() { line = before }
+        if line.count < 24, let before = sentences.last, !before.hasSuffix(":") { line = before + " " + line }
+        return line
+    }
+
+    // How many lines a text takes in a bubble, near enough.
+    static func lines(_ text: String) -> Int {
+        text.split(separator: "\n", omittingEmptySubsequences: false).reduce(0) { $0 + max(1, ($1.count + lineChars - 1) / lineChars) }
+    }
+
+    // The start of a long body to show folded, whole lines up to foldShows with the summary, at
+    // least 8 of the body's; nil when the message is short enough to show whole.
+    static func folded(_ summary: String, body: String) -> String? {
+        guard lines(summary) + lines(body) > foldOver else { return nil }
+        let budget = max(8, foldShows - lines(summary))
+        var out: [String] = []
+        var used = 0
+        for l in body.split(separator: "\n", omittingEmptySubsequences: false) {
+            let n = max(1, (l.count + lineChars - 1) / lineChars)
+            if used + n > budget {
+                // The paragraph that runs past the budget is cut at a word, so a heading followed by
+                // a long paragraph still shows some of the paragraph.
+                if budget - used >= 2 {
+                    let cut = l.prefix((budget - used) * lineChars)
+                    out.append(String(cut.lastIndex(of: " ").map { cut[..<$0] } ?? cut) + "...")
+                }
+                break
+            }
+            out.append(String(l))
+            used += n
+        }
+        while out.last?.trimmingCharacters(in: .whitespaces).isEmpty == true { out.removeLast() }
+        // A code block cut open would swallow the rest as code.
+        if out.filter({ $0.trimmingCharacters(in: .whitespaces).hasPrefix("```") }).count % 2 == 1 { out.append("```") }
+        return out.joined(separator: "\n")
     }
 
     // Whether a text ends on a question that takes a yes or a no: "Yes or no?", or a last sentence

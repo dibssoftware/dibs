@@ -2,7 +2,8 @@ import Foundation
 
 // Files agents send, fetched from the Mac on tap: a file kept with its message (/api/file/<id>) or
 // one shared live from a folder (/api/link/<id>?path=). Through the relay the bytes come as
-// base64 in pieces, each saying where the next starts. Kept in Caches, where iOS may clear them.
+// base64 in small pieces (Download), retried from where they stopped. Kept in Caches, where iOS
+// may clear them.
 extension PhoneStore {
     enum FileError: LocalizedError {
         case gone, refused, failed(String)
@@ -15,11 +16,6 @@ extension PhoneStore {
         }
     }
 
-    private struct Piece: Decodable {
-        var data: String?
-        var next: String?
-    }
-
     static func cached(_ a: Attachment, sub: String = "") -> URL {
         let dir = URL.cachesDirectory.appending(path: "dibs-files", directoryHint: .isDirectory)
             .appending(path: String((a.id + sub).unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }.prefix(80)), directoryHint: .isDirectory)
@@ -27,34 +23,100 @@ extension PhoneStore {
         return dir.appending(path: name.isEmpty ? "file" : name)
     }
 
-    // The file on this phone, fetched first if it isn't here yet.
-    func fetch(_ a: Attachment, sub: String = "") async throws -> URL {
+    // The file if it's on this phone already, without asking the Mac.
+    func ready(_ a: Attachment, sub: String = "") -> URL? {
         let url = Self.cached(a, sub: sub)
-        if FileManager.default.fileExists(atPath: url.path) { return url }
+        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+    }
+
+    // How far along a download of it is (0 to 1), or nil when none is running.
+    func progress(_ a: Attachment, sub: String = "") -> Double? { loading[Self.cached(a, sub: sub)] }
+
+    // The file on this phone, fetched first if it isn't here yet. Two taps, or a tap during a
+    // prefetch, share one download.
+    func fetch(_ a: Attachment, sub: String = "") async throws -> URL {
+        if let url = ready(a, sub: sub) { return url }
+        let url = Self.cached(a, sub: sub)
+        if let running = fetching[url] { return try await running.value }
+        var known = sub.isEmpty ? a.size.map { Int($0) } : nil
+        var chunk = Download.chunk
+        let get: @Sendable (String) async throws -> Download.Answer
         #if DEBUG
-        if demo, let made = Demo.file(a, sub: sub, to: url) { return made }
+        if demo {
+            guard let made = Demo.file(a, sub: sub, to: url) else { throw FileError.gone }
+            // DIBS_DEMO_SLOW=1: the demo's file comes through the real downloader, a piece every
+            // 0.8 seconds with one dropped, so the progress ring can be seen and checked.
+            guard ProcessInfo.processInfo.environment["DIBS_DEMO_SLOW"] == "1", made == url, let bytes = try? Data(contentsOf: made) else { return made }
+            try? FileManager.default.removeItem(at: made)
+            known = bytes.count
+            chunk = max(1024, bytes.count / 8)
+            get = Demo.slowRelay(bytes)
+        } else {
+            get = try liveGet(a, sub: sub)
+        }
+        #else
+        get = try liveGet(a, sub: sub)
         #endif
+        loading[url] = 0
+        let task = Task { [weak self, known, chunk] in
+            try await Download.run(to: url, size: known, resume: !a.live, chunk: chunk, get: get, progress: { got, size in
+                Task { @MainActor in
+                    guard let self, self.fetching[url] != nil, let size, size > 0 else { return }
+                    self.loading[url] = min(1, Double(got) / Double(size))
+                }
+            })
+            return url
+        }
+        fetching[url] = task
+        defer {
+            fetching[url] = nil
+            loading[url] = nil
+        }
+        do { return try await task.value } catch { throw Self.words(error) }
+    }
+
+    // One piece of the file from the Mac, through the relay.
+    private func liveGet(_ a: Attachment, sub: String) throws -> @Sendable (String) async throws -> Download.Answer {
         guard let link else { throw FileError.failed("Couldn't reach your Mac.") }
         let base = a.live ? "/api/link/\(a.id)?path=\(sub.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "")" : "/api/file/\(a.id)"
-        var bytes = Data()
-        var range: String? = nil
-        repeat {
-            let path = range.map { base + (base.contains("?") ? "&" : "?") + "range=\($0)" } ?? base
-            let r: Session.Answer
-            do { r = try await link.call("GET", path) } catch {
-                throw FileError.failed("Lost the connection to your Mac partway, so nothing was opened. Try again.")
+        let join = base.contains("?") ? "&" : "?"
+        return { range in
+            do {
+                let r = try await link.call("GET", base + join + "range=" + range)
+                return Download.Answer(status: r.status, json: r.json)
+            } catch let e as RelayError where e.code == .offline || e.code == .unpaired {
+                // Asking again won't wake a Mac that's asleep, or pair this phone again.
+                throw Download.Failure.said(e.code == .offline ? "Your Mac isn't connected, so it can't send this now."
+                    : "Your Mac doesn't know this phone anymore. Pair again from the Mac.")
             }
-            if r.status == 404 { throw FileError.gone }
-            if r.status == 403 { throw FileError.refused }
-            guard r.status == 200 || r.status == 206, let p = try? JSONDecoder().decode(Piece.self, from: r.json) else {
-                throw FileError.failed(Self.said(r.json) ?? "Your Mac couldn't send it (\(r.status)).")
+        }
+    }
+
+    private static func words(_ e: Error) -> FileError {
+        switch e {
+        case Download.Failure.gone: .gone
+        case Download.Failure.refused: .refused
+        case Download.Failure.said(let s): .failed(s)
+        case Download.Failure.lost: .failed("Lost the connection to your Mac partway. Tap again to pick up where it stopped.")
+        case Download.Failure.short: .failed("The file came through incomplete, so it wasn't opened. Tap to try again.")
+        case let e as FileError: e
+        default: .failed("Couldn't save it on this phone: \(e.localizedDescription)")
+        }
+    }
+
+    // Files new messages brought, fetched one at a time in the background so a tap opens them at
+    // once. Not on Low Data Mode, and never twice at the same time.
+    func prefetch() {
+        guard !demo, prefetching == nil, link != nil, !Cellular.constrained, let threads else { return }
+        let want = Download.worth(threads.threads, now: Date().timeIntervalSince1970 * 1000).filter { ready($0) == nil }
+        guard !want.isEmpty else { return }
+        prefetching = Task { [weak self] in
+            for a in want {
+                guard let self, !Task.isCancelled else { break }
+                _ = try? await self.fetch(a)
             }
-            bytes.append(Data(base64Encoded: p.data ?? "") ?? Data())
-            range = p.next
-        } while range != nil
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try bytes.write(to: url)
-        return url
+            self?.prefetching = nil
+        }
     }
 
     // One level of a folder shared live.

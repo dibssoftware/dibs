@@ -22,6 +22,8 @@ struct ThreadView: View {
     @State private var focus = 0
     @FocusState private var typing: Bool
     @State private var look: Preview?
+    // A message to scroll to: the question above the one-tap answers, tapped.
+    @State private var jumpTo: String?
     // When each of the agent's bubbles came on screen, for marking it seen after a second.
     @State private var onScreen: [String: Date] = [:]
 
@@ -51,7 +53,7 @@ struct ThreadView: View {
             .safeAreaInset(edge: .top, spacing: 0) { bars.frame(maxWidth: .infinity).background(Palette.canvas.ignoresSafeArea(edges: .top)) }
             .backdrop()
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                Composer(to: to, reach: thread?.reach ?? .working, text: $draft, focusTick: focus, focused: $typing)
+                Composer(to: to, reach: thread?.reach ?? .working, text: $draft, focusTick: focus, focused: $typing) { jumpTo = $0 }
             }
             .toolbar(.hidden, for: .tabBar)
             .modifier(Chrome(to: to, picture: picture, about: $about))
@@ -85,6 +87,15 @@ struct ThreadView: View {
             #if DEBUG
             .task {
                 if let words = Demo.typing { draft = words; focus += 1 }
+                // DIBS_DEMO_FETCH=<attachment id>: tapped by itself once the screen has settled, so a
+                // screenshot can catch the download (with DIBS_DEMO_SLOW=1) and what it opens.
+                if let id = ProcessInfo.processInfo.environment["DIBS_DEMO_FETCH"], let item = items.first(where: { $0.attachments.contains { $0.id == id } }),
+                   let a = item.attachments.first(where: { $0.id == id }) {
+                    try? await Task.sleep(for: .seconds(4))
+                    jumpTo = item.id
+                    try? await Task.sleep(for: .seconds(1))
+                    await open(a)
+                }
                 if ProcessInfo.processInfo.environment["DIBS_DEMO_SHEET"] == "agent" {
                     try? await Task.sleep(for: .seconds(1.5))
                     about = true
@@ -158,6 +169,11 @@ struct ThreadView: View {
             .onChange(of: typing) { _, up in
                 if up { withAnimation(.snappy) { reader.scrollTo("end", anchor: .bottom) } }
             }
+            .onChange(of: jumpTo) { _, id in
+                guard let id else { return }
+                withAnimation(.snappy) { reader.scrollTo(id, anchor: .center) }
+                jumpTo = nil
+            }
         }
         .refreshable { await store.refreshNow(); await loadPosts() }
     }
@@ -216,22 +232,28 @@ struct ThreadView: View {
         store.saw(to, ids: due)
     }
 
-    // QuickLook over every picture and PDF in the conversation, starting at this one.
+    // QuickLook at this one as soon as it's here, with the conversation's other pictures and PDFs
+    // that are already on the phone to swipe to. Build 15 fetched every one of them first, one
+    // after another: in a conversation with 19 files a tap waited on 25 MB through the relay.
     private func open(_ a: Attachment) async {
+        let url: URL
+        do { url = try await store.fetch(a) } catch {
+            // Say what really went wrong: a dropped connection isn't a file moved on the Mac.
+            store.notice = error.localizedDescription
+            return
+        }
         let list = [.image, .video, .pdf].contains(a.kind) ? previewable : [a]
         var urls: [URL] = []
         var start = 0
         for item in list {
-            let url: URL
-            do { url = try await store.fetch(item) } catch {
-                // Say what really went wrong: a dropped connection isn't a file moved on the Mac.
-                if item == a { store.notice = error.localizedDescription }
-                continue
+            if item == a {
+                start = urls.count
+                urls.append(url)
+            } else if let u = store.ready(item) {
+                urls.append(u)
             }
-            if item == a { start = urls.count }
-            urls.append(url)
         }
-        guard !urls.isEmpty else { return }
+        if urls.isEmpty { urls = [url] }
         look = Preview(urls: urls, start: start)
     }
 }
@@ -667,14 +689,10 @@ private struct Bubble: View {
             }
             if let summary = item.summary, let body = item.body {
                 Text(words(summary)).font(Typeface.body.weight(.medium)).foregroundStyle(Palette.ink)
-                if more { MarkdownBlocks(text: body, compact: true).padding(.top, 4) }
-                if body.count > Timeline.longBody {
-                    NavigationLink("More", value: Route.reader(Attachment.text(summary, body: body, id: item.id)))
-                        .font(Typeface.footnote.weight(.semibold)).foregroundStyle(Palette.ink2)
-                } else {
-                    Button(more ? "Less" : "More") { withAnimation(.snappy) { more.toggle() } }
-                        .font(Typeface.footnote.weight(.semibold)).foregroundStyle(Palette.ink2).buttonStyle(.plain)
-                }
+                // Short and medium messages show whole; only a long one folds, to its first lines.
+                let start = Timeline.folded(summary, body: body)
+                MarkdownBlocks(text: more ? body : start ?? body, compact: true).padding(.top, 4)
+                if start != nil { unfold(summary, body: body) }
             } else {
                 Text(words(item.text)).font(Typeface.body).foregroundStyle(Palette.ink)
             }
@@ -684,6 +702,32 @@ private struct Bubble: View {
         .background(Palette.theirs, in: shape(mine: false))
         .contextMenu { copy }
         .accessibilityElement(children: .combine)
+    }
+
+    // Under a folded message: the rest in place, or in the reader when it's very long.
+    @ViewBuilder private func unfold(_ summary: String, body: String) -> some View {
+        let label = Group {
+            if body.count > Timeline.longBody {
+                Label("Read all of it", systemImage: "chevron.right")
+            } else {
+                Label(more ? "Show less" : "Show all of it", systemImage: more ? "chevron.up" : "chevron.down")
+            }
+        }
+        .font(Typeface.callout.weight(.semibold))
+        .foregroundStyle(Palette.ink)
+        .labelStyle(TrailingIcon())
+        .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+        .contentShape(.rect)
+        VStack(alignment: .leading, spacing: 0) {
+            Rectangle().fill(Palette.hairline).frame(height: 1).padding(.top, 6)
+            if body.count > Timeline.longBody {
+                NavigationLink(value: Route.reader(Attachment.text(summary, body: body, id: item.id))) { label }
+                    .buttonStyle(.plain)
+            } else {
+                Button { withAnimation(.snappy) { more.toggle() } } label: { label }
+                    .buttonStyle(.plain)
+            }
+        }
     }
 
     // Answers that came with this message: each one tap (and Face ID), until one is picked.
@@ -735,6 +779,8 @@ private struct Composer: View {
     @Binding var text: String
     let focusTick: Int
     var focused: FocusState<Bool>.Binding
+    // Scrolls the conversation to a message, by its id.
+    var jump: (String) -> Void = { _ in }
     @State private var sent = 0
 
     var body: some View {
@@ -760,9 +806,24 @@ private struct Composer: View {
             if focused.wrappedValue && (reach == .idle || reach == .ended) {
                 Text(Picture.reachLine(reach)).font(Typeface.footnote).foregroundStyle(Palette.ink2).padding(.horizontal, 6)
             }
-            // The agent asked a yes or no question in its own words: answer it in one tap.
+            // The agent asked a yes or no question in its own words: answer it in one tap, with the
+            // question itself right above, since the message may have scrolled away.
             let replies = Timeline.quickReplies(store.conversation(to))
-            if !replies.isEmpty && empty {
+            if !replies.isEmpty && empty, let asked = Timeline.asked(store.conversation(to)) {
+                Button { jump(asked.id) } label: {
+                    Text(asked.line)
+                        .font(Typeface.callout).foregroundStyle(Palette.ink)
+                        .lineLimit(2).multilineTextAlignment(.leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.leading, 11)
+                        .overlay(alignment: .leading) { Capsule().fill(Palette.ink3).frame(width: 3) }
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .padding(.horizontal, 4)
+                .accessibilityLabel("Question: \(asked.line)")
+                .accessibilityHint("Shows the message it's in")
+                .transition(.opacity.combined(with: .move(edge: .bottom)))
                 HStack(spacing: 8) {
                     ForEach(replies, id: \.self) { r in
                         Button(r) { send(r) }

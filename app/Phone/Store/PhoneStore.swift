@@ -39,6 +39,11 @@ final class PhoneStore {
     private(set) var away: Date?
 
     private(set) var link: MacLink?
+    // Downloads running now (Files.swift): how far along each is, by the file it will be, for the
+    // card to show while the person waits, and the work itself, so two asks share one download.
+    var loading: [URL: Double] = [:]
+    @ObservationIgnored var fetching: [URL: Task<URL, Error>] = [:]
+    @ObservationIgnored var prefetching: Task<Void, Never>?
     // Demo data for screenshots (Demo.swift, debug builds only): nothing is read or sent.
     private(set) var demo = false
 
@@ -195,6 +200,7 @@ final class PhoneStore {
             if tr.status == 200 {
                 threads = try? JSONDecoder().decode(ThreadList.self, from: tr.json)
                 settleOutbox()
+                prefetch()
             }
             if qr.status == 200 { questions = try? JSONDecoder().decode(QuestionList.self, from: qr.json) }
             connection = .ready
@@ -529,6 +535,7 @@ final class PhoneStore {
               let list = try? JSONDecoder().decode(ThreadList.self, from: r.json) else { return }
         threads = list
         settleOutbox()
+        prefetch()
     }
 
     private func settleOutbox() {
