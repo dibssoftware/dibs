@@ -28,7 +28,7 @@ test('a job that says how far it is: the board shows it, and the job waiting beh
   const h = tmp(t);
   const job = bg(t, h, ['run', 'heavy', '-m', 'solve the river flops for the report', '--', 'sh', '-c', `${dibs('progress', '1200/9000', '"flops solved"')}; sleep 60`], { agent: 'solver' });
   await until(() => board(h).held[0]?.progress?.pct > 13);
-  assert.match(flat(sync(h, [], { agent: 'viewer' }).out), /solver is running a heavy job, 13% done, 1200\/9000 flops solved/);
+  assert.match(flat(sync(h, [], { agent: 'viewer' }).out), /solver \(#\d+\) is running a heavy job, 13% done, 1200\/9000 flops solved/);
   const waiter = bg(t, h, ['run', 'heavy', '-m', 'unit tests for the login fix', '--', 'true'], { agent: 'api' });
   await until(() => /13% done, 1200\/9000 flops solved/.test(flat(waiter.err)));
   assert.match(flat(waiter.err), /Waiting for solver's solve the river flops for the report to finish \(13% done, 1200\/9000 flops solved/);
@@ -46,7 +46,7 @@ test('progress lines in a job output that goes to a file show on the board, and 
   fs.closeSync(fd);
   await until(() => board(h).held[0]?.progress?.pct != null);
   assert.equal(board(h).held[0].progress.pct, 40);
-  assert.match(flat(sync(h, [], { agent: 'viewer' }).out), /builder is running tests, 40% done/);
+  assert.match(flat(sync(h, [], { agent: 'viewer' }).out), /builder \(#\d+\) is running tests, 40% done/);
   assert.match(fs.readFileSync(file, 'utf8'), /\[ 40%\] Building solver\nCoverage: 87% of lines\n/);
 });
 
@@ -72,7 +72,7 @@ test("a job's time left comes from its own rate: half done in an hour reads abou
   const h = tmp(t);
   const now = Date.now();
   writeState(h, [lease(standIn(t), { id: 7, start: now - 60 * MIN, progress: { pct: 50, src: 'job', at: now, seen: [[0, 0], [30 * MIN, 25], [60 * MIN, 50]] } })]);
-  assert.match(flat(sync(h, [], { agent: 'viewer' }).out), /solver is running a heavy job, 50% done, about 1 hr left/);
+  assert.match(flat(sync(h, [], { agent: 'viewer' }).out), /solver \(#\d+\) is running a heavy job, 50% done, about 1 hr left/);
   const left = board(h).held[0].remaining;
   assert.ok(left > 55 * MIN && left < 65 * MIN, `${left}`);
 });
@@ -93,7 +93,7 @@ test('a job going at a sixth of its earlier speed: an alert names its agent, its
   assert.equal(a.level, 'warn', 'someone waits behind it');
   assert.equal(a.title, `solver's "solve the river spots for the report" is going at a sixth of its earlier speed (70% done after 2 hr), while api's "full test suite before the merge" waits behind it`);
   assert.match(a.fix, /^dibs won't stop it\. solver decides/);
-  assert.match(flat(sync(h, [], { agent: 'viewer' }).out), /solver is running a heavy job, 70% done, about .* left, going at a sixth of its earlier speed/);
+  assert.match(flat(sync(h, [], { agent: 'viewer' }).out), /solver \(#\d+\) is running a heavy job, 70% done, about .* left, going at a sixth of its earlier speed/);
   assert.equal(board(h).held.length, 1, 'still running: dibs never stops it');
   assert.equal(notices().length, 1, 'once');
   waiter.kill('SIGTERM');
@@ -117,7 +117,7 @@ test('a job running three times as long as the same command usually takes is an 
   assert.deepEqual(slow.map(a => a.id), ['slow:#1']);
   assert.equal(slow[0].level, 'note', 'nobody waits behind it');
   assert.equal(slow[0].title, `solver's "solve the river spots for the report" has run 50 min, 5 times as long as it usually takes (10 min)`);
-  assert.match(flat(sync(h, [], { agent: 'viewer' }).out), /solver is running a heavy job, running 5 times as long as usual \(10 min\)/);
+  assert.match(flat(sync(h, [], { agent: 'viewer' }).out), /solver \(#\d+\) is running a heavy job, running 5 times as long as usual \(10 min\)/);
 });
 
 test('a job getting a sixth of the CPU its own runs usually get: the board, dibs why and the alert say it is starved, with the numbers', async t => {
@@ -129,7 +129,7 @@ test('a job getting a sixth of the CPU its own runs usually get: the board, dibs
   const cpuSeen = [[0, 0], [10 * MIN, 18 * MIN], [20 * MIN, 21 * MIN], [30 * MIN, 24 * MIN], [40 * MIN, 27 * MIN], [50 * MIN, 30 * MIN], [60 * MIN, 33 * MIN]];
   writeState(h, [lease(standIn(t), { id: 1, start: now - 60 * MIN, cpuMs: 33 * MIN, cpuSeen })]);
   const numbers = 'getting about a sixth of its usual processing \\(0\\.3 of the 1\\.8 cores its runs usually get\\)';
-  assert.match(flat(sync(h, [], { agent: 'viewer' }).out), new RegExp(`solver is running a heavy job, about 1 hr 10 min left, ${numbers}`), 'time left by work: 21 core-minutes to go at 0.3');
+  assert.match(flat(sync(h, [], { agent: 'viewer' }).out), new RegExp(`solver \\(#\\d+\\) is running a heavy job, about 1 hr 10 min left, ${numbers}`), 'time left by work: 21 core-minutes to go at 0.3');
   const a = json(h, ['alerts', '--json']).find(x => x.id === 'slow:#1');
   assert.match(a.title, new RegExp(`^solver's "solve the river spots for the report" is starved, ${numbers}$`));
   bg(t, h, ['run', 'heavy', '-m', 'full test suite before the merge', '--', 'true'], { agent: 'api' });
