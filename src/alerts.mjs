@@ -289,7 +289,7 @@ export function detect({ s, cfg, hist, m, t, st, users }) {
     if (!behind.length) continue;
     out.push({ id: `idle:#${l.id}`, cause: 'idle', level: behind.some(personWaits) ? 'urgent' : 'warn', job: l.id, who: l.who, at: l.idleSince,
       title: `${job(l)} has held ${l.res.join(', ')} for ${minutes(t - l.start)} and used no CPU for ${minutes(idle)}, while ${behind.length} job${behind.length > 1 ? 's wait' : ' waits'}`,
-      fix: "If it's stuck, stopping it lets the next one start. If it's working somewhere dibs can't see, leave it.", run: `dibs stop ${l.id} --owner ${l.who}` });
+      fix: "If it's stuck, stopping it lets the next one start. If it's working somewhere dibs can't see, leave it.", run: `dibs stop ${l.id}` });
   }
 
   // Jobs that failed, were stopped, or were lost, and dibs's own crashes. An
@@ -397,7 +397,7 @@ function waitFix(s, q, v, t, users) {
     // With one deploy per project (the per-repo lock), the one in the way is this project's.
     const on = (s.leases || []).filter(x => x.res.includes(v.on));
     const l = on.find(x => q.repo && x.repo === q.repo) || on[0] || v.ahead;
-    if (l && stuckFor(l, t)) return { fix: `${job(l)} holds ${v.on} and has done nothing for ${minutes(stuckFor(l, t))}: stopping it lets this one start.`, run: `dibs stop ${l.id} --owner ${l.who}` };
+    if (l && stuckFor(l, t)) return { fix: `${job(l)} holds ${v.on} and has done nothing for ${minutes(stuckFor(l, t))}: stopping it lets this one start.`, run: `dibs stop ${l.id}` };
     if (l) return { fix: `${job(l)} has had ${v.on} for ${minutes(t - l.start)}. If ${q.who}'s work can't wait, moving it up puts it first in line; ${l.who} decides whether to stop theirs.`, ...boost };
   }
   if (v.rule === 'ahead' && v.ahead) return { fix: `${job(v.ahead)} is ahead. If this one matters more, move it up.`, ...boost };

@@ -73,7 +73,7 @@ for (const sh of ['/bin/sh', '/bin/dash']) {
     assert.equal(await p.done, 0, p.err);
   });
 
-  test(`${sh}: Ctrl-C or kill of a thin waiter leaves the line at once`, async t => {
+  test(`${sh}: Ctrl-C or kill of a thin waiter leaves the line at once, and says its command never ran`, async t => {
     const home = tmp(t);
     stopBroker(t, home);
     block(home);
@@ -86,14 +86,16 @@ for (const sh of ['/bin/sh', '/bin/dash']) {
       p.kill(sig);
       assert.equal(await p.done, code);
       board(home);   // a state read, which drops a place nobody can claim
+      // Out of line at once: nobody on the place, which is kept a while for the same command (src/acquire.mjs leftText).
       const left = state(home).queue.find(q => q.id === id);
-      assert.ok(!left, `${sig}: place given up, but its entry is still in line: ${JSON.stringify(left)}\n`
+      assert.ok(!left?.pid, `${sig}: place given up, but its entry is still in line: ${JSON.stringify(left)}\n`
         + `events: ${JSON.stringify(events(home).filter(e => e.id === id || e.shell === p.pid))}\nwaiter said: ${p.err}`);
       // Under load a waiter may have moved to Node just before the signal (its thin event says so); then the place goes as gone.
       const fell = events(home).some(e => e.kind === 'thin' && e.shell === p.pid);
       assert.ok(events(home).some(e => e.kind === 'left' && e.id === id && (e.why === sig || (fell && e.why === 'gone'))),
         `${sig}: no left event for #${id}: ${JSON.stringify(events(home).filter(e => e.id === id || e.shell === p.pid))}`);
       assert.ok(!fs.existsSync(path.join(home, 'w', String(p.pid))), 'its FIFO is gone');
+      if (!fell) assert.match(flat(p.err), new RegExp(`${sig} ended this wait \\(#${id}\\) after .* Your command never ran \\(exit ${code}\\)`));
     }
   });
 }

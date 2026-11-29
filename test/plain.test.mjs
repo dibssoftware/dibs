@@ -49,7 +49,7 @@ const SITUATIONS = [
     assert.equal(w.startsText, 'about 4 min');
     assert.equal(w.startsIn, 4 * MIN);
     assert.equal(w.waitingFor, "onboarding's snapshot tests to finish (about 4 min left)");
-    assert.equal(lineSentences(p)[0], 'Simulator: onboarding is using it, about 4 min left. Next: ios-checkout (#2).');
+    assert.equal(lineSentences(p)[0], `Simulator: onboarding (#${s.leases[0].id}) is using it, about 4 min left. Next: ios-checkout (#2).`);
     assert.equal(p.held.get(s.leases[0].id).headline, 'Using the simulator');
     assert.equal(p.held.get(s.leases[0].id).endsText, 'about 4 min left');
   }],
@@ -63,7 +63,7 @@ const SITUATIONS = [
     assert.equal(b.startsText, 'as soon as ios-checkout finishes');
     assert.equal(line(p, 'sim').summary, '1 in use, 2 waiting');
     assert.equal(line(p, 'sim').clearsIn, null);
-    assert.equal(lineSentences(p)[0], 'Simulator: onboarding is using it, time left unknown. Next: ios-checkout (#4), then web-app (#5).');
+    assert.equal(lineSentences(p)[0], `Simulator: onboarding (#${s.leases[0].id}) is using it, time left unknown. Next: ios-checkout (#4), then web-app (#5).`);
   }],
   ['behind a waiter with a known run time: names the job running now, never a made-up number', () => {
     const hold = lease({ kind: 'hold', who: 'ios-checkout', expires: T + 14 * MIN });
@@ -113,7 +113,7 @@ const SITUATIONS = [
     const w = p.waiting.get(s.queue[0].id);
     assert.equal(w.waitingFor, 'alice to finish with the files in /repo/src/auth, which include /repo/src/auth/login.ts (up to 5 min left)');
     assert.equal(line(p, 'files:/repo/src/auth/**').label, 'Files in /repo/src/auth');
-    assert.match(lineSentences(p)[0], /^Files in \/repo\/src\/auth: alice has reserved them, up to 5 min left\.$/);
+    assert.match(lineSentences(p)[0], /^Files in \/repo\/src\/auth: alice \(#\d+\) has reserved them, up to 5 min left\.$/);
     assert.equal(lineSentences(p)[1], 'Files in /repo/src/auth/login.ts: free, but carol (#21) is waiting for alice to finish with the files in /repo/src/auth, which include /repo/src/auth/login.ts (up to 5 min left).');
   }],
   ['a quota: when it refills, worked out from the refill rate', () => st([], [q({ res: ['quota:asc'], who: 'uploader', cost: 5 })], { quotas: { asc: { tokens: 0, at: T } } }), (p, s) => {
@@ -157,7 +157,7 @@ const SITUATIONS = [
     const w = p.waiting.get(s.queue[0].id);
     assert.equal(w.headline, 'Next in the simulator queue');
     assert.equal(p.held.get(s.leases[0].id).headline, 'Using the simulator');
-    assert.equal(lineSentences(p)[0], 'Xcode builds: web-app and ios-checkout are building, time left unknown for both. Next: api-refactor (#36), then onboarding (#37).'
+    assert.equal(lineSentences(p)[0], `Xcode builds: web-app (#${s.leases[1].id}) and ios-checkout (#${s.leases[2].id}) are building, time left unknown for both. Next: api-refactor (#36), then onboarding (#37).`
       + " api-refactor (#36) also needs the simulator and is waiting for onboarding's simulator run to finish.");
   }],
   ['a run on two resources has one headline', () => st([lease({ res: ['sim', 'xcode-build'] })]), (p, s) => {
@@ -226,7 +226,7 @@ test('plain dibs leads with the answer, then a column per line; --detail keeps t
   const out = sync(h, 'viewer', []).out;
   const lines = out.split('\n');
   assert.equal(lines[0], '1 running, 1 waiting. Next up: ios-checkout for the simulator, as soon as onboarding finishes.');
-  assert.equal(lines[2], 'Simulator   onboarding is using it, time left unknown');
+  assert.equal(lines[2], 'Simulator   onboarding (#1) is using it, time left unknown');
   assert.equal(lines[3], '            Next: ios-checkout (#2)');
   assert.match(out, /^Free {8}Private simulators, Xcode builds/m);
   assert.ok(lines.every(l => l.length <= 100), 'nothing wider than 100 columns');

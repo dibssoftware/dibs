@@ -341,7 +341,7 @@ export async function remoteRun(o, cfg) {
 
   const job = await call(rc, 'POST', '/jobs', {
     ...need, machine: place.machine, cmd: o.cmd, cwdRel: wc.cwdRel, files: wc.files, bring,
-    who: id.who, agent: id.agent, label: id.label, purpose: o.purpose || '', prio: o.prio, by: o.by, est: o.est,
+    who: id.who, agent: id.agent, label: id.label, purpose: o.purpose || '', prio: o.prio, by: o.by, est: o.est, timeLimit: o.timeLimit,
     ...((AGENT_ENV.some(k => process.env[k]) || id.spid) && { byAgent: true }),   // the worker runs it as an agent's, never the person's
     disk: o.disk, ports: o.ports, repo: projectKey(process.cwd()),   // its project, which one-per-project resources go by there
     // Decided here: the worker isn't in a Claude Code session, but this end, which waits for it, may be.

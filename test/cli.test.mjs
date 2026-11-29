@@ -150,7 +150,7 @@ test('when, who and why answer without joining the line', async t => {
   const w = JSON.parse(sync(h, 'b', ['when', 't', '--json']).out);
   assert.equal(w.freeNow, false);
   assert.equal(w.blockedBy, 'slot');
-  assert.match(sync(h, 'b', ['who', 't']).out, /^t {3}a is using it, time left unknown\n {4}Nobody waiting\n {4}a: "long one for this check", running sleep 120/);
+  assert.match(sync(h, 'b', ['who', 't']).out, /^t {3}a \(#\d+\) is using it, time left unknown\n {4}Nobody waiting\n {4}a: "long one for this check", running sleep 120/);
   assert.match(sync(h, 'b', ['when', 't']).out, /^You'd be next in the t queue, as soon as a finishes\.\n  You'd wait for a's long one for this check to finish\.\nTo join the queue: dibs run t -m "\.\.\." -- <command>\n$/);
   assert.equal(board(h).waiting.length, 0, 'asking put nobody in line');
   bg(t, h, ['run', '-m', 'check how dibs handles this', 't', '--', 'true'], { agent: 'b' });

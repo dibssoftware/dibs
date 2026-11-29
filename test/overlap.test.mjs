@@ -201,7 +201,7 @@ test('the real CLI: a measured test run starts alongside a busy one, the board s
   await until(() => /the t queue is full/.test(second.err));
   assert.match(second.err, /the t queue is full, so this runs alongside first: it needs about 0\.5 GB of memory, and there's room\./);
   assert.equal(board(h).held.length, 2);
-  assert.match(sync(h, [], machine).out.replace(/\s+/g, ' '), /first and second are using it, .*\(second is running alongside first, since the machine had room\)/);
+  assert.match(sync(h, [], machine).out.replace(/\s+/g, ' '), /first \(#\d+\) and second \(#\d+\) are using it, .*\(second is running alongside first, since the machine had room\)/);
   assert.match(sync(h, ['--detail'], machine).out, /second .*\[running alongside first\]/);
   const third = bg(t, h, ['run', '-m', 'check how dibs handles this', 't', '--', ...heavy], { agent: 'third', ...machine });
   await until(() => board(h).waiting.length === 1);

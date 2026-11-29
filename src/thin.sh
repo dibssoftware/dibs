@@ -49,6 +49,8 @@ trap 'leave SIGTERM 143' TERM
 trap 'leave SIGHUP 129' HUP
 
 $N "$B" _enqueue $$ "$PPID" "$F" "$@" || { code=$?; trap - INT TERM HUP; [ $code = 70 ] && note 'getting in line crashed'; gone; exit $code; }
+# The wait its first Node began is the broker's now (src/broker.mjs inlineCall); the command never sees it.
+unset DIBS_THIN_WAIT
 IFS= read -r r <&3
 # From here on only the broker writes, so end of file means it isn't here.
 exec 4>&-

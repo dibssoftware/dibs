@@ -43,7 +43,7 @@ test("a job behind one that's done nothing for 20 minutes gets the stop command,
   const s = { leases: [lease(1, { idleSince: T - 40 * MIN })], queue: [waiter(2, { prio: 'urgent' })] };
   const found = detect({ s, cfg, hist: [], m: MACHINE, t: T, st: blank() });
   assert.match(find(found, 'wait:#2').fix, /web-app's "unit tests" holds test and has done nothing for 40 min: stopping it lets this one start/);
-  assert.equal(find(found, 'wait:#2').run, 'dibs stop 1 --owner web-app');
+  assert.equal(find(found, 'wait:#2').run, 'dibs stop 1');
   const idle = find(found, 'idle:#1');
   assert.equal(idle.level, 'urgent', 'an urgent job waits behind it');
   assert.match(idle.title, /held test for 50 min and used no CPU for 40 min, while 1 job waits/);

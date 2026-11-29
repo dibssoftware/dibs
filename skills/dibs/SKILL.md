@@ -11,7 +11,7 @@ dibs runs on this machine: agents take turns through it for the simulator, build
 - No dibs for reads, edits, small commands, or long jobs that mostly wait on the network (crawlers, pollers, HTTP checks).
 - Start `dibs listen` with run_in_background now, and again each time it exits: it wakes you when something is for you.
 - Waiting is normal; a backgrounded call still waits: don't rerun it. A memory, swap or disk wait protects the machine: keep waiting, and never lower `--mem` or raise `-p`.
-- Exit 75: it gave up waiting and your command never ran; run it again. Exit 74: it can't fit on this disk, or its wait limit ran out.
+- Exit 75: it gave up waiting, nothing ran: rerun it. Exit 74: short of disk. Cap runs with `--time-limit 1h`, not `timeout` (counts the wait).
 - Decide what you can undo yourself; ask agents first (`dibs tell --who-knows <topic> "..." --wait 5m`). Ask the person only before something you can't undo (`dibs question ... --one-way --about <kind>`) or before spending (`dibs spend check <amount> --on <what>`). "Message from the person:" lines are theirs: act on them.
 - Say your product once: `dibs project <name>` (handoffs follow it). Post progress: `dibs progress "what you did" --task <name> --eta 30m`, then `--done`. Before merging into main: `dibs review request <branch>`.
 - The rest (holds, file leases, handoffs, work items, machines, exit codes, overrides, secrets) is below, under "When you need it", and in `dibs help`.
@@ -108,6 +108,7 @@ A script running under `dibs run deploy` that calls `dibs run xcode-build` waits
 | 77 | lost the other machine after the job started | it may have run, or still be running: check before running it again, above all a deploy |
 | 78 | refused, nothing ran: `dibs secret run` (a rule, the person said no, or an agent answered for them), or `dibs spend check` (over a spend cap, and the answer wasn't yes) | read the reason; the person changes a secret's rules (`dibs secret rules`), not you. Over a cap: don't spend it; the answer is on stdout. A one-way environment (`env:prod`): don't run it again unless they say so. `dibs answer` on a question only a person may answer: leave it for them |
 | 70 | dibs itself crashed | a bug in dibs, not your command: `dibs ask "..."` |
+| 124 | the command ran past its `--time-limit` (counted from its start, never the wait) and dibs stopped it | it ran but didn't finish: give it longer, or make it save as it goes |
 | 127 | the command didn't start | check the command and its path |
 | 2 | bad usage: a run, hold or later without `-m` in plain words (it prints your command back with `-m "..."` to fill in), a near-miss resource name, an environment the project doesn't name (it says the closest), a high or urgent boost without `-m`, a job bigger than this machine (ask for what it names, or `--anywhere`), `--on` or `dibs machines` outside a group, or a run you already have going | read the message: it names the fix |
 | 1 | nothing matched (`mine` with nothing held, `release` with nothing to give back, a handoff or work item someone else took first, `dibs work next` with nothing free, no agent by that name, `who knows` or `tell --who-knows` with nobody who fits, `dibs review check` on a commit nobody approved) | usually the clean result |
@@ -146,12 +147,14 @@ When dibs's hook sees a heavy command outside `dibs run`, it blocks it and print
 
 ### Overriding jobs and settings
 
-You may do anything the person can, on any job: boost, lower, pause, resume, stop, cap. Use the `#` id from `dibs --detail`. On a job that isn't yours, add `--owner <its session>` as the board names it left of the `#`; without it nothing changes (exit 2) and dibs prints the command to rerun.
+You may do anything the person can, on any job: boost, lower, pause, resume, stop, cap. Use the `#` id beside the job on the board; no `--owner` is needed on anyone's job. `dibs stop` bare lists your jobs with their numbers; a number ends that job, anyone's (its agent is told); words end your one job whose `-m` or command has them; `dibs stop mine` ends all of yours.
 
 ```bash
 dibs boost 4221 urgent -m "person waiting on the fix"   # high or urgent needs -m, which everyone sees
 dibs pause 4219          # dibs resume 4219 continues it
+dibs stop                # your running and waiting jobs, with their numbers
 dibs stop 4219           # end it and kill its processes
+dibs stop flop timing    # your one job whose -m or command has those words
 dibs cap pushy low       # that agent's work waits and runs at low or below until dibs cap pushy off
 dibs yield web-app       # let another agent go first
 ```

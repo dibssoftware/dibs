@@ -114,20 +114,18 @@ test('hold and release take and give back a resource under the client\'s name; r
   assert.equal((await c.call('hold', { res: 'rm -rf /', reason: 'x' })).isError, true, 'only resource names');
 });
 
-test('acting on another session\'s job needs owner, and the job\'s agent is told the client stopped it', { skip: posixOnly("pausing needs SIGSTOP, which Windows doesn't have") }, async t => {
+test('acting on another session\'s job needs no owner, and the job\'s agent is told the client stopped it', { skip: posixOnly("pausing needs SIGSTOP, which Windows doesn't have") }, async t => {
   const w = await server(t);
   const c = await connect(w, { act: true });
   const run = bg(t, w.home, ['run', 'test', '-m', 'the agent\'s own job', '--', 'sleep', '60'], { agent: 'worker', env: { AI_AGENT: '1' } });
   let id = null;
   await until(() => { try { id = JSON.parse(sync(w.home, ['--json']).out).held.find(l => l.purpose === 'the agent\'s own job')?.id; } catch {} return id; });
-  const no = await c.call('pause_job', { id: String(id), reason: 'reviewing' });
-  assert.equal(no.isError, true);
-  assert.match(no.content[0].text, /--owner/);
-  for (const [tool, args] of [['boost_job', { prio: 'low' }], ['pause_job', {}], ['resume_job', {}]]) {
-    const r = await c.call(tool, { id: String(id), owner: 'worker', reason: 'reviewing', ...args });
+  // An older client's owner is accepted and changes nothing.
+  for (const [tool, args] of [['boost_job', { prio: 'low' }], ['pause_job', {}], ['resume_job', { owner: 'worker' }]]) {
+    const r = await c.call(tool, { id: String(id), reason: 'reviewing', ...args });
     assert.equal(r.isError, undefined, `${tool}: ${r.content[0].text}`);
   }
-  const s = await c.call('stop_job', { id: String(id), owner: 'worker', reason: 'superseded' });
+  const s = await c.call('stop_job', { id: String(id), reason: 'superseded' });
   assert.equal(s.isError, undefined, s.content[0].text);
   await run.done;
   assert.match(run.err, /stopped by mcp-test-client-[0-9a-f]{4} on purpose \(dibs stop\): "superseded"/);

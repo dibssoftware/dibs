@@ -100,15 +100,17 @@ export function ends(l, hist, t) {
 
 // Who has a line now. rows: { who, endsIn, endsText, hold }.
 // "onboarding is using it, about 4 min left"; "web-app and ios-checkout are using it, time left unknown for both"
+// Each with its job number, the one dibs stop, boost and why take, unless its name already has it.
+const numbered = (name, x) => (x.id == null || /#\d/.test(name) ? name : `${name} (#${x.id})`);
 export function usingText(rows, n) {
   if (rows.length === 1) {
     const x = rows[0];
-    return `${x.who} ${x.hold && n.one !== 'has reserved them' ? 'has reserved it' : n.one}, ${x.endsText}`;
+    return `${numbered(x.who, x)} ${x.hold && n.one !== 'has reserved them' ? 'has reserved it' : n.one}, ${x.endsText}`;
   }
   const soon = rows.filter(x => x.endsIn != null).sort((a, b) => a.endsIn - b.endsIn)[0];
   const tail = !soon ? `time left unknown for ${rows.length === 2 ? 'both' : `all ${rows.length}`}`
     : soon.hold ? `one is free within ${minutes(soon.endsIn)}` : `the first should be done in ${about(soon.endsIn)}`;
-  return `${andList(rows.map(who))} ${n.many}, ${tail}`;
+  return `${andList(rows.map(x => numbered(who(x), x)))} ${n.many}, ${tail}`;
 }
 
 // "Next: api-refactor, then onboarding and 2 others"

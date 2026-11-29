@@ -210,6 +210,7 @@ export function runArgs(job) {
   if (job.prio) args.push('-p', job.prio);
   if (job.by) args.push('--by', String(Math.max(1, Math.round((job.by - now()) / 1000))) + 's');
   if (job.est) args.push('--est', `${Math.round(job.est / 1000)}s`);
+  if (job.timeLimit) args.push('--time-limit', `${Math.ceil(job.timeLimit / 1000)}s`);
   // Only a --mem the sender gave: the resource default is this machine's own,
   // and a pool resource adds its simulator on top of any --mem.
   const mem = 'askedMem' in job ? job.askedMem : job.mem;

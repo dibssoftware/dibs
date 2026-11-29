@@ -154,7 +154,7 @@ test('the owner pauses a running job of any priority and resumes it, and its age
   assert.ok(stopped(pgid));
   await paused(job);
   assert.match(dibs(h, ['--detail'], { agent: 'viewer' }).out, /\[paused by owner\]/);
-  assert.match(dibs(h, [], { agent: 'viewer' }).out, /^t {6}busy is using it, time left unknown \(paused by the person at this machine\)$/m);
+  assert.match(dibs(h, [], { agent: 'viewer' }).out, /^t {6}busy \(#\d+\) is using it, time left unknown \(paused by the person at this machine\)$/m);
   await until(() => /the owner \(the person at this machine\) paused your job/.test(job.err));
   // Said plainly (#16590 found "timeouts may fire on resume" ambiguous): what stopped, and what to check after.
   assert.match(job.err.replace(/\n\s*/g, ' '), /Its processes were stopped \(SIGSTOP\) and continue where they were when it resumes\. Anything waiting on a server meanwhile .* may have timed out on the far side: check its output for timeouts\./);
@@ -323,37 +323,24 @@ test('stop, pause and resume take -m: the job\'s agent hears the reason, and the
   assert.deepEqual(ev.map(e => [e.act, e.reason]), [['pause', 'checking its logs'], ['resume', 'logs look fine'], ['stop', 'asked 12G of an 11G budget']]);
 });
 
-// 2026-10-19: an agent boosted #10167 and only learned from the output whose job it was; crews
-// sharing one session name stopped each other's jobs. Acting on a job that isn't yours names it first.
+// 2026-10-19: an agent boosted #10167 and only learned from the output whose job it was. Every
+// answer names whose job it is first. --owner, once required on another's job, guarded nothing
+// (any agent could pass what dibs printed): since 2026-11-29 it's taken and ignored.
 const asAgent = (h, agent, args, env = {}) => dibs(h, args, { agent, env: { AI_AGENT: '1', ...env } });
-test("an agent acting on a job that isn't its own must name the owner with --owner, or nothing changes (exit 2)", { skip: posixOnly("pausing needs SIGSTOP, which Windows doesn't have") }, async t => {
+test("an agent boosts, pauses and resumes a job that isn't its own with no --owner, and the first line says whose it is", { skip: posixOnly("pausing needs SIGSTOP, which Windows doesn't have") }, async t => {
   const h = home(t);
   const job = counter(t, h, 'bob', 't');
   await until(() => held(h, 'bob')?.pgid);
   const id = String(held(h, 'bob').id);
-  // Without --owner: refused, and it says whose job it is and how to go ahead.
-  const no = asAgent(h, 'alice', ['boost', id, 'high', '-m', 'person waiting']);
-  assert.equal(no.code, 2, no.err);
-  assert.match(flat(no.err), new RegExp(`#${id} is bob's t job \\("counting for this check"\\), not yours\\. Nothing changed\\. If you meant it: dibs boost ${id} high -m 'person waiting' --owner bob`));
-  assert.equal(held(h, 'bob').prio || 'normal', 'normal');
-  // The wrong owner: refused the same way.
-  const wrong = asAgent(h, 'alice', ['stop', id, '--owner', 'carol']);
-  assert.equal(wrong.code, 2);
-  assert.match(flat(wrong.err), /not carol's\. Nothing changed/);
-  assert.ok(held(h, 'bob'), 'still running');
-  // Named right: it goes, and the first line says whose job it was.
-  const yes = asAgent(h, 'alice', ['boost', id, 'high', '-m', 'person waiting', '--owner', 'bob']);
+  const yes = asAgent(h, 'alice', ['boost', id, 'high', '-m', 'person waiting']);
   assert.equal(yes.code, 0, yes.err);
   assert.equal(yes.out.split('\n')[0], `boosting #${id}: bob t 'counting for this check'`);
   assert.equal(held(h, 'bob').prio, 'high');
-  // pause and resume ask the same.
-  assert.equal(asAgent(h, 'alice', ['pause', id]).code, 2);
-  const p = asAgent(h, 'alice', ['pause', id, '--owner', 'bob']);
+  const p = asAgent(h, 'alice', ['pause', id]);
   assert.equal(p.code, 0, p.err);
   assert.equal(p.out.split('\n')[0], `pausing #${id}: bob t 'counting for this check'`);
-  assert.equal(asAgent(h, 'alice', ['resume', id]).code, 2);
-  assert.equal(asAgent(h, 'alice', ['resume', id, '--owner', 'bob']).code, 0);
-  // Its own job needs no flag; nor does the person.
+  // An old caller's --owner, right or wrong, changes nothing.
+  assert.equal(asAgent(h, 'alice', ['resume', id, '--owner', 'carol']).code, 0);
   assert.equal(asAgent(h, 'bob', ['boost', id, 'low']).code, 0);
   const person = owner(h, ['boost', id, 'normal']);
   assert.equal(person.code, 0, person.err);
@@ -362,17 +349,78 @@ test("an agent acting on a job that isn't its own must name the owner with --own
   await job.done;
 });
 
-test('two agents of one session are told apart by their label: one crew member is refused on the other\'s job', async t => {
+test("one crew member of a session acts on another's job, and the session's main agent on its subagent's, with no --owner", async t => {
   const h = home(t);
   const job = bg(t, h, ['run', 't', '-m', 'crew job for this check', '--', 'sh', '-c', 'while :; do sleep 0.2; done'], { agent: 'crew', env: { DIBS_AS: 'fix-a' } });
   await until(() => held(h, 'crew')?.pgid);
   const id = String(held(h, 'crew').id);
-  const sibling = asAgent(h, 'crew', ['stop', id], { DIBS_AS: 'fix-b' });
-  assert.equal(sibling.code, 2, sibling.err);
-  assert.match(flat(sibling.err), new RegExp(`#${id} is crew/fix-a's t job \\("crew job for this check"\\), not yours.*--owner crew/fix-a`));
-  assert.ok(held(h, 'crew'));
-  assert.equal(asAgent(h, 'crew', ['stop', id], { DIBS_AS: 'fix-a' }).code, 0, 'its own');
+  const sibling = asAgent(h, 'crew', ['boost', id, 'low'], { DIBS_AS: 'fix-b' });
+  assert.equal(sibling.code, 0, sibling.err);
+  assert.equal(sibling.out.split('\n')[0], `boosting #${id}: crew/fix-a t 'crew job for this check'`);
+  // 2026-11-29: alex-d5 was refused on alex-d5/web-launch's job. Its words find it too.
+  const main = asAgent(h, 'crew', ['stop', 'crew', 'job']);
+  assert.equal(main.code, 0, main.err);
+  assert.match(main.out, new RegExp(`stopped #${id} crew \\(fix-a\\)'s t run`));
   await job.done;
+});
+
+// 2026-11-28: an agent dug a job number out of raw data to stop its own job, then was refused
+// until it proved whose it was. A bare dibs stop lists your jobs; a number stops anyone's.
+test('dibs stop lists your jobs with their numbers, and stops by number, by words or all of yours', async t => {
+  const h = home(t);
+  const loop = 'while :; do sleep 0.2; done';
+  const mine1 = bg(t, h, ['run', 't', '-m', 'flop timing test for this check', '--', 'sh', '-c', loop], { agent: 'me', env: { AI_AGENT: '1' } });
+  await until(() => held(h, 'me'));
+  const mine2 = bg(t, h, ['run', 't', '-m', 'river timing test for this check', '--', 'sh', '-c', loop], { agent: 'me', env: { AI_AGENT: '1' } });
+  await until(() => waiter(h, 'me'));
+  const [run1, wait2] = [held(h, 'me').id, waiter(h, 'me').id];
+  const list = asAgent(h, 'me', ['stop']);
+  assert.equal(list.code, 0, list.err);
+  assert.match(list.out, new RegExp(`#${run1}  running  t  me  "flop timing test for this check"`));
+  assert.match(list.out, new RegExp(`#${wait2}  waiting  t  me  "river timing test for this check"`));
+  assert.match(list.out, new RegExp(`Stop one: dibs stop ${run1}; all of yours: dibs stop mine`));
+  // Words matching two of yours stop neither, and say which numbers to pick from.
+  const both = asAgent(h, 'me', ['stop', 'timing', 'test']);
+  assert.equal(both.code, 2);
+  assert.match(both.out, /2 of your jobs match "timing test"/);
+  // Words never pick another agent's job.
+  const theirs = asAgent(h, 'other', ['stop', 'river', 'timing']);
+  assert.equal(theirs.code, 1);
+  assert.match(flat(theirs.err), new RegExp(`words only pick from your own jobs\\. To stop one of these, give its number: dibs stop ${wait2}`));
+  assert.ok(waiter(h, 'me'));
+  // Words matching one of yours stop it.
+  const one = asAgent(h, 'me', ['stop', 'river', 'timing']);
+  assert.equal(one.code, 0, one.err);
+  assert.match(one.out, new RegExp(`took #${wait2} me out of line for t`));
+  assert.equal(await mine2.done, 143);
+  // mine: all of yours.
+  const all = asAgent(h, 'me', ['stop', 'mine']);
+  assert.equal(all.code, 0, all.err);
+  assert.match(all.out, new RegExp(`stopped #${run1} me's t run`));
+  assert.equal(await mine1.done, 137);
+  // A number that already ended says how and when.
+  const late = asAgent(h, 'me', ['stop', String(run1)]);
+  assert.equal(late.code, 1);
+  assert.match(flat(late.err), new RegExp(`#${run1} \\(me's "flop timing test for this check"\\) already ended \\d+s ago, at .*: it ended with exit 137, after me stopped it\\. Nothing to stop\\.`));
+  assert.match(asAgent(h, 'me', ['stop']).out, /You have no running or waiting jobs/);
+});
+
+test("an agent stops another agent's job by number with no --owner: the history names it, and the job's agent is told", { skip: posixOnly('a hold here is released by its session, and the run killed by group') }, async t => {
+  const h = home(t);
+  const job = counter(t, h, 'bob', 't');
+  await until(() => held(h, 'bob')?.pgid);
+  const id = String(held(h, 'bob').id);
+  const r = asAgent(h, 'alice', ['stop', id, '-m', 'it holds the slot the release needs']);
+  assert.equal(r.code, 0, r.err);
+  assert.equal(r.out.split('\n')[0], `stopping #${id}: bob t 'counting for this check'`);
+  assert.equal(await job.done, 137);
+  assert.match(flat(job.err), /stopped by alice on purpose \(dibs stop\): "it holds the slot the release needs"/);
+  const ev = events(h).filter(e => e.act === 'stop');
+  assert.deepEqual(ev.map(e => [e.who, e.by, e.byAgent, e.reason]), [['bob', 'alice', true, 'it holds the slot the release needs']]);
+  const told = JSON.parse(fs.readFileSync(path.join(h, 'messages.json'), 'utf8')).messages.filter(m => m.kind === 'notice' && m.once === `stop:#${id}`);
+  assert.equal(told.length, 1);
+  assert.equal(told[0].to, 'bob');
+  assert.match(told[0].text, new RegExp(`alice stopped your job #${id} and killed its processes \\("counting for this check"\\) with dibs stop: "it holds the slot the release needs"`));
 });
 
 // alex-3b, 2026-11-03: `dibs boost 17727 --owner X -m "..."` was a usage error, the priority being positional.

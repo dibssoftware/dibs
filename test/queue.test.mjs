@@ -202,7 +202,7 @@ test('a wait that times out exits 75 and says the command did not run', async t 
   assert.equal(r.code, 75);
   assert.equal(r.out, '');
   // Exactly what an agent needs: that nothing ran, why that's fine, and the command that keeps its place.
-  assert.match(r.err, /dibs: gave up after \d+s in the queue\. Your command did NOT run \(exit 75, not a failure\)\.\n/);
+  assert.match(r.err, /dibs: gave up after \d+s in the queue \(#\d+\)\. Your command did NOT run \(exit 75, not a failure\)\.\n/);
   assert.match(r.err, /\n {6}You're next in the t queue, as soon as a finishes\.\n {6}Your place is kept until .*\. To keep it, run the same command again before then:\n {8}dibs run -m 'check how dibs handles this' t --max-wait 1s -- echo ran\n/);
   assert.match(r.err, /Or wait as long as it takes: add --wait/);
 });

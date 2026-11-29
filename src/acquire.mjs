@@ -74,6 +74,31 @@ export const backgroundable = (env = process.env) =>
 export const defaultMaxWait = () =>
   backgroundable() ? Infinity : process.env.DIBS_MAX_WAIT ? ms(process.env.DIBS_MAX_WAIT) : DEFAULT_MAX_WAIT;
 
+// A timeout(1) around dibs counts the wait in line against the command: on 2026-11-28
+// `timeout 3600 dibs run heavy ...` waited its hour behind three solver runs and was
+// killed before it started. { limit } is its duration as --time-limit takes it (null
+// when it can't be read), or null when the caller isn't a timeout.
+const TIMEOUT = /^\S*\bg?timeout\s+(.*)$/;
+const UNIT = { s: 1e3, m: 6e4, h: 3.6e6, d: 8.64e7 };
+export function wrapper(pid) {
+  if (!pid || OS === 'windows') return null;
+  const m = processes().find(p => p.pid === pid)?.args.match(TIMEOUT);
+  if (!m) return null;
+  const words = m[1].split(/\s+/);
+  for (let i = 0; i < words.length; i++) {
+    if (/^(-s|-k|--signal|--kill-after)$/.test(words[i])) { i++; continue; }
+    if (words[i].startsWith('-')) continue;
+    const d = words[i].match(/^(\d+(?:\.\d+)?)([smhd]?)$/);
+    return { limit: d ? asFlag(parseFloat(d[1]) * UNIT[d[2] || 's']) : null };
+  }
+  return { limit: null };
+}
+// A duration the way --time-limit reads it: 1h, 90m, 45s.
+const asFlag = t => (t % 3.6e6 === 0 ? `${t / 3.6e6}h` : t % 6e4 === 0 ? `${t / 6e4}m` : `${Math.ceil(t / 1e3)}s`);
+const limitWord = x => `--time-limit ${x?.limit || '<how long it may run>'}`;
+const wrapperLine = x => `You started dibs under timeout${x.limit ? ` (${x.limit})` : ''}, and its clock counts this wait in line too:`
+  + ` it can end the job before it ever starts. Drop the timeout and add ${limitWord(x)} to dibs run instead, which counts from the start.`;
+
 // Said once, when the wait starts, so nobody has to guess what happens at the end of it.
 function waitTerms(w, disk) {
   if (w.maxWait === Infinity)
@@ -245,17 +270,46 @@ const note = (w, what, extra) => event({ kind: what, id: w.me.id, res: w.me.res,
 const left = (w, why) => { if (w.blocked) note(w, 'left', { ms: now() - w.me.enq, why }); };
 
 // On a full disk the place stays on record under this pid, and the next
-// state read drops it once this process is gone.
-function leave(w, keep) {
+// state read drops it once this process is gone. sig: a signal ended the wait;
+// returns what to say about it, worked out before the place changes.
+function leave(w, keep, sig) {
+  let text = '';
   try {
     // A low job lifted for this waiter alone goes back down as it leaves (src/override.mjs inversions).
     lift(withState(s => {
       const q = s.queue.find(x => x.id === w.me.id);
+      if (sig && q) text = leftText(s, q, sig, { again: w.info.again, started: w.started, ppid: w.info.ppid }, w.hist);
       if (keep && q) Object.assign(q, { pid: null, keepUntil: now() + KEEP_PLACE });
       else s.queue = s.queue.filter(x => x.id !== w.me.id);
       return inversions(s, w.cfg);
     }));
   } catch (e) { if (!noSpace(e)) throw e; }
+  return text;
+}
+
+// A signal ended a wait (a timeout, a tool's time limit, Ctrl-C). The waiter used to leave
+// without a word: on 2026-11-28 an agent read its hour-long wait as a run that printed nothing. Says the command never ran, how long it waited, what was ahead, and
+// how to get back in line; the place is kept KEEP_PLACE for that. info: { again, started, ppid }.
+export function leftText(s, q, sig, info, hist) {
+  const t = now();
+  const shares = x => x.res.some(r => q.res.includes(r));
+  const line = s.queue.filter(x => (x.pid || x.id === q.id) && shares(x)).sort(byRank(hist, t));
+  const place = line.findIndex(x => x.id === q.id) + 1;
+  const job = x => `#${x.id} (${tag(x)}, "${described(x)}")`;
+  const few = xs => andList([...xs.slice(0, 3).map(job), ...(xs.length > 3 ? [`${xs.length - 3} more`] : [])]);
+  const ahead = line.slice(0, Math.max(0, place - 1)), using = s.leases.filter(shares);
+  const res = q.res.join(',');
+  const where = [place ? `It was ${place === 1 ? 'next' : ordinal(place)} in line for ${res}${ahead.length ? `, behind ${few(ahead)}` : ''}.` : '',
+    using.length ? `${few(using)} ${using.length > 1 ? 'were' : 'was'} using it.` : ''].filter(Boolean).join(' ');
+  // A person's Ctrl-C needs no advice; a timeout's or a tool's signal does.
+  const wrapped = sig === 'SIGINT' ? null : wrapper(info.ppid) || { generic: true };
+  const advice = !wrapped ? ''
+    : wrapped.generic ? `If a timeout or a tool's time limit sent it, that clock counted the wait. To limit only the run, add ${limitWord(null)} to dibs run (it counts from the start), and run it in the background if the wait may be long.`
+    : `It ran under timeout${wrapped.limit ? ` (${wrapped.limit})` : ''}, whose clock counted the wait. Drop the timeout and add ${limitWord(wrapped)} to dibs run: it counts from the start.`;
+  const waited = info.started ? dur(t - info.started) : dur(t - q.enq);
+  return saidText(`${sig} ended this wait (#${q.id}) after ${waited} in the queue. Your command never ran (exit ${signalExit(sig)}).`,
+    where, advice, info.again ? `Your place is kept until ${clock(t + KEEP_PLACE)}. To keep it, run the same command again before then:` : '')
+    + (info.again ? `        ${info.again}\n` : '');
 }
 
 // A wait ended from outside it: leaves the line, closes it in the history, says why.
@@ -485,7 +539,7 @@ export function step(r, w) {
     if (!w.maxWait)
       return out.die(`not free yet. ${r.line.why} --no-wait doesn't wait, so your command did NOT run (exit 75).`
         + ` See when it frees up: dibs when ${shellRes(me.res.map(x => short(x)))}`, 75);
-    out.said(`gave up after ${dur(now() - w.started)} in the queue. Your command did NOT run (exit 75, not a failure).`,
+    out.said(`gave up after ${dur(now() - w.started)} in the queue (#${me.id}). Your command did NOT run (exit 75, not a failure).`,
       r.line.head, `Your place is kept until ${clock(now() + KEEP_PLACE)}. To keep it, run the same command again before then:`);
     // The command on a line of its own, unwrapped, so it can be pasted as is.
     out.raw(`        ${w.info.again}\n`);
@@ -513,7 +567,11 @@ export function step(r, w) {
   // every MOVE_EVERY), or now and then.
   const l = r.line;
   const what = w.talk.step(l);
-  if (what === 'full') out.said(`queued for ${andList(me.res.map(x => named(cfg, x).the))}.${me.kind === 'hold' ? ' dibs hold waits for its turn like dibs run, then returns.' : ''}`, l.head, l.why, l.ask, w.maxWait > 0 ? waitTerms(w, r.v.disk) : '');
+  if (what === 'full') {
+    const wrapped = wrapper(w.info.ppid);
+    out.said(`queued for ${andList(me.res.map(x => named(cfg, x).the))} as #${me.id}.${me.kind === 'hold' ? ' dibs hold waits for its turn like dibs run, then returns.' : ''}`, l.head, l.why, l.ask,
+      w.maxWait > 0 ? waitTerms(w, r.v.disk) : '', wrapped ? wrapperLine(wrapped) : '');
+  }
   else if (what === 'change') out.said(`still queued (${dur(now() - w.started)}). ${l.head}`, l.why);
   else if (what === 'moved') out.say(`still queued (${dur(now() - w.started)}). You ${l.moved}`);
   else if (what === 'repeat') out.say(`still queued (${dur(now() - w.started)}). ${l.head}`);
@@ -623,6 +681,13 @@ async function fitsElsewhere(need) {
 // Plain dibs gives other machines 1.5 s (AGENTS.md); a refusal can afford as much.
 const ELSEWHERE_WAIT = 1500;
 
+// DIBS_THIN_WAIT, read once and kept from the command's own environment.
+function carried() {
+  const v = process.env.DIBS_THIN_WAIT;
+  delete process.env.DIBS_THIN_WAIT;
+  try { return v ? JSON.parse(v) : null; } catch { return null; }
+}
+
 export async function acquire(o, kind, cfg) {
   if (o.lease) return ownLease(o.lease, kind);
   if (!o.res.length) die('which resource? Name it, like dibs hold sim -m "...". The list: dibs help all');
@@ -668,9 +733,11 @@ export async function acquire(o, kind, cfg) {
       + ` Known: ${Object.keys(cfg.resources).join(', ')}. Use the same name as the other agents, or you'll each have your own queue for one thing.`);
   if (machine().diskFree == null) say("couldn't read free disk space, so the disk check is off for this request.");
 
-  const started = now();
+  // A thin waiter's shell getting in line again carries on the wait its first Node began (src/broker.mjs inlineCall).
+  const carry = carried();
+  const started = carry?.started ?? now();
   if (maxWait !== Infinity) setLockDeadline(started + maxWait);
-  const w = waiter({ started, maxWait, waitSet: o.maxWait != null, for: o.for, est: o.est, agentId: o.agentId, sessionId: process.env.CLAUDE_CODE_SESSION_ID, codex: codexThread(),
+  const w = waiter({ ...carry, started, maxWait, waitSet: o.maxWait != null, for: o.for, est: o.est, agentId: o.agentId, sessionId: process.env.CLAUDE_CODE_SESSION_ID, codex: codexThread(),
                      cwd: process.cwd(), ppid: callerPid(), sstart: id.sstart, size: { mem, cpu, asked, askedCpu, usual }, again: again(), path: o.thin?.fifo,
                      notify: o.notify ? path.resolve(o.notify) : undefined, follow: process.env.DIBS_REMOTE_JOB ? { pid: callerPid(), pstart: pstart(callerPid()) } : undefined }, cfg, hist, stderrOut);
   // A signal while getting in line is held until there's a place to give up,
@@ -721,7 +788,7 @@ export async function acquire(o, kind, cfg) {
 
   if (me.owner?.act === 'cap') say(`the person at this machine capped ${me.agent || me.who}'s work at ${me.prio} priority, so this waits and runs at ${me.prio}, not ${me.askedPrio}.`);
 
-  const bail = sig => { left(w, sig); leave(w, false); process.exit(signalExit(sig)); };
+  const bail = sig => { left(w, sig); process.stderr.write(leave(w, true, sig)); process.exit(signalExit(sig)); };
   for (const sig of SIGNALS) { process.removeListener(sig, hold); process.on(sig, bail); }
   if (early) bail(early);
 

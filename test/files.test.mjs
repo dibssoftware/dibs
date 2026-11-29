@@ -310,7 +310,7 @@ test('file leases queue like holds: overlapping paths wait, separate ones and yo
   assert.equal(as('bob', 'hold', '-m', 'check how dibs handles this', 'files:src/a.js', '--no-wait').code, 0, 'inside your own lease');
 
   const who = as('carol', 'who', 'files:src/a.js');
-  assert.match(who.out, /^Files in src\/a\.js {3}bob has reserved them, up to \d+ min left\n +Nobody waiting\n +bob: "refactor for this check", reserved, started (just now|.* ago) \(src\/\*\*, src\/a\.js\)\n$/);
+  assert.match(who.out, /^Files in src\/a\.js {3}bob \(#\d+\) has reserved them, up to \d+ min left\n +Nobody waiting\n +bob: "refactor for this check", reserved, started (just now|.* ago) \(src\/\*\*, src\/a\.js\)\n$/);
   assert.match(flat(as('carol', 'when', 'files:src/a.js').out), /^You'd be next in the queue for files in src\/a\.js, as soon as bob finishes\. You'd wait for bob to finish with the files in src, which include src\/a\.js/);
   assert.match(as('carol', 'when', 'files:README.md').out, /^Free now: files in README\.md\. Take it: dibs run files:README\.md -m "\.\.\." -- <command>\n$/);
   const root = realPath(proj);
@@ -604,7 +604,7 @@ test('every worktree of a repo leases a file under one name: the same file, or a
   assert.equal(as('alice', w.b, 'hold', '-m', 'check how dibs handles this', 'files:format/**', '--no-wait').code, 75, 'a glob in another worktree');
   assert.equal(as('carol', w.main, 'hold', '-m', 'check how dibs handles this', 'files:format', '--no-wait').code, 75, 'the folder, from the main worktree');
   assert.equal(as('alice', w.b, 'hold', '-m', 'check how dibs handles this', 'files:README.md', '--no-wait').code, 0, 'another file');
-  assert.match(as('carol', w.b, 'who', 'files:format/SPEC.md').out, /^Files in format\/SPEC\.md\s+bob has reserved them/);
+  assert.match(as('carol', w.b, 'who', 'files:format/SPEC.md').out, /^Files in format\/SPEC\.md\s+bob \(#\d+\) has reserved them/);
 
   assert.equal(as('bob', w.a, 'release', 'files:format/SPEC.md').code, 0);
   assert.equal(as('dave', w.b, 'hold', '-m', 'check how dibs handles this', 'files:format/**', '--no-wait').code, 0);

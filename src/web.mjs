@@ -1028,8 +1028,8 @@ const resOf = v => (typeof v === 'string' && RES.test(v) ? v : bad('a resource i
 // Tools that change things, for a client paired with dibs pair --allow-actions: listed and
 // callable only then. Each runs the CLI as an agent named after the client (mcpAgent()), never
 // as the person, so agents read its messages as another agent's and the record names it.
-// Acting on another session's job takes owner, as for any agent.
-const OWNER = { owner: { type: 'string', description: 'the session that owns the job (the name left of the # on the board); needed when it isn\'t this client\'s own' } };
+// owner was once needed on another session's job; it's accepted from older clients and ignored.
+const OWNER = { owner: { type: 'string', description: 'not needed: any job may be acted on, and the board and history name who did it. Accepted from older clients and ignored' } };
 const REASON = { reason: { type: 'string', description: 'why, in a line; everyone sees it' } };
 // What a hold or a queued run is for: dibs refuses one without plain words (src/declare.mjs).
 const DECLARE = { reason: { type: 'string', description: 'what this is for and why, in plain words of 3 or more, not the command: "run the nightly tests after the schema change". The person reads it in place of the command' } };

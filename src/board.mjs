@@ -111,9 +111,6 @@ export function boardLines(b, t = now(), age = 0, yours = x => x.you) {
         + `${q.in != null ? `  starts ~${clock(t - age + q.in)}` : ''}${flags ? `  [${flags}]` : ''}${you(q)}`);
     });
   }
-  // An id typed from here can be someone else's: acting on it takes the owner by name (src/override.mjs).
-  if ([...b.held, ...b.waiting].some(x => x.id != null && !yours(x)))
-    out.push('', "Acting on a job that isn't yours (dibs boost, pause, resume, stop <id>): add --owner <the name before its #>.");
   out.push('', `free: ${b.free.join('  ') || 'nothing'}`);
   const caps = Object.entries(b.caps || {});
   if (caps.length) out.push(`capped: ${caps.map(([who, c]) => `${who} at ${c.prio}${c.by ? ` (by ${c.by})` : ''}`).join(', ')}`);
