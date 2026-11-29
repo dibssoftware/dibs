@@ -18,15 +18,12 @@ import { processes, footprints, OS } from './platform.mjs';
 import { withStateIfRoom } from './state.mjs';
 import { gb, now, bytes, runsOf, say, KEY_SPLIT } from './util.mjs';
 import { event } from './events.mjs';
-import { noteCpu } from './jobprogress.mjs';
+import { marginOf } from './schedule.mjs';
 
 // top costs about 0.3s of CPU per call, so 10s keeps it near 3% of one core
 // while anything runs, and nothing while nothing does. A build's peak lasts
 // longer than that; a spike shorter than it can be missed.
 export const SAMPLE_EVERY = Number(process.env.DIBS_SAMPLE_MS) || 10e3;
-// A measurement counts the CPU a job had since the one before for at most this long: three
-// slots, or three of a run's 3-second ticks when the slots are shorter than those.
-const CPU_GAP_MAX = Math.max(3 * SAMPLE_EVERY, 9e3);
 // The learned size is the most any of the last few measured runs used: one
 // light run doesn't undo a heavy one, and a command that got lighter is
 // believed after this many runs.
@@ -165,11 +162,6 @@ export function sample(t = now()) {
     for (const l of s.leases) {
       const u = got.get(l.id);
       if (!u) continue;
-      // What it has had of the CPU, added up: the work it got done, where its clock time is only time
-      // (src/jobprogress.mjs). A long gap (the machine asleep) or a pause adds nothing it can't vouch for.
-      if (l.cpuAt && !l.pausedAt) l.cpuMs = (l.cpuMs || 0) + u.cpu * Math.min(t - l.cpuAt, CPU_GAP_MAX);
-      l.cpuAt = t;
-      noteCpu(l, t);
       l.use = { ...u, at: t };
       // When its memory last rose past what it had reached: a job let in by the
       // stall breaker counts as settled once this is a while ago (schedule.mjs).
@@ -236,9 +228,14 @@ function family(key) {
 }
 // Only runs measured with fit() count: earlier ones counted shared memory in
 // every process, and planned browser runs at three times what they used.
-export function learned(hist, key, cores = hardware().cores) {
-  let runs = runsOf(hist, key).filter(h => h.mem > 0 && h.fit);
-  if (!runs.length) runs = hist.filter(h => h.mem > 0 && h.fit && family(h.key) === family(key));
+// repo: only runs from that project (or recorded before runs said which), since
+// npm test in one repo says nothing about npm test in another. own: the runs were
+// of this very command, not borrowed from its family.
+export function learned(hist, key, cores = hardware().cores, repo = null) {
+  const here = h => !repo || !h.repo || h.repo === repo;
+  let runs = runsOf(hist, key).filter(h => h.mem > 0 && h.fit && here(h));
+  const own = runs.length > 0;
+  if (!own) runs = hist.filter(h => h.mem > 0 && h.fit && here(h) && family(h.key) === family(key));
   runs = runs.slice(-LEARN_RUNS);
   if (!runs.length) return null;
   // The middle run, not the biggest: one run that read 15 GB (a browser's shared
@@ -252,20 +249,30 @@ export function learned(hist, key, cores = hardware().cores) {
   // peaked at 0.9 to 9.4, it needed nearly every core free, and waited 42 minutes on
   // 2.6 cores in use. A running job books the cores it uses (coresOf), not its peak.
   const cpus = runs.map(h => h.cpu || 0).sort((a, b) => a - b);
-  return { mem: Math.min(mem, hardware().mem), cpu: Math.min(cpus[Math.floor(cpus.length / 2)], cores) };
+  return { mem: Math.min(mem, hardware().mem), cpu: Math.min(cpus[Math.floor(cpus.length / 2)], cores), own };
 }
 
-// A job's size as dibs plans it: what it asked for, raised to what its
-// command has really used. asked and askedCpu keep the declared numbers. A
-// command that has used more than the whole memory budget is planned at the
+// A job's size as dibs plans it. Once this command has run here (in this
+// project), its memory is what its runs peaked at plus a margin (marginOf),
+// whatever it asked for: --mem is the first guess for a job dibs has never
+// seen. Agents that asked honestly, high, waited behind ones that asked low
+// (the person, 2026-11-28). A size borrowed from the command's family only
+// raises an ask, never lowers one. asked and askedCpu keep the declared numbers.
+// learnedMem: the plan is what runs showed, so the ask can't make it never fit (explicitAsk).
+// A command that has used more than the whole memory budget is planned at the
 // budget, with usual saying what it used: it waits for the budget to empty,
 // not for a machine with no leases at all.
-export function sized(size, hist, key, cfg) {
-  const got = learned(hist, key, cfg.cores);
+export function sized(size, hist, key, cfg, repo = null) {
+  const got = learned(hist, key, cfg.cores, repo);
   if (!got) return size;
   const out = { ...size };
   const budget = bytes(cfg.budget);
-  if (got.mem > size.mem) Object.assign(out, got.mem > budget && size.mem <= budget ? { mem: budget, asked: size.mem, usual: got.mem } : { mem: got.mem, asked: size.mem });
+  const plan = Math.min(got.mem + marginOf(got.mem), hardware().mem);
+  if (got.own || plan > size.mem) {
+    Object.assign(out, got.mem > budget ? { mem: budget, asked: size.mem, usual: got.mem } : { mem: Math.min(plan, budget), asked: size.mem });
+    if (got.own) out.learnedMem = true;
+    out.used = got.mem;   // what its runs peaked at, for the line that says why (grewPlain)
+  }
   // Like memory: a learned number past the CPU budget is planned at the budget, so the job can still start alone.
   if (Math.ceil(got.cpu) > size.cpu) Object.assign(out, { cpu: size.cpu <= cfg.cores ? Math.min(Math.ceil(got.cpu), cfg.cores) : Math.ceil(got.cpu), askedCpu: size.cpu });
   return out;
@@ -284,6 +291,7 @@ export function grewPlain(x, key) {
   if (x.usual != null)
     return `${what} usually uses up to ${GB(x.usual)} of memory${cores ? ` and ${cores}` : ''}, more than the ${GB(x.mem)} dibs shares out at once,`
       + ` so dibs plans it at all ${GB(x.mem)}: it starts when no other job is using that memory.`;
+  if (x.asked != null && x.used != null) return `${what} used up to ${GB(x.used)} of memory${cores ? ` and ${cores}` : ''} in recent runs (it asks for ${GB(x.asked)}), so dibs plans for ${GB(x.mem)}.`;
   const parts = [x.asked != null ? `${GB(x.mem)} of memory (it asks for ${GB(x.asked)})` : '', cores].filter(Boolean);
   return parts.length ? `${what} used up to ${parts.join(' and ')} in recent runs, so dibs plans for that.` : '';
 }
@@ -292,5 +300,5 @@ export function grewLine(x) {
   const cores = x.askedCpu != null ? `${x.cpu} cores (asked ${x.askedCpu})` : '';
   if (x.usual != null) return `usually uses ~${gb(x.usual)}${cores ? ` and ${cores}` : ''}; planned at the ${gb(x.mem)} budget`;
   const parts = [x.asked != null ? `~${gb(x.mem)} (asked ${gb(x.asked)})` : '', cores].filter(Boolean);
-  return parts.length ? `uses ${parts.join(' and ')}` : '';
+  return parts.length ? `planned at ${parts.join(' and ')}` : '';
 }

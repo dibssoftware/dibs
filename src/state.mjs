@@ -23,7 +23,6 @@ import { reapPool } from './simpool.mjs';
 import { queueResets, startResets, reapResets } from './reset.mjs';
 import { noteEnds, recordEnds } from './envs.mjs';
 import { logChanges, event } from './events.mjs';
-import { parsed, lastGood, heal, jsonLines } from './durable.mjs';
 import { die, now, say, dur, noSpace, fakeFull, unpolled, GHOST_AFTER, POLLED_EVERY, UNPOLLED } from './util.mjs';
 
 export const KEEP_PLACE = 120e3;   // a waiter that gave up keeps its place this long
@@ -145,26 +144,18 @@ export function withStateIfRoom(fn) {
 // The state as last written, without the lock and without reaping: what dibs
 // web shows. Writes are a rename, so this never sees half a file; a holder that
 // died shows until the next dibs call reaps it.
-export function peek() { return read(false).s; }
+export function peek() { return read().s; }
 
-// A state file that doesn't parse (a disk error, a power cut, an editor) is put right under the
-// lock before anyone reads it (src/lock.mjs heals it from state.json.bak, src/durable.mjs), and
-// what came back and what was lost goes in the alerts. Looked at again here in case that couldn't
-// be done; a reader without the lock shows the last good copy and changes nothing. A file that
-// can't be read at all (not one that's broken) throws: starting fresh over it would forget
-// every lease for a passing error.
-function read(locked = true) {
-  let raw = null;
-  const load = () => { try { raw = fs.readFileSync(paths.state, 'utf8'); } catch (e) { if (e.code !== 'ENOENT') throw e; raw = null; } };
-  load();
-  let s = raw == null ? null : parsed(raw);
-  if (raw != null && !s && locked && heal(paths.state)) { load(); s = raw == null ? null : parsed(raw); }
-  if (raw != null && !s) {
-    // Moved aside first, so the write that follows doesn't keep the broken file as the last good copy.
-    if (locked) try { fs.renameSync(paths.state, `${paths.state}.corrupt-${now()}`); } catch {}
-    s = lastGood(paths.state)?.v; raw = null;
+function read() {
+  let s = { seq: 0, leases: [], queue: [] }, raw = null;
+  if (fs.existsSync(paths.state)) {
+    try { raw = fs.readFileSync(paths.state, 'utf8'); s = JSON.parse(raw); }
+    catch {
+      const bad = `${paths.state}.corrupt-${now()}`;
+      fs.copyFileSync(paths.state, bad);
+      say(`state file was unreadable; saved it to ${bad} and started fresh. Running jobs keep running but aren't tracked.`);
+    }
   }
-  s ||= { seq: 0, leases: [], queue: [] };
   s.seq ||= 0; s.leases ||= []; s.queue ||= [];
   return { s, raw };
 }
@@ -182,7 +173,7 @@ function reap(s) {
     killLease(l);
     // Its dibs was killed, so nobody recorded what it measured. A job big enough
     // to get its dibs killed is the one the next run most needs to plan for.
-    if (l.peak?.mem) record(l.key, t - l.start - (l.pausedMs || 0), l.who, peakOf(l), true);
+    if (l.peak?.mem) record(l.key, t - l.start - (l.pausedMs || 0), l.who, peakOf(l), true, l.repo);
     return false;
   });
   // A waiter whose process is gone leaves the line, however it went: a place
@@ -272,7 +263,7 @@ const HISTORY_CHUNK = 256 * 1024;   // about 2,000 lines, so one read nearly alw
 export function history() {
   const lines = tail(paths.history, HISTORY_KEEP);
   if (lines.length < HISTORY_KEEP) lines.unshift(...tail(paths.historyOlder, HISTORY_KEEP - lines.length));
-  return jsonLines(lines.slice(-HISTORY_KEEP).join('\n'));
+  return lines.slice(-HISTORY_KEEP).flatMap(l => { try { return [JSON.parse(l)]; } catch { return []; } });
 }
 
 // The last `need` lines of a file (fewer if it has fewer), none for an empty or missing one.
@@ -301,9 +292,9 @@ function tail(file, need) {
 // only: its time says nothing about a run's (schedule.mjs typical skips it).
 // Run times are worth less than the run: on a full disk this one goes unrecorded.
 // A lease's peak for its history line, marked when the watcher cleared caches during it.
-// cpuMs: the CPU it had in all (src/measure.mjs), so a later run of the same command is judged against its own.
-export const peakOf = l => (l.peak ? { ...l.peak, ...(l.cleaned && { cleaned: true }), ...(l.cpuMs != null && { cpuMs: l.cpuMs }) } : l.peak);
-export function record(key, duration, who, peak, failed = false) {
-  try { fs.appendFileSync(paths.history, JSON.stringify({ key, dur: duration, who, at: now(), ...(peak ? { mem: peak.mem, cpu: peak.cpu, ...(peak.fit && { fit: true }), ...(peak.in != null && { peakIn: Math.round(peak.in) }), ...(peak.ate != null && { ate: Math.round(peak.ate) }), ...(peak.cleaned && { cleaned: true }), ...(peak.cpuMs != null && { cpuMs: Math.round(peak.cpuMs) }) } : {}), ...(failed && { failed: true }) }) + '\n'); }
+export const peakOf = l => (l.cleaned && l.peak ? { ...l.peak, cleaned: true } : l.peak);
+// repo: the project it ran in, so a size learned in one repo isn't lent to the same command in another (src/measure.mjs learned).
+export function record(key, duration, who, peak, failed = false, repo = null) {
+  try { fs.appendFileSync(paths.history, JSON.stringify({ key, dur: duration, who, at: now(), ...(repo && { repo }), ...(peak ? { mem: peak.mem, cpu: peak.cpu, ...(peak.fit && { fit: true }), ...(peak.in != null && { peakIn: Math.round(peak.in) }), ...(peak.ate != null && { ate: Math.round(peak.ate) }), ...(peak.cleaned && { cleaned: true }) } : {}), ...(failed && { failed: true }) }) + '\n'); }
   catch (e) { if (!noSpace(e)) throw e; }
 }

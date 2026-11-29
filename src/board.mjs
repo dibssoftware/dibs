@@ -3,7 +3,7 @@
 import { resCfg } from './config.mjs';
 import { tag, isMine } from './proc.mjs';
 import { idleFor, UNPOLLED } from './acquire.mjs';
-import { forecast, byRank, remaining, used, overBy, verdict, memUsed, cpuUsed, shownFree, swapGrowing, diskSqueeze, BREAKER_LINE, QUICK_LINE } from './schedule.mjs';
+import { forecast, byRank, remaining, used, overBy, verdict, memUsed, cpuUsed, shownFree, swapGrowing, diskSqueeze, BREAKER_LINE, QUICK_LINE, EASED_LINE } from './schedule.mjs';
 import { grewLine, cappedLine } from './measure.mjs';
 import { pauseLabel } from './preempt.mjs';
 import { alongsideLabel } from './overlap.mjs';
@@ -59,7 +59,7 @@ export function boardOf(s, cfg, hist, t = now(), me = null) {
       // How far the job says it is, and how it's off its pace, as words: other machines read them as they are.
       done: progressOf(l, t) ? doneText(progressOf(l, t)) : null, slow: (sl => (sl ? slowText(sl) : null))(slowness(l, hist, t)),
       stuck: s.queue.some(q => q.pid) && stuckFor(l, t) > 0,
-      prio: l.prio, paused: pauseLabel(l) || null, alongside: alongsideLabel(l) || (l.breaker ? BREAKER_LINE : l.quick ? QUICK_LINE : null), owner: ownerLabel(l) || null, purpose: described(l, cfg), cmd: l.cmd ? l.cmd.slice(0, 40) : null,
+      prio: l.prio, paused: pauseLabel(l) || null, alongside: alongsideLabel(l) || (l.eased ? EASED_LINE : l.breaker ? BREAKER_LINE : l.quick ? QUICK_LINE : null), owner: ownerLabel(l) || null, purpose: described(l, cfg), cmd: l.cmd ? l.cmd.slice(0, 40) : null,
       mem: l.mem, use: l.use?.mem ?? null, over: overBy(l) > 0, grew: grewLine(l) || null, ...you(l) })),
     waiting: [...s.queue].sort(byRank(hist, t)).map(q => ({
       res: q.res.map(r => short(r)), who: q.who, label: q.label, agentId: q.agentId, waited: t - q.enq, in: fc.has(q.id) ? fc.get(q.id) - t : null,
@@ -85,7 +85,9 @@ export function limitsLine(s, cfg, m) {
   const budget = bytes(cfg.budget), out = memUsed(s), free = shownFree(m);
   const mem = `memory ${GB(out)} of ${GB(budget)} taken (${out >= budget ? 'none' : GB(budget - out)} left)${free != null ? `, ${GB(free)} free or reclaimable on the machine` : ''}${m.vmPressure >= 1 ? ', pressure high' : ''}`;
   const floor = bytes(cfg.minDisk), sq = diskSqueeze(cfg, floor, m);
-  const disk = m.diskFree == null ? 'disk unknown' : `disk ${GB(m.diskFree)} free (floor ${GB(sq?.rule === 'swaproom' ? sq.need : floor)}${sq?.rule === 'drain' ? `, falling ${GB(sq.fell)} in 5 min` : ''})`;
+  // The floor in force now, and the other one, so the number agents read is the one that holds them.
+  const room = cfg.swapRoom != null ? bytes(cfg.swapRoom) : 0;
+  const disk = m.diskFree == null ? 'disk unknown' : `disk ${GB(m.diskFree)} free (floor ${sq?.rule === 'swaproom' ? `${GB(sq.need)} while swapping, ${GB(floor)} otherwise` : `${GB(floor)}${room ? `, ${GB(floor + room)} while swapping` : ''}`}${sq?.rule === 'drain' ? `, falling ${GB(sq.fell)} in 5 min` : ''})`;
   const over = cfg.maxSwap != null && m.swapUsed > bytes(cfg.maxSwap);
   const swap = m.swapUsed == null ? '' : `swap ${GB(m.swapUsed)}${swapGrowing(m) ? `, growing (${GB(m.swapGrowth)} in 5 min)` : ', steady'}${over ? `, over maxSwap ${GB(bytes(cfg.maxSwap))}` : ''}`;
   return [mem, disk, swap].filter(Boolean).join('; ');

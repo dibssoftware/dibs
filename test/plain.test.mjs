@@ -14,7 +14,7 @@ const bg = (t, h, agent, args) => spawnDibs(t, h, args, { agent });
 const T = 1_000_000_000_000;
 const MIN = 6e4;
 // roomyMemFree over 100 means the machine never counts as roomy, so the budgets always apply.
-const cfg = { ...DEFAULT_CONFIG, roomyMemFree: 101, resources: { ...DEFAULT_CONFIG.resources }, quotas: { asc: { per: '1h', limit: 10 } } };
+const cfg = { ...DEFAULT_CONFIG, budget: '8G', roomyMemFree: 101, resources: { ...DEFAULT_CONFIG.resources }, quotas: { asc: { per: '1h', limit: 10 } } };
 let n = 0;
 const q = (o = {}) => ({ id: ++n, res: ['sim'], mem: 1 * G, cpu: 1, disk: 0, pid: 1, who: `w${n}`, enq: T, key: `sim|w${n}`, ...o });
 const lease = (o = {}) => ({ id: ++n, res: ['sim'], mem: 1 * G, cpu: 1, kind: 'run', pid: 1, who: 'onboarding', start: T, key: 'sim|xcrun', ...o });

@@ -226,7 +226,7 @@ test('a timed-out wait keeps its place, and rerunning reclaims it', async t => {
 test('memory budget makes a big job wait while a small one runs', async t => {
   const h = tmp(t);
   // Over 100 means the machine never counts as roomy, so the budget always applies.
-  fs.writeFileSync(path.join(h, 'config.json'), JSON.stringify({ roomyMemFree: 101 }));
+  fs.writeFileSync(path.join(h, 'config.json'), JSON.stringify({ roomyMemFree: 101, budget: '8G' }));
   const big1 = bg(t, h, 'a', ['-m', 'check how dibs handles this', 'x1', '--mem', '5G', '--', 'sleep', '30']);
   await until(() => board(h).held.length === 1);
   const big2 = bg(t, h, 'b', ['-m', 'check how dibs handles this', 'x2', '--mem', '5G', '--', 'echo', 'big2']);

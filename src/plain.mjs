@@ -7,7 +7,7 @@
 // job in the way has a run time from history or --est, "as soon as X finishes"
 // when X has none, and "unknown" when the wait is on the machine (disk, memory,
 // load), which no clock predicts.
-import { IDLE_MEM_FREE, verdict, forecastDetail, expected, known, remaining, rankParts, byRank, recentUse, coveredNow, memUsed, memHolders, shownFree, NOT_PRIORITY, swapping, diskSqueeze, overLoad, STALL, QUICK_LINE, halted, haltUntil, haltBy } from './schedule.mjs';
+import { IDLE_MEM_FREE, verdict, forecastDetail, expected, known, remaining, rankParts, byRank, recentUse, coveredNow, memUsed, memHolders, shownFree, NOT_PRIORITY, swapping, diskSqueeze, overLoad, STALL, QUICK_LINE, EASED_LINE, keptFree, halted, haltUntil, haltBy } from './schedule.mjs';
 import { quotaBlock, isQuota, QUOTA } from './quota.mjs';
 import { isFiles, short, elsewhere } from './files.mjs';
 import { machine, resCfg } from './config.mjs';
@@ -154,6 +154,7 @@ export function nextText(names) {
 
 // Why a job was paused, as a sentence, or null.
 function pausedText(l, cfg) {
+  if (l.requeue?.why === 'yield') return `Stepping aside for ${l.requeue.toWho}'s job (#${l.requeue.to}): asked to save its progress, then it goes back in line`;
   if (!l.pausedAt) return null;
   const hand = l.pauses?.find(p => p.owner);
   if (hand) return `Paused by ${hand.by || 'the person at this machine'}`;
@@ -185,10 +186,13 @@ export const stuckText = (l, t = now()) => { const d = stuckFor(l, t); return d 
 // The memory picture a memory wait needs: what it needs, what's left of the
 // budget and of the machine's real free memory, and who holds the most, so
 // an agent can tell which of its own jobs to end.
+const SAME = 0.05 * 1024 ** 3;   // two sizes this close read the same at one decimal
 export function memoryPicture(s, cfg, m, need, t = now()) {
   const budget = bytes(cfg.budget), out = memUsed(s), free = shownFree(m);
   const left = Math.max(0, budget - out);
-  const holders = memHolders(s).map(h => `${h.who} #${h.id}${h.purpose ? ` ("${h.purpose}")` : ''}: ${h.use != null ? `using ${GB(h.use)}` : 'not measured yet'}, asked ${GB(h.asked)}`
+  // What each one counts at, when that's neither its use nor its ask: a run measured a few minutes books its use plus a margin.
+  const counted = h => (Math.abs(h.mem - h.asked) > SAME && (h.use == null || Math.abs(h.mem - h.use) > SAME) ? `, counted at ${GB(h.mem)}` : '');
+  const holders = memHolders(s).map(h => `${h.who} #${h.id}${h.purpose ? ` ("${h.purpose}")` : ''}: ${h.use != null ? `using ${GB(h.use)}` : 'not measured yet'}, asked ${GB(h.asked)}${counted(h)}`
     + `${h.idleSince && t - h.idleSince >= STUCK_AFTER ? `, idle for ${minutes(t - h.idleSince)}` : ''}`);
   return `it needs ${GB(need)}; ${GB(out)} of the ${GB(budget)} dibs shares out is taken, ${left ? `${GB(left)} left` : 'none left'}`
     + `${free != null ? `, and the machine has ${GB(free)} free or reclaimable` : ''}${m.vmPressure >= 1 ? ' with memory pressure high' : ''}`
@@ -202,12 +206,12 @@ export function machineHold(s, cfg, m = machine()) {
   const h = halted(s);
   if (h) return `the hold on new jobs lifts (${haltUntil(h)}, set by ${haltBy(h)})`;
   const othersRun = s.leases.some(l => (l.mem || 0) > 0 || (l.cpu ?? 1) > 0);
-  if (m.diskFree != null && m.diskFree < bytes(cfg.minDisk)) return `more disk is free (${GB(m.diskFree)} free, under minDisk ${GB(bytes(cfg.minDisk))})`;
+  if (m.diskFree != null && m.diskFree < bytes(cfg.minDisk)) return `more disk is free (${GB(m.diskFree)} free; dibs keeps ${keptFree(cfg)})`;
   const hot = overLoad(s, cfg, m);
   if (hot) return `the machine cools down (load ${(hot.load + hot.ahead).toFixed(1)}, over maxLoad ${cfg.maxLoad})`;
   if (!othersRun) return '';
   const sq = diskSqueeze(cfg, bytes(cfg.minDisk), m);
-  if (sq) return sq.rule === 'drain' ? `free disk stops falling (it fell ${GB(sq.fell)} in 5 min)` : `${GB(sq.need)} of disk is free for swap to grow into`;
+  if (sq) return sq.rule === 'drain' ? `free disk stops falling (it fell ${GB(sq.fell)} in 5 min)` : `${GB(sq.need)} of disk is free (${GB(sq.free)} now; dibs keeps ${keptFree(cfg)}, and it's swapping now)`;
   const sw = swapping(cfg, m);
   if (sw) return sw.rule === 'pressure' ? 'memory pressure eases' : `swap stops growing (it grew ${GB(sw.grew)} in 5 min)`;
   const out = memUsed(s), budget = bytes(cfg.budget);
@@ -259,7 +263,7 @@ function waitingFor(s, q, v, cfg, hist, t, m, f) {
     case 'cpu': return `free processor cores (jobs running now are using ${v.used} of the ${v.of} cores dibs shares out, and it needs ${v.need})`;
     case 'disk': return `more free disk (${GB(v.free)} free, it needs ${GB(v.need)}${v.floorWhy ? `: ${v.floorWhy}` : ''})${hogHint() || useHint()}`;
     case 'pressure': return `memory pressure to ease (the OS says it's high, so dibs starts nothing new until it eases): ${memoryPicture(s, cfg, m, q.mem, t)}`;
-    case 'swaproom': return `more free disk for swap to grow into (${GB(v.free)} free; while this machine swaps, dibs starts nothing new until ${GB(v.need)} is free or nothing else is running)${hogHint()}`;
+    case 'swaproom': return `more free disk (${GB(v.free)} free; dibs keeps ${keptFree(cfg)}, and it's swapping now, so nothing new starts until ${GB(v.need)} is free or nothing else is running)${hogHint()}`;
     case 'drain': return `free disk to stop falling (it fell ${GB(v.fell)} in 5 min to ${GB(v.free)}; dibs starts nothing new while it falls this fast and anything else is running)${hogHint()}`;
     case 'swap': return `this machine to stop swapping (swap grew ${GB(v.grew)} in 5 min, ${GB(v.used)} in use, so dibs starts nothing new until it stops growing): ${memoryPicture(s, cfg, m, q.mem, t)}`;
     case 'ram':
@@ -434,7 +438,7 @@ export function plainBoard(s, cfg, hist, t = now(), m = machine(), me = null) {
   const someoneWaits = order.length > 0;
   const held = new Map(s.leases.map(l => [l.id, {
     headline: l.res.map((r, i) => (i ? lower(named(cfg, r).doing) : named(cfg, r).doing)).join(' and '),
-    endsText: ends(l, hist, t).endsText, paused: pausedText(l, cfg), ...(l.alongside ? { alongside: alongsideText(l.alongside) } : l.breaker ? { alongside: `Let in although the machine is short of disk or memory, since nothing had started for ${STALL / 6e4} min` } : l.quick ? { alongside: upper(QUICK_LINE) } : {}),
+    endsText: ends(l, hist, t).endsText, paused: pausedText(l, cfg), ...(l.alongside ? { alongside: alongsideText(l.alongside) } : l.eased ? { alongside: upper(EASED_LINE) } : l.breaker ? { alongside: `Let in although the machine is short of disk or memory, since nothing had started for ${STALL / 6e4} min` } : l.quick ? { alongside: upper(QUICK_LINE) } : {}),
     ...(someoneWaits && stuckFor(l, t) ? { stuck: `${stuckText(l, t)} (#${l.id}${l.purpose ? `, "${l.purpose}"` : ''})` } : {}) }]));
   return { lines, held, waiting, rules, names: new Map(s.queue.map(q => [q.id, holderName(q)])), holds: new Set(s.leases.filter(l => l.kind === 'hold').map(l => l.id)), cfg,
     hold: machineHold(s, cfg, m) };

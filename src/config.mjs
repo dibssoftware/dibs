@@ -23,9 +23,22 @@ export const paths = {
 // lease: other-agent (the last user was someone else), always, never.
 export const POOL_DEFAULTS = { deviceType: null, runtime: null, perSim: '2G', erase: 'other-agent' };
 
+// The stock budget and cores, from this machine. A 16 GB, 10-core Mac running a dozen agents was
+// retuned by hand from 8G and 6 to 11G and 10 within a day of install (2026-10-13), and kept there:
+// running jobs count at what they're measured using (src/schedule.mjs memOf), and the OS's memory
+// pressure is the guard, so 70% of memory leaves the rest to the apps and sessions outside dibs.
+// Cores are counted as measured, and too many busy cores only slows everyone a little.
+const BUDGET_SHARE = 0.7;
+const stockBudget = () => `${Math.max(1, Math.round(hardware().mem * BUDGET_SHARE / 1024 ** 3 * 2) / 2)}G`;
+// What dibs wrote as stock before it sized them from the machine: a file still holding these was never
+// changed by hand, so a pace's numbers win over them (paced). A new file leaves both out (writeDefault),
+// so one there now was set by someone, even if it matches this machine's stock: 11G on a 16 GB Mac
+// set by hand stays the person's word over a pace.
+const OLD_STOCK = { budget: '8G', cores: 6 };
+
 export const DEFAULT_CONFIG = {
-  budget: '8G',          // memory dibs hands out at once across running jobs
-  cores: 6,              // CPU cores running jobs may use at once: what each was last measured using, or asked for until then. Lower means a quieter fan and slower queues
+  budget: stockBudget(), // memory dibs hands out at once across running jobs: 70% of the machine's (11G on 16 GB)
+  cores: hardware().cores, // CPU cores running jobs may use at once: what each was last measured using, or asked for until then. Lower means a quieter fan and slower queues
   minFreeMem: 15,        // jobs of 2G+ wait while the OS reports less than this % of memory free
   minDisk: '5G',         // nothing starts below this much free disk
   diskShare: null,       // disk each agent session may fill before dibs tells it it's over its share. null: an even split of what's free (src/diskuse.mjs)
@@ -86,7 +99,9 @@ export const DEFAULT_CONFIG = {
     // project's TestFlight upload (2026-11-03). slots is per project, so a config's slots: 1 reads so too. A quick deploy of
     // another project may go past across (quickAlongside).
     deploy:        { slots: 1, mem: '0.5G', cpu: 1, pausable: false, exclusive: true, exclusiveBy: 'repo', across: 3, quickAlongside: 'other-repo' },
-    heavy:         { slots: 1, mem: '4G', cpu: 4, disk: '10G', pausable: true, rerun: true },
+    // 10G here held every heavy job back on a Mac with 4 to 6 GB free (2026-10-15), and was set to 3G
+    // by hand: solvers and data jobs write little, and what one really eats is learned (typicalDisk).
+    heavy:         { slots: 1, mem: '4G', cpu: 4, disk: '3G', pausable: true, rerun: true },
   },
   // A name dibs doesn't know is often someone's lock ("one migration at a time"), so it never overlaps.
   unknown: { slots: 1, mem: '1G', cpu: 1, pausable: false, exclusive: true },
@@ -237,7 +252,7 @@ export function paceKnobs(pace, hw = hardware()) {
 // value counts as unset: only one someone changed wins over the pace.
 export function paced(c, hw = hardware()) {
   const knobs = paceKnobs(c.pace, hw);
-  const pinned = Object.keys(knobs).filter(k => c[k] != null && c[k] !== DEFAULT_CONFIG[k]);
+  const pinned = Object.keys(knobs).filter(k => c[k] != null && c[k] !== (k in OLD_STOCK ? OLD_STOCK[k] : DEFAULT_CONFIG[k]));
   for (const k of pinned) delete knobs[k];
   return { knobs, pinned };
 }
@@ -288,7 +303,9 @@ export function writePace(pace) {
 // reader never sees half a file and a config that appeared meanwhile is kept.
 function writeDefault() {
   const tmp = `${paths.config}.${process.pid}`;
-  fs.writeFileSync(tmp, JSON.stringify(DEFAULT_CONFIG, null, 2) + '\n');
+  // budget and cores come from the machine each time they're read (OLD_STOCK says why they're left out).
+  const { budget, cores, ...rest } = DEFAULT_CONFIG;
+  fs.writeFileSync(tmp, JSON.stringify(rest, null, 2) + '\n');
   try { fs.linkSync(tmp, paths.config); } catch (e) { if (e.code !== 'EEXIST') throw e; }
   finally { fs.rmSync(tmp, { force: true }); }
 }

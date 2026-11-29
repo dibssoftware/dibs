@@ -457,12 +457,12 @@ test('a new session starts with the rules in a few lines, and each subagent hear
   const lines = out.additionalContext.split('\n');
   // The rules that change what an agent does, and nothing else (feedback, 2026-11-03: the long version went unread).
   assert.ok(lines.length >= 5 && lines.length <= 9, `${lines.length} lines`);
-  // 1700: room for the line on shared output folders (2026-11-29), the one rule a deleted folder of screenshots added.
-  assert.ok(out.additionalContext.length < 1700, `short enough to read: ${out.additionalContext.length}`);
+  // 1650 since --pausable and the measured --mem joined the waiting rule (the person, 2026-11-28).
+  assert.ok(out.additionalContext.length < 1650, `short enough to read: ${out.additionalContext.length}`);
   assert.match(out.additionalContext, /dibs run <resource> -m "<what this does and why>" -- <command>` \(resources: sim, .*heavy, playwright:web\)\. -m is required: plain words for the person, not the command/);
   assert.match(out.additionalContext, /No dibs for .*long jobs that mostly wait on the network .*crawlers, pollers, HTTP checks/);
   assert.match(out.additionalContext, /dibs listen` with run_in_background/);
-  assert.match(out.additionalContext, /keep waiting, and never lower `--mem` or raise `-p`/);
+  assert.match(out.additionalContext, /keep waiting, never raise `-p`\. `--mem` is a first guess; dibs learns real use\. `--pausable`: it saves and exits 0 on SIGUSR1/);
   assert.match(out.additionalContext, /Exit 75: .*Exit 74: /);
   assert.doesNotMatch(out.additionalContext, /\b7[067]\b/, 'the other exit codes are reference');
   assert.match(out.additionalContext, /Ask the person only before something you can't undo/);

@@ -7,7 +7,7 @@ import { resCfg, machine, paths, HOME, loadConfig, isEnv } from './config.mjs';
 import { identity, pstart, tag } from './proc.mjs';
 import { processes, parent, OS } from './platform.mjs';
 import { withState, peek, history, setLockDeadline, KEEP_PLACE } from './state.mjs';
-import { preempt } from './preempt.mjs';
+import { preempt, yieldFor } from './preempt.mjs';
 import { isFiles, short, shellRes, projectKey } from './files.mjs';
 import { jobSize } from './simpool.mjs';
 import { sized, grewLine, grewPlain, treeOf } from './measure.mjs';
@@ -358,7 +358,8 @@ export { UNPOLLED };   // src/board.mjs reads it from here
 function resize(cur, w) {
   if (cur.sent) return;
   const base = { mem: cur.asked ?? cur.mem, cpu: cur.cpu, disk: cur.disk };
-  const n = sized(base, w.hist, cur.key, w.cfg);
+  const n = sized(base, w.hist, cur.key, w.cfg, cur.repo);
+  if (n.learnedMem) cur.learnedMem = true;
   if (n.mem === cur.mem && n.usual === cur.usual) return;
   cur.mem = n.mem;
   if (n.usual != null) cur.usual = n.usual; else delete cur.usual;
@@ -410,6 +411,9 @@ function judge(s, w) {
   // A rate limit that would stop it anyway is checked before pausing anyone for it. The quick lane never pauses anyone.
   if (!v.ok && v.rule === 'slot' && !cur.quickPass) v = quotaBlock(s, cur, cfg, hist) || preempt(s, cur, cfg, hist) || v;
   if (v.ok) v = quotaBlock(s, cur, cfg, hist) || v;
+  // Still held, for memory or a slot pausing didn't free: a waiter that's urgent, high or has waited long may
+  // have a --pausable job checkpoint and step aside (src/preempt.mjs yieldFor). It starts on a later poll, once that job has gone.
+  const asked = !v.ok && !cur.quickPass ? yieldFor(s, cur, cfg, hist, v) : null;
   // What held it and for how long, for its start event: on 2026-10-24 a 2-second test waited
   // 3 minutes with 11 GB of disk free, and the log said only that it waited.
   heldFor(cur, v.ok ? null : v.rule || 'other', looked);
@@ -438,7 +442,7 @@ function judge(s, w) {
     // Sitting on one resource while waiting for another wastes it for everyone.
     // A file lease doesn't count: it keeps edits off files while you work, and a job waiting for a test slot doesn't change that.
     const sitting = s.leases.filter(l => l.kind === 'hold' && me.spid && l.pid === me.spid && !l.res.some(x => me.res.includes(x)) && !l.res.every(isFiles));
-    return { v, line: waitLine(s, cur, v, cfg, hist, w.talk.told), sitting, holding: cur.holding };
+    return { v, line: waitLine(s, cur, v, cfg, hist, w.talk.told), sitting, holding: cur.holding, ...(asked?.asked && { asked: asked.asked }) };
   }
   s.queue = s.queue.filter(x => x.id !== me.id);
   takeQuota(s, cur, cfg);
@@ -450,6 +454,8 @@ function judge(s, w) {
   if (v.covered.length) lease.covered = v.covered;
   if (v.alongside) lease.alongside = v.alongside;
   if (v.trial) lease.trial = true;
+  if (v.eased) lease.eased = true;   // let through warning pressure: the next one waits until its memory holds steady (src/schedule.mjs easesPast)
+  if (cur.pausable) lease.pausable = true;   // safe to pause or stop at a checkpoint (src/preempt.mjs, the yield protocol)
   if (v.quick) lease.quick = true;
   if (cur.repo) lease.repo = cur.repo;
   if (v.loadPast) Object.assign(lease, { loadPast: true, loadWaited: v.loadWaited });
@@ -503,6 +509,8 @@ export function step(r, w) {
   }
   // A wait is a request that couldn't start at once; one that starts on its first try isn't one.
   if (!w.blocked) { w.blocked = true; note(w, 'wait', { rule: r.v.rule || 'other' }); }
+  for (const a of r.asked || [])
+    out.say(`asked #${a.id} (${a.who}'s ${a.prio === 'normal' ? '' : `${a.prio} `}job on ${andList(a.res.map(x => named(cfg, x).the))}, started with --pausable) to save its progress and step aside so you can start. It goes back in line behind you.`);
   if (r.holding && !w.saidAhead) {
     w.saidAhead = true;
     out.say(`you already have ${andList(r.holding.res.map(x => named(cfg, x).the))}, so you go ahead of anyone who has nothing yet (urgent work still goes first).`);
@@ -701,7 +709,10 @@ export async function acquire(o, kind, cfg) {
   const hist = history();
   // Planned at what this command really used last time, when that's more than it asked for.
   const sent = !!process.env.DIBS_REMOTE_JOB;
-  const size = { ...sized(jobSize(cfg, res, o), hist, key, cfg), sent, declared: o.mem != null, cpuDeclared: o.cpu != null, ...(o.disk != null && { diskDeclared: true }) };
+  // Its project, for resources one at a time per project (deploys) and for what its runs here used: a job sent from another
+  // machine carries its sender's (DIBS_REPO, src/worker.mjs), since its copy here has no .git.
+  const repo = process.env.DIBS_REPO || projectKey(process.cwd());
+  const size = { ...sized(jobSize(cfg, res, o), hist, key, cfg, repo), sent, declared: o.mem != null, cpuDeclared: o.cpu != null, ...(o.disk != null && { diskDeclared: true }) };
   // More than this machine ever hands out, asked for in so many words: it would
   // wait forever, and as the oldest waiter hold others back. Refused now, unless
   // an outer run or hold already has the resources (it runs inside what that
@@ -711,8 +722,8 @@ export async function acquire(o, kind, cfg) {
   const never = !nested && neverFits(cfg, explicitAsk(size));
   if (never) die(neverText(never, null, cfg, await fitsElsewhere(explicitAsk(size))));
   if (!nested) capToMachine(cfg, size);
-  const { mem, cpu, disk, asked, askedCpu, usual } = size;
-  const grew = grewPlain({ mem, cpu, asked, askedCpu, usual }, key.split('|')[1]);
+  const { mem, cpu, disk, asked, askedCpu, usual, used } = size;
+  const grew = grewPlain({ mem, cpu, asked, askedCpu, usual, used }, key.split('|')[1]);
   // Booked at what it really used, not at its ask: dibs's own bookkeeping, kept
   // in the history and said to nobody. On 2026-11-03 these were 6 of 35 notices,
   // and "typecheck used up to 4 cores, pass --cpu 4" came on every merge.
@@ -760,10 +771,7 @@ export async function acquire(o, kind, cfg) {
     else {
       q = { id: ++s.seq, ticket, res, mem, cpu, disk, asked, askedCpu, usual, pid, pstart: myStart, enq: now(), polledAt: now(),
             who: id.who, agent: id.agent, label: id.label, spid: id.spid, purpose: o.purpose || '', cmd, key, kind,
-            agentId: o.agentId, sessionId: process.env.CLAUDE_CODE_SESSION_ID, ...(codexThread() && { codex: codexThread() }), cwd: process.cwd(), ppid: callerPid(),
-            // Its project, for resources one at a time per project (deploys): a job sent from another machine
-            // carries its sender's (DIBS_REPO, src/worker.mjs), since its copy here has no .git.
-            repo: process.env.DIBS_REPO || projectKey(process.cwd()) };
+            agentId: o.agentId, sessionId: process.env.CLAUDE_CODE_SESSION_ID, ...(codexThread() && { codex: codexThread() }), cwd: process.cwd(), ppid: callerPid(), repo };
       if (outer) q.outer = outer.id;
       if (sent) q.sent = true;   // placed here by the coordinator for its size (neverFits)
       s.queue.push(q);
@@ -777,8 +785,10 @@ export async function acquire(o, kind, cfg) {
     if (o.by) q.by = o.by;
     if (o.est) q.est = o.est;
     if (o.quick) q.quick = true;   // trusted the first time; its runs decide after (quickPass)
+    if (o.pausable && kind === 'run') q.pausable = true;   // safe to pause, or to checkpoint and step aside (src/preempt.mjs yieldFor)
     if (o.cost != null) q.cost = o.cost;
     if (o.mem != null) q.declared = true;   // a size to go on before dibs has measured it (src/overlap.mjs)
+    if (size.learnedMem) q.learnedMem = true;   // planned at what its runs used, whatever --mem said (src/measure.mjs sized)
     if (o.cpu != null) q.cpuDeclared = true;   // asked for in so many words, which alone can make it never fit (neverFits)
     if (o.disk != null) q.diskDeclared = true;   // its own word on the disk it writes beats what earlier runs seemed to eat
     if (kind === 'run' && freesOnly(o.cmd)) q.frees = true;   // simctl shutdown and the like: no disk or memory gates (src/schedule.mjs)

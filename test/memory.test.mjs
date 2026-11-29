@@ -95,7 +95,7 @@ test('a run is idle when every process group it spans is, and stuck after 20 min
 test('the board has one line of limits and headroom: memory, disk against its floor, swap', () => {
   const s = { leases: [lease({ mem: 6 * G })], queue: [] };
   const line = limitsLine(s, cfg, { ...MACHINE, ...CALM, memFree: 50, diskFree: 40 * G, swapUsed: 6.2 * G, swapGrowth: 1.1 * G, swapRecent: 1 * G });
-  assert.equal(line, 'memory 6.0 GB of 8.0 GB taken (2.0 GB left), 8.0 GB free or reclaimable on the machine; disk 40 GB free (floor 5.0 GB); swap 6.2 GB, growing (1.1 GB in 5 min), over maxSwap 4.0 GB');
+  assert.equal(line, 'memory 6.0 GB of 8.0 GB taken (2.0 GB left), 8.0 GB free or reclaimable on the machine; disk 40 GB free (floor 5.0 GB, 8.0 GB while swapping); swap 6.2 GB, growing (1.1 GB in 5 min), over maxSwap 4.0 GB');
 });
 
 test('the Limits line shows the same free memory the real-memory wait uses', () => {

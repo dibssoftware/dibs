@@ -40,6 +40,7 @@ import { verdict, used, holdsOf, lent, coveredNow, overBy, BACKGROUND, swapGrowi
 import { pressureVictim, pausedLine } from './overlap.mjs';
 import { tellOverAsk } from './measure.mjs';
 import { bytes, dur, say, now, sleepSync } from './util.mjs';
+import { event } from './events.mjs';
 
 // Stop rounds for a pause, and the wait before each check: 25 ms lets a stop
 // land on a busy machine, and 5 rounds catch a child that forks once more.
@@ -48,16 +49,49 @@ const STOP_ROUNDS = 5, STOP_GAP = 25;
 // Waiters that may pause someone else's work.
 const PREEMPTS = new Set(['urgent', 'high']);
 
+// The yield protocol. A run started with --pausable says it's safe to pause, or to stop at its
+// next checkpoint: on SIGUSR1 (DIBS_CHECKPOINT_SIGNAL in its environment) it saves its progress
+// and exits 0, and its dibs run puts it back in line and runs it again. An urgent or high waiter
+// may make one of lower priority yield; any waiter that has waited YIELD_AFTER may make one of its
+// own priority or lower yield. For a slot, the job is paused (SIGSTOP) and resumes when the waiter's
+// job ends, as low work always was for urgent work. For memory, pausing frees nothing (a stopped
+// job keeps every byte), so it's asked to checkpoint and step aside. dibs never stops a job that
+// didn't say --pausable on its own. Every yield is an event naming who yielded to whom and why
+// (dibs history, dibs why), so "who made the solver lose 3 hours" has an answer.
+export const YIELD_AFTER = Number(process.env.DIBS_YIELD_AFTER) || 20 * 60e3;   // the load ceiling's LOAD_STARVE: long enough that a yield is rare
+// A job asked to checkpoint that hasn't exited after this is ended (SIGKILL) and put back in line
+// anyway: it said it was safe to stop, and the waiter needs the memory now. Two minutes is enough
+// to write out a solver's tables or finish a test file.
+export const YIELD_GRACE = Number(process.env.DIBS_YIELD_GRACE) || 2 * 60e3;
+export const CHECKPOINT_SIGNAL = 'SIGUSR1';
+const PRIO_ORDER = ['urgent', 'high', 'normal', 'low', 'idle'];
+const prioIdx = x => PRIO_ORDER.indexOf(x.prio || 'normal');
+export const waitedLong = (me, t = now()) => me.enq != null && t - me.enq >= YIELD_AFTER;
+// Whether l may yield to waiter me: a --pausable job below me, or at my level once I've waited long.
+// Without --pausable, only what dibs always paused: low and idle work on pausable resources, for urgent or high.
+function mayYield(l, me, cfg, t) {
+  if (!pausable(l, cfg)) return false;
+  if (l.pausable) return prioIdx(l) > prioIdx(me) || (waitedLong(me, t) && prioIdx(l) >= prioIdx(me));
+  return PREEMPTS.has(me.prio);
+}
+const entitled = (me, t) => PREEMPTS.has(me.prio) || waitedLong(me, t);
+// One line in the event log per yield: who yielded, to whom, why and how.
+function logYield(l, me, why, how, t) {
+  event({ kind: 'yield', id: l.id, res: l.res, who: l.who, ...(l.agent && { agent: l.agent }), prio: l.prio || 'normal', ...(l.purpose && { purpose: String(l.purpose).slice(0, 120) }),
+    to: me.id, toWho: tag(me), toName: me.who, toPrio: me.prio || 'normal', ...(me.purpose && { toPurpose: String(me.purpose).slice(0, 120) }),
+    why, how, ran: Math.round(t - l.start - pausedFor(l, t)), waited: Math.round(t - (me.enq ?? t)), pausable: !!l.pausable });
+}
+
 // Memory pressure readings in a row before acting: two critical ones (20s at
 // the watcher's 10s pace) to pause, six normal ones (a minute) to resume. A
 // warning reading resets both, so nothing flaps while the machine hovers.
 export const PRESSURE = { pauseAfter: 2, resumeAfter: 6 };
 
-// A run of low or idle work whose process tree dibs knows, on resources that
+// A run whose process tree dibs knows that said --pausable, or low or idle work on resources that
 // all allow pausing. Holds are never paused: their pid is the agent itself.
 export function pausable(l, cfg) {
-  return OS !== 'windows' && l.kind === 'run' && !!l.pgid && BACKGROUND.has((l.prio || 'normal'))
-    && l.res.every(r => resCfg(cfg, r).pausable === true);
+  return OS !== 'windows' && l.kind === 'run' && !!l.pgid
+    && (!!l.pausable || (BACKGROUND.has((l.prio || 'normal')) && l.res.every(r => resCfg(cfg, r).pausable === true)));
 }
 
 const pressured = l => !!l.pauses?.some(p => p.watcher);
@@ -201,15 +235,16 @@ function tell(l) {
 }
 
 // Fewest new stops first: a lease already paused for memory costs nothing to
-// lend. Then idle before low, then the most recently started.
-const victimOrder = (a, b) => pressured(b) - pressured(a) || (b.prio === 'idle') - (a.prio === 'idle') || b.start - a.start;
+// lend. Then the lowest priority, then the most recently started.
+const victimOrder = (a, b) => pressured(b) - pressured(a) || prioIdx(b) - prioIdx(a) || b.start - a.start;
 
-// Called when an urgent or high waiter can't start because a slot is full.
-// Pauses the fewest low and idle leases that would let it start now, or none:
+// Called when a waiter can't start because a slot is full: an urgent or high one, or one that has
+// waited YIELD_AFTER (mayYield says whose jobs each may pause).
+// Pauses the fewest leases that would let it start now, or none:
 // if pausing wouldn't get it going (budget, disk, someone ahead), nothing is
 // touched. Returns the verdict with the paused leases, or null.
 export function preempt(s, me, cfg, hist, t = now()) {
-  if (!PREEMPTS.has(me.prio) || OS === 'windows') return null;
+  if (!entitled(me, t) || OS === 'windows') return null;
   // Raised by its own agent: it may pause that session's runs, nobody else's.
   const mine = holdsOf(s, me);
   const victims = [];
@@ -218,7 +253,7 @@ export function preempt(s, me, cfg, hist, t = now()) {
     const need = used(s, r) - resCfg(cfg, r).slots + 1 - victims.filter(l => l.res.includes(r)).length;
     if (need <= 0) continue;
     // A run its own session's hold covers takes no slot, so pausing it frees none.
-    const pick = s.leases.filter(l => l.res.includes(r) && !victims.includes(l) && !lent(l) && !coveredNow(s, l, r) && pausable(l, cfg)
+    const pick = s.leases.filter(l => l.res.includes(r) && !victims.includes(l) && !lent(l) && !coveredNow(s, l, r) && mayYield(l, me, cfg, t)
       && mayPause(s, l, hist, t, true)).sort(victimOrder);
     if (pick.length < need) return null;
     victims.push(...pick.slice(0, need));
@@ -231,8 +266,47 @@ export function preempt(s, me, cfg, hist, t = now()) {
     for (const l of victims) { l.pauses.pop(); if (!l.pauses.length) delete l.pauses; }
     return null;
   }
-  for (const l of victims) sync(l);
+  for (const l of victims) { sync(l); logYield(l, me, 'slot', 'pause', t); }
   return { ...v, paused: victims.map(l => ({ id: l.id, who: tag(l), res: l.res, prio: l.prio })) };
+}
+
+// Called when a waiter entitled to it (an urgent or high one, or one that has waited YIELD_AFTER)
+// can't start for memory, or for a slot pausing alone won't free. Asks the fewest --pausable jobs
+// that would make the room to checkpoint and step aside: the lowest priority first, then the most
+// memory. For the budget or a slot, only when the waiter could start with them gone; for the
+// machine's own memory (pressure, swap, really free memory), when they measure at least what it
+// needs. One yield at a time per waiter: until the job asked has left, nobody else is asked.
+// Returns { asked: [...] } for the waiter to say, { pending } while one is under way, or null.
+const MACHINE_MEM = new Set(['pressure', 'swap', 'ram', 'oversize']);
+const MAX_YIELDS = 2;   // at most this many jobs step aside for one waiter: past that, the waiter is the problem
+export function yieldFor(s, me, cfg, hist, v, t = now()) {
+  if (!entitled(me, t) || OS === 'windows' || me.kind === 'hold') return null;
+  const pending = s.leases.find(l => l.requeue?.why === 'yield' && l.requeue.to === me.id);
+  if (pending) return { pending: { id: pending.id, who: tag(pending) } };
+  const machineMem = MACHINE_MEM.has(v.rule) || (v.rule === 'memory' && (v.real || v.pressure));
+  if (!machineMem && v.rule !== 'memory' && v.rule !== 'slot') return null;
+  const order = l => [prioIdx(l), measured(l) || l.mem || 0];
+  const pool = s.leases.filter(l => l.pausable && !l.requeue && l.requeuable && !l.pauses?.some(p => p.owner) && mayYield(l, me, cfg, t) && !nearlyDone(l, hist, t))
+    .sort((a, b) => { const [x, y] = [order(a), order(b)]; return y[0] - x[0] || y[1] - x[1]; });
+  const picked = [];
+  for (const l of pool) {
+    if (picked.length >= MAX_YIELDS) break;
+    if (v.rule === 'slot' && !v.on) break;
+    if (v.rule === 'slot' && !l.res.includes(v.on)) continue;
+    picked.push(l);
+    const freed = picked.reduce((a, x) => a + (measured(x) || x.mem || 0), 0);
+    const ok = machineMem ? freed >= (me.mem || 0) : verdict({ ...s, leases: s.leases.filter(x => !picked.includes(x)) }, me, cfg, hist, t).ok;
+    if (ok) {
+      for (const x of picked) {
+        // Paused for someone or for memory, it runs again to take the signal; it's leaving anyway.
+        if (x.pausedAt) { x.pauses = []; sync(x); }
+        stopToRequeue(x, 'yield', t, { to: me.id, toWho: tag(me), toPrio: me.prio || 'normal', toEnq: me.enq, checkpoint: true });
+        logYield(x, me, v.rule, 'checkpoint', t);
+      }
+      return { asked: picked.map(x => ({ id: x.id, who: tag(x), res: x.res, prio: x.prio || 'normal' })) };
+    }
+  }
+  return null;
 }
 
 // Drop pauses whose waker is gone and resume what that frees: the lease it
@@ -245,6 +319,7 @@ export function preempt(s, me, cfg, hist, t = now()) {
 // crunch would undo the pauses it took minutes to make.
 export const WATCHER_GRACE = 60e3;
 export function settle(s, t = now(), hist = () => []) {
+  overdueYields(s, t);
   const paused = s.leases.filter(l => l.pauses || l.pausedAt);
   if (!paused.length) return;
   const ids = new Set(s.leases.map(l => l.id));
@@ -400,13 +475,26 @@ export function diskRequeue(s, cfg, t = now(), hist = []) {
 
 // Killed where it stands: SIGKILL ends a stopped process too. Its dibs run sees it end and
 // puts it back in line (src/commands.mjs requeue).
-function stopToRequeue(l, why, t) {
-  l.requeue = { at: t, why };
+// A yield (extra.checkpoint) asks first: CHECKPOINT_SIGNAL to every group, continued if paused so it
+// can act on it, and SIGKILL only once YIELD_GRACE has passed (overdueYields).
+function stopToRequeue(l, why, t, extra = {}) {
+  l.requeue = { at: t, why, ...extra };
   if (ours(l)) {
+    const groups = [...new Set([l.pgid, ...(l.stopped || []), ...(l.groups || [])].filter(Boolean))];
+    const sig = extra.checkpoint ? CHECKPOINT_SIGNAL : 'SIGKILL';
+    queued.push(() => { for (const g of groups) { stopTree(g, sig); if (extra.checkpoint) stopTree(g, 'SIGCONT'); } });
+  }
+  return { ...l };
+}
+// A job asked to checkpoint that is still there YIELD_GRACE later is ended. Called from settle.
+function overdueYields(s, t) {
+  for (const l of s.leases) {
+    if (l.requeue?.why !== 'yield' || l.requeue.killed || t - l.requeue.at < YIELD_GRACE) continue;
+    l.requeue.killed = t;
+    if (!ours(l)) continue;
     const groups = [...new Set([l.pgid, ...(l.stopped || []), ...(l.groups || [])].filter(Boolean))];
     queued.push(() => { for (const g of groups) stopTree(g, 'SIGKILL'); });
   }
-  return { ...l };
 }
 
 // Memory pressure still critical with a job already paused for it: a stopped job keeps every
@@ -467,6 +555,7 @@ const pausedBy = l => { const p = l.pauses?.find(x => x.owner); return p ? p.by 
 
 // What the board shows next to a paused lease.
 export function pauseLabel(l) {
+  if (l.requeue?.why === 'yield') return `stepping aside for ${l.requeue.toWho}`;
   if (!l.pausedAt) return '';
   if (pausedBy(l)) return `paused by ${pausedBy(l)}`;
   const by = (l.pauses || []).filter(p => p.lease != null).map(p => p.who);

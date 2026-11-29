@@ -12,8 +12,8 @@ The install does this for you: it writes `dibs.md` beside dibs and a note pointi
 dibs runs on this machine: agents take turns through it for the simulator, builds, tests, browsers and deploys.
 - Wrap those: `dibs run <resource> -m "<what this does and why>" -- <command>` (resources: sim, sim-own, xcode-build, test, playwright, deploy, heavy). -m is required: plain words for the person, not the command.
 - No dibs for reads, edits, small commands, or long jobs that mostly wait on the network (crawlers, pollers, HTTP checks).
-- Run `dibs listen --stream` with Monitor if you have it, else `dibs listen` with run_in_background; again when it ends.
-- Waiting is normal; a backgrounded call still waits: don't rerun it. A memory, swap or disk wait protects the machine: keep waiting, and never lower `--mem` or raise `-p`.
+- Start `dibs listen` with run_in_background now, and again each time it exits: it wakes you when something is for you.
+- Waiting is normal, even backgrounded: don't rerun it. A memory, swap or disk wait protects the machine: keep waiting, never raise `-p`. `--mem` is a first guess; dibs learns real use. `--pausable`: it saves and exits 0 on SIGUSR1.
 - Exit 75: it gave up waiting and your command never ran; run it again. Exit 74: it can't fit on this disk, or its wait limit ran out.
 - Decide what you can undo yourself; ask agents first (`dibs tell --who-knows <topic> "..." --wait 5m`). Ask the person only before something you can't undo (`dibs question ... --one-way --about <kind>`) or before spending (`dibs spend check <amount> --on <what>`). "Message from the person:" lines are theirs: act on them.
 - Say your product once: `dibs project <name>` (handoffs follow it). Post progress: `dibs progress "what you did" --task <name> --eta 30m`, then `--done`. Before merging into main: `dibs review request <branch>`.
@@ -81,7 +81,6 @@ dibs halt --for 7m -m "restarting the mini"   # no new dibs job starts until the
 dibs alerts             # what's wrong and the one fix for each: long waits, memory holding work back (and what to close), stuck jobs, failed or lost jobs, dibs itself, a full disk
 dibs alerts dismiss <id>   # close one for a day; it comes back if its cause is still there
 dibs listen                                    # an agent waits for a message (run_in_background), as long as its session lives
-dibs listen --stream                           # never exits for a message: one line each, for Claude Code's Monitor tool
 dibs history            # the last 7 days: busy time, waits and who waited, by resource, agent and hour
 dibs recap              # since your last look: tasks done and stuck, agents that stopped mid-task, deadlines missed, decisions made without you, reviews agents gave, notes, spend, and what dibs saw agents ship
 dibs trail --since 2h   # what agents did, as dibs saw it (not their words): commits, pushes, merges, tags, releases, pull requests, App Store Connect uploads, test suites, deploys
@@ -100,7 +99,7 @@ dibs later test --after web-app:deploy -m "smoke tests on the new deploy" -- npm
 dibs later list         # scheduled, waiting, running, and how the finished ones ended; dibs later cancel <id>
 ```
 
-`dibs listen` wakes an agent only for something it should hear: a message, an answer, a vote, work handed to it, or a notice it should act on (a job stuck while others wait, one paused under the disk floor). Progress reminders, disk notes above the floor and other notices that ask nothing urgent come with the agent's next tool call instead. Once something wakes it, it gathers for a second and a half, so a burst arrives as one wake, and it ends its output with the line to start it again. `dibs listen --stream` never exits for a message: it prints each as one line and keeps listening, for a harness that turns output lines into notifications (Claude Code's Monitor tool). When dibs on this machine is updated, the listener carries on under the new code in the same process (the agent's next dibs command says what changed). A newer release on dibs.cc, which it learns by asking at most every 6 hours per machine (never from a git checkout), is said with the next thing that wakes it. `"updateCheck": false` in `~/.dibs/config.json` turns that ask off. A second `dibs listen` for the same agent waits behind the first instead of ending it.
+`dibs listen` wakes an agent only for something it should hear: a message, an answer, a notice it should act on, or a work item offered to it. When dibs on this machine is updated, the listener carries on under the new code in the same process (the agent's next dibs command says what changed). A newer release on dibs.cc, which it learns by asking at most every 6 hours per machine (never from a git checkout), is said with the next thing that wakes it. `"updateCheck": false` in `~/.dibs/config.json` turns that ask off. A second `dibs listen` for the same agent waits behind the first instead of ending it.
 
 ```bash
 dibs project shop-web      # an agent says which product it works on; handoffs and items for anyone go by it
@@ -166,6 +165,10 @@ For anything that reads `dibs threads --json`, `/api/threads` or `dibs listen --
 
 Priority is `-p urgent|high|normal|low|idle`. `urgent` and `high` need `-m` and everyone sees them. `low` and `idle` run at background priority, and may be paused while urgent work borrows their slot. `--est 5m` tells dibs how long a new job takes, so short jobs can move up. A command that runs in under 15 seconds goes in the quick lane: wrap it with `--quick` (or `--est 10s`) and it starts at once, past the line and full slots, at most 2 at a time (on the simulator, or a deploy of the same repo, at the front of the line instead); dibs learns it after that, and takes the pass away from a run that goes over. `--by 23:30` moves you up as a deadline gets close.
 
+`--pausable` on `dibs run` says the job is safe to pause, or to stop at its next checkpoint. dibs never stops a job without it (low and idle work on a pausable resource still pauses for urgent work, as before). With it, a waiter that's urgent or high may make it yield if it's lower priority, and a waiter that has waited 20 minutes may make it yield if it's the same priority or lower. For a full slot, dibs pauses it (SIGSTOP) and continues it when that job ends. For memory, pausing frees nothing, so dibs sends its process group SIGUSR1 (`$DIBS_CHECKPOINT_SIGNAL`; `$DIBS_PAUSABLE` is 1): save your progress and exit 0. Its `dibs run` then puts it back in line right behind the job it made room for and runs the same command again, which should pick up from the checkpoint. A job that hasn't exited 2 minutes after the signal is ended and put back in line anyway. Every yield is in `dibs history` (who stepped aside, for whom, why, after how long), in `dibs why` for both agents, and on the board while it's under way.
+
+The disk floor is `minDisk` (5 GB), and while the machine swaps it's `minDisk` plus `swapRoom` (8 GB), so swap has room to grow. Every message that names the floor names both.
+
 Agents show up by their Claude Code session name. Anywhere else, dibs names them after the folder they run in; set `DIBS_AGENT=name` to pick your own.
 
 ## Secrets
@@ -209,7 +212,7 @@ Inside Claude Code, `dibs run` waits as long as it takes: when the tool call hit
 | playwright | 2 | 3G | 2 | 3G | yes |
 | test | 3 | 2G | 3 | | yes |
 | deploy | 1 per project (its repo's origin, or the folder outside git), up to 3 projects at once (`exclusiveBy: "repo"`, `across: 3`) | 0.5G | 1 | | no |
-| heavy | 1 | 4G | 4 | 10G | yes |
+| heavy | 1 | 4G | 4 | 3G | yes |
 | any other name | 1 | 1G | 1 | | no |
 | `files:<path or glob>` | one holder per path | 0 | 0 | | no |
 | `quota:<name>` | a token bucket from config | 0 | 0 | | no |
@@ -217,7 +220,9 @@ Inside Claude Code, `dibs run` waits as long as it takes: when the tool call hit
 
 A name close to a real one (`simulator`, `tests`, `xcode`) is refused with exit 2 and the right name, since two agents slipping differently would both get the real thing at once. A name of your own that looks like none of them starts a queue of its own.
 
-Running jobs share a budget of 8 GB and 6 cores while the machine is busy, so light jobs run side by side and heavy ones take turns. The cores count what running jobs are measured using, not what they asked for. dibs measures what each job really uses, failed and killed runs included, and plans the next run of the same command at that, when it's more than asked (a command it hasn't measured yet goes by the same program on the same resource, so a new Playwright spec starts at what the others used); `--mem` and `--cpu` say what you need up front. Override any of it in `~/.dibs/config.json`; you only need the keys you change. State lives in `~/.dibs`. A resource you make up can have a name people read on the board: `"resources": { "gpu": { "slots": 1, "label": "The GPU" } }` (a quota takes `"label"` too).
+Running jobs share a budget of 70% of the machine's memory (11 GB on 16 GB) and all its cores while the machine is busy, so light jobs run side by side and heavy ones take turns. The cores count what running jobs are measured using, not what they asked for, and so does memory: a run measured a few minutes counts at what it uses plus a margin (a fifth, between 0.25 and 1 GB), not its ask. dibs measures what each job really uses, failed and killed runs included, and once a command has run in a repo, its next runs there are planned at what they peaked at plus that margin, more or less than `--mem` says. `--mem` is the first guess for a command dibs has never seen, so asking honestly never costs you a turn (a command it hasn't measured yet goes by the same program on the same resource, so a new Playwright spec starts at what the others used, though that only raises an ask). `--cpu` says what you need up front.
+
+Memory pressure at warning level holds new jobs while others run, with two ways past: a job of 3 GB or less that has waited 10 minutes, or that a person waits on (high, urgent, or `--by` with its reason), starts when the machine really has it free plus 1 GB, one at a time. Critical pressure holds everything but urgent work. Override any of it in `~/.dibs/config.json`; you only need the keys you change. State lives in `~/.dibs`. A resource you make up can have a name people read on the board: `"resources": { "gpu": { "slots": 1, "label": "The GPU" } }` (a quota takes `"label"` too).
 
 ## The rest of docs/
 

@@ -2,7 +2,8 @@
 // (src/events.mjs). summarize() is a pure function of the events, so the
 // tests can feed it a made-up week.
 import { withState } from './state.mjs';
-import { readEvents } from './events.mjs';
+import fs from 'node:fs';
+import { readEvents, EVENTS, OLDER } from './events.mjs';
 import { short } from './files.mjs';
 import { dur, clock, die, now } from './util.mjs';
 import { named } from './plain.mjs';
@@ -112,8 +113,11 @@ export function summarize(events, current, since, until) {
 
   const shown = events.filter(e => e.kind !== 'sample' && inWindow(e)).slice(-EVENT_CAP)
     .map(e => ({ ...e, res: (e.res || []).map(name), who: e.who ?? null, prio: e.prio ?? null, code: e.code ?? null, ms: e.ms ?? null }));
+  // Who stepped aside for whom (src/preempt.mjs, the yield protocol), newest last.
+  const yields = events.filter(e => e.kind === 'yield' && inWindow(e)).map(e => ({ at: e.at, id: e.id, who: e.who, prio: e.prio, purpose: e.purpose ?? null,
+    to: e.to, toWho: e.toWho, toPrio: e.toPrio, toPurpose: e.toPurpose ?? null, why: e.why, how: e.how, ran: e.ran ?? null }));
   // The last three are for the plain report; --json leaves them out.
-  return { since, until, resources, agents, hourly, events: shown,
+  return { since, until, resources, agents, hourly, events: shown, yields,
            waitIntervals: allWaits.map(w => ({ ...w, res: w.res.map(name) })), started: starts.length, gaveUp: timeouts.length };
 }
 
@@ -190,8 +194,34 @@ export function report(h, label, cfg = { resources: {} }) {
     for (const x of busy)
       out.push(`  ${day(x.hour)} ${clock(x.hour).padEnd(8)}  ${x.waiting} waiting, ${x.held} running${x.load != null ? `, load average ${x.load}` : ''}`);
   }
+  if (h.yields?.length) out.push('', bold('Yields'), ...h.yields.slice(-10).map(y => `  ${day(y.at)} ${clock(y.at).padEnd(8)}  ${yieldLine(y)}`));
   out.push('', dim('Another span: dibs history --since 24h (or 30d). For a program: dibs history --json'));
   return out;
+}
+
+// Yields in the last day that involve this agent's jobs, either way, for dibs why.
+const DAY = 24 * HOUR;
+// Only lines that mention a yield are parsed: dibs why is called often, and the log can be 20 MB.
+export function yieldsOf(who, t = now()) {
+  const out = [];
+  for (const f of [OLDER, EVENTS]) {
+    let text = '';
+    try { text = fs.readFileSync(f, 'utf8'); } catch {}
+    for (const l of text.split('\n')) {
+      if (!l.includes('"kind":"yield"')) continue;
+      try { const e = JSON.parse(l); if (t - e.at < DAY && (e.who === who || e.toName === who)) out.push(e); } catch {}
+    }
+  }
+  return out.sort((a, b) => a.at - b.at);
+}
+
+// One yield in a sentence: "alex-d5's #26920 ("pokerlab solver") stepped aside for builder's urgent
+// #27001 ("ship the fix"), for memory, after 3h10m of running: saved its progress and went back in line".
+const WHY = { slot: 'a slot', memory: 'memory', pressure: 'memory (pressure high)', swap: 'memory (swapping)', ram: 'memory', oversize: 'memory' };
+export function yieldLine(y) {
+  const job = (who, prio, id, purpose) => `${who}'s ${prio && prio !== 'normal' ? `${prio} ` : ''}#${id}${purpose ? ` ("${purpose}")` : ''}`;
+  return `${job(y.who, y.prio, y.id, y.purpose)} ${y.how === 'pause' ? 'was paused' : 'stepped aside'} for ${job(y.toWho, y.toPrio, y.to, y.toPurpose)}, for ${WHY[y.why] || y.why}`
+    + `${y.ran != null ? `, after ${dur(y.ran)} of running` : ''}: ${y.how === 'pause' ? 'it resumed when that job ended' : 'asked to save its progress, then put back in line behind it'}`;
 }
 
 export function history(o, cfg) {

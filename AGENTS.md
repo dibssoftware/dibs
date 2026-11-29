@@ -60,6 +60,8 @@ Always run the suite through dibs: it spawns real processes and coordinators, an
 | `DIBS_FAKE_MEMORY` | JSON file of `{ pid: bytes }` read in place of top's MEM plus CMPRS for every process, for the memory alert's list of what to close (src/alerts.mjs) |
 | `DIBS_FAKE_UNSTOPPED` | set: the first look after a pause's first stop (src/platform.mjs unstoppedIn) reports every process in the job as not stopped yet, as on a loaded Mac where a starved low job hasn't taken the stop, so a test sees dibs raise it out of background priority and stop it again |
 | `DIBS_FAKE_WAKETIME` | when the machine last woke (ms since 1970), read in place of macOS's kern.waketime, for the grace every waiter gets after a sleep (src/state.mjs) |
+| `DIBS_YIELD_AFTER` | ms a waiter waits before it may make a `--pausable` job of its own priority yield (default 20 min, src/preempt.mjs), so a test sees a long wait in seconds |
+| `DIBS_YIELD_GRACE` | ms a `--pausable` job asked to checkpoint gets before it's ended (default 2 min), so a test sees one that ignores SIGUSR1 ended |
 | `DIBS_SAMPLE_MS` | how often leases are measured (default 10s), so a test sees a measurement quickly |
 | `DIBS_SCRATCH` | where `dibs setup scratch --check` looks for the scratch volume |
 | `DIBS_FAKE_ENOSPC` | a file: while it exists, state writes fail as ENOSPC would. It lists the steps that fail (`lock`, `state`, `notes`), or none for all |

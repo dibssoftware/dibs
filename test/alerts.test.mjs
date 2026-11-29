@@ -13,7 +13,8 @@ import { topMemory } from '../src/platform.mjs';
 const MIN = 6e4;
 const T = 2e12;
 fs.writeFileSync(path.join(HOME, 'config.json'), JSON.stringify({ minDisk: '5G', resources: { test: { slots: 1, mem: '1G', cpu: 1 }, deploy: { slots: 1, mem: '1G', cpu: 1 } } }));
-const cfg = loadConfig();
+// The stock budget before it came from the machine, which these cases are sized for.
+const cfg = { ...loadConfig(), budget: '8G' };
 const blank = () => ({ seen: {}, open: {}, resolved: [], dismissed: {}, waits: {}, ended: [], svc: {}, restarts: [], hook: [] });
 const lease = (id, o = {}) => ({ id, kind: 'run', res: ['test'], who: 'web-app', pid: 4242, pgid: 4242, cmd: 'npm test', purpose: 'unit tests', start: T - 50 * MIN, mem: G, cpu: 1, ...o });
 const waiter = (id, o = {}) => ({ id, kind: 'run', res: ['test'], who: 'api', pid: 999, cmd: 'npm test', mem: G, cpu: 1, enq: T - 15 * MIN, ...o });
@@ -25,12 +26,22 @@ test('a job waiting past 10 minutes and three times its usual wait is an alert n
   assert.ok(a, 'waited 15 min, usually nothing');
   assert.equal(a.level, 'warn', 'nobody is waiting on it in person');
   assert.match(a.title, /^api's "Running tests, not described" has waited 15 min/);
-  assert.match(a.fix, /web-app's "unit tests" has had test for 50 min\. If api's work can't wait, moving it up puts it first in line/);
+  assert.match(a.fix, /web-app's "unit tests" has had test for 50 min\. High priority moves a waiter 1 hour ahead in line, urgent 2 hours/);
   assert.equal(a.run, 'dibs boost 2 urgent -m "why"', 'the command is for agents, apart from the words');
   const usual = { ...blank(), waits: { test: [6 * MIN, 6 * MIN, 6 * MIN] } };
   assert.ok(!find(detect({ s, cfg, hist: [], m: MACHINE, t: T, st: usual }), 'wait:#2'), 'test usually takes 6 min, so 15 is under three times that');
   const due = { leases: [lease(1)], queue: [waiter(2, { prio: 'high' })] };
   assert.equal(find(detect({ s: due, cfg, hist: [], m: MACHINE, t: T, st: blank() }), 'wait:#2').level, 'urgent', 'a person waits on a high job');
+});
+
+test('a long wait for a slot says what priority does and whether dibs may stop the job in the way: only a --pausable one', () => {
+  // The person, 2026-11-28: "the other agent decides whether to stop theirs" made every fight a negotiation.
+  const s = { leases: [lease(1, { purpose: 'solver turn spots', idleSince: null, use: { mem: G, cpu: 2 } })], queue: [waiter(2)] };
+  const plain = find(detect({ s, cfg, hist: [], m: MACHINE, t: T, st: blank() }), 'wait:#2').fix;
+  assert.match(plain, /has had test for 50 min\. High priority moves a waiter 1 hour ahead in line, urgent 2 hours\. dibs doesn't stop a job not started with --pausable\./);
+  assert.doesNotMatch(plain, /decides whether/);
+  const yields = { ...s, leases: [{ ...s.leases[0], pausable: true }] };
+  assert.match(find(detect({ s: yields, cfg, hist: [], m: MACHINE, t: T, st: blank() }), 'wait:#2').fix, /It was started with --pausable: for urgent or high work, dibs pauses it, or has it save its progress and step aside/);
 });
 
 test("with a deploy per project, the fix names the deploy of this job's own project", () => {
@@ -129,7 +140,7 @@ test('an alert shows once, keeps when it started, and says when it resolved', ()
 test('disk under the floor and a service that is down are urgent, each with what fixes it', () => {
   const st = { ...blank(), svc: { throttle: { what: 'moves hot work outside dibs to background priority', running: false, runs: 3, exit: 78 } } };
   const found = detect({ s: { leases: [], queue: [] }, cfg, hist: [], m: { ...MACHINE, diskFree: 2 * G }, t: T, st });
-  assert.match(find(found, 'disk').title, /^Free disk is 2\.0 GB, under the 5\.0 GB dibs keeps free, so only jobs that write next to nothing start; the rest wait for room/);
+  assert.match(find(found, 'disk').title, /^Free disk is 2\.0 GB, and dibs keeps 5\.0 GB free, 8\.0 GB while the machine swaps, so only jobs that write next to nothing start; the rest wait for room/);
   const svc = find(found, 'service:throttle');
   assert.equal(svc.level, 'urgent');
   assert.match(svc.title, /throttle service isn't running \(it last exited with code 78\)/);

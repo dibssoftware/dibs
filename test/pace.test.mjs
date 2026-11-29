@@ -29,14 +29,20 @@ test('the three paces on a 10-core 16 GB Mac', () => {
 });
 
 test('a pace sets the knobs, and a knob someone changed in config.json wins over it', () => {
-  // A file dibs wrote holds every stock value: those don't count as choices.
-  fs.writeFileSync(paths.config, JSON.stringify({ ...DEFAULT_CONFIG, pace: 'quiet', cores: 3, maxLoad: 7 }));
+  // A file dibs wrote holds every stock value: those don't count as choices. Older ones wrote the
+  // budget and cores too (8G and 6), which count as stock; newer ones leave them out.
+  const { budget, cores, ...stock } = DEFAULT_CONFIG;
+  fs.writeFileSync(paths.config, JSON.stringify({ ...stock, budget: '8G', pace: 'quiet', cores: 3, maxLoad: 7 }));
   const c = withMachine({ cores: 10, memTotal: 16 * G }, loadConfig);
   assert.equal(c.cores, 3);
   assert.equal(c.maxLoad, 7);
   assert.equal(c.budget, '6.5G');
   assert.equal(c.coolLoad, 5);
   assert.equal(c.roomyLoad, 0);
+  // The person's 11G and 10 cores on a 16 GB, 10-core Mac match today's stock, but a file only holds them if someone set them.
+  fs.writeFileSync(paths.config, JSON.stringify({ ...stock, pace: 'max', budget: '11G', cores: 10 }));
+  const mine = withMachine({ cores: 10, memTotal: 16 * G }, loadConfig);
+  assert.deepEqual([mine.budget, mine.cores], ['11G', 10], 'kept over max pace\'s 12G and 15');
   fs.rmSync(paths.config);
 });
 

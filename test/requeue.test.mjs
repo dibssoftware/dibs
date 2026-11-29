@@ -84,6 +84,7 @@ const GATED = ['sh', '-c', 'echo start; while [ ! -f gate ]; do sleep 0.1; done;
 
 test('a job running far past its booking while swap fills the disk is stopped, and runs again booked at what it used, even as the only job', async t => {
   const home = tmp(t), dir = tmp(t, 'job');
+  fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ budget: '8G' }));
   // What the job's processes really use, as measuring reads it.
   const foot = path.join(home, 'footprint.json');
   fs.writeFileSync(foot, '{}');
@@ -118,11 +119,12 @@ test('a command that used more than it asks for is booked at what it used, silen
   try { msgs = JSON.parse(fs.readFileSync(path.join(home, 'messages.json'), 'utf8')).messages.filter(m => m.kind === 'notice'); } catch {}
   assert.deepEqual(msgs, [], "dibs's bookkeeping, not the agent's business (6 of 35 notices on 2026-11-03)");
   const e = events(home).find(x => x.kind === 'sized');
-  assert.deepEqual([e?.key, e?.mem, e?.cpu, e?.asked, e?.askedCpu], ['test|true', 6 * G, 6, 3 * G, 3]);
+  // 6 GB used, plus the margin (a fifth, at most a gigabyte).
+  assert.deepEqual([e?.key, e?.mem, e?.cpu, e?.asked, e?.askedCpu], ['test|true', 7 * G, 6, 3 * G, 3]);
 });
 
 test('far past its booking means 4 GB over and twice it, or over the whole budget; a job stopped for it once is not stopped again', () => {
-  const cfg = loadConfig();   // budget 8G
+  const cfg = { ...loadConfig(), budget: '8G' };
   const at = (mem, used) => ({ mem, use: { mem: used } });
   assert.equal(overBooked(at(2 * G, 5 * G), cfg), false, 'under 4 GB over');
   assert.equal(overBooked(at(5 * G, 9.5 * G), cfg), true, 'over the budget');

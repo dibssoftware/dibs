@@ -47,18 +47,19 @@ test('a job using more than it asked for is flagged on the board, and its next r
   // How far into the run it reached that, so a later run past it is known to be done growing (schedule.mjs pastPeak).
   assert.ok(last.peakIn > 0 && last.peakIn <= last.dur, JSON.stringify(last));
 
-  const when = sync(h, ['when', 't', '--', ...JOB], opts);
-  assert.match(flat(when.out), /used up to 6\.0 GB of memory \(it asks for 0\.1 GB\) in recent runs, so dibs plans for that/);
-  assert.equal(JSON.parse(sync(h, ['when', 't', '--json', '--', ...JOB], opts).out).mem, 6 * G);
+  // Asked from the same project: what a command used in one repo says nothing about another.
+  const when = sync(h, ['when', 't', '--', ...JOB], { ...opts, cwd });
+  assert.match(flat(when.out), /used up to 6\.0 GB of memory in recent runs \(it asks for 0\.1 GB\), so dibs plans for 7\.0 GB/);
+  assert.equal(JSON.parse(sync(h, ['when', 't', '--json', '--', ...JOB], { ...opts, cwd }).out).mem, 7 * G, 'what it used plus the margin');
 
   fs.rmSync(path.join(cwd, 'stop'));
   const again = bg(t, h, ['run', '-m', 'check how dibs handles this', 't', '--', ...JOB], { ...opts, cwd });
   await until(() => board(h, opts).held[0]?.pgid);
   const l = board(h, opts).held[0];
-  assert.equal(l.mem, 6 * G);
+  assert.equal(l.mem, 7 * G);
   assert.equal(l.asked, 0.1 * G);
-  assert.match(sync(h, ['--detail'], opts).out, /\[uses ~6\.0G \(asked 0\.1G\)\]/);
-  assert.match(sync(h, ['--detail'], opts).out, /handed out: memory 6\.0G/);
+  assert.match(sync(h, ['--detail'], opts).out, /\[planned at ~7\.0G \(asked 0\.1G\)\]/);
+  assert.match(sync(h, ['--detail'], opts).out, /handed out: memory 7\.0G/);
   fs.writeFileSync(path.join(cwd, 'stop'), '');
   assert.equal(await again.done, 0);
   // dibs learns it silently: the run itself says nothing about it (it came on every merge, 2026-11-03), the history has it.
@@ -76,8 +77,8 @@ test('a run that fails, or whose dibs is killed, still teaches its size: the nex
   await until(() => board(h, opts).held[0].use?.mem === 6 * G);
   fs.writeFileSync(path.join(cwd, 'stop'), '');
   assert.equal(await job.done, 3);
-  const planned = () => JSON.parse(sync(h, ['when', 't', '--json', '--mem', '1G', '--', ...FAIL], opts).out).mem;
-  assert.equal(planned(), 6 * G, 'learned from a failed run, and it wins over a smaller --mem');
+  const planned = () => JSON.parse(sync(h, ['when', 't', '--json', '--mem', '1G', '--', ...FAIL], { ...opts, cwd }).out).mem;
+  assert.equal(planned(), 7 * G, 'learned from a failed run, plus the margin, and it wins over a smaller --mem');
   const hist = () => fs.readFileSync(path.join(h, 'history.jsonl'), 'utf8').trim().split('\n').map(l => JSON.parse(l));
   assert.equal(hist().at(-1).failed, true);
   assert.equal(typical(hist(), hist().at(-1).key), null, "a failed run's time isn't a run time");
@@ -92,7 +93,7 @@ test('a run that fails, or whose dibs is killed, still teaches its size: the nex
   process.kill(board(h, opts).held[0].pid, 'SIGKILL');
   await until(() => !board(h, opts).held.length);
   assert.equal(hist().at(-1).mem, 7 * G);
-  assert.equal(JSON.parse(sync(h, ['when', 't', '--json', '--', ...KILLED], opts).out).mem, 7 * G);
+  assert.equal(JSON.parse(sync(h, ['when', 't', '--json', '--', ...KILLED], { ...opts, cwd }).out).mem, 8 * G);
 });
 
 test('a command never measured is planned at what its family used: the same resources and program', () => {
@@ -112,7 +113,7 @@ test('a command never measured is planned at what its family used: the same reso
 
 test('a command that has used more than the whole budget is planned at the budget, and the board says so', async t => {
   const { h, foot, opts } = setup(t);
-  fs.writeFileSync(path.join(h, 'config.json'), JSON.stringify({ budget: '11G', roomyMemFree: 101, resources: { t: { slots: 2, mem: '0.1G', cpu: 1 } } }));
+  fs.writeFileSync(path.join(h, 'config.json'), JSON.stringify({ budget: '11G', cores: 6, roomyMemFree: 101, resources: { t: { slots: 2, mem: '0.1G', cpu: 1 } } }));
   fs.writeFileSync(path.join(h, 'history.jsonl'), JSON.stringify({ key: `t|${commandKey(JOB)}`, dur: 60e3, who: 'past', at: Date.now() - 6e4, fit: true, mem: 14 * G, cpu: 8 }) + '\n');
   const cwd = tmp(t, 'job');
   assert.match(sync(h, ['when', 't', '--', ...JOB], opts).out.replace(/\s+/g, ' '),
@@ -137,9 +138,11 @@ test('a command that has used more than the whole budget is planned at the budge
 test('a planned size is capped at the budget only when what it learned is over the budget', () => {
   const h = mems => mems.map(mem => ({ key: 'k', dur: 1000, fit: true, mem, cpu: 1 }));
   const cfg = { ...DEFAULT_CONFIG, cores: 6, budget: '11G' };
-  assert.deepEqual(sized({ mem: 4 * G, cpu: 3, disk: 0 }, h([14 * G]), 'k', cfg), { mem: 11 * G, cpu: 3, disk: 0, asked: 4 * G, usual: 14 * G });
-  assert.deepEqual(sized({ mem: 4 * G, cpu: 3, disk: 0 }, h([9 * G]), 'k', cfg), { mem: 9 * G, cpu: 3, disk: 0, asked: 4 * G });
-  assert.deepEqual(sized({ mem: 12 * G, cpu: 3, disk: 0 }, h([14 * G]), 'k', cfg), { mem: 14 * G, cpu: 3, disk: 0, asked: 12 * G }, 'asking for more than the budget is the asker\'s call');
+  const own = { learnedMem: true };
+  assert.deepEqual(sized({ mem: 4 * G, cpu: 3, disk: 0 }, h([14 * G]), 'k', cfg), { mem: 11 * G, cpu: 3, disk: 0, asked: 4 * G, usual: 14 * G, used: 14 * G, ...own });
+  assert.deepEqual(sized({ mem: 4 * G, cpu: 3, disk: 0 }, h([9 * G]), 'k', cfg), { mem: 10 * G, cpu: 3, disk: 0, asked: 4 * G, used: 9 * G, ...own }, 'what it used plus the margin');
+  // Its runs say what it takes, whatever it asked: a bigger ask doesn't make it never fit.
+  assert.deepEqual(sized({ mem: 12 * G, cpu: 3, disk: 0 }, h([14 * G]), 'k', cfg), { mem: 11 * G, cpu: 3, disk: 0, asked: 12 * G, usual: 14 * G, used: 14 * G, ...own });
 });
 
 test('a job within what it asked for is not flagged', async t => {
@@ -264,8 +267,12 @@ test('the learned size comes from the last five measured runs, never more than t
   assert.equal(learned([{ key: 'k', dur: 1000 }], 'k'), null, 'runs from before measuring teach nothing');
   assert.equal(learned([{ key: 'k', dur: 1000, fit: true, mem: 9 * G, cpu: 40 }], 'k', 6).cpu, 6, 'cores capped at what dibs hands out');
   const cfg = { ...DEFAULT_CONFIG, cores: 6 };
-  assert.deepEqual(sized({ mem: 2 * G, cpu: 3, disk: 0 }, h([5 * G]), 'k', cfg), { mem: 5 * G, cpu: 3, disk: 0, asked: 2 * G });
-  assert.deepEqual(sized({ mem: 8 * G, cpu: 3, disk: 0 }, h([5 * G]), 'k', cfg), { mem: 8 * G, cpu: 3, disk: 0 }, 'asking for more is kept');
+  assert.deepEqual(sized({ mem: 2 * G, cpu: 3, disk: 0 }, h([5 * G]), 'k', cfg), { mem: 6 * G, cpu: 3, disk: 0, asked: 2 * G, used: 5 * G, learnedMem: true });
+  // The person, 2026-11-28: honest agents waited longer, since dibs planned around the --mem they declared.
+  assert.deepEqual(sized({ mem: 8 * G, cpu: 3, disk: 0 }, h([5 * G]), 'k', cfg), { mem: 6 * G, cpu: 3, disk: 0, asked: 8 * G, used: 5 * G, learnedMem: true }, 'a bigger ask gives way to what it used too');
+  // Borrowed from its family, a size only raises an ask.
+  const fam = [{ key: 'test|npx vitest / run a.test.ts', dur: 1000, fit: true, mem: 1 * G, cpu: 1 }];
+  assert.deepEqual(sized({ mem: 4 * G, cpu: 3, disk: 0 }, fam, 'test|npx vitest / run b.test.ts', cfg), { mem: 4 * G, cpu: 3, disk: 0 });
 });
 
 // A lease that names a process that isn't its own (pgstart doesn't match), so nothing is ever signalled.

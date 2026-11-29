@@ -11,7 +11,8 @@ import { learned } from '../src/measure.mjs';
 
 const T = 1_000_000_000_000;
 // roomyMemFree over 100 means the machine never counts as roomy, so the budgets always apply.
-const cfg = { ...DEFAULT_CONFIG, roomyMemFree: 101, resources: { ...DEFAULT_CONFIG.resources } };
+// The stock numbers before they came from the machine (8G, 6 cores), which these cases are sized for.
+const cfg = { ...DEFAULT_CONFIG, budget: '8G', cores: 6, roomyMemFree: 101, resources: { ...DEFAULT_CONFIG.resources } };
 let n = 0;
 const q = (o = {}) => ({ id: ++n, res: ['sim'], mem: 1 * G, cpu: 1, disk: 0, pid: 1, who: `a${n}`, enq: T, key: 'k', ...o });
 const lease = (o = {}) => ({ id: ++n, res: ['sim'], mem: 1 * G, cpu: 1, kind: 'run', pid: 1, who: 'h', start: T, key: 'k', ...o });

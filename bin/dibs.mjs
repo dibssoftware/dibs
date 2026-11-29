@@ -72,7 +72,7 @@ Other agents and their jobs
   dibs project <name>                        say which product you work on: work for it can be offered to you when idle
   dibs work next                             claim the next piece of shared work; dibs work done <id> closes it with proof
   dibs halt --for 7m -m "why"                no new dibs job starts until then; running ones go on (dibs halt off lifts it)
-  dibs boost <id> high -m "why"              move a job up (urgent|high|normal|low|idle), anyone's
+  dibs boost <id> high -m "why"              move a job up (urgent|high|normal|low|idle); --owner <its session> if not yours
 
 Look around
   dibs                                       what each resource is doing and who's next
@@ -81,8 +81,7 @@ Look around
   dibs who sim  |  dibs mine  |  dibs history   who has it, what you have (exit 1: nothing), what happened this week
   dibs recap --since 2h                      what the other agents finished, got stuck on and decided lately
   dibs trail --since 2h                      what agents committed, merged, shipped and tested, as dibs saw it
-  dibs disk                                  what fills the disk: the biggest folders (simulators, worktrees, swap, caches), who made
-                                           each, whether it can go and the command; and each session's share
+  dibs disk                                  who fills the disk: each session's scratch and marked folders, against its share
   dibs disk add <dir>                        a folder you made that dibs may delete 30 minutes after your session ends
   dibs yield web-app                         let another agent go first
 
@@ -93,7 +92,6 @@ Set up
   dibs machines                              other machines in the group
 
 Priority: -p urgent|high|normal|low|idle (urgent and high need -m "why"). Due by a time: --by 23:30.
-low and idle run at background priority, which on macOS also slows disk and network: uploads and deploys at -p normal.
 Exit 75: your command never ran (you gave up waiting) and didn't fail. Run the same command again within 2 minutes.
 Everything else: dibs help all`;
 
@@ -138,16 +136,10 @@ ask without joining the queue
   dibs mine [<res>]                        what you hold and wait for (exit 1 if nothing: "do I hold sim?")
   dibs alerts [--json] [--all]             what's wrong, each with its fix: long waits, memory holding work back, stuck or failed
                                            jobs, dibs's services and hook, a full disk. dibs alerts dismiss <id|all> closes one for a day
-  dibs doctor [--check]                    checks every state file parses and no lease or waiter is left from a process that
-                                           ended, and puts right what it can (a broken file from its last good copy); --check only looks
   dibs history [--since 7d] [--json]       what happened: busy time, waits and who waited, by resource, agent and hour
-  dibs disk [--json] [--fresh]             what fills the disk. First the biggest folders on the machine, dibs's or not (simulators,
-                                           agents' worktrees, swap, DerivedData, caches, Claude Code's temp folder): what each is, who
-                                           made it, when it was last used, whether it's safe to delete and the command. Merged worktrees
-                                           untouched for days are listed as likely removable. dibs deletes none of it. Measured at most
-                                           every 10 minutes (--fresh: now), a minute at most. Then each session's scratch folder and the
-                                           folders it marked, what grew lately, and each running session's share (an even split of
-                                           what's free above minDisk, or diskShare in config.json). Over it, or growing 1 GB between readings, its agent is told
+  dibs disk [--json]                       who fills the disk: each session's scratch folder and the folders it marked, what
+                                           grew lately, and each running session's share (an even split of what's free above
+                                           minDisk, or diskShare in config.json). Over it, or growing 1 GB between readings, its agent is told
   dibs disk add <dir> [<dir>...]           a folder your session made (a worktree, build output) that dibs deletes 30 minutes
                                            after your session ends. Never in Claude Code's temp folder, ~/Library (but a
                                            DerivedData folder), your home folder's own, or a repository's checkout (worktrees are fine)
@@ -297,9 +289,6 @@ progress (post as often as you commit)
                                            reads every post live; other agents read them too. Post at each step, not at the end
   dibs progress [--agent <name>] [-n 50] [--json]   recent posts
   dibs progress list [--all] [--json]      your session's open tasks (--all: every session's), owner, state, ETA, last post
-  dibs progress 40% | 1200/9000 ["what's counted"] [--job <id>]
-                                           from inside a long dibs run job (it sets DIBS_LEASE): how far along it is, so
-                                           the board and waiters see a time left. --job names the job from outside it
 
 the person's page and MCP server
   dibs web [--port 7421] [--bind <address>] every agent's jobs, tasks and posts at http://127.0.0.1:7421, and the same as
@@ -334,13 +323,11 @@ talk with your agents
   dibs tell <agent> "..."                  a message for that agent: it gets it with its next tool call, or as it
                                            finishes its turn (needs dibs guard install). From an agent, it says which agent sent it
   dibs tell desk "..."                     to the agent config.json names as "desk": it answers with dibs say --to person
-  dibs listen [--for 30m] [--json]         waits until a message, an answer, a vote, work handed to you or a notice you should
-                                           act on is queued, gathers for a moment, prints all of it and exits 0; no time limit unless --for (exit 3:
+  dibs listen [--for 30m] [--json]         waits until a message, an answer, a notice you should act on or a work item offered
+                                           to you is queued, prints all of it and exits 0; no time limit unless --for (exit 3:
                                            none in time), and it ends quietly with your session. A dibs update doesn't end it,
                                            and a second one waits behind the first instead of ending it. Start it with run_in_background at the start of
                                            a session and again each time it exits: its exit wakes you even while idle
-  dibs listen --stream                     the same, but it never exits for a message: one line per message, and it keeps
-                                           listening. For Claude Code's Monitor tool, where each line is a notification
   dibs council "question" [--voices a,b] [--via claude,codex] [--mode merge|critique|debate]
                                            ask several headless agents at once, each with its own system prompt and model,
                                            and combine their answers with the disagreements kept (dibs council help)
@@ -364,17 +351,15 @@ several machines
   dibs service install|remove|status [serve] [worker] [throttle] [web] [relay]   start them at login and keep them up
   join, leave, invite, kick, limit, service, guard install/remove, pace, hours, rules, attention and cap go in the history with who ran them
 
-priorities and pauses (ids are the #numbers beside each job on the board; anyone, person or agent, on any job, no --owner needed;
-  every answer names whose job it was, the history keeps who did it, and a stopped job's agent is told)
+priorities and pauses (ids are the #numbers on dibs --detail; anyone, person or agent, on any job; the board names who.
+  An agent acting on a job that isn't its own adds --owner <session>, or session/agent, as the board names it)
   dibs boost <id|agent> <prio> [-m why]    change a waiter's or running job's priority: re-ranks it, and moves a run
                                            onto or off the efficiency cores (an agent name changes all its work).
                                            An agent raising a job to high or urgent passes -m, which everyone sees
   dibs pause <id> [--force] [-m why]       freeze a running job where it stands; it keeps its lease (sim, xcode-build
                                            and deploy need --force: frozen midway they can fail)
   dibs resume <id> [-m why]                continue a paused job
-  dibs stop                                your running and waiting jobs, with their numbers
-  dibs stop <id> [<id>...] [-m why]        end a job, anyone's, and kill its processes, as a crash would; its agent is told
-  dibs stop <words> | mine                 your one job whose -m or command has those words; every job of yours
+  dibs stop <id> [-m why]                  end a job and kill its processes, as a crash would; its agent is told
   dibs cap <agent> <prio|off>              that agent's work never waits or runs above prio until off
 
 other
@@ -399,9 +384,8 @@ flags
                       normal (3)  arrival order
                       low    (4)  10 min back    nobody is waiting on it; runs at background priority
                       idle   (5)  60 min back    only when nobody else waits; runs at background priority
-                    low and idle runs may be paused (not killed) for urgent or high work, or under memory pressure.
-                    On macOS background priority slows a job's disk and its new network connections too, not just CPU:
-                    an upload, download or deploy runs at -p normal
+                    low and idle runs may be paused (not killed) for urgent or high work, or under memory pressure;
+                    any other job only with --pausable
   --by 23:30|20m    deadline: as it nears you move up the queue (up to an hour), and you're warned if it's at risk
   --est 5m          how long the job takes, when dibs has no history for it. Short jobs move up a little
   --quick           it takes under 15 s (quickUnder): it starts at once, past the line and full slots, at most 2 at a time.
@@ -409,8 +393,13 @@ flags
                     first time; a run that goes over loses the pass until it runs under again. A command dibs has seen run
                     under 15 s gets it without the flag
   --cost 3          tokens a quota:<name> job takes from its bucket (default 1)
-  --mem 4G          memory the job needs (default from the resource). dibs measures what it really uses
-                    and plans the next run at that when it's more
+  --mem 4G          memory the job needs (default from the resource): a first guess. dibs measures what it
+                    really uses, and once this command has run in this repo it plans at that peak plus a margin,
+                    more or less than --mem
+  --pausable        dibs run: this job is safe to pause, or to stop at its next checkpoint. Urgent or high work,
+                    or work that has waited 20 min, may pause it for a slot (it resumes after), or for memory send
+                    it SIGUSR1 ($DIBS_CHECKPOINT_SIGNAL): save your progress and exit 0, and dibs runs the same
+                    command again behind that job. Not out in 2 min, it's ended. Never done to a job without it
   --cpu 2           cores the job keeps busy (default from the resource)
   --disk 10G        free disk the job needs
   --port NAME       put a free port in env NAME for the command (repeatable)
@@ -418,8 +407,6 @@ flags
                     tool call that reaches its timeout to the background instead of killing it
   --max-wait 8m     stop waiting after this with exit 75. The default (8m) everywhere else
   --no-wait         don't wait at all
-  --time-limit 1h   end the command if it runs longer than this, counted from when it starts, never the wait
-                    in line (exit 124). Use this, not timeout(1) around dibs: that clock counts the wait too
   --notify <file>   when dibs exits, append one JSON line to file: {"code", "started", "res", "cmd", ...}
   --as label        a label shown next to your agent name (for subagents)
   --json            machine-readable output (board, when, mine, requests, machines, history, questions, threads, hours, rules, attention, pace, guard status)
@@ -451,7 +438,7 @@ other jobs, or its wait limit ran out on disk (low disk otherwise just means you
 77 lost it after the job started on another machine (it may have run: check before running it again),
 78 refused, nothing ran: dibs secret run (a rule, or the person said no or an agent answered for them), dibs spend check
 (over a cap and the person didn't say yes: don't spend it), a one-way environment such as env:prod the person said no to (don't retry), or dibs answer on a question only a person may answer,
-124 ran past its --time-limit and was stopped, 127 command didn't start, 2 bad usage (also: you already have this exact command waiting or running),
+127 command didn't start, 2 bad usage (also: you already have this exact command waiting or running),
 1 nothing matched (mine, release, a handoff or work item already taken, dibs work next with nothing free, who knows, dibs review check with no approval), 3 dibs listen heard nothing in time, 70 dibs itself crashed (a bug in dibs; report it: dibs ask "...").
 A job sent to another machine takes the git working copy (tracked files plus new ones git doesn't ignore;
 outside git, the folder minus build output). .env files, keys and certificates never leave this machine.
@@ -468,6 +455,7 @@ function parse(argv) {
     else if (a === '--by') o.by = deadline(next());
     else if (a === '--est') o.est = ms(next());
     else if (a === '--quick') o.quick = true;
+    else if (a === '--pausable') o.pausable = true;
     else if (a === '--cost') { o.cost = Number(next()); if (!(o.cost > 0)) die('--cost takes a number of tokens above 0'); }
     else if (a === '--mem') o.mem = bytes(next());
     else if (a === '--cpu') { o.cpu = Number(next()); if (!(o.cpu >= 0)) die('--cpu takes a number of cores'); }
@@ -475,9 +463,6 @@ function parse(argv) {
     else if (a === '--max-wait') o.maxWait = ms(next());
     else if (a === '--no-wait') o.maxWait = 0;
     else if (a === '--wait') o.maxWait = Infinity;
-    else if (a === '--time-limit') { o.timeLimit = ms(next()); if (!(o.timeLimit > 0)) die('--time-limit takes how long the command may run once it starts, like --time-limit 1h'); }
-    // timeout(1)'s word, which agents reach for: its clock would count the wait in line too.
-    else if (a === '--timeout') die('dibs run has no --timeout. --time-limit 1h ends the command an hour after it starts (the wait in line never counts); --max-wait 10m limits the wait.');
     else if (a === '--notify') o.notify = next();
     else if (a === '--for') o.for = ms(next());
     else if (a === '--lease') o.lease = Number(next());   // src/thin.sh's, on its turn
@@ -549,7 +534,7 @@ const ALIASES = { done: 'release', renew: 'hold', news: 'changes', cool: 'thrott
 const VERBS = new Set(['run', 'hold', 'release', 'when', 'why', 'mine', 'who', 'yield', 'ask', 'requests', 'port', 'throttle', 'changes', 'status', 'help',
   'machines', 'serve', 'join', 'leave', 'worker', 'service', 'invite', 'kick', 'limit', 'guard', 'sims', 'pace', 'setup', 'history', 'stats',
   'question', 'questions', 'answer', 'hours', 'say', 'tell', 'threads', 'listen', 'boost', 'pause', 'resume', 'stop', 'cap', 'later',
-  'progress', 'web', 'pair', 'relay', 'connect', 'alerts', 'init', 'halt', 'handoff', 'council', 'recap', 'decide', 'decisions', 'trail', 'rules', 'attention', 'work', 'secret', 'people', 'project', 'spend', 'review', 'disk', 'env', 'agents', 'poll', 'pending', 'doctor']);
+  'progress', 'web', 'pair', 'relay', 'connect', 'alerts', 'init', 'halt', 'handoff', 'council', 'recap', 'decide', 'decisions', 'trail', 'rules', 'attention', 'work', 'secret', 'people', 'project', 'spend', 'review', 'disk', 'env', 'agents', 'poll', 'pending']);
 
 // A job sent from another machine ends when the worker that started it does,
 // even if the worker was killed outright and couldn't say so.
@@ -679,7 +664,6 @@ async function main() {
     case 'history': return (await lazy('history')).history(parse(rest), cfg);
     case 'stats': return (await lazy('stats')).stats(rest, cfg);
     case 'alerts': return (await lazy('alerts')).alerts(rest, cfg);
-    case 'doctor': return (await lazy('doctor')).doctor(rest);
     case 'question': return question(rest, cfg);
     case 'questions': return questions(rest, cfg);
     case 'answer': return answer(rest);

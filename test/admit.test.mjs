@@ -220,7 +220,7 @@ test('while the machine swaps, new work below urgent keeps swapRoom of disk free
   const v = judge(s, me, cfg({ maxSwap: null }), { swapUsed: 8.4 * G, swapGrowth: 1 * G, diskFree: 7 * G });
   assert.equal(v.rule, 'swaproom');
   assert.equal(v.need, 8 * G);
-  assert.match(v.why, /disk: 7\.0G free, and while the machine swaps \(8\.4G of swap\) dibs keeps 8\.0G free before starting anything new, so swap has room to grow \(swapRoom 3\.0G\)/);
+  assert.match(v.why, /disk: 7\.0 GB free\. dibs keeps 5\.0 GB free, 8\.0 GB while the machine swaps, and the machine is swapping now \(8\.4 GB of swap\), so nothing new starts until 8\.0 GB is free/);
   assert.equal(judge(s, me, cfg(), { swapUsed: 2 * G, swapGrowth: 1 * G, diskFree: 7 * G }).rule, 'swaproom', 'under maxSwap, but growing');
   assert.equal(judge(s, me, cfg(), { swapUsed: 2 * G, diskFree: 7 * G }).ok, true, 'a little swap, not growing: not swapping');
   assert.equal(judge(s, me, cfg(), { swapUsed: 8.4 * G, diskFree: 9 * G }).ok, true, 'room enough');
@@ -260,7 +260,8 @@ test('when the machine has held every waiter back for 10 minutes, the smallest a
   assert.equal(judge(s, big, cfg(), swap).rule, 'swaproom', 'only the smallest');
   assert.equal(judge(s, slow, cfg(), swap).ok, false, 'the same size: the shorter one');
   assert.equal(judge(s, small, cfg(), { swapUsed: 6 * G, swapGrowth: 1.2 * G }).breaker, true, 'held for swap growing');
-  assert.equal(judge(s, small, cfg(), { vmPressure: 1 }).breaker, true, 'held for memory pressure at warning');
+  // At warning pressure a small job that has waited 10 minutes goes on its own, with the machine's room (easesPast).
+  assert.equal(judge(s, small, cfg(), { vmPressure: 1 }).eased, true, 'held for memory pressure at warning');
   assert.equal(judge(s, small, cfg(), { vmPressure: 2 }).rule, 'pressure', 'never under critical pressure');
   assert.equal(judge({ leases: [lease({ start: T - 5 * MIN, gated: true })], queue: [big, slow, small] }, small, cfg(), swap).rule, 'swaproom', 'something started 5 min ago');
   assert.equal(judge({ ...s, lastStart: T - 5 * MIN }, small, cfg(), swap).rule, 'swaproom', 'something started and ended 5 min ago');
@@ -297,7 +298,7 @@ test('a measured run books what it uses now: an idle one only that, a busy one t
   const idle = lease({ mem: 6 * G, use: { mem: 1 * G }, peak: { mem: 5.5 * G }, peakAt: Date.now() - 5 * MIN, idleSince: Date.now() - 7 * MIN });
   const busy = lease({ mem: 6 * G, use: { mem: 2 * G }, peak: { mem: 5 * G }, peakAt: Date.now() - 4 * MIN });
   assert.equal(memUsed({ leases: [idle], queue: [] }), 1 * G, 'idle: what it holds');
-  assert.equal(memUsed({ leases: [busy], queue: [] }), 3 * G, 'busy: what it uses plus 1 GB');
+  assert.equal(memUsed({ leases: [busy], queue: [] }), 2.4 * G, 'busy: what it uses plus a fifth');
   assert.equal(memUsed({ leases: [{ ...busy, peakAt: Date.now() - 30e3 }], queue: [] }), 6 * G, 'still climbing: what it was planned at');
   assert.equal(memUsed({ leases: [{ ...busy, use: undefined, peakAt: undefined }], queue: [] }), 6 * G, 'not measured yet: what it was planned at');
   assert.equal(memUsed({ leases: [{ ...busy, use: { mem: 7 * G } }], queue: [] }), 8 * G, 'over its plan: what it uses, plus the margin');
@@ -451,9 +452,9 @@ test('the real CLI: short of disk for swap, the wait and the board say so in wor
   await until(() => board(h).held.length === 1);
   const r = sync(h, ['run', '-m', 'check how dibs handles this', 'test', '--no-wait', '--', 'true'], { ...swap, agent: 'b' });
   assert.equal(r.code, 75, r.err);
-  assert.match(flat(r.err), /Waiting for more free disk for swap to grow into \(7\.0 GB free; while this machine swaps, dibs starts nothing new until 8\.0 GB is free/);
-  assert.match(flat(sync(h, [], swap).out), /short of disk for swap to grow into.*Nothing new starts until 8\.0 GB of disk is free for swap to grow into\. Keep waiting: raising the priority is not the fix/s);
-  assert.match(sync(h, ['--detail'], swap).out, /disk for swap: disk: 7\.0G free/);
+  assert.match(flat(r.err), /Waiting for more free disk \(7\.0 GB free; dibs keeps 5\.0 GB free, 8\.0 GB while the machine swaps, and it's swapping now, so nothing new starts until 8\.0 GB is free/);
+  assert.match(flat(sync(h, [], swap).out), /short of disk for swap to grow into.*Nothing new starts until 8\.0 GB of disk is free \(7\.0 GB now; dibs keeps 5\.0 GB free, 8\.0 GB while the machine swaps, and it's swapping now\)\. Keep waiting: raising the priority is not the fix/s);
+  assert.match(sync(h, ['--detail'], swap).out, /disk for swap: disk: 7\.0 GB free/);
   const drain = { env: { DIBS_FAKE_MACHINE: JSON.stringify({ ...MACHINE, swapUsed: 0, swapGrowth: 0, diskFree: 9 * G, diskDrain: 4 * G }) } };
   const rd = sync(h, ['run', '-m', 'check how dibs handles this', 'test', '--no-wait', '--', 'true'], { ...drain, agent: 'b' });
   assert.equal(rd.code, 75, rd.err);

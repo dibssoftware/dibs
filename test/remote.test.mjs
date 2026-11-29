@@ -306,7 +306,7 @@ test('one size for a job everywhere: a pool simulator comes on top of --mem, nev
   assert.deepEqual(jobSize(DEFAULT_CONFIG, ['sim-own']), { mem: 3 * G, cpu: 2, disk: 6 * G });
   assert.equal(jobSize(DEFAULT_CONFIG, ['sim-own'], { mem: G }).mem, 3 * G);   // 1G of its own plus a 2G simulator
   assert.equal(jobSize(DEFAULT_CONFIG, ['test'], { mem: G }).mem, G);
-  assert.deepEqual(jobSize(DEFAULT_CONFIG, ['test', 'heavy'], { cpu: 1 }), { mem: 4 * G, cpu: 1, disk: 10 * G });
+  assert.deepEqual(jobSize(DEFAULT_CONFIG, ['test', 'heavy'], { cpu: 1 }), { mem: 4 * G, cpu: 1, disk: 3 * G });
 });
 
 test('dibs machines shows this machine before its worker checks in, with when the coordinator started', async t => {
