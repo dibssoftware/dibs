@@ -631,7 +631,8 @@ async function main() {
   }
   if (verb !== 'init') {
     await npmNotes();
-    (await lazy('notes')).keep();
+    // Not a thin waiter getting in line: that start is kept lean, and the agent's other calls keep dibs.md.
+    if (!thin) (await lazy('notes')).keep();
   }
   // `dibs sim -- cmd` (no verb) means run; a bare `dibs` or `dibs --json` is the board.
   // `dibs -m why sim -- cmd` is a run too: anything with a command after -- is.
