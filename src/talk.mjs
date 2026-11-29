@@ -30,7 +30,7 @@ import { trailNow } from './trail.mjs';
 import { named, minutes, lower } from './plain.mjs';
 import { bold, dim, columns } from './style.mjs';
 import { underLock, commit, commitAll } from './lock.mjs';
-import { die, now, say as note, fakeFull, ms, dur, clock, SIGNALS, signalExit } from './util.mjs';
+import { die, now, say as note, fakeFull, ms, dur, clock, SIGNALS, signalExit, SCHEMA } from './util.mjs';
 import { VERSION } from './version.mjs';
 import { newer, diskVersion, latest, toldOf, tell as toldRelease, UPGRADE, ROOT } from './news.mjs';
 import { readJSON } from './durable.mjs';
@@ -1328,7 +1328,7 @@ export function threadsJson(t = now(), s = null, { described = false, me = null 
   }
   let list = oneEach(view(s, t).map(({ doing, ...th }) => th));
   if (me) list = [...list.filter(th => th.owner === me), ...list.filter(th => th.owner !== me)];
-  return { threads: described ? describe(list, t) : list, desk: deskName(), needsYou: forYou(loadConfig(), t), ...streams(s) };
+  return { schema: SCHEMA, threads: described ? describe(list, t) : list, desk: deskName(), needsYou: forYou(loadConfig(), t), ...streams(s) };
 }
 
 // One thread per name. Two main threads can share one (2026-11-25: a session's thread, and an

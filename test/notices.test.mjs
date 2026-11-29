@@ -21,7 +21,8 @@ test('a run idle 20 min while others wait for what it holds is flagged to its ow
   assert.equal(rest.length, 0);
   assert.equal(l, idle, 'addressed to the lease, which carries its session and agent');
   assert.equal(once, 'idle:#12');
-  assert.match(text, /^your job #12 \("unit tests", npm test\) has used no CPU for 25 min while 2 other jobs wait for test\. If it's stuck, end it: .*kill 4242 /);
+  assert.match(text, /^your job #12 \("unit tests", npm test\) has used no CPU for 25 min while 2 other jobs wait for test\. A job waiting on the network .*Ending it frees the turn: .*kill 4242 /);
+  assert.doesNotMatch(text, /If it's stuck|leave it/, 'facts and what ending it does, not a guess at whether it is stuck');
   assert.deepEqual(noticesIn({ leases: [idle], queue: [waiter(13, ['sim'])] }, T), [], 'nobody waits for what it holds: nothing to say');
   assert.deepEqual(noticesIn({ leases: [run(12, { idleSince: T - 10 * MIN })], queue: [waiter(13)] }, T), [], 'ten idle minutes is a pause, not stuck');
   assert.deepEqual(noticesIn({ leases: [idle], queue: [{ ...waiter(13), pid: null }] }, T), [], 'a place kept for a waiter that left is nobody waiting');

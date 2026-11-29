@@ -31,6 +31,10 @@ export const sleepSync = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer
 // The Codex thread a call comes from (Codex sets it in its commands' environment), so the
 // person's screens can read that agent's own session file (src/codex.mjs). Kept on its runs and posts.
 export const codexThread = () => (/^[\w-]{8,64}$/.test(process.env.CODEX_THREAD_ID || '') ? process.env.CODEX_THREAD_ID : undefined);
+// The version of the documented --json layout (docs/json.md, src/schema.mjs). Renaming or dropping a
+// documented field bumps it; adding one doesn't.
+export const SCHEMA = 1;
+
 export function say(msg) { process.stderr.write(`dibs: ${msg}\n`); }
 // Exit 1 (nothing matched) and 75 (not your turn yet) aren't errors, so only the rest are red.
 // Red as in src/style.mjs, kept here so the guard hook loads nothing more.

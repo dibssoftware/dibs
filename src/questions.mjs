@@ -33,7 +33,7 @@ import { messageAsker } from './talk.mjs';
 import { precedent, rememberQuestion, projectHere, cite, verdict } from './decisions.mjs';
 import { ruleFor, noteHit, describeRule, ABOUT } from './rules.mjs';
 import { underLock, commit } from './lock.mjs';
-import { clock, die, dur, ms, now, say, sleep, fakeFull } from './util.mjs';
+import { clock, die, dur, ms, now, say, sleep, fakeFull, SCHEMA } from './util.mjs';
 import { bold, dim, amber, wrap } from './style.mjs';
 import { readJSON } from './durable.mjs';
 
@@ -153,7 +153,7 @@ const shown = (q, cfg, t) => ({
 // me: the person looking (two or more people), whose questions come first.
 export function questionsJson(cfg, t = now(), list = null, me = null) {
   list ??= ordered(asked(t).map(q => ({ ...q })), cfg, t, me);
-  return { questions: list.map(q => shown(q, cfg, t)), hours: hours(cfg), open: list.filter(q => q.state === OPEN).length };
+  return { schema: SCHEMA, questions: list.map(q => shown(q, cfg, t)), hours: hours(cfg), open: list.filter(q => q.state === OPEN).length };
 }
 
 // For the board: open questions the person should look at now. Read without

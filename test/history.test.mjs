@@ -241,8 +241,7 @@ test('--json has exactly the keys the Mac app reads, and the newest 2000 events'
   const r = sync(h, 'viewer', ['history', '--json', '--since', '24h']);
   assert.equal(r.code, 0, r.err);
   const j = JSON.parse(r.out);
-  // yields: who stepped aside for whom (the yield protocol), for any program that wants it.
-  assert.deepEqual(Object.keys(j), ['since', 'until', 'resources', 'agents', 'hourly', 'events', 'yields']);
+  assert.deepEqual(Object.keys(j), ['schema', 'since', 'until', 'resources', 'agents', 'hourly', 'events']);
   assert.ok(j.until - j.since === 864e5);
   assert.deepEqual(Object.keys(j.resources.t).sort(), ['busyMs', 'mostly', 'p50WaitMs', 'p90WaitMs', 'peakQueue', 'timeouts', 'waitMs', 'waits']);
   assert.deepEqual(Object.keys(j.agents.a).sort(), ['holdMs', 'runs', 'timeouts', 'waitMs']);

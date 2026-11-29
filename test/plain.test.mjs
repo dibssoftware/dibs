@@ -246,9 +246,10 @@ test('dibs why says it in sentences, with who to ask; --detail still has the mat
   assert.match(plain, /^You're next in the simulator queue \("prod is down"\)\. Starts as soon as onboarding finishes\.$/m);
   assert.match(plain, /^ {2}Waiting for onboarding's check how dibs handles this to finish\.$/m);
   assert.match(plain, /^ {2}Moved ahead because it's urgent: prod is down\.$/m);
-  assert.match(plain, /^To go first, ask onboarding to run: dibs yield web-app$/m, "outside Claude Code there's no SendMessage to point at");
+  assert.match(plain, /^dibs yield web-app, run by onboarding, puts you ahead of onboarding\.$/m, "outside Claude Code there's no SendMessage to point at");
+  assert.doesNotMatch(plain, /To go first|ask onboarding/, 'what yield does, not advice to ask');
   const inClaude = dibs(h, ['why'], { agent: 'web-app', env: { CLAUDECODE: '1' } }).out;
-  assert.match(inClaude, /^To go first, ask onboarding to run: dibs yield web-app$/m, "onboarding isn't a Claude Code session SendMessage can reach");
+  assert.match(inClaude, /^dibs yield web-app, run by onboarding, puts you ahead of onboarding\.$/m, "onboarding isn't a Claude Code session SendMessage can reach");
   assert.doesNotMatch(plain, /2 hr|120 min/, 'how far is detail, not the plain sentence');
   const detail = sync(h, 'web-app', ['why', '--detail']).out;
   assert.match(detail, /blocked by slot: sim is in use/);
@@ -261,8 +262,8 @@ test('dibs why points a Claude Code agent at SendMessage only when the one ahead
   await until(() => board(h).held.length === 1);
   spawnDibs(t, h, ['-p', 'urgent', '-m', 'prod is down', 'sim', '--', 'true'], { agent: 'web-app' });
   await until(() => board(h).waiting.length === 1);
-  assert.match(dibs(h, ['why'], { agent: 'web-app', env: { CLAUDECODE: '1' } }).out, /^To ask onboarding to let you go first: SendMessage onboarding\. They run: dibs yield web-app$/m);
-  assert.match(dibs(h, ['why'], { agent: 'web-app' }).out, /^To go first, ask onboarding to run: dibs yield web-app$/m);
+  assert.match(dibs(h, ['why'], { agent: 'web-app', env: { CLAUDECODE: '1' } }).out, /^dibs yield web-app, run by onboarding, puts you ahead of onboarding\. SendMessage reaches onboarding\.$/m);
+  assert.match(dibs(h, ['why'], { agent: 'web-app' }).out, /^dibs yield web-app, run by onboarding, puts you ahead of onboarding\.$/m);
 });
 
 test('dibs mine says what you have and where you wait, and exits 1 with nothing', async t => {

@@ -5,7 +5,7 @@ import { withState } from './state.mjs';
 import fs from 'node:fs';
 import { readEvents, EVENTS, OLDER } from './events.mjs';
 import { short } from './files.mjs';
-import { dur, clock, die, now } from './util.mjs';
+import { dur, clock, die, now, SCHEMA } from './util.mjs';
 import { named } from './plain.mjs';
 import { bold, dim } from './style.mjs';
 
@@ -235,7 +235,7 @@ export function history(o, cfg) {
   const h = summarize(readEvents(until), current, since, until);
   if (o.json) {
     const { waitIntervals, started, gaveUp, ...app } = h;
-    return console.log(JSON.stringify(app, null, 1));
+    return console.log(JSON.stringify({ schema: SCHEMA, ...app, events: app.events.map(e => ({ id: null, ...e })) }, null, 1));
   }
   console.log(report(h, o.since || '7d', cfg).join('\n'));
 }

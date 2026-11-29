@@ -43,8 +43,8 @@ export function noticesIn(s, t = now()) {
     const others = waiting.filter(q => q.res.some(r => l.res.includes(r)));
     if (stuck.has(l) && others.length)
       out.push([l, `idle:#${l.id}`, `your job ${what(l)} has used no CPU for ${minutes(stuckFor(l, t))} while ${others.length} other `
-        + `${others.length === 1 ? 'job waits' : 'jobs wait'} for ${l.res.join(', ')}. If it's stuck, end it: stop the tool call or background task `
-        + `running it, or kill ${l.pid} (its dibs run, which takes the whole job down and frees the turn). If it's still working, leave it.`]);
+        + `${others.length === 1 ? 'job waits' : 'jobs wait'} for ${l.res.join(', ')}. A job waiting on the network or another machine uses no CPU either. `
+        + `Ending it frees the turn: stop the tool call or background task running it, or kill ${l.pid} (its dibs run, which takes the whole job down).`]);
     if (l.overAsk?.used && l.overAsk.asked && l.overAsk.suggest)
       out.push([l, `mem:#${l.id}`, `your job ${what(l)}: ${overAskLine(l.overAsk)}`, true]);
     if (l.loadPast)

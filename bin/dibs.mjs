@@ -17,7 +17,7 @@ import { identity } from '../src/proc.mjs';
 import { changelog, seenBy, markSeen, newer } from '../src/news.mjs';
 import { PRIORITY_SHIFT, PRIORITIES, priority } from '../src/schedule.mjs';
 import { VERSION } from '../src/version.mjs';
-import { run, notifyOnExit, hold, release, when, why, mine, who, yieldTo, ask, requests, status, freePort, pace, checkNames, nearest } from '../src/commands.mjs';
+import { run, notifyOnExit, hold, release, when, why, mine, jobs, who, yieldTo, ask, requests, status, freePort, pace, checkNames, nearest } from '../src/commands.mjs';
 import { remoteRun, join, machines } from '../src/remote.mjs';
 import { sims } from '../src/simpool.mjs';
 import { question, questions, answer, hoursCmd, attentionCmd } from '../src/questions.mjs';
@@ -132,8 +132,13 @@ ask without joining the queue
   dibs [--detail]                          the board: what each resource is doing and who's next (--detail: ids and numbers)
   dibs who <res>                           who holds it, until when, who's next
   dibs when <res>[,<res>]                  when you'd get it if you asked now
-  dibs why [--detail]                      why you're waiting, in sentences (--detail: how your place was worked out)
-  dibs mine [<res>]                        what you hold and wait for (exit 1 if nothing: "do I hold sim?")
+  dibs why [--detail] [--json]             why you're waiting, in sentences (--detail: how your place was worked out)
+  dibs mine [<res>] [--json]               what you hold and wait for (exit 1 if nothing: "do I hold sim?")
+  dibs jobs [--since 1h] [--json]          every job here: running, paused, waiting, and those that ended lately with
+                                           their exit codes. The ids are what dibs stop, boost and pause take
+  dibs help json                           data instead of sentences: --json on dibs, why, mine, jobs, questions, threads,
+                                           disk and history, in one documented layout (schema 1). dibs run --json (or
+                                           DIBS_JSON=1): its end as one JSON line on stderr, after the end line
   dibs alerts [--json] [--all]             what's wrong, each with its fix: long waits, memory holding work back, stuck or failed
                                            jobs, dibs's services and hook, a full disk. dibs alerts dismiss <id|all> closes one for a day
   dibs history [--since 7d] [--json]       what happened: busy time, waits and who waited, by resource, agent and hour
@@ -533,7 +538,7 @@ function notices() {
 const ALIASES = { done: 'release', renew: 'hold', news: 'changes', cool: 'throttle', ls: 'status', board: 'status' };
 const VERBS = new Set(['run', 'hold', 'release', 'when', 'why', 'mine', 'who', 'yield', 'ask', 'requests', 'port', 'throttle', 'changes', 'status', 'help',
   'machines', 'serve', 'join', 'leave', 'worker', 'service', 'invite', 'kick', 'limit', 'guard', 'sims', 'pace', 'setup', 'history', 'stats',
-  'question', 'questions', 'answer', 'hours', 'say', 'tell', 'threads', 'listen', 'boost', 'pause', 'resume', 'stop', 'cap', 'later',
+  'jobs', 'question', 'questions', 'answer', 'hours', 'say', 'tell', 'threads', 'listen', 'boost', 'pause', 'resume', 'stop', 'cap', 'later',
   'progress', 'web', 'pair', 'relay', 'connect', 'alerts', 'init', 'halt', 'handoff', 'council', 'recap', 'decide', 'decisions', 'trail', 'rules', 'attention', 'work', 'secret', 'people', 'project', 'spend', 'review', 'disk', 'env', 'agents', 'poll', 'pending']);
 
 // A job sent from another machine ends when the worker that started it does,
@@ -573,6 +578,8 @@ async function main() {
   if (verb === '--version' || verb === '-v' || verb === 'version') return console.log(VERSION);
   if (verb === '-h' || verb === '--help') verb = 'help';
   verb = ALIASES[verb] || verb;
+  // dibs help json: the documented --json layout, as docs/json.md has it.
+  if (verb === 'help' && argv[1] === 'json') return console.log(fs.readFileSync(path.join(ROOT, 'docs', 'json.md'), 'utf8').trimEnd());
   if (verb === 'help') return console.log(argv[1] === 'all' ? HELP_ALL : HELP);
   if (verb === 'changes') return console.log(changelog().slice(0, 3).map(c => `${c.version}\n${c.body}`).join('\n\n'));
   // The hook runs on every Bash call: no config file writes, no what's-new notice.
@@ -651,6 +658,7 @@ async function main() {
     case 'when': { const o = profiled(parse(rest), cfg); checkNames(o.res, cfg); return when(o, cfg); }
     case 'why': return why(parse(rest), cfg);
     case 'mine': return mine(parse(rest), cfg);
+    case 'jobs': return jobs(parse(rest), cfg);
     case 'who': return rest[0] === 'knows' ? (await lazy('route')).whoKnows(rest.slice(1)) : who(parse(rest), cfg);
     case 'yield': return yieldTo(parse(rest));
     case 'ask': return ask(rest, cfg);
@@ -716,6 +724,7 @@ async function readOne(argv) {
   const only = (...want) => rest.length === want.length && want.every((w, i) => (w instanceof RegExp ? w.test(rest[i]) : w === rest[i]));
   if (verb === '--version' && !rest.length) return console.log(VERSION);
   if (verb === '--json' && !rest.length) return status(parse(argv), cfg);
+  if (verb === 'jobs' && only('--json')) return jobs(parse(rest), cfg);
   if (verb === 'questions' && only('--json')) return questions(rest, cfg);
   if (verb === 'threads' && only('--json')) return threads(rest);
   if (verb === 'progress' && (only('--json') || only('--json', '-n', COUNT))) return (await lazy('progress')).post(rest);

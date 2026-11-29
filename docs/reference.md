@@ -37,6 +37,8 @@ dibs run quota:asc --cost 3 -m "upload the release notes" -- ./upload.sh   # sha
 dibs run env:staging -m "deploy the web app to staging" -- ./deploy.sh staging   # one holder per project; hear what the last one left there first
 dibs env staging left "deployed web@1a2b3c"             # say what you left there (during your turn, or just after)
 dibs env [staging] [--all] [--json]                     # who has each environment now, and what each turn left
+dibs jobs [--json]      # every job here, running, paused and waiting, and those that ended lately with their exit codes
+dibs help json          # the --json layout (schema 1) every command that prints state follows: docs/json.md
 dibs when sim           # when you'd get it, without joining the line
 dibs who sim            # who holds it, until when, who's next
 dibs why                # where you are, when you start, what you're waiting for (--detail: the math)

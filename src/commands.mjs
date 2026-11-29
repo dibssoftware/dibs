@@ -31,7 +31,8 @@ import { sideBySide } from './overlap.mjs';
 import { laterBoard, laterLines, laterPlain } from './later.mjs';
 import { noticeScan, NOTICE_EVERY, twinOf } from './notices.mjs';
 import { answer, ISSUES } from './answers.mjs';
-import { event } from './events.mjs';
+import { SCHEMA, jobOf, jobsOf, doneJobs, endJson } from './schema.mjs';
+import { event, readEvents } from './events.mjs';
 import { requireDeclaration, described, declared } from './declare.mjs';
 import { scan as scanAlerts, alertLines, onBoard } from './alerts.mjs';
 import { door, briefing, gitHead, isEnv } from './envs.mjs';
@@ -180,6 +181,12 @@ export async function run(o, cfg) {
       else say(`dibs hit a bug recording that this job ended (${e.message}). Your command's exit code comes back anyway, and the next dibs command cleans up. Report it: dibs ask "..."`);
     }
     if (again) return runAgain(o, lease, again);
+    // --json or DIBS_JSON=1: the end as one JSON line after the end line, the last thing dibs writes (docs/json.md).
+    // Written as the process exits, so it comes after every other line; writeSync, since a pipe's write may not finish otherwise.
+    if (o.json || process.env.DIBS_JSON === '1') {
+      const ranMs = ran == null ? null : now() - ran;
+      process.once('exit', () => { try { fs.writeSync(2, `${JSON.stringify(endJson(lease, code, ranMs))}\n`); } catch {} });
+    }
     // Over the quick lane's limit: its next runs wait their turn until one comes in under (src/schedule.mjs quickPass).
     const under = cfg.quickUnder == null ? null : ms(cfg.quickUnder);
     if (took != null && under != null && took >= under) say(`this took ${dur(took)}, over the ${dur(under)} the quick lane is for, so its next runs wait their turn until one finishes in under ${dur(under)}.`);
@@ -512,6 +519,7 @@ export function when(o, cfg) {
 // dibs why: why you're waiting, in sentences. --detail: how your place in line was worked out.
 export function why(o, cfg) {
   stamp(o, 'why');
+  if (o.json) return json(whyJson(cfg, caller(o)));
   const id = caller(o);
   const hist = history();
   const t = now();
@@ -556,6 +564,39 @@ export function why(o, cfg) {
   }
 }
 
+// dibs why --json: each of the caller's waits as a job (docs/json.md), with the sentences plain why prints
+// and how its place in line was worked out; its leases beside them.
+function whyJson(cfg, id) {
+  const hist = history(), t = now(), s = marked();
+  const mine = s.queue.filter(q => q.pid && ours(q, id));
+  const order = s.queue.filter(q => q.pid).sort(byRank(hist, t));
+  const ctx = { s, cfg, hist, t, order, fc: forecast(s, cfg, hist, t), mine: () => true };
+  const p = mine.length ? plainBoard(s, cfg, hist, t, undefined, id) : null;
+  const jobs = mine.map(q => ({ ...jobOf(q, ctx), why: whyLines(p, q, cfg).map(x => x.trim()),
+    rank: rankParts(q, hist, t).parts.map(x => ({ reason: x.label, aheadMs: x.shift })) }));
+  return { schema: SCHEMA, waiting: jobs.length > 0, jobs, holding: s.leases.filter(l => ours(l, id)).map(l => jobOf(l, ctx)) };
+}
+
+// dibs jobs [--since 1h] [--json]: every job on this machine, running, paused and waiting, and the
+// ones that ended lately with their exit codes. The ids are what dibs stop, boost and pause take.
+const DONE_SHOWN = 36e5;
+export function jobs(o, cfg) {
+  const hist = history();
+  const t = now();
+  const s = marked();
+  const id = identity(o);
+  const order = [...s.queue].sort(byRank(hist, t));
+  const mineOf = x => isMine(x, id);
+  const list = [...jobsOf(s, { s, cfg, hist, t, order, fc: forecast(s, cfg, hist, t), mine: mineOf }),
+    ...doneJobs(readEvents(t), t - (o.since ? ms(o.since) : DONE_SHOWN), x => x.who === id.who).reverse()];
+  if (o.json) return json({ schema: SCHEMA, jobs: list });
+  if (!list.length) return console.log(`No jobs now, and none ended in the last ${dur(o.since ? ms(o.since) : DONE_SHOWN)}.`);
+  const when = j => j.state === 'waiting' ? `waiting ${dur(j.waitedMs)}${j.place ? `, #${j.place} in line` : ', place kept'}${j.blocked ? `, ${j.blocked}` : ''}`
+    : j.state === 'done' ? `ended ${clock(j.endedAt)}, exit ${j.exitCode ?? 'unknown'} after ${dur(j.ranMs)}`
+    : `${j.state === 'paused' ? j.paused : j.kind === 'hold' ? 'reserved' : 'running'} ${dur(j.ranMs)}`;
+  console.log(columns(list.map(j => [`#${j.id}`, `${j.agent}${j.label ? ` (${j.label})` : ''}, ${j.resource}, "${j.what || j.cmd || 'reserved'}": ${when(j)}`])).join('\n'));
+}
+
 // dibs mine [res]: what you hold and wait for. Exit 1 if nothing matches, so scripts can ask "do I hold sim?".
 export function mine(o, cfg) {
   stamp(o, 'mine');
@@ -565,7 +606,13 @@ export function mine(o, cfg) {
   const s = withState(s => s);
   const held = s.leases.filter(l => ours(l, id) && match(l));
   const waiting = s.queue.filter(q => ours(q, id) && match(q));
-  if (o.json) { json({ held, waiting }); process.exit(held.length || waiting.length ? 0 : 1); }
+  if (o.json) {
+    const hist = history(), t = now();
+    const order = s.queue.filter(q => q.pid).sort(byRank(hist, t));
+    const ctx = { s, cfg, hist, t, order, fc: forecast(s, cfg, hist, t), mine: () => true };
+    json({ schema: SCHEMA, jobs: [...held, ...waiting].map(x => jobOf(x, ctx)), held, waiting });
+    process.exit(held.length || waiting.length ? 0 : 1);
+  }
   if (!held.length && !waiting.length) {
     console.log(`You don't have ${want.size ? andList(o.res.map(r => named(cfg, r).the)) : 'anything'} and aren't waiting for ${want.size ? 'it' : 'anything'}.`);
     process.exit(1);
@@ -733,11 +780,14 @@ function untracked(s) {
 // What `dibs --json` prints, as an object: the CLI prints it, and dibs web
 // serves it from a read of the state taken without the lock (src/state.mjs peek).
 // outside: the CPU hogs no lease accounts for, which costs a walk of the process table.
-export function boardJson(s, cfg, { hist = history(), m = machine(), t = now(), rc = remoteConf(() => null), away = null, outside = true } = {}) {
+export function boardJson(s, cfg, { hist = history(), m = machine(), t = now(), rc = remoteConf(() => null), away = null, outside = true, mine = null } = {}) {
   const fc = forecast(s, cfg, hist, t);
   const p = plainBoard(s, cfg, hist, t, m);
   const order = [...s.queue].sort(byRank(hist, t));
   return {
+    schema: SCHEMA,
+    // Every job in the documented shape (docs/json.md); held and waiting below are the older view of the same.
+    jobs: jobsOf(s, { s, cfg, hist, t, order, fc, mine }),
     // The name the group knows this machine by, so the app can tell its own section from the others.
     me: { name: rc?.name || shortHost() },
     machine: { ...m, memHandedOut: sum(s.leases, l => l.mem), memBudget: bytes(cfg.budget), coresHandedOut: sum(s.leases.filter(l => !lent(l)), l => l.cpu ?? 1), cores: cfg.cores,
@@ -797,7 +847,7 @@ export async function status(o, cfg) {
   let broken = null;
   const rc = remoteConf(msg => { broken = msg; return null; });
   const away = rc ? await elsewhere(rc) : broken && { error: broken };
-  if (o.json) return json(boardJson(s, cfg, { hist, m, t, rc, away }));
+  if (o.json) { const id = identity(o); return json(boardJson(s, cfg, { hist, m, t, rc, away, mine: x => isMine(x, id) })); }
   stamp(o, 'status');
   const me = caller(o);
   // The person at the terminal reads agents first, in plain words; agents keep the board as it was, resources first,
@@ -835,7 +885,7 @@ export async function status(o, cfg) {
   if (outside.length) out.push(`busy outside dibs: ${outside.map(x => `${x.name}${x.n > 1 ? ` x${x.n}` : ''} ${Math.round(x.cpu)}%`).join(', ')}`);
   if (broken) out.push(`other machines: ${broken}`);
   else if (away) out.push(...elsewhereLines(away, rc, me, t));
-  out.push(`you are ${me.agent || me.who}. Why you're waiting: dibs why. To trade places, ${inClaudeCode() ? 'SendMessage the agent ahead' : 'ask the agent ahead to let you go first'}; they run: dibs yield <your name>`);
+  out.push(`you are ${me.agent || me.who}. Why you're waiting: dibs why. dibs yield <your name>, run by an agent ahead of you, puts you ahead of it.`);
   console.log(out.join('\n'));
 }
 

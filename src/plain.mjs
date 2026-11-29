@@ -62,8 +62,8 @@ export const ordinal = n => {
 export const andList = xs => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
 // A job held by the load ceiling starts on its own by v.by at the latest (schedule.mjs LOAD_STARVE).
 export const heldByLoad = v => `held by load since ${clock(v.since)}, starts by ${clock(v.by)} at the latest`;
-// High and urgent work passes the load ceiling, so here raising it is the fix, when it's really needed.
-const LOAD_ADVICE = 'If a person is waiting on it now, run it with -p high -m "why". Or send it to another machine: --on <machine> (dibs machines lists them)';
+// What passes the load ceiling, said as facts: whether a job needs it is its agent's call.
+const LOAD_ADVICE = 'A run with -p high -m "why" starts past the load limit, and so does a job sent to another machine (--on <machine>; dibs machines lists them)';
 export const minutes = t => {
   const m = Math.max(1, Math.round(t / MIN));
   return m < 60 ? `${m} min` : `${Math.floor(m / 60)} hr${m % 60 ? ` ${m % 60} min` : ''}`;
@@ -350,8 +350,8 @@ export function askFirst(s, p, q) {
   const them = x?.agent;
   if (!them || them === q.agent) return '';
   // SendMessage is Claude Code's, and reaches only another Claude Code session.
-  if (inClaudeCode() && x.sessionId) return `To ask ${them} to let you go first: SendMessage ${them}. They run: dibs yield ${q.agent || q.who}`;
-  return `To go first, ask ${them} to run: dibs yield ${q.agent || q.who}`;
+  const yieldTo = `dibs yield ${q.agent || q.who}, run by ${them}, puts you ahead of ${them}.`;
+  return inClaudeCode() && x.sessionId ? `${yieldTo} SendMessage reaches ${them}.` : yieldTo;
 }
 
 // Waits whose start dibs can forecast from the jobs in the way. The others

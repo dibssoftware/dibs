@@ -289,7 +289,7 @@ export function detect({ s, cfg, hist, m, t, st, users }) {
     if (!behind.length) continue;
     out.push({ id: `idle:#${l.id}`, cause: 'idle', level: behind.some(personWaits) ? 'urgent' : 'warn', job: l.id, who: l.who, at: l.idleSince,
       title: `${job(l)} has held ${l.res.join(', ')} for ${minutes(t - l.start)} and used no CPU for ${minutes(idle)}, while ${behind.length} job${behind.length > 1 ? 's wait' : ' waits'}`,
-      fix: "If it's stuck, stopping it lets the next one start. If it's working somewhere dibs can't see, leave it.", run: `dibs stop ${l.id} --owner ${l.who}` });
+      fix: "A job waiting on the network or another machine uses no CPU either. Stopping it ends it and lets the next job start.", run: `dibs stop ${l.id} --owner ${l.who}` });
   }
 
   // Jobs that failed, were stopped, or were lost, and dibs's own crashes. An
@@ -315,7 +315,7 @@ export function detect({ s, cfg, hist, m, t, st, users }) {
       // Stopped on purpose (exit 143 or 137, or dibs stop): on record in dibs alerts --all, nowhere louder.
       out.push({ id: `stopped:#${x.id}`, cause: 'ended', level: 'note', at: x.at, job: x.id, who: x.who, quiet: true,
         title: `${job(x)} was stopped${x.by ? ` by ${x.by}` : ''} at ${stamp(x.at, t)}${x.code != null ? ` (exit ${x.code})` : ''}`,
-        fix: `If it should finish, ${x.who} runs it again; nothing else waits on it.` });
+        fix: `Nothing else waits on it. It runs again only if ${x.who} starts it again.` });
     } else if (x.kind === 'lost') {
       out.push({ id: `lost:${x.at}`, cause: 'ended', level: 'urgent', at: x.at, who: x.who,
         title: `${x.who}'s job was lost${x.code === 77 ? ' after it started' : ' before it started'} at ${stamp(x.at, t)}: ${x.why || what(x)}`,
@@ -326,11 +326,11 @@ export function detect({ s, cfg, hist, m, t, st, users }) {
       if (now?.key !== x.key) continue;
       out.push({ id: `lockstuck:${x.key}`, cause: 'dibs', level: 'urgent', at: x.at - x.held,
         title: `dibs is stuck behind pid ${x.pid}${x.cmd ? ` (${x.cmd.slice(0, 80)})` : ''}: it has held the state lock for ${minutes(now.held)}, and every dibs command waits for it`,
-        fix: `If pid ${x.pid} is hung, ending it lets everyone go on at once.`, run: `kill ${x.pid}` });
+        fix: `Ending pid ${x.pid} frees the lock, and every dibs command goes on at once.`, run: `kill ${x.pid}` });
     } else if (x.kind === 'crash') {
       out.push({ id: `crash:${x.at}`, cause: 'dibs', level: 'urgent', at: x.at, who: x.who,
         title: `dibs crashed at ${stamp(x.at, t)} running dibs ${x.verb || ''} for ${x.who}`,
-        fix: "It's a bug in dibs, not in the agent's work. Worth reporting.", run: `dibs ask "crash in dibs ${x.verb || ''}"` });
+        fix: "It's a bug in dibs, not in the agent's work. Report it.", run: `dibs ask "crash in dibs ${x.verb || ''}"` });
     }
   }
   for (const [k, g] of failed) {
@@ -351,13 +351,13 @@ export function detect({ s, cfg, hist, m, t, st, users }) {
     const last = rs[rs.length - 1];
     out.push({ id: `restart:${k}`, cause: 'dibs', level: 'warn', at: rs[0].at,
       title: `dibs's ${k} service crashed (exit ${last.exit}) and launchd started it again${rs.length > 1 ? `, ${rs.length} times in the last hour` : ''}, last at ${stamp(last.at, t)}`,
-      fix: `Why is in ~/.dibs/${logName(k)}. Worth reporting.`, run: `dibs ask "the ${k} service keeps exiting with ${last.exit}"` });
+      fix: `Why is in ~/.dibs/${logName(k)}. Report it.`, run: `dibs ask "the ${k} service keeps exiting with ${last.exit}"` });
   }
   if (st.hook?.length) {
     const last = st.hook[st.hook.length - 1];
     out.push({ id: 'hook', cause: 'dibs', level: 'warn', at: st.hook[0].at,
       title: `The Claude Code hook failed ${st.hook.length} time${st.hook.length > 1 ? 's' : ''} in the last hour, last at ${stamp(last.at, t)}: ${last.msg}`,
-      fix: "Those tool calls ran without dibs's checks. Worth reporting.", run: `dibs ask "hook: ${last.msg.slice(0, 60)}"` });
+      fix: "Those tool calls ran without dibs's checks. Report it.", run: `dibs ask "hook: ${last.msg.slice(0, 60)}"` });
   }
 
   // The hard stop (src/preempt.mjs hardStop): a job paused under 1 GB free, whatever it was.
@@ -377,7 +377,7 @@ export function detect({ s, cfg, hist, m, t, st, users }) {
     for (const o of cpu.orphans || [])
       out.push({ id: `orphan:${o.pid}`, cause: 'machine', level: 'warn',
         title: `${o.name} ${o.pid} has run ${Math.round(o.age / HOUR)} hours outside dibs, using ${Math.round(o.cpu / HOUR)} CPU-hours, and its script ${o.script} is gone`,
-        fix: 'Likely left behind by a session that ended. dibs leaves it running; if nobody needs it, end it.', run: `kill ${o.pid}` });
+        fix: "Its script is gone, as happens when the session that started it has ended. dibs didn't start it, so it leaves it running.", run: `kill ${o.pid}` });
   }
 
   // Disk under the floor: nothing new starts.
@@ -389,7 +389,10 @@ export function detect({ s, cfg, hist, m, t, st, users }) {
   return out;
 }
 
-// The one thing that lets a long-waiting job start, by what holds it: { fix } in plain
+// What a boost does to a waiter, said as a fact: whether to use it is the person's call or its agent's.
+const BOOST_MOVES = 'High priority moves a waiter 1 hour ahead in line, urgent 2 hours.';
+
+// What holds a long-waiting job and what would let it start: { fix } in plain
 // words for the person, and { run }, the command an agent types for it.
 function waitFix(s, q, v, t, users) {
   const boost = { run: `dibs boost ${q.id} urgent -m "why"` };
@@ -403,7 +406,7 @@ function waitFix(s, q, v, t, users) {
       ? 'It was started with --pausable: for urgent or high work, dibs pauses it, or has it save its progress and step aside, and picks it up again after.'
       : "dibs doesn't stop a job not started with --pausable."}`, ...boost };
   }
-  if (v.rule === 'ahead' && v.ahead) return { fix: `${job(v.ahead)} is ahead. If this one matters more, move it up.`, ...boost };
+  if (v.rule === 'ahead' && v.ahead) return { fix: `${job(v.ahead)} is ahead of it. ${BOOST_MOVES}`, ...boost };
   // What uses the memory, said here: an alert that points at another one that isn't there is no help.
   if (pressed(v)) return memoryFix(users || []);
   if (v.rule === 'memory') {
@@ -411,10 +414,11 @@ function waitFix(s, q, v, t, users) {
     return { fix: `dibs's memory is handed out to running jobs${big.length ? `, the biggest ${andList(big.map(l => `${job(l)} with ${gb(l.mem).replace(/G$/, ' GB')}`))}` : ''}. It starts as they end; if it can't wait, move it up.`, ...boost };
   }
   if (v.rule === 'disk' || v.rule === 'drain') return { fix: diskFix() };
-  if (v.rule === 'load' || v.rule === 'cpu') return { fix: "The machine is busy. If you're waiting on this, move it up.", run: `dibs boost ${q.id} high -m "why"` };
-  if (v.rule === 'idle') return { fix: "It's idle-priority work, which waits for everything else. If it can't wait, make it normal priority.", run: `dibs boost ${q.id} normal` };
+  if (v.rule === 'load') return { fix: 'The machine is past its load limit, where normal and lower work waits. High and urgent work starts past it.', run: `dibs boost ${q.id} high -m "why"` };
+  if (v.rule === 'cpu') return { fix: `The cores dibs hands out are in use, and waiters get them as they free up, in line order. ${BOOST_MOVES}`, run: `dibs boost ${q.id} high -m "why"` };
+  if (v.rule === 'idle') return { fix: 'It runs at idle priority, which waits while anyone else waits. At normal priority it takes its turn in arrival order.', run: `dibs boost ${q.id} normal` };
   if (v.rule === 'reset') return { fix: `${v.on} is being reset after the last job; if that takes too long, check its onRelease in ~/.dibs/config.json.` };
-  return { fix: "If it can't wait, move it up.", ...boost };
+  return { fix: BOOST_MOVES, ...boost };
 }
 
 // What to close, from the biggest memory users on the machine.
