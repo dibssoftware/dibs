@@ -27,6 +27,23 @@ struct InboxTests {
     ]}
     """.utf8))
 
+    // A dibs that ranks the questions (it sends groups) is shown in its order: each project's
+    // together, the one an agent is stopped on first. An older dibs's list is sorted here as before.
+    @Test func theMacsRankedOrderIsKept() throws {
+        let ranked = try JSONDecoder().decode(QuestionList.self, from: Data("""
+        {"questions": [
+          {"id": 7, "who": "ios", "text": "Upload build 12 to TestFlight now?", "oneWay": true, "asked": 900, "state": "open", "waiting": true},
+          {"id": 3, "who": "ios", "text": "Tag release 3.1 on GitHub now?", "oneWay": true, "asked": 100, "state": "open"},
+          {"id": 5, "who": "api", "text": "Publish the api docs now?", "oneWay": true, "asked": 50, "prio": "high", "state": "open"}
+        ], "groups": [{"project": "~/ios", "ids": [7, 3]}, {"project": "~/api", "ids": [5]}]}
+        """.utf8))
+        #expect(ranked.open.map(\.id) == ["7", "3", "5"])
+        #expect(ranked.groups?.map(\.ids) == [[7, 3], [5]])
+        #expect(Inbox.needs(ranked, threads: [], seen: [:], board: nil).questions.map(\.id) == ["7", "3", "5"])
+        #expect(questions.groups == nil)
+        #expect(questions.open.map(\.id) == ["21", "22"])
+    }
+
     @Test func onlyOneWayOpenQuestionsWaitOnThePerson() {
         #expect(Inbox.questions(questions).map(\.id) == ["21"])
     }

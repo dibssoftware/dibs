@@ -534,6 +534,7 @@ button.lrow:hover { background: var(--hover); }
 .ask-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; font-size: 14px; }
 .ask-meta { color: var(--ink-3); font-size: 13px; }
 .ask-text { font-size: 19px; font-weight: 600; letter-spacing: -0.012em; line-height: 1.35; margin: 8px 0 6px; overflow-wrap: anywhere; }
+.ask-project { font-size: 13px; font-weight: 600; letter-spacing: 0.02em; color: var(--ink-2); margin: 18px 0 6px; overflow-wrap: anywhere; }
 .ask-why { color: var(--ink-2); margin: 0 0 6px; overflow-wrap: anywhere; }
 .ask-undo { margin: 0 0 6px; font-size: 14px; color: var(--red-ink); font-weight: 550; }
 .ask-opts { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 0; }

@@ -40,7 +40,7 @@ test('asked without --wait: prints the id, and the same command with --wait late
   const h = tmp(t);
   const id = ask(h, 'a', ['Rename the app to Harbor?']);
   assert.equal(ask(h, 'a', ['Rename the app to Harbor?']), id, 'asking again is the same question');
-  assert.notEqual(ask(h, 'b', ['Rename the app to Harbor?']), id, "another agent's question is its own");
+  assert.equal(ask(h, 'b', ['Rename the app to Harbor?']), id, 'another agent asking the same joins it, not a second card');
   assert.equal(sync(h, 'person', ['answer', String(id), 'yes,', 'go', 'ahead'], owner).code, 0);
   const r = sync(h, 'a', ['question', ...door(['Rename the app to Harbor?', '--wait'])]);
   assert.equal(r.code, 0, r.err);
@@ -196,4 +196,83 @@ test('a question only the person can act on reaches them, labelled as such, with
   const vague = sync(h, 'pusher', ['question', 'Sign in to GitHub please?', '--needs-you', 'login', '--recommend', 'done', '-m', 'needs it']);
   assert.equal(vague.code, 2);
   assert.match(vague.err, /--needs-you says what only the person can do/);
+});
+
+// ---- The person's attention as a queue: repeats folded, related ones together, the pressing first ----
+const project = (t, name) => { const d = path.join(tmp(t), name); fs.mkdirSync(d); return d; };
+
+test('a second agent asking the same thing joins the open question: one card, and the answer reaches both', async t => {
+  const h = tmp(t);
+  const app = project(t, 'app');
+  const first = ask(h, 'alpha', ['Should I delete the old staging database now?'], { cwd: app });
+  // Close wording, same project: folded, with the second asker waiting on the same card.
+  const p = bg(t, h, ['question', ...door(['Should we delete the old staging database now?', '--wait'])], { agent: 'beta', cwd: app });
+  await until(() => list(h).questions[0]?.askers?.[0]?.waiting && /already asked/.test(p.err));
+  assert.match(p.err, /alpha already asked this \(question 1: "Should I delete the old staging database now\?"\).*you're added to it/);
+  const open = list(h).questions.filter(q => q.state === 'open');
+  assert.equal(open.length, 1, 'one card for the person');
+  assert.deepEqual(open[0].askers.map(a => [a.who, a.text]), [['beta', 'Should we delete the old staging database now?']]);
+  assert.equal(open[0].waiting, true, 'an agent is stopped on it');
+  assert.match(sync(h, 'viewer', ['questions']).out, /#1 {2}alpha asked .*, and beta asked the same/);
+  // The same words in another project, or only the same --about, are separate questions.
+  const elsewhere = ask(h, 'gamma', ['Should I delete the old staging database now?'], { cwd: project(t, 'api') });
+  const related = ask(h, 'delta', ['Rotate the staging database password tonight?', '--about', 'staging'], { cwd: app });
+  assert.notEqual(elsewhere, first);
+  assert.notEqual(related, first);
+  assert.equal(list(h).questions.filter(q => q.state === 'open').length, 3);
+  // Folded without --wait: the same command with --wait later collects the answer, as its own question would.
+  assert.equal(ask(h, 'epsilon', ['Can I delete the old staging database now?'], { cwd: app }), first);
+  const a = sync(h, 'person', ['answer', String(first), 'yes'], owner);
+  assert.equal(a.code, 0, a.err);
+  assert.equal(await p.done, 0, p.err);
+  assert.equal(p.out, 'yes\n', 'the folded asker gets the answer it waited for');
+  const late = sync(h, 'epsilon', ['question', ...door(['Can I delete the old staging database now?', '--wait'])], { cwd: app });
+  assert.equal(late.code, 0, late.err);
+  assert.equal(late.out, 'yes\n');
+  const heard = sync(h, 'alpha', ['say', 'ok']);
+  assert.match(heard.out + heard.err, /\(answering your question #1\) yes/, 'the first asker hears it too');
+});
+
+test('open questions come most pressing first, each project\'s together: an agent stopped on one leads, opinions last', async t => {
+  const h = tmp(t);
+  const app = project(t, 'app'), api = project(t, 'api');
+  // A poll asked first still comes after every question: it asks an opinion, not a door.
+  assert.equal(sync(h, 'pollster', ['poll', 'which database for staging?', '--option', 'postgres', '--option', 'sqlite']).code, 0);
+  const a1 = ask(h, 'one', ['Tag release 3.1 on GitHub now?'], { cwd: app });
+  const b1 = ask(h, 'two', ['Publish the api docs site now?'], { cwd: api });
+  const p = bg(t, h, ['question', ...door(['Upload build 12 of the app to TestFlight now?', '--wait'])], { agent: 'three', cwd: app });
+  await until(() => list(h).questions.some(q => q.waiting));
+  const j = list(h);
+  const open = j.questions.filter(q => q.state === 'open');
+  const blocked = open.find(q => q.waiting).id;
+  assert.deepEqual(open.map(q => q.id), [blocked, a1, b1], 'stopped first, then its project, then the next project');
+  assert.equal(open[0].rank.why, 'an agent is stopped until you answer');
+  assert.equal(open[1].rank.why, "it can't be undone");
+  assert.deepEqual(j.groups.map(g => g.ids), [[blocked, a1], [b1]]);
+  assert.ok(j.groups[0].project.endsWith('app') && j.groups[1].project.endsWith('api'), JSON.stringify(j.groups));
+  const text = sync(h, 'viewer', ['questions']).out;
+  assert.ok(text.indexOf(`#${blocked} `) < text.indexOf(`#${a1} `) && text.indexOf(`#${a1} `) < text.indexOf(`#${b1} `), text);
+  assert.match(text, /most pressing first, each project's together\.\n\n\S*app\n/);
+  assert.match(text, /\[an agent is waiting on it\]/);
+  const pending = JSON.parse(sync(h, 'viewer', ['pending', '--json']).out).pending;
+  assert.deepEqual(pending.map(x => x.type), ['question', 'question', 'question', 'poll']);
+  assert.equal(pending[0].questionId, blocked);
+  sync(h, 'person', ['answer', String(blocked), 'no'], owner);
+  assert.equal(await p.done, 0, p.err);
+});
+
+test('a card always carries its question: a poll of "?" or a needs-you note with only a file is refused with the fix', t => {
+  const h = tmp(t);
+  const poll = sync(h, 'pollster', ['poll', '?', '--option', 'yes', '--option', 'no']);
+  assert.equal(poll.code, 2);
+  assert.match(poll.err, /"\?" isn't a question anyone can answer: say what you're asking in a short sentence, as in dibs poll "which database for staging\?"/);
+  const f = path.join(h, 'shot.png');
+  fs.writeFileSync(f, 'png');
+  const note = sync(h, 'shipper', ['say', '--kind', 'needs-you', '--file', f]);
+  assert.equal(note.code, 2);
+  assert.match(note.err, /say what only the person can do, in words: dibs say "sign in to GitHub in the bison tab" --kind needs-you/);
+  const q = sync(h, 'shipper', ['question', '', ...DOOR, '--options', 'yes,no']);
+  assert.equal(q.code, 2);
+  assert.match(q.err, /ask what\? dibs question "Ship build 123/);
+  assert.equal(JSON.parse(sync(h, 'viewer', ['pending', '--json']).out).count, 0, 'nothing reached the person');
 });

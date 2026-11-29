@@ -55,7 +55,7 @@ test("dibs tell reaches the agent once, on its next tool call, as context beside
 
   const out = hook(w, bash('sess-a', 'ls')).hookSpecificOutput;
   assert.equal(out.hookEventName, 'PreToolUse');
-  assert.match(out.additionalContext, /^dibs: a message for you, sent with `dibs tell`\..*\nMessage from the person: use the staging database\nTo answer them, run: dibs say/);
+  assert.match(out.additionalContext, /^dibs: a message for you, sent with `dibs tell`\..*\nUnsigned message from this Mac, said to be from the person: use the staging database\nTo answer them, run: dibs say/);
   assert.equal(out.permissionDecision, undefined, 'the call goes through the normal permission flow');
   assert.equal(out.updatedInput, undefined);
   assert.equal(hook(w, bash('sess-a', 'ls')), null, 'handed over once');
@@ -87,7 +87,7 @@ test("the guard's own refusal comes first: the message waits for the next call",
   assert.equal(denied.permissionDecision, 'deny');
   assert.doesNotMatch(JSON.stringify(denied), /stop after this build/);
   const next = hook(w, bash('sess-a', 'ls')).hookSpecificOutput;
-  assert.match(next.additionalContext, /Message from the person: stop after this build/);
+  assert.match(next.additionalContext, /Unsigned message from this Mac, said to be from the person: stop after this build/);
 });
 
 test('an agent about to stop is kept going to read the message, once, and never on a stop hook continuation', t => {
@@ -99,7 +99,7 @@ test('an agent about to stop is kept going to read the message, once, and never 
   const out = hook(w, stopping('sess-a'));
   assert.equal(out.decision, undefined, "not a block: Claude Code shows a block's reason as a hook error");
   assert.equal(out.hookSpecificOutput.hookEventName, 'Stop');
-  assert.match(out.hookSpecificOutput.additionalContext, /\nMessage from the person: one more thing: bump the build number\n/);
+  assert.match(out.hookSpecificOutput.additionalContext, /\nUnsigned message from this Mac, said to be from the person: one more thing: bump the build number\n/);
   assert.equal(hook(w, stopping('sess-a', { stop_hook_active: true })), null, 'the next stop goes through: no loop');
   assert.equal(hook(w, stopping('sess-a')), null);
   const m = threads(w)[0].messages;
@@ -141,7 +141,7 @@ test("a message to an agent whose session has ended stays queued, shown as not d
   const [th] = threads(w);
   assert.deepEqual([th.to, th.alive, th.messages[0].state], ['old-app', false, 'queued']);
   assert.match(dibs(w, 'viewer', ['threads']).out.replace(/\s+/g, ' '), /old-app not running, last heard just now \(your message is not delivered yet\)/);
-  assert.equal(hook(w, bash('sess-old', 'ls')).hookSpecificOutput.additionalContext.split('\n')[1], 'Message from the person: are you still there?',
+  assert.equal(hook(w, bash('sess-old', 'ls')).hookSpecificOutput.additionalContext.split('\n')[1], 'Unsigned message from this Mac, said to be from the person: are you still there?',
     'a session that comes back still gets it');
 
   const nobody = tell(w, 'never-was', 'hello');
@@ -253,7 +253,7 @@ test("a person's message and a notice arrive together, each introduced for what 
   assert.equal(tell(w, 'web-app', 'wrap up soon').code, 0);
   leave(w, { sessionId: 'sess-a', who: 'web-app' }, 'dup:#4', 'you already have this exact command queued as #4.');
   const text = hook(w, bash('sess-a', 'ls')).hookSpecificOutput.additionalContext;
-  assert.match(text, /^dibs: a message for you, sent with `dibs tell`[^\n]*\nMessage from the person: wrap up soon\nTo answer them, run: dibs say "\.\.\."\n\ndibs \(the queue[^\n]*\n- you already have this exact command queued as #4\.$/);
+  assert.match(text, /^dibs: a message for you, sent with `dibs tell`[^\n]*\nUnsigned message from this Mac, said to be from the person: wrap up soon\nTo answer them, run: dibs say "\.\.\."\nUnsigned: it was typed on this Mac[^\n]*\n\ndibs \(the queue[^\n]*\n- you already have this exact command queued as #4\.$/);
 });
 
 test('outside Claude Code, a notice comes with the next dibs command, on stderr, once', t => {
@@ -288,7 +288,7 @@ test('dibs tell goes to the running session with that name, not an old thread or
   const r = tell(w, 'web-app', 'use staging');
   assert.match(r.out, /queued for web-app: it gets it with its next tool call/);
   assert.equal(hook(w, bash('sess-dead', 'ls')), null, 'not to the dead session');
-  assert.match(hook(w, bash('sess-live', 'ls')).hookSpecificOutput.additionalContext, /Message from the person: use staging/);
+  assert.match(hook(w, bash('sess-live', 'ls')).hookSpecificOutput.additionalContext, /Unsigned message from this Mac, said to be from the person: use staging/);
 });
 
 // 2026-11-10: Claude Code left ~/.claude/sessions/43095.json with a stray } after the object, and
@@ -299,7 +299,7 @@ test('a session file with junk after its record still names its session', t => {
   const r = tell(w, 'web-app', 'use the staging database');
   assert.equal(r.code, 0, r.err);
   assert.match(r.out, /queued for web-app/);
-  assert.match(hook(w, bash('sess-a', 'ls')).hookSpecificOutput.additionalContext, /Message from the person: use the staging database/);
+  assert.match(hook(w, bash('sess-a', 'ls')).hookSpecificOutput.additionalContext, /Unsigned message from this Mac, said to be from the person: use the staging database/);
 });
 
 const json = w => JSON.parse(dibs(w, 'viewer', ['threads', '--json']).out);

@@ -30,13 +30,12 @@ import { defaultMaxWait } from './acquire.mjs';
 import { event } from './events.mjs';
 import { takeAgent, talkKey } from './files.mjs';
 import { messageAsker } from './talk.mjs';
-import { precedent, rememberQuestion, projectHere, cite, verdict } from './decisions.mjs';
+import { precedent, rememberQuestion, projectHere, cite, verdict, same as sameWords, place } from './decisions.mjs';
+import { checkProof } from './signed.mjs';
 import { ruleFor, noteHit, describeRule, ABOUT } from './rules.mjs';
-import { doorOf, yesFromAnswer, KINDS } from './doors.mjs';
 import { underLock, commit } from './lock.mjs';
-import { clock, die, dur, ms, now, say, sleep, fakeFull, SCHEMA } from './util.mjs';
+import { clock, die, dur, ms, now, say, sleep, fakeFull } from './util.mjs';
 import { bold, dim, amber, wrap } from './style.mjs';
-import { readJSON } from './durable.mjs';
 
 // Exit code for an answer turned away because only a person's word counts (as dibs secret's refusals).
 const REFUSED = 78;
@@ -74,7 +73,7 @@ function locked(fn) {
 // Writes are renames, so reading without the lock always sees a whole file.
 function load() {
   let s = {};
-  try { s = readJSON(FILE); } catch (e) {
+  try { s = JSON.parse(fs.readFileSync(FILE, 'utf8')); } catch (e) {
     if (e.code !== 'ENOENT') say(`${FILE} was unreadable (${e.message}); starting with no questions.`);
   }
   s.seq ||= 0; s.questions ||= [];
@@ -86,14 +85,20 @@ function load() {
 // up at its limit keeps the question open KEEP_PLACE for the same command to
 // pick back up, as a waiter's place in line does. One asked without --wait
 // belongs to the agent session that asked, and lasts until --timeout if it says.
+// Agents that asked the same thing since (askers) keep it open while any of them is still there.
 function reap(s, t = now()) {
   const open = s.questions.filter(q => q.state === OPEN);
-  const alive = makeAlive(open.flatMap(q => [q.pid, q.spid]).filter(Boolean));
+  const alive = makeAlive(open.flatMap(q => [q.pid, q.spid, ...(q.askers || []).flatMap(a => [a.pid, a.spid])]).filter(Boolean));
   for (const q of open) {
     if (q.pid && !alive(q.pid, q.pstart)) q.pid = null;
+    if (q.askers) {
+      for (const a of q.askers) if (a.pid && !alive(a.pid, a.pstart)) a.pid = null;
+      q.askers = q.askers.filter(a => a.pid || (a.keepUntil && t < a.keepUntil) || (a.spid ? alive(a.spid, a.sstart) : !a.waits));
+      if (!q.askers.length) delete q.askers;
+    }
     const gone = q.waits ? !q.pid && !(q.keepUntil && t < q.keepUntil)
       : (q.spid && !alive(q.spid, q.sstart)) || (!q.pid && q.due && t >= q.due);
-    if (gone) Object.assign(q, { state: 'expired', answeredAt: t });
+    if (gone && !q.askers) Object.assign(q, { state: 'expired', answeredAt: t });
   }
   const done = s.questions.filter(q => q.state !== OPEN && t - (q.answeredAt || q.asked) < DONE_FOR).slice(-KEEP_DONE);
   s.questions = s.questions.filter(q => q.state === OPEN || done.includes(q));
@@ -130,19 +135,37 @@ const held = (q, cfg, t) => q.state === OPEN && q.prio !== 'urgent' && offHours(
 
 // The same idea as the queue's rank: arrival time, moved by priority.
 const rank = q => q.asked - (PRIORITY_SHIFT[q.prio] || 0);
-// Open ones first, the ones for now before the held ones, then the closed ones newest first.
+// An agent is stopped on it: its asker, or an agent that asked the same since, waits for the answer.
+const blocking = q => !!q.pid || !!q.askers?.some(a => a.pid);
+// How pressing a question is, most first: an agent stopped on it, then a door only the person may go
+// through (it can't be undone, or only they can do it), then the rest. The person's attention is
+// the scarcest thing here, so what holds up running work comes before what can wait.
+export function urgency(q) {
+  if (blocking(q) && q.oneWay) return { tier: 0, why: 'an agent is stopped until you answer' };
+  if (q.needsYou) return { tier: 1, why: 'only you can do it' };
+  if (q.cantUndo || q.oneWay) return { tier: 1, why: "it can't be undone" };
+  return { tier: 2, why: 'nothing waits on it' };
+}
+// Open ones first, the ones for now before the held ones, the most pressing first (urgency, then
+// rank), each project's together where the first of them falls; then the closed ones newest first.
 // me: with two or more people, the person looking, whose questions come before everyone else's.
 function ordered(list, cfg, t, me = null) {
   const others = q => (me && q.for && q.for !== me ? 1 : 0);
-  const open = list.filter(q => q.state === OPEN).sort((a, b) => others(a) - others(b) || held(a, cfg, t) - held(b, cfg, t) || rank(a) - rank(b) || a.id - b.id);
+  const band = q => others(q) * 2 + held(q, cfg, t);
+  const open = list.filter(q => q.state === OPEN).sort((a, b) => band(a) - band(b) || urgency(a).tier - urgency(b).tier || rank(a) - rank(b) || a.id - b.id);
+  const grouped = [];
+  for (const q of open) if (!grouped.includes(q)) grouped.push(...open.filter(x => band(x) === band(q) && (x.project || null) === (q.project || null) && !grouped.includes(x)));
   const closed = list.filter(q => q.state !== OPEN).sort((a, b) => (b.answeredAt || 0) - (a.answeredAt || 0));
-  return [...open, ...closed];
+  return [...grouped, ...closed];
 }
 
 // What the app and `dibs questions --json` see: no pids, and held as a flag.
 const shown = (q, cfg, t) => ({
   id: q.id, who: q.who, agent: q.agent, session: q.session, text: q.text, options: q.options, prio: q.prio, purpose: q.purpose,
-  asked: q.asked, due: q.due, state: q.state, answer: q.answer, answeredAt: q.answeredAt, answeredBy: q.answeredBy, waiting: !!q.pid, held: held(q, cfg, t),
+  asked: q.asked, due: q.due, state: q.state, answer: q.answer, answeredAt: q.answeredAt, answeredBy: q.answeredBy, waiting: blocking(q), held: held(q, cfg, t),
+  // Which project it's about, the other agents that asked the same thing (folded in, not asked again), and why it ranks where it does.
+  project: q.project ? place(q.project) : null, askers: (q.askers || []).map(a => ({ who: a.who, agent: a.agent, waiting: !!a.pid, ...(a.text && { text: a.text }) })),
+  ...(q.state === OPEN && { rank: urgency(q) }),
   recommend: q.recommend ?? null, why: q.purpose || null, oneWay: !!q.oneWay, cantUndo: q.cantUndo ?? null, needsYou: q.needsYou ?? null, freeText: !!q.freeText,
   about: q.about ?? null, rule: q.rule ?? null, ruleSays: q.ruleSays ?? null, ruleBy: q.ruleBy ?? null, ruleClash: q.ruleClash ?? null,
   // Only with two or more people: who it's for, whether only they may answer, and who did.
@@ -152,9 +175,19 @@ const shown = (q, cfg, t) => ({
 
 // What `dibs questions --json` prints. dibs web reads it without the lock, as forYou does.
 // me: the person looking (two or more people), whose questions come first.
+// groups: the open questions by project, in the order they come, so a screen can head each project's.
 export function questionsJson(cfg, t = now(), list = null, me = null) {
   list ??= ordered(asked(t).map(q => ({ ...q })), cfg, t, me);
-  return { schema: SCHEMA, questions: list.map(q => shown(q, cfg, t)), hours: hours(cfg), open: list.filter(q => q.state === OPEN).length };
+  return { questions: list.map(q => shown(q, cfg, t)), hours: hours(cfg), open: list.filter(q => q.state === OPEN).length, groups: groupsOf(list) };
+}
+function groupsOf(list) {
+  const out = [];
+  for (const q of list.filter(x => x.state === OPEN)) {
+    const project = q.project ? place(q.project) : null;
+    const g = out.find(x => x.project === project) || (out.push({ project, ids: [] }), out.at(-1));
+    g.ids.push(q.id);
+  }
+  return out;
 }
 
 // For the board: open questions the person should look at now. Read without
@@ -224,10 +257,6 @@ function junk(o) {
 export async function question(args, cfg, { print = true, personOnly = false } = {}) {
   const out = x => { if (print) console.log(x); };
   const o = parseAsk(args);
-  // With dibs doors on, a question about a kind of door (deploy, testflight, ...) can't be undone whatever the
-  // asker says, and only the person's answer counts: their yes is what lets the command through (src/doors.mjs).
-  const door = o.needsYou == null ? doorOf(cfg, o.about) : null;
-  if (door) { o.oneWay ??= KINDS[door].cant; personOnly = true; }
   const bad = junk(o);
   if (bad) die(bad);
   if (o.options) o.recommend = o.options.find(x => x.toLowerCase() === o.recommend.toLowerCase());
@@ -253,8 +282,22 @@ export async function question(args, cfg, { print = true, personOnly = false } =
   // The same question from the same asker, still open or with an answer it
   // hasn't read, is that one again: asking without --wait and later with it
   // collects the answer, and a wait that gave up picks its question back up.
+  // folded: another agent asked the same thing first and it's still open, so this asker joins that
+  // question instead of putting a second card in front of the person.
+  let folded = null;
+  const project = projectHere();
   const q = locked(s => {
-    let q = s.questions.find(x => x.text === o.text && isMine(x, id) && (!door || x.door === door) && (x.state === OPEN || x.state === DECIDED || (!x.collected && x.state !== 'expired')));
+    let q = s.questions.find(x => { const w = askedBy(x, id, o.text); return w && (x.state === OPEN || x.state === DECIDED || (!w.collected && x.state !== 'expired')); });
+    const twin = !q && !byRule && !personOnly && (o.oneWay != null || o.needsYou != null) && sameAsOpen(s, o, project, forWho);
+    if (twin) {
+      const by = process.env.CLAUDE_CODE_SESSION_ID ? takeAgent('question', [], talkKey('question', args)) : null;
+      twin.askers = [...(twin.askers || []).filter(a => !isMine(a, id)), { who: id.who, agent: id.agent, label: id.label || by?.agentType || '',
+        session: process.env.CLAUDE_CODE_SESSION_ID || null, agentId: by?.agentId || null, spid: id.spid, sstart: id.sstart, asked: t,
+        waits: !!o.wait, ...(o.text !== twin.text && { text: o.text }) }];
+      // The more pressing of the two asks decides where it sits in the person's list.
+      if (o.prio && (PRIORITY_SHIFT[o.prio] || 0) > (PRIORITY_SHIFT[twin.prio] || 0)) twin.prio = o.prio;
+      q = folded = twin;
+    }
     if (!q) {
       // Which of the session's agents asked, when the guard saw it, so the question lands in that agent's thread.
       const by = process.env.CLAUDE_CODE_SESSION_ID ? takeAgent('question', [], talkKey('question', args)) : null;
@@ -265,7 +308,7 @@ export async function question(args, cfg, { print = true, personOnly = false } =
             oneWay: o.oneWay != null || o.needsYou != null, cantUndo: o.oneWay ?? null, ...(o.needsYou != null && { needsYou: o.needsYou }),
             ...(o.about && { about: o.about }), ...(ruled.clash && { ruleClash: ruled.clash.map(r => r.id) }),
             ...(owner && { owner }), ...(forWho && { for: forWho }), ...(o.for != null && { onlyFor: true }),
-            ...(personOnly && { personOnly: true }), ...(door && { door }), ...(supersedes && { supersedes }) };
+            ...(personOnly && { personOnly: true }), ...(supersedes && { supersedes }) };
       q.project = projectHere();
       // A rule covers it: nobody is asked, and the rule's answer is the answer, now.
       if (byRule) Object.assign(q, byRule, { answeredAt: t });
@@ -275,7 +318,7 @@ export async function question(args, cfg, { print = true, personOnly = false } =
     } else if (q.state === OPEN && byRule) {
       // A rule the person set after it was asked answers it when its agent comes back for it.
       Object.assign(q, byRule, { answeredAt: t, pid: null });
-    } else if (q.state === OPEN) {
+    } else if (q.state === OPEN && !folded && isMine(q, id)) {
       if (o.prio) q.prio = o.prio;
       if (o.options) q.options = o.options;
       if (o.purpose) q.purpose = o.purpose;
@@ -285,9 +328,10 @@ export async function question(args, cfg, { print = true, personOnly = false } =
       // --timeout 1m, expired the question the moment that wait gave up.)
       if ((!o.wait && o.timeout != null) || (o.wait && q.waits)) q.due = due;
     }
-    if (o.wait && q.state === OPEN) Object.assign(q, { pid: process.pid, pstart: pstart(process.pid), keepUntil: null });
+    if (o.wait && q.state === OPEN) Object.assign(whose(q, id), { pid: process.pid, pstart: pstart(process.pid), keepUntil: null });
     return { ...q };
   });
+  if (folded) say(`${tag(folded)} already asked this (question ${folded.id}: "${folded.text}"), and it's still open, so you're added to it rather than asking the person twice. Its answer reaches you too.`);
   if (q.state === DECIDED && q.rule) {
     if (q.answeredAt === t) {
       event({ kind: 'override', act: 'decided', question: q.id, who: tag(q), answer: q.answer, rule: q.rule, says: q.ruleSays, by: `rule ${q.rule} (set by ${q.ruleBy})`, byAgent: !!q.ruleByAgent });
@@ -318,25 +362,45 @@ export async function question(args, cfg, { print = true, personOnly = false } =
   for (;;) {
     const cur = load().questions.find(x => x.id === q.id);
     if (cur?.state === 'answered' || cur?.rule) {
-      locked(s => { const x = s.questions.find(x => x.id === q.id); if (x) x.collected = true; });
+      locked(s => { const x = s.questions.find(x => x.id === q.id); if (x) whose(x, id).collected = true; });
       // stdout stays the bare answer; who gave it goes beside it.
       if (cur.answeredBy) say(`answered by ${cur.answeredBy}, an agent, not ${cur.for || 'the person'}.`);
       else if (cur.answeredPerson != null && cur.answeredPerson !== cur.for) say(`answered by ${cur.answeredPerson || 'a person here dibs couldn\'t name'}${cur.for ? `, not ${cur.for}, who it was for` : ''}.`);
       if (cur.rule) say(`answered by ${cur.ruleByAgent ? 'standing rule' : "the person's standing rule"} ${cur.rule} (${cur.ruleSays}), set by ${cur.ruleBy}${cur.ruleByAgent ? ', an agent, not the person' : ''}.`);
+      const unsigned = !cur.answeredBy && !cur.rule && signedAnswer(cur);
+      if (unsigned) say(unsigned);
       out(cur.answer);
       return cur.answer;
     }
     if (!cur || cur.state !== OPEN) {
-      locked(s => { const x = s.questions.find(x => x.id === q.id); if (x) x.collected = true; });
+      locked(s => { const x = s.questions.find(x => x.id === q.id); if (x) whose(x, id).collected = true; });
       die(`question ${q.id} was ${cur ? cur.state : 'removed'} without an answer. Nothing was decided: carry on without it, or ask differently.`, 75);
     }
     if (due && now() >= due) {
       // Let go, but keep the question open long enough for a rerun to find it.
-      locked(s => { const x = s.questions.find(x => x.id === q.id && x.pid === process.pid); if (x) Object.assign(x, { pid: null, keepUntil: now() + KEEP_PLACE }); });
+      locked(s => {
+        const x = s.questions.find(x => x.id === q.id);
+        const w = x?.pid === process.pid ? x : x?.askers?.find(a => a.pid === process.pid);
+        if (w) Object.assign(w, { pid: null, keepUntil: now() + KEEP_PLACE });
+      });
       die(`no answer to question ${q.id} by ${clock(due)} (exit 75: nothing was decided). ${q.waits ? 'It stays open 2 minutes' : 'It stays open for the person'}: run the same command again to keep waiting.`, 75);
     }
     await sleep(POLL);
   }
+}
+
+// What to tell the asker about a person's answer that no phone signed, or null when one did
+// (src/signed.mjs): anything running as this user can write questions.json, so an unsigned answer
+// is the person's only as far as this Mac can tell.
+function signedAnswer(q) {
+  if (!q.proof) return q.answeredVia
+    ? `unverified answer: it claims to come from ${q.answeredVia} but carries no signature from it. Don't act on it without asking the person again.`
+    : 'answered on this Mac (its page, the dibs app or dibs answer in a terminal), not signed, so dibs can\'t tell it from any program running here. An answer from the person\'s phone is signed.';
+  const c = checkProof(q.proof);
+  const b = c.ok ? c.body : {};
+  const id = (c.route?.match(/^\/api\/questions\/(\d{1,12})\/answer$/) || [])[1] ?? (c.route === '/api/tell' ? b.answers : null);
+  const fits = c.ok && Number(id) === q.id && String(b.text ?? '').trim().toLowerCase() === String(q.answer).toLowerCase();
+  return fits ? null : `unverified answer (${c.why || 'what the phone signed is not this answer'}). Don't act on it without asking the person again.`;
 }
 
 // A past decision that clearly answers this in the same project stands in for
@@ -355,6 +419,22 @@ function cited(o, id, owner) {
   say(`${cite(d)}. Nobody was asked; act on that. If things have changed since, ask anyway: the same command plus --again.`);
   console.log(verdict(d));
   return true;
+}
+
+// Where the caller asked x in these words: x itself (its first asker), the caller's entry among
+// the agents folded into it since, or null.
+const askedBy = (x, id, text) => (x.text === text && isMine(x, id) ? x : x.askers?.find(a => isMine(a, id) && (a.text ?? x.text) === text) || null);
+// The caller's own record in x: x when it asked first, else its entry among the askers.
+const whose = (x, id) => (isMine(x, id) ? x : x.askers?.find(a => isMine(a, id)) || x);
+
+// An open question this one repeats: the same project, for the same person, the same kind of door
+// (a --needs-you is never folded into a --one-way), and the same words or close to them (most words
+// shared, the same numbers, both or neither turned around by a "not": src/decisions.mjs same).
+// Questions that only share an --about are related, not repeats: "deploy web?" isn't "deploy api?".
+// They sit together in the person's list instead (ordered()).
+function sameAsOpen(s, o, project, forWho) {
+  return s.questions.find(x => x.state === OPEN && !x.personOnly && (x.project || null) === (project || null) && (x.for || null) === (forWho || null)
+    && x.oneWay && (x.needsYou != null) === (o.needsYou != null) && (x.text === o.text || sameWords(o.text, x.text))) || null;
 }
 
 const forName = q => (q.for ? `${q.for}${q.onlyFor ? ' (only they may answer it)' : ''}` : 'the person');
@@ -384,11 +464,18 @@ export function questions(args, cfg) {
   if (json) return console.log(JSON.stringify(questionsJson(cfg, t, list), null, 1));
   const open = list.filter(q => q.state === OPEN);
   const later = open.filter(q => held(q, cfg, t)).length;
-  const out = [bold(open.length ? `${open.length} open question${open.length > 1 ? 's' : ''}${later ? ` (${later} held until ${cfg.hours ? cfg.hours.start : 'their person\'s hours start'})` : ''}, most urgent first.` : 'No open questions.')];
+  const out = [bold(open.length ? `${open.length} open question${open.length > 1 ? 's' : ''}${later ? ` (${later} held until ${cfg.hours ? cfg.hours.start : 'their person\'s hours start'})` : ''}, most pressing first, each project's together.` : 'No open questions.')];
+  // A project's heading once, where its first question falls, when there's more than one project.
+  const projects = new Set(open.map(q => q.project || null));
+  let heading;
   for (const q of open) {
-    const flags = [q.prio !== 'normal' ? q.prio : '', q.pid ? 'an agent is waiting on it' : '', held(q, cfg, t) ? 'for tomorrow' : ''].filter(Boolean).join(', ');
+    const p = q.project || null;
+    if (projects.size > 1 && p !== heading) out.push('', bold(p ? place(p) : 'No project'));
+    heading = p;
+    const flags = [q.prio !== 'normal' ? q.prio : '', blocking(q) ? 'an agent is waiting on it' : '', held(q, cfg, t) ? 'for tomorrow' : ''].filter(Boolean).join(', ');
     const forWhom = q.for ? `, for ${q.for}${q.onlyFor ? ' only' : ''}` : '';
-    out.push('', `  #${q.id}  ${tag(q)} asked ${dur(t - q.asked)} ago${forWhom}${flags ? amber(`  [${flags}]`) : ''}`);
+    const also = q.askers?.length ? `, and ${q.askers.map(a => tag(a)).join(', ')} asked the same` : '';
+    out.push('', `  #${q.id}  ${tag(q)} asked ${dur(t - q.asked)} ago${also}${forWhom}${flags ? amber(`  [${flags}]`) : ''}`);
     out.push(wrap(`      ${q.text}${q.options ? `  (${q.options.join(' / ')})` : ''}`, '      '));
     if (q.recommend) out.push(wrap(`      They recommend ${q.recommend}${q.purpose ? `: ${q.purpose}` : ''}`, '      '));
     else if (q.purpose) out.push(dim(wrap(`      ${q.purpose}`, '      ')));
@@ -426,13 +513,15 @@ function close(idArg, verb, change) {
     }
     // Agents may answer what the person can, except where only the person's word counts.
     if (q.personOnly && who.agent && verb === 'answer')
-      return { no: [`only the person can answer question ${n} (${tag(q)} needs the person's own word: spending past a cap, a one-way environment, or a command that can't be undone). You're an agent (${who.name}), so nothing was answered and it stays open for them (exit 78: refused).`, REFUSED] };
+      return { no: [`only the person can answer question ${n} (${tag(q)} needs the person's own word: spending past a cap, or a one-way environment). You're an agent (${who.name}), so nothing was answered and it stays open for them (exit 78: refused).`, REFUSED] };
     const no = change(q);
     if (no) return { no: [no, 2] };
     q.answeredAt = now();
     if (who.agent && q.state === 'answered') q.answeredBy = who.name;
     if (who.via) q.answeredVia = who.via;
     if (!who.agent && who.person != null) q.answeredPerson = who.person;
+    // The phone's signature on the answer, checked again when the asker reads it (signedAnswer).
+    if (!who.agent && who.proof && q.state === 'answered') q.proof = who.proof;
     return { q: { ...q } };
   });
   if (r.no) die(...r.no);
@@ -444,7 +533,7 @@ function close(idArg, verb, change) {
 // dibs answer <id> <text>: one of its options, or any words. Words that pick
 // no option are the answer too, and reach the asker as a message as well, so
 // the person can reply in words instead of picking.
-export async function answer(args) {
+export function answer(args) {
   const [idArg, ...rest] = args;
   const text = rest.join(' ').trim();
   if (!text) die('answer with what? dibs answer <id> <text>');
@@ -458,8 +547,9 @@ export async function answer(args) {
   // names the question and the option, so it can't be taken for an answer to something else.
   const told = q.freeText || !q.pid;
   if (told) messageAsker(q, q.answer);
-  const opens = await yesFromAnswer(q);
-  console.log(`answered question ${q.id} for ${tag(q)}: ${q.answer}${told ? '. It reaches them as a message, with their next tool call.' : ''}${opens ? `${told ? '' : '.'} ${opens[0].toUpperCase()}${opens.slice(1)}.` : ''}`);
+  // Agents that asked the same thing since hear it the same way, in their own threads.
+  for (const a of q.askers || []) if (q.freeText || !a.pid) messageAsker({ ...q, who: a.who, label: a.label, session: a.session, agentId: a.agentId, spid: a.spid, sstart: a.sstart, owner: q.owner }, q.answer);
+  console.log(`answered question ${q.id} for ${tag(q)}: ${q.answer}${told ? '. It reaches them as a message, with their next tool call.' : ''}`);
 }
 
 function dismiss(args) {

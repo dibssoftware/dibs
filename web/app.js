@@ -1472,7 +1472,17 @@
       : 'Nothing waiting for you. Agents ask here only before something they can\'t undo.';
     if (q.hours) $('summary').append(` Your hours are ${q.hours.start} to ${q.hours.end}; outside them, questions below urgent wait for morning.`);
     const out = [];
-    if (open.length) out.push(...open.map(x => { const w = el('div', 'ticket-wrap ask-wrap'); w.append(askCard(x)); return w; }));
+    // dibs sends them most pressing first, each project's together (groups); with more than one
+    // project, each gets its name above its first question.
+    const projects = new Set(open.map(x => x.project ?? null));
+    let heading;
+    for (const x of open) {
+      if (projects.size > 1 && (x.project ?? null) !== heading) out.push(el('h2', 'ask-project', x.project || 'No project'));
+      heading = x.project ?? null;
+      const w = el('div', 'ticket-wrap ask-wrap');
+      w.append(askCard(x));
+      out.push(w);
+    }
     if (done.length) {
       const sec = el('section');
       sec.append(el('div', 'sec-head'));
@@ -1496,15 +1506,18 @@
     const key = `q-${x.id}`;
     const card = el('article', 'ask ticket');
     const head = el('div', 'ask-head');
-    head.append(el('b', null, x.agent || x.who), el('span', 'ask-meta', `asked ${ago(data.now - x.asked)}${x.prio && x.prio !== 'normal' ? `, ${x.prio}` : ''}${x.waiting ? ', waiting on you now' : ''}`));
+    // Agents that asked the same thing since were folded into this one: one answer reaches them all.
+    const also = x.askers?.length ? `, and ${x.askers.map(a => a.agent || a.who).join(', ')} asked the same` : '';
+    head.append(el('b', null, x.agent || x.who), el('span', 'ask-meta', `asked ${ago(data.now - x.asked)}${also}${x.prio && x.prio !== 'normal' ? `, ${x.prio}` : ''}${x.waiting ? ', waiting on you now' : ''}`));
     if (x.held) head.append(el('span', 'pill done', 'held for your hours'));
-    card.append(head, el('p', 'ask-text', x.text));
+    // The question is the card: never options under nothing.
+    card.append(head, el('p', 'ask-text', x.text || 'The agent sent no question with this.'));
     if (x.why) card.append(el('p', 'ask-why', x.why));
     if (x.needsYou) card.append(el('p', 'ask-undo', `Only you can: ${x.needsYou}`));
     else if (x.cantUndo) card.append(el('p', 'ask-undo', `Can't be undone: ${x.cantUndo}`));
     const row = el('div', 'ask-opts');
     for (const o of x.options || []) {
-      const b = button(`btn${o === x.recommend ? ' primary' : ''}`, o === x.recommend ? `${o} (recommended)` : o, () => post(`/api/questions/${x.id}/answer`, { text: o }, key));
+      const b = button(`btn${o === x.recommend ? ' primary' : ''}`, o === x.recommend ? `${o} (recommended)` : o, () => post(`/api/questions/${x.id}/answer`, { text: o, ...(typeof x.text === 'string' && { asked: x.text }) }, key));
       b.disabled = busy.has(key);
       row.append(b);
     }
@@ -1517,7 +1530,7 @@
     const send = el('button', 'btn', 'Send');
     send.type = 'submit';
     form.append(input, send);
-    form.addEventListener('submit', e => { e.preventDefault(); if (input.value.trim()) post(`/api/questions/${x.id}/answer`, { text: input.value }, key); });
+    form.addEventListener('submit', e => { e.preventDefault(); if (input.value.trim()) post(`/api/questions/${x.id}/answer`, { text: input.value, ...(typeof x.text === 'string' && { asked: x.text }) }, key); });
     const not = button('btn quiet', 'Not now', () => post(`/api/questions/${x.id}/dismiss`, {}, key));
     not.disabled = busy.has(key);
     row.append(not);
@@ -2020,7 +2033,7 @@
   // A poll: each choice with its count, tappable while it's open. The person's own choices are marked.
   function pollCard(p) {
     const box = el('div', 'msg-text poll');
-    box.append(el('p', 'poll-q', p.question));
+    box.append(el('p', 'poll-q', p.question || 'Which of these?'));
     const total = Object.values(p.votes || {}).reduce((n, v) => n + v.length, 0);
     const mine = p.options.filter(o => (p.votes?.[o] || []).includes('person'));
     for (const o of p.options) {

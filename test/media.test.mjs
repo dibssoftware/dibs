@@ -182,7 +182,7 @@ test('a poll to the person: a vote from the page reaches the agent that asked as
   assert.equal((await post({ poll: 'p1', options: ['postgres', 'sqlite'] })).status, 404, 'one choice only');
 
   const got = sync(home, ['why'], agent('alice'));
-  assert.match(got.err, /Message from the person: \(a vote on your poll p1, "which database for staging\?"\) The person chose sqlite\. Counts now: postgres 0, sqlite 1\.\n/);
+  assert.match(got.err, /Unsigned message from this Mac, said to be from the person: \(a vote on your poll p1, "which database for staging\?"\) The person chose sqlite\. Counts now: postgres 0, sqlite 1\.\n/);
   assert.equal(got.err.match(/a vote on your poll/g).length, 1, 'the refused votes told nobody');
   const res = JSON.parse(sync(home, ['poll', 'results', 'p1', '--json']).out);
   assert.deepEqual(res.counts, { postgres: 0, sqlite: 1 });
@@ -220,7 +220,7 @@ test('an option picked for a question asked without --wait reaches the agent as 
   assert.equal(a.code, 0, a.err);
   assert.match(a.out, /It reaches them as a message, with their next tool call\./);
   const got = sync(home, ['why'], agent('alice'));
-  assert.match(got.err, /Message from the person: \(answering your question #1\) yes\n\(That answers your question #1: "Ship build 123 to TestFlight now\?"; they picked yes\.\)/);
+  assert.match(got.err, /Unsigned message from this Mac, said to be from the person: \(answering your question #1\) yes\n\(That answers your question #1: "Ship build 123 to TestFlight now\?"; they picked yes\.\)/);
   const line = said(home).find(m => m.kind === 'message' && m.answers);
   assert.deepEqual(line.answers, { questionId: 1, option: 'yes' });
 });
@@ -255,9 +255,9 @@ test('dibs pending lists every open ask (questions, polls, needs-you notes) for 
   assert.equal(sync(home, ['say', 'sign in to GitHub please', '--kind', 'needs-you'], agent('bob')).code, 0);
   assert.equal(sync(home, ['say', 'fyi only'], agent('bob')).code, 0);
   const all = JSON.parse(sync(home, ['pending', '--json']).out);
-  assert.deepEqual(all.pending.map(x => [x.type, x.id, x.who]), [['question', 'q1', 'alice'], ['poll', 'p1', 'bob'], ['note', 'm2', 'bob']]);
+  assert.deepEqual(all.pending.map(x => [x.type, x.id, x.who]), [['question', 'q1', 'alice'], ['note', 'm2', 'bob'], ['poll', 'p1', 'bob']]);
   const bobs = JSON.parse(sync(home, ['pending', '--mine', '--json'], agent('bob')).out);
-  assert.deepEqual(bobs.pending.map(x => x.id), ['p1', 'm2']);
+  assert.deepEqual(bobs.pending.map(x => x.id), ['m2', 'p1'], 'what only the person can do before an opinion');
 
   const p = await port();
   bg(t, home, ['web', '--port', String(p)]);
@@ -318,5 +318,5 @@ test('with several people, a vote reaches the asker under the name of the person
   const v = sync(home, ['poll', 'vote', 'p1', 'red']);
   assert.equal(v.code, 0, v.err);
   const heard = sync(home, ['why'], agent('alice')).err;
-  assert.match(heard, /Message from jordan \(a person[^)]*\): \(a vote on your poll p1, "which color\?"\) jordan chose red\./);
+  assert.match(heard, /Unsigned message from this Mac, said to be from jordan \(a person[^)]*\): \(a vote on your poll p1, "which color\?"\) jordan chose red\./);
 });

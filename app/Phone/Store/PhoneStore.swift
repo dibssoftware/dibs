@@ -347,7 +347,7 @@ final class PhoneStore {
     // MARK: Talking (answer, dismiss, tell: each signed with the talk key)
 
     func answer(_ q: Question, _ text: String) async -> Bool {
-        await talk("/api/questions/\(q.id)/answer", [("text", .string(text))])
+        await talk("/api/questions/\(q.id)/answer", TalkSigner.answer(text, asked: q.text))
     }
 
     func dismiss(_ q: Question) async -> Bool {

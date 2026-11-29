@@ -56,7 +56,7 @@ test('dibs tell --all reaches every running agent once, signed by the agent that
   const p = dibs(w, 'person', ['tell', '--all', 'lunch break, back at 1'], owner);
   assert.equal(p.code, 0, p.err);
   assert.match(p.out, /^Sent to 2 agents: (web-app, api|api, web-app)\./m);
-  assert.match(told(w, 'sess-a'), /\nMessage from the person to every agent: lunch break, back at 1\n/);
+  assert.match(told(w, 'sess-a'), /\nUnsigned message from this Mac to every agent, said to be from the person: lunch break, back at 1\n/);
   assert.deepEqual(overrides(w.home, 'tell').filter(e => e.to === 'everyone').map(e => [e.by, e.agents]), [['web-app', 1], ['the person', 2]]);
   assert.equal(dibs(w, 'person', ['tell', '--all', 'x', '--wait', '1m'], owner).code, 2, '--wait is for one agent');
 });
@@ -72,7 +72,7 @@ test('a message to everyone wakes an agent outside Claude Code that is listening
   assert.equal(r.code, 0, r.err);
   assert.match(r.out, /^Sent to 1 agent: codex-x\./);
   assert.equal(await ear.done, 0, ear.err);
-  assert.match(ear.out, /Message from the person to every agent: the staging database is back/);
+  assert.match(ear.out, /Unsigned message from this Mac to every agent, said to be from the person: the staging database is back/);
 });
 
 test('dibs halt holds every new job until it is lifted, lets running jobs go on, tells every running agent once, and names who did it', async t => {

@@ -7,14 +7,23 @@ struct QuestionList: Decodable, Sendable {
     var hours: Hours?
     // How many wait on the person, as dibs counts them (0.0.119).
     var waitingCount: Int?
+    // dibs ranks the open ones itself and sends them in that order, each project's together, with
+    // the ids by project (groups). A dibs that sends no groups leaves the order to the app.
+    var groups: [Group]?
 
-    enum CodingKeys: String, CodingKey { case questions, hours, waitingCount = "open" }
+    struct Group: Decodable, Sendable, Equatable {
+        var project: String?
+        var ids: [Int]
+    }
+
+    enum CodingKeys: String, CodingKey { case questions, hours, waitingCount = "open", groups }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         questions = try c.decode([Question].self, forKey: .questions)
         hours = c.lenient(.hours)
         waitingCount = c.lenient(.waitingCount)
+        groups = c.lenient(.groups)
     }
 
     struct Hours: Decodable, Sendable, Equatable {
@@ -22,14 +31,17 @@ struct QuestionList: Decodable, Sendable {
         var end: String
     }
 
-    // Open ones in the order to answer them: an agent blocked on it now
-    // first, then the most urgent, the one due soonest, the one asked earliest.
-    // Off-hours questions held for tomorrow go last.
+    // Open ones in the order to answer them. From a dibs that ranks them (groups), its order: an
+    // agent stopped on it first, then the doors only the person may go through, each project's
+    // together. From an older one: an agent blocked on it now first, then the most urgent, the one
+    // due soonest, the one asked earliest. Off-hours questions held for tomorrow go last either way.
     var open: [Question] {
+        let open = questions.filter { $0.state == .open }
+        if groups != nil { return open }
         func key(_ q: Question) -> (Int, Int, Int, Double, Double) {
             (q.held ? 1 : 0, q.waiting ? 0 : 1, q.prio.order, q.due ?? .infinity, q.asked)
         }
-        return questions.filter { $0.state == .open }.sorted { key($0) < key($1) }
+        return open.sorted { key($0) < key($1) }
     }
 
     var closed: [Question] {

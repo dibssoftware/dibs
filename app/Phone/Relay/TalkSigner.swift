@@ -34,6 +34,14 @@ enum TalkSigner {
         Wire.sha256(Wire.tx(label, did, method, path, Wire.sha256(bodyBytes(body)), String(t)))
     }
 
+    // An answer's body: the person's words and the question as this phone showed it. Signed
+    // together, the answer is bound to that question: the Mac refuses it (409) if the question
+    // reads otherwise now, and the agent is shown the words the person saw (docs/relay.md "What a
+    // signature proves"). The whole text goes, so the Mac and the phone never cut it differently.
+    static func answer(_ text: String, asked: String) -> [(String, JS)] {
+        [("text", .string(text)), ("asked", .string(asked))]
+    }
+
     // The body to send: the call's own fields and uv beside them.
     static func signed(_ body: [(String, JS)], key: TalkKey, did: String, method: String, path: String,
                        t: Int64 = Int64(Date().timeIntervalSince1970 * 1000)) throws -> JS {

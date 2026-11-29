@@ -161,9 +161,11 @@ enum Inbox {
 
     // Polls the person hasn't voted on and needs-you notes they haven't cleared: the engine's
     // /api/pending, else the same read from the threads (a dibs without it, and the demo).
-    // Questions are left out: they come from /api/questions and show once.
+    // Questions are left out: they come from /api/questions and show once. A note (something only
+    // the person can do) before a poll (an opinion), as the Mac ranks them; oldest first within each.
     static func pending(_ list: PendingList?, threads: [AgentThread]) -> [PendingItem] {
-        if let list { return list.pending.filter { $0.type == "poll" || $0.type == "note" }.sorted { $0.at < $1.at } }
+        let ranked: (PendingItem, PendingItem) -> Bool = { ($0.type == "note" ? 0 : 1, $0.at) < ($1.type == "note" ? 0 : 1, $1.at) }
+        if let list { return list.pending.filter { $0.type == "poll" || $0.type == "note" }.sorted(by: ranked) }
         var out: [PendingItem] = []
         for t in threads {
             for m in t.messages where m.from == "agent" {
@@ -174,7 +176,7 @@ enum Inbox {
                 }
             }
         }
-        return out.sorted { $0.at < $1.at }
+        return out.sorted(by: ranked)
     }
 
     struct Needs {

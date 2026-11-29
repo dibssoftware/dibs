@@ -49,7 +49,7 @@ struct ClarityTests {
          "count": 3}
         """.utf8))
         let n = Inbox.needs(questions(#"{"questions": []}"#), threads: [], seen: [:], board: nil, pending: p, now: now)
-        #expect(n.pending.map(\.id) == ["p3", "m40"], "oldest first; the question is left to /api/questions")
+        #expect(n.pending.map(\.id) == ["m40", "p3"], "what only the person can do before an opinion; the question is left to /api/questions")
         #expect(n.count == 2)
         let ts = threads("""
         {"agent": "web", "to": "web", "last": 9, "messages": [

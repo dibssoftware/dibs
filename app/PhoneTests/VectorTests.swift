@@ -322,6 +322,26 @@ struct VectorTests {
         #expect(try P256.Signing.PublicKey(x963Representation: key.publicKey).isValidSignature(sig, for: digest))
     }
 
+    // An answer is signed with the question it answers: change either and the signature fails,
+    // so a question rewritten on the Mac after the person read it can't collect their yes.
+    @Test func anAnswerIsSignedWithTheQuestionItAnswers() throws {
+        let key = SoftwareTalkKey(key: P256.Signing.PrivateKey())
+        let pub = try P256.Signing.PublicKey(x963Representation: key.publicKey)
+        let did = "Bd3fXk9QAAAAAAAAAAAAAA", path = "/api/questions/12/answer", t: Int64 = 1_764_000_000_000
+        let body = TalkSigner.answer("yes", asked: "Ship build 12 to TestFlight now?")
+        #expect(String(decoding: TalkSigner.bodyBytes(body), as: UTF8.self) == #"{"asked":"Ship build 12 to TestFlight now?","text":"yes"}"#)
+        let signed = try TalkSigner.signed(body, key: key, did: did, method: "POST", path: path, t: t)
+        let parsed = try #require(JSONSerialization.jsonObject(with: signed.data) as? [String: Any])
+        #expect(parsed["asked"] as? String == "Ship build 12 to TestFlight now?")
+        let uv = try #require(parsed["uv"] as? [String: Any])
+        let sig = try P256.Signing.ECDSASignature(rawRepresentation: #require(Wire.unb64u(uv["sig"] as? String ?? "", count: 64)))
+        #expect(pub.isValidSignature(sig, for: TalkSigner.digest(did: did, method: "POST", path: path, body: body, t: t)))
+        let swapped = TalkSigner.answer("yes", asked: "Delete the production database now?")
+        #expect(!pub.isValidSignature(sig, for: TalkSigner.digest(did: did, method: "POST", path: path, body: swapped, t: t)))
+        let other = TalkSigner.answer("no", asked: "Ship build 12 to TestFlight now?")
+        #expect(!pub.isValidSignature(sig, for: TalkSigner.digest(did: did, method: "POST", path: path, body: other, t: t)))
+    }
+
     // The worked example in docs/relay.md, "A talk call".
     @Test func theDocsWorkedExample() {
         let body: [(String, JS)] = [("to", .string("web-app")), ("text", .string("ship it"))]

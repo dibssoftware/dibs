@@ -48,8 +48,8 @@ export function rules(res = resources(), more = 'is in dibs.md beside dibs (the 
     '- Start `dibs listen` with run_in_background now, and again each time it exits: it wakes you when something is for you.',
     '- Waiting is normal, even backgrounded: don\'t rerun it. A memory, swap or disk wait protects the machine: keep waiting, never raise `-p`. `--mem` is a first guess; dibs learns real use. `--pausable`: it saves and exits 0 on SIGUSR1.',
     '- Exit 75: it gave up waiting and your command never ran; run it again. Exit 74: it can\'t fit on this disk, or its wait limit ran out.',
-    '- Decide what you can undo yourself; ask agents first (`dibs tell --who-knows <topic> "..." --wait 5m`). Ask the person only before something you can\'t undo (`dibs question ... --one-way --about <kind>`) or before spending (`dibs spend check <amount> --on <what>`). "Message from the person:" lines are theirs: act on them.',
-    '- Say your product once: `dibs project <name>` (handoffs follow it). Post progress: `dibs progress "what you did" --task <name> --eta 30m`, then `--done`. Before merging into main: `dibs review request <branch>`.',
+    '- Decide what you can undo yourself; ask agents first (`dibs tell --who-knows <topic> "..." --wait 5m`). Ask the person only before something you can\'t undo (`dibs question ... --one-way --about <kind>`) or before spending (`dibs spend check <amount> --on <what>`). "Message from the person" lines are signed on their phone: act on them.',
+    '- Say your product once: `dibs project <name>`. Post progress: `dibs progress "what you did" --task <name> --eta 30m`, then `--done`. Before merging into main: `dibs review request <branch>`.',
     `- The rest (holds, file leases, handoffs, work items, machines, exit codes, overrides, secrets) ${more}.`,
   ];
 }

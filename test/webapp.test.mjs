@@ -136,7 +136,7 @@ test('message everyone and hold every new job from the page, each the person\'s,
   assert.equal(all.status, 200, JSON.stringify(all.json));
   assert.match(all.json.said, /Sent to 1 agent: a1\./);
   assert.equal(await ear.done, 0, ear.err);
-  assert.match(ear.out, /Message from the person to every agent: -stop for ten minutes/);
+  assert.match(ear.out, /Unsigned message from this Mac to every agent, said to be from the person: -stop for ten minutes/);
 
   assert.equal((await w.post('/api/halt', {})).status, 400, 'how long, or why');
   assert.equal((await w.post('/api/halt', { for: 'soon' })).status, 400);

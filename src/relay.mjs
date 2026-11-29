@@ -36,9 +36,9 @@ import { logChange } from './owner.mjs';
 import { remoteAccess, talkRoute, LOCAL_ONLY_TEXT, lookOnlyText, talkText, remoteMcp, MCP_ORIGIN, mcpCodes } from './web.mjs';
 import { pusher } from './push.mjs';
 import { giveDevice } from './people.mjs';
-import { readJSON } from './durable.mjs';
+import { PAGE, p256, bodyBytes, signatureOk, proofOf } from './signed.mjs';
 
-export const PAGE = process.env.DIBS_RELAY_PAGE || 'https://app.dibs.cc/';
+export { PAGE, bodyBytes, talkDigest } from './signed.mjs';
 export const RELAY = process.env.DIBS_RELAY_URL || 'wss://app.dibs.cc';
 const KEYS = path.join(HOME, 'relay-keys.json');
 const FILE = path.join(HOME, 'relay.json');
@@ -188,7 +188,6 @@ const CRED_MAX = 1023;
 // the network, so two minutes covers drift and a slow relay; a replay inside it is caught by the
 // time having to go up from the last one this device used.
 export const UV_WINDOW = 120e3;
-const p256 = raw => { try { return crypto.createPublicKey({ key: { kty: 'EC', crv: 'P-256', x: b64u(raw.subarray(1, 33)), y: b64u(raw.subarray(33)) }, format: 'jwk' }); } catch { return null; } };
 // { kind, pub, cred? } as kept on the device, or null for anything else.
 export function talkKeyOf(j) {
   if (!j || (j.kind !== 'raw' && j.kind !== 'webauthn')) return null;
@@ -207,46 +206,18 @@ function openTalkKey(key, box) {
     return talkKeyOf(JSON.parse(Buffer.concat([d.update(box.subarray(12, box.length - 16)), d.final()]).toString('utf8')));
   } catch { return null; }
 }
-// The body as signed: its fields sorted, no spaces, each a string or true/false, written as
-// JSON.stringify writes them. Null when it has anything else, which no talk call needs.
-export function bodyBytes(body) {
-  if (body == null) body = {};
-  if (typeof body !== 'object' || Array.isArray(body)) return null;
-  const keys = Object.keys(body).filter(k => k !== 'uv').sort();
-  if (keys.some(k => !/^[A-Za-z]{1,32}$/.test(k) || !['string', 'boolean'].includes(typeof body[k]))) return null;
-  return utf8(`{${keys.map(k => `${JSON.stringify(k)}:${JSON.stringify(body[k])}`).join(',')}}`);
-}
-// What the phone's key signs for one call.
-export const talkDigest = (did, method, path, body, t) => sha(tx('dibs-talk-v1', did, method, path, sha(body), String(t)));
-const verifyP256 = (pub, data, sig, dsaEncoding) => { try { return crypto.verify('sha256', data, { key: p256(unb64u(pub, 65)), dsaEncoding }, sig); } catch { return false; } };
-// rpId and origin: the page's (app.dibs.cc), where the browser made the credential.
-function webauthnOk(tk, digest, uv, page = new URL(PAGE)) {
-  const ad = unb64u(uv.authenticatorData), cd = unb64u(uv.clientDataJSON), sig = unb64u(uv.sig);
-  if (!ad || !cd || !sig || ad.length < 37 || sig.length > 80) return false;
-  let c;
-  try { c = JSON.parse(cd.toString('utf8')); } catch { return false; }
-  // User present (bit 0) and user verified (bit 2): Face ID or the passcode, not just a tap.
-  const flags = ad[32];
-  if (!sameBytes(ad.subarray(0, 32), sha(utf8(page.hostname))) || !(flags & 1) || !(flags & 4)) return false;
-  if (c?.type !== 'webauthn.get' || c.challenge !== b64u(digest) || c.origin !== page.origin || c.crossOrigin === true) return false;
-  return verifyP256(tk.pub, Buffer.concat([ad, sha(cd)]), sig, 'der');
-}
 const UV_MISSING = 'Sending that from this phone needs Face ID each time, and this request came without it. Reload the page (or update the app) and try again.';
 const UV_BAD = 'The Face ID signature on that didn\'t check out, so nothing was sent.';
 const UV_STALE = 'That was signed more than 2 minutes ago, or this phone\'s clock is off, so nothing was sent. Try again.';
 const UV_REPLAY = 'That signature was already used, so nothing was sent again.';
-// One talk call from a talk device: { body } without the signature when it checks out, else { error }.
+// One talk call from a talk device: { body, proof } (body without the signature) when it checks out, else { error }.
 // The time must also beat the last one this device used, checked and recorded under one lock.
 export function checkTalk(did, tk, m, clock = now) {
   const body = m.body ?? {}, uv = body && typeof body === 'object' ? body.uv : null;
   if (!uv || typeof uv !== 'object' || !Number.isSafeInteger(uv.t)) return { error: UV_MISSING };
   if (Math.abs(clock() - uv.t) > UV_WINDOW) return { error: UV_STALE };
   const bytes = bodyBytes(body);
-  if (!bytes || uv.kind !== tk.kind || typeof m.path !== 'string') return { error: UV_BAD };
-  const digest = talkDigest(did, m.method, m.path, bytes, uv.t);
-  const sig = unb64u(uv.sig, tk.kind === 'raw' ? 64 : undefined);
-  const ok = tk.kind === 'raw' ? !!sig && verifyP256(tk.pub, digest, sig, 'ieee-p1363') : webauthnOk(tk, digest, uv);
-  if (!ok) return { error: UV_BAD };
+  if (!bytes || typeof m.path !== 'string' || !signatureOk(did, tk, m.method, m.path, bytes, uv)) return { error: UV_BAD };
   const fresh = locked(w => {
     const d = w.devices[did];
     if (d?.tk?.pub !== tk.pub || (d.tlast || 0) >= uv.t) return false;
@@ -255,7 +226,8 @@ export function checkTalk(did, tk, m, clock = now) {
   });
   if (!fresh) return { error: UV_REPLAY };
   const { uv: _, ...rest } = body;
-  return { body: rest };
+  // proof goes with what the call queues, so the agent it reaches can be shown it was signed (src/signed.mjs).
+  return { body: rest, proof: proofOf(did, m.method, m.path, bytes, uv) };
 }
 
 const hmac = (k, ...parts) => crypto.createHmac('sha256', k).update(Buffer.concat(parts)).digest();
@@ -289,7 +261,7 @@ function parseKeys(s) {
 // push: the dibs app on that phone asked for notifications ({ tok, key, at }, registerPush).
 export function load() {
   try {
-    const j = readJSON(FILE);
+    const j = JSON.parse(fs.readFileSync(FILE, 'utf8'));
     const obj = k => (j[k] && typeof j[k] === 'object' && !Array.isArray(j[k]) ? j[k] : {});
     return { devices: obj('devices'), pairs: Array.isArray(j.pairs) ? j.pairs : [], mcp: j.mcp === true, accounts: obj('accounts'), approvals: obj('approvals'), pins: obj('pins'), conn: typeof j.conn === 'string' ? j.conn : null };
   } catch { return { devices: {}, pairs: [], mcp: false, accounts: {}, approvals: {}, pins: {}, conn: null }; }
@@ -735,7 +707,7 @@ export function macPeer({ k = keys(), send, kick, call, admit = () => {}, clock 
       let timer;
       try {
         res = await Promise.race([
-          call({ method: m.method, path: m.path, body: signed ? signed.body : m.body ?? null, session: { kind: 'remote', device: c.did, name: dev.name, act: dev.act === true, talk: talks, ...(signed && { uv: true }) } }),
+          call({ method: m.method, path: m.path, body: signed ? signed.body : m.body ?? null, session: { kind: 'remote', device: c.did, name: dev.name, act: dev.act === true, talk: talks, ...(signed && { uv: true, proof: signed.proof }) } }),
           new Promise(r => { timer = setTimeout(() => r({ status: 504, json: { error: 'dibs took too long to answer' } }), CALL_TIME); }),
         ]);
       } catch (e) { res = { status: e.status || 500, json: { error: e.status ? e.message : 'dibs hit a bug answering that' } }; }

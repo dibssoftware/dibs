@@ -40,7 +40,7 @@ import { die, now, log, dur, clock, masked, inProcess } from './util.mjs';
 import { peek } from './state.mjs';
 import { underLock, commit } from './lock.mjs';
 import { boardJson, paceJson } from './commands.mjs';
-import { questionsJson, hours as hoursOf, attention as attentionOf } from './questions.mjs';
+import { questionsJson, asked as allQuestions, hours as hoursOf, attention as attentionOf } from './questions.mjs';
 import { rulesJson, ABOUT } from './rules.mjs';
 import { threadsJson, pendingJson } from './talk.mjs';
 import { fileOf, linkOf, rangeOf, readRange, inline, RELAY_CHUNK } from './media.mjs';
@@ -420,7 +420,8 @@ export function viewer(session, p = readPeople()) {
 // tree for a Claude Code session. Without that, a server an agent started
 // would sign the person's actions with the agent's name.
 // DIBS_PERSON too: whoever started this server isn't whoever is on the paired phone (cli() sets it per call).
-const NOT_PERSON = ['DIBS_AGENT', 'DIBS_AS', 'DIBS_LEASE', 'DIBS_REMOTE_JOB', 'DIBS_LATER_JOB', 'DIBS_PERSON'];
+// DIBS_PROOF too: only a call src/relay.mjs checked brings one (actAs).
+const NOT_PERSON = ['DIBS_AGENT', 'DIBS_AS', 'DIBS_LEASE', 'DIBS_REMOTE_JOB', 'DIBS_LATER_JOB', 'DIBS_PERSON', 'DIBS_PROOF'];
 function personEnv() {
   const env = { ...process.env, DIBS_NO_SESSION: '1', NO_COLOR: '1' };
   for (const k of Object.keys(env)) if (AGENT_ENV.includes(k) || NOT_PERSON.includes(k) || /^(CLAUDE_CODE|CODEX_)/.test(k)) delete env[k];
@@ -450,8 +451,9 @@ function fresh(key, fn, life = BOARD_FRESH) {
 }
 // An action: the CLI's own words back, or its refusal. Exit 1 is "nothing matched" (gone already).
 // me: the person acting, with two or more people (viewer()), so the record and the agents name them.
-async function actAs(args, via, me = null) {
-  const r = await cli(args, via, me ? { DIBS_PERSON: me } : {});
+// proof: the phone's signature on this call (src/signed.mjs), kept with the message or answer it makes.
+async function actAs(args, via, me = null, proof = null) {
+  const r = await cli(args, via, { ...(me && { DIBS_PERSON: me }), ...(proof && { DIBS_PROOF: JSON.stringify(proof) }) });
   cached = null;
   reads.clear();
   if (r.code === 0) return { status: 200, json: { ok: true, said: r.out.trim() } };
@@ -515,6 +517,8 @@ const nameOf = v => (typeof v === 'string' && NAME.test(v) ? v : bad('that is no
 // A message's words are one argument. One that starts with a dash would read as a
 // flag, so it goes with a space in front, which dibs trims.
 const words = v => (v.startsWith('-') ? ` ${v}` : v);
+// How much of a question the phone signs with its answer (asked): the start says which question it was.
+const ASKED_MAX = 300;
 
 // Agents dibs has seen in the last 30 days, or on the board now.
 async function known() {
@@ -634,7 +638,7 @@ export async function api({ method = 'GET', path: where = '/', body = null, sess
   const label = BROWSER_LABEL.test(session?.name || '') ? session.name : 'a browser';
   const via = remote ? `${label} (remote ${String(session.device || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 8)})` : null;
   const me = viewer(session);
-  const act = args => actAs(args, via, me);
+  const act = args => actAs(args, via, me, remote && session.uv === true ? session.proof : null);
   const given = body && typeof body === 'object' && !Array.isArray(body) ? body : {};
   // A reason travels to the job's agent as the person's words; from a paired browser the action runs, the words
   // don't, unless the call was signed after Face ID (a talk call: a halt's reason, say).
@@ -668,7 +672,7 @@ export async function api({ method = 'GET', path: where = '/', body = null, sess
         if (r?.refused) return { status: 403, json: { error: r.refused } };
         return r?.dir ? ok(r.dir) : bytesOf(r, range ?? q.get('range'), remote);
       }
-      // Everything waiting on the person, oldest first (src/talk.mjs pendingJson). /api/decisions is the
+      // Everything waiting on the person, most pressing first (src/talk.mjs pendingJson). /api/decisions is the
       // kept decisions (src/decisions.mjs), not this list.
       if (route === '/api/pending') return ok(scrub(fresh('pending', () => pendingJson())));
       if (route === '/api/posts') return ok(readPosts({ since: now() - DAY, limit: POSTS_SHOWN }).map(shown));
@@ -755,6 +759,10 @@ export async function api({ method = 'GET', path: where = '/', body = null, sess
     if (route === '/api/secrets/revoke') return gone(await act(['secret', 'revoke', /^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(String(a.name)) ? String(a.name) : bad('revoke a secret by its name')]), /^no secret called/);
     if (route === '/api/alerts/dismiss') return gone(await act(['alerts', 'dismiss', /^[\w:#.-]{1,80}$/.test(String(a.id)) ? String(a.id) : bad('dismiss an alert by its id')]), /^No open alert matches/);
     const qa = route.match(/^\/api\/questions\/([^/]+)\/(answer|dismiss)$/);
+    // asked: the question as the phone showed it, signed with the answer, so a question changed since
+    // can't collect an answer the person gave to other words.
+    if (qa?.[2] === 'answer' && typeof a.asked === 'string' && allQuestions().find(x => x.id === Number(qa[1]))?.text?.slice(0, ASKED_MAX) !== a.asked.slice(0, ASKED_MAX))
+      return { status: 409, json: { error: 'That question changed after your phone showed it, so nothing was answered. Look at it again.' } };
     if (qa) return qa[2] === 'answer' ? act(['answer', qidOf(qa[1]), words(textOf(a.text, MAX_MESSAGE, 'the answer'))]) : act(['questions', 'dismiss', qidOf(qa[1])]);
     // Taking a decision back tells no agent anything; the next one to ask just gets asked.
     const dr = route.match(/^\/api\/decisions\/([^/]+)\/revoke$/);
