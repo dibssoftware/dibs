@@ -3,7 +3,7 @@
 import { resCfg } from './config.mjs';
 import { tag, isMine } from './proc.mjs';
 import { idleFor, UNPOLLED } from './acquire.mjs';
-import { forecast, byRank, fairShare, remaining, used, overBy, verdict, memUsed, cpuUsed, shownFree, swapGrowing, diskSqueeze, BREAKER_LINE, QUICK_LINE } from './schedule.mjs';
+import { forecast, byRank, remaining, used, overBy, verdict, memUsed, cpuUsed, shownFree, swapGrowing, diskSqueeze, BREAKER_LINE, QUICK_LINE, EASED_LINE, fairShare } from './schedule.mjs';
 import { grewLine, cappedLine } from './measure.mjs';
 import { pauseLabel } from './preempt.mjs';
 import { alongsideLabel } from './overlap.mjs';
@@ -13,7 +13,8 @@ import { agentsNow } from './agents.mjs';
 import { remoteConf, call } from './remote.mjs';
 import { bytes, dur, gb, clock, now, holder, when } from './util.mjs';
 import { short, isFiles, sameAgent } from './files.mjs';
-import { named, about, minutes, usingText, nextText, stuckFor, heldByLoad } from './plain.mjs';
+import { named, about, minutes, usingText, nextText, stuckFor, heldByLoad, doneText, slowText } from './plain.mjs';
+import { progressOf, slowness } from './jobprogress.mjs';
 import { described } from './declare.mjs';
 
 // Why a waiter isn't running, short enough for its board row: the rule and
@@ -55,8 +56,10 @@ export function boardOf(s, cfg, hist, t = now(), me = null) {
     memUsed: memUsed(s), memBudget: bytes(cfg.budget), cpuUsed: cpuUsed(s), cores: cfg.cores,
     held: [...s.leases].sort((a, b) => a.start - b.start).map(l => ({
       res: l.res.map(r => short(r)), who: l.who, label: l.label, agentId: l.agentId, for: t - l.start, left: remaining(l, hist, t), idle: idleFor(l, t),
+      // How far the job says it is, and how it's off its pace, as words: other machines read them as they are.
+      done: progressOf(l, t) ? doneText(progressOf(l, t)) : null, slow: (sl => (sl ? slowText(sl) : null))(slowness(l, hist, t)),
       stuck: s.queue.some(q => q.pid) && stuckFor(l, t) > 0,
-      prio: l.prio, paused: pauseLabel(l) || null, alongside: alongsideLabel(l) || (l.breaker ? BREAKER_LINE : l.quick ? QUICK_LINE : null), owner: ownerLabel(l) || null, purpose: described(l, cfg), cmd: l.cmd ? l.cmd.slice(0, 40) : null,
+      prio: l.prio, paused: pauseLabel(l) || null, alongside: alongsideLabel(l) || (l.eased ? EASED_LINE : l.breaker ? BREAKER_LINE : l.quick ? QUICK_LINE : null), owner: ownerLabel(l) || null, purpose: described(l, cfg), cmd: l.cmd ? l.cmd.slice(0, 40) : null,
       mem: l.mem, use: l.use?.mem ?? null, over: overBy(l) > 0, grew: grewLine(l) || null, ...you(l) })),
     waiting: [...s.queue].sort(byRank(hist, t, fairShare(s, cfg, t))).map(q => ({
       res: q.res.map(r => short(r)), who: q.who, label: q.label, agentId: q.agentId, waited: t - q.enq, in: fc.has(q.id) ? fc.get(q.id) - t : null,
@@ -82,7 +85,9 @@ export function limitsLine(s, cfg, m) {
   const budget = bytes(cfg.budget), out = memUsed(s), free = shownFree(m);
   const mem = `memory ${GB(out)} of ${GB(budget)} taken (${out >= budget ? 'none' : GB(budget - out)} left)${free != null ? `, ${GB(free)} free or reclaimable on the machine` : ''}${m.vmPressure >= 1 ? ', pressure high' : ''}`;
   const floor = bytes(cfg.minDisk), sq = diskSqueeze(cfg, floor, m);
-  const disk = m.diskFree == null ? 'disk unknown' : `disk ${GB(m.diskFree)} free (floor ${GB(sq?.rule === 'swaproom' ? sq.need : floor)}${sq?.rule === 'drain' ? `, falling ${GB(sq.fell)} in 5 min` : ''})`;
+  // The floor in force now, and the other one, so the number agents read is the one that holds them.
+  const room = cfg.swapRoom != null ? bytes(cfg.swapRoom) : 0;
+  const disk = m.diskFree == null ? 'disk unknown' : `disk ${GB(m.diskFree)} free (floor ${sq?.rule === 'swaproom' ? `${GB(sq.need)} while swapping, ${GB(floor)} otherwise` : `${GB(floor)}${room ? `, ${GB(floor + room)} while swapping` : ''}`}${sq?.rule === 'drain' ? `, falling ${GB(sq.fell)} in 5 min` : ''})`;
   const over = cfg.maxSwap != null && m.swapUsed > bytes(cfg.maxSwap);
   const swap = m.swapUsed == null ? '' : `swap ${GB(m.swapUsed)}${swapGrowing(m) ? `, growing (${GB(m.swapGrowth)} in 5 min)` : ', steady'}${over ? `, over maxSwap ${GB(bytes(cfg.maxSwap))}` : ''}`;
   return [mem, disk, swap].filter(Boolean).join('; ');
@@ -98,7 +103,7 @@ export function boardLines(b, t = now(), age = 0, yours = x => x.you) {
     out.push('', 'HELD');
     for (const l of b.held)
       out.push(`  ${l.res.join(',').padEnd(14)} ${holder(l, tag).padEnd(28)} ${dur(l.for + age).padStart(7)}${l.purpose ? `  "${l.purpose}"` : ''}`
-        + `${l.left != null ? `  ~${dur(l.left - age)} left` : ''}${l.prio && l.prio !== 'normal' ? `  [${l.prio}]` : ''}${l.owner ? `  [${l.owner}]` : ''}${l.idle ? `  [idle ${dur(l.idle + age)}${l.stuck ? ', may be stuck' : ''}]` : ''}${l.paused ? `  [${l.paused}]` : ''}${l.alongside ? `  [${l.alongside}]` : ''}`
+        + `${l.done ? `  ${l.done}` : ''}${l.left != null ? `  ~${dur(l.left - age)} left` : ''}${l.slow ? `  [${l.slow}]` : ''}${l.prio && l.prio !== 'normal' ? `  [${l.prio}]` : ''}${l.owner ? `  [${l.owner}]` : ''}${l.idle ? `  [idle ${dur(l.idle + age)}${l.stuck ? ', may be stuck' : ''}]` : ''}${l.paused ? `  [${l.paused}]` : ''}${l.alongside ? `  [${l.alongside}]` : ''}`
         + `${l.over ? `  [over: using ${gb(l.use)} of ${gb(l.mem)}]` : l.grew ? `  [${l.grew}]` : ''}`
         + `${l.cmd ? `  ${l.cmd}` : '  (hold)'}${you(l)}`);
   }
@@ -111,9 +116,6 @@ export function boardLines(b, t = now(), age = 0, yours = x => x.you) {
         + `${q.in != null ? `  starts ~${clock(t - age + q.in)}` : ''}${flags ? `  [${flags}]` : ''}${you(q)}`);
     });
   }
-  // An id typed from here can be someone else's: acting on it takes the owner by name (src/override.mjs).
-  if ([...b.held, ...b.waiting].some(x => x.id != null && !yours(x)))
-    out.push('', "Acting on a job that isn't yours (dibs boost, pause, resume, stop <id>): add --owner <the name before its #>.");
   out.push('', `free: ${b.free.join('  ') || 'nothing'}`);
   const caps = Object.entries(b.caps || {});
   if (caps.length) out.push(`capped: ${caps.map(([who, c]) => `${who} at ${c.prio}${c.by ? ` (by ${c.by})` : ''}`).join(', ')}`);
@@ -147,7 +149,8 @@ function remoteSentences(b, cfg, age) {
     // A hold's row has no command (null). A limited view blanks a run's command to '', so it still reads as a run.
     const held = b.held.filter(l => l.res.includes(r)).map(l => {
       const hold = l.cmd == null, left = l.left == null ? null : Math.max(l.left - age, 0);
-      return { who: l.who, hold, endsIn: left, endsText: left == null ? 'time left unknown' : hold ? `up to ${minutes(left)} left` : `${about(left)} left` };
+      const time = left == null ? (l.done ? '' : 'time left unknown') : hold ? `up to ${minutes(left)} left` : `${about(left)} left`;
+      return { who: l.who, hold, endsIn: left, endsText: [l.done, time].filter(Boolean).join(', ') };
     });
     const next = live.filter(q => q.res.includes(r)).map(q => q.who);
     return `${named(cfg, r).label}: ${held.length ? usingText(held, named(cfg, r)) : 'free'}${next.length ? `. ${nextText(next)}` : ''}.`;

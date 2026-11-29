@@ -28,6 +28,7 @@ import { logChange } from './owner.mjs';
 import { event } from './events.mjs';
 import { bold, dim, columns } from './style.mjs';
 import { gb, bytes, now, die, fakeFull, dur, SCHEMA } from './util.mjs';
+import { readJSON } from './durable.mjs';
 
 const FILE = path.join(HOME, 'disposable.json');
 const LOCK = path.join(HOME, 'disposable.lock');
@@ -65,7 +66,7 @@ const tilde = p => (inside(p, os.homedir()) ? '~' + p.slice(os.homedir().length)
 
 function load() {
   let s = {};
-  try { s = JSON.parse(fs.readFileSync(FILE, 'utf8')); } catch {}
+  try { s = readJSON(FILE); } catch {}
   s.dirs ||= []; s.cleared ||= [];
   return s;
 }
@@ -336,8 +337,11 @@ export function useNote(r, x) {
   return lines.join('. ') + '.';
 }
 
-// Tell each running session over its share (once each time it goes over) or growing fast (at most
-// every FAST_AGAIN). Returns whom it told, to keep.
+// Tell each running session over its share (once each time it goes over: back under means under
+// UNDER of it, since the share moves with free disk and a session at its line crossed it back and
+// forth) or growing fast (at most every FAST_AGAIN). Quiet: it comes with the agent's next tool
+// call and never wakes a dibs listen, since nothing fails yet. Returns whom it told, to keep.
+const UNDER = 0.75;
 async function tell(x, was, t) {
   const { notify } = await import('./talk.mjs');
   const told = {};
@@ -345,9 +349,9 @@ async function tell(x, was, t) {
     const k = { ...(was?.told?.[r.key] || {}) };
     if (!r.live) continue;
     const over = r.bytes > x.share;
-    if (!over) delete k.over;
+    if (r.bytes < UNDER * x.share) delete k.over;
     const say = (over && !k.over) || (r.grew >= FAST && !(t - (k.fast || 0) < FAST_AGAIN));
-    if (say && notify({ sessionId: r.session, who: r.who }, `diskuse:${r.key}:${t}`, useNote(r, x))) {
+    if (say && notify({ sessionId: r.session, who: r.who }, `diskuse:${r.key}:${t}`, useNote(r, x), { quiet: true })) {
       if (over) k.over = t;
       if (r.grew >= FAST) k.fast = t;
     }
@@ -381,13 +385,13 @@ export function useHint(t = now()) {
   return top.length ? `. Filling the most: ${top.map(r => `${r.who || `session ${String(r.session || r.key).slice(0, 8)}`} ${GB(r.bytes)}`).join(', ')} (dibs disk)` : '';
 }
 
-// dibs disk [add|keep|list] [--json]
+// dibs disk [add|keep|list] [--json] [--fresh]
 export async function disk(args) {
   const sub = args[0];
   if (sub === 'add') return add(args);
   if (sub === 'keep') return keep(args);
   if (sub === 'list') return list({ json: args.includes('--json') });
-  if (sub && !sub.startsWith('-')) die(`dibs disk ${sub}? It's dibs disk (who fills what), dibs disk add <dir>, dibs disk keep <dir> or dibs disk list`);
+  if (sub && !sub.startsWith('-')) die(`dibs disk ${sub}? It's dibs disk (the biggest users and who fills what; --fresh measures again), dibs disk add <dir>, dibs disk keep <dir> or dibs disk list`);
   const cfg = loadConfig(), m = machine();
   await reapDisposable();
   let x = readUse();
@@ -396,8 +400,16 @@ export async function disk(args) {
     x = { ...(await measure(cfg, m, x)), told: x?.told || {} };
     try { writeUse(x); } catch {}
   }
-  if (args.includes('--json')) return console.log(JSON.stringify({ schema: SCHEMA, ...x, rows: x.rows.map(r => ({ agent: r.who ?? null, ...r })) }, null, 1));
+  // The biggest users on the machine, dibs's or not (src/diskreport.mjs): measured again when older than FRESH, or with --fresh.
+  const rep = await import('./diskreport.mjs');
+  const json = args.includes('--json'), again = args.includes('--fresh');
+  if (!json && process.stderr.isTTY) process.stderr.write(dim('Measuring the biggest folders on this machine (a minute at most)...') + '\r');
+  const big = await rep.report(m, { fresh: again ? 0 : rep.FRESH });
+  if (!json && process.stderr.isTTY) process.stderr.write('\x1b[2K');
+  if (json) return console.log(JSON.stringify({ schema: SCHEMA, ...x, rows: x.rows.map(r => ({ agent: r.who ?? null, ...r })), machine: big }, null, 1));
   console.log(`${GB(m.diskFree ?? x.free ?? 0)} of disk free; dibs starts nothing new under ${GB(x.floor)}. Each running session's share: ${GB(x.share)} (${x.sessions} running)`);
+  console.log('\n' + rep.lines(big, { dim, bold }).join('\n') + '\n');
+  console.log(bold('Agent sessions'));
   if (!x.rows.length) return console.log('No session fills more than a few megabytes.');
   console.log(table(x.rows.map(r => [r.who || `session ${String(r.session || r.key).slice(0, 8)}`,
     [GB(r.bytes), !r.live ? 'session ended' : r.bytes > x.share ? 'over its share' : '', r.grew >= FAST ? `grew ${GB(r.grew)} in ${Math.max(1, Math.round(r.ms / 6e4))} min` : ''].filter(Boolean).join(', '),

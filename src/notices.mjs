@@ -13,7 +13,8 @@ import path from 'node:path';
 import { paths, HOME } from './config.mjs';
 import { peek, history } from './state.mjs';
 import { notify } from './talk.mjs';
-import { minutes, stuckFor } from './plain.mjs';
+import { minutes, stuckFor, slowText, andList } from './plain.mjs';
+import { slowness, LONG_OVER } from './jobprogress.mjs';
 import { stuckLeases } from './acquire.mjs';
 import { overAskLine } from './measure.mjs';
 import { now, callerPid, clock } from './util.mjs';
@@ -21,6 +22,7 @@ import { sessionFiles } from './proc.mjs';
 import { read as readPosts, tasks, QUIET_AFTER, FILE as POSTS } from './progress.mjs';
 import { quoted } from './style.mjs';
 import { described } from './declare.mjs';
+import { writeWhole } from './durable.mjs';
 
 // Which runs look stuck and which used more memory than they asked for is
 // decided where the board decides it (stuckLeases, l.overAsk), so the notice
@@ -35,7 +37,8 @@ const what = l => `#${l.id} ("${described(l)}"${l.cmd ? `, ${l.cmd.slice(0, 60)}
 
 // [lease, once, text, quiet] for each notice the state holds, for the lease's agent. quiet: it
 // asks nothing of the agent now, so it doesn't wake a dibs listen (src/talk.mjs notify).
-export function noticesIn(s, t = now()) {
+// hist: run history, for a job running several times its usual time (src/jobprogress.mjs).
+export function noticesIn(s, t = now(), hist = []) {
   const out = [];
   const waiting = (s.queue || []).filter(q => q.pid);
   const stuck = new Set(stuckLeases({ queue: [], leases: [], ...s }, t));
@@ -50,6 +53,15 @@ export function noticesIn(s, t = now()) {
     if (l.loadPast)
       out.push([l, `loadpast:#${l.id}`, `your job ${what(l)} waited ${minutes(l.loadWaited || 0)} for the machine's load to fall, so it started anyway at background priority on the efficiency cores. `
         + 'It runs slower there. If a person is waiting on it now, raise it: dibs boost ' + l.id + ' high -m "why".', true]);
+    // Far off its own pace: the agent hears once, with who waits behind it. dibs never stops it.
+    const sl = slowness(l, hist, t);
+    if (sl) {
+      const behind = others.slice(0, 3).map(q => `${q.who}${q.purpose ? `'s "${described(q)}"` : ''}`);
+      out.push([l, `slow:#${l.id}`, `your job ${what(l)} ${slowText(sl)}`
+        + `${others.length ? `, while ${andList(others.length > 3 ? [...behind, `${others.length - 3} more`] : behind)} ${others.length > 1 ? 'wait' : 'waits'} behind it for ${l.res.join(', ')}` : ''}. `
+        + `dibs won't stop it. If it's stuck or no longer worth it, end it: stop the tool call or background task running it, or kill ${l.pid} (its dibs run). If it's working, leave it`
+        + `${l.progress ? '' : '; reporting progress from it (dibs progress 40%) lets dibs tell slow from stuck next time'}.`, !others.length]);
+    }
     const watcher = (l.pauses || []).filter(p => p.watcher && !p.gone);
     if (l.pausedAt && watcher.length)
       out.push([l, `paused:#${l.id}:${l.pausedAt}`, `your job ${what(l)} was paused because free ${watcher.some(p => p.disk) ? 'disk' : 'memory'} is low. `
@@ -65,7 +77,9 @@ export function noticeScan(t = now()) {
   last = t;
   try {
     const s = JSON.parse(fs.readFileSync(paths.state, 'utf8'));
-    for (const [l, once, text, quiet] of noticesIn(s, t)) {
+    // History only matters to a job that has run long enough to be long (src/jobprogress.mjs LONG_OVER).
+    const hist = (s.leases || []).some(l => l.kind === 'run' && t - l.start > LONG_OVER) ? history() : [];
+    for (const [l, once, text, quiet] of noticesIn(s, t, hist)) {
       if (sent.has(once)) continue;
       sent.add(once);
       notify(l, once, text, { quiet: !!quiet });
@@ -130,7 +144,7 @@ const readNags = () => { try { return JSON.parse(fs.readFileSync(NAGS, 'utf8'));
 // Each nudge is remembered a day, so a watcher restart can't repeat it.
 function writeNags(nagged, before, t) {
   for (const [k, at] of Object.entries(nagged)) if (t - at >= NAG_KEEP) delete nagged[k];
-  if (JSON.stringify(nagged) !== before) fs.writeFileSync(NAGS, JSON.stringify(nagged));
+  if (JSON.stringify(nagged) !== before) writeWhole(NAGS, JSON.stringify(nagged));
 }
 // A subagent's open task closed under dibs's name, so the page and phones stop showing it in progress.
 function closeTask(k, t) {

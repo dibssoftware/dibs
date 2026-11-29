@@ -4,16 +4,17 @@ import net from 'node:net';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { resCfg, machine, HOME, paths, PACES, PACE_OVERLAP, paced, paceKnobs, hardware, writePace, loadConfig } from './config.mjs';
+import { resCfg, machine, HOME, paths, PACES, PACE_OVERLAP, paced, paceKnobs, hardware, writePace, loadConfig, readConfig } from './config.mjs';
 import { logChange, actor } from './owner.mjs';
 import { identity, isMine, tag, makeAlive } from './proc.mjs';
 import { launch, stopTree, processes, descendants, which, starts, scoped, watchdog, OS } from './platform.mjs';
 import { withState, withStateIfRoom, history, record, peakOf, peek, pidsOf, KEEP_PLACE } from './state.mjs';
 import { acquire, markIdle, tableFirst, idleFor, describeLease, commandKey, holdUntil, outerLease, defaultMaxWait, HOLD_CAP } from './acquire.mjs';
-import { rank, rankParts, byRank, fairShare, forecast, verdict, remaining, used, sum, lent, pausedFor, overLoad, loadWhy, loadAhead, holdingOf, swapping, swapWhy, diskSqueeze, BACKGROUND, roomFor, halted, haltUntil, haltBy } from './schedule.mjs';
-import { noticeHandler } from './preempt.mjs';
+import { rank, rankParts, byRank, forecast, verdict, remaining, used, sum, lent, pausedFor, overLoad, loadWhy, loadAhead, holdingOf, swapping, swapWhy, diskSqueeze, keptFree, BACKGROUND, roomFor, halted, haltUntil, haltBy, fairShare } from './schedule.mjs';
+import { noticeHandler, YIELD_GRACE } from './preempt.mjs';
 import { checkout, checkin, jobSize, shutNamed } from './simpool.mjs';
 import { bytes, dur, gb, clock, die, say, now, ms, sleep, SIGNALS, signalExit, noSpace, inClaudeCode, OFF_LIMITS } from './util.mjs';
+import { jsonLines } from './durable.mjs';
 import { boardOf, boardLines, handedOut, elsewhere, elsewhereLines, elsewherePlain, waitReason, limitsLine } from './board.mjs';
 import { plainBoard, lineParts, headline, startPhrase, whyLines, askFirst, named, andList, minutes, lower, usingText, nextText, ends, freeText, machineHold } from './plain.mjs';
 import { bold, dim, amber, columns, wrap, quoted } from './style.mjs';
@@ -32,14 +33,21 @@ import { laterBoard, laterLines, laterPlain } from './later.mjs';
 import { afterJob, aftersNow, afterText, afterLines } from './after.mjs';
 import { noticeScan, NOTICE_EVERY, twinOf } from './notices.mjs';
 import { answer, ISSUES } from './answers.mjs';
-import { event } from './events.mjs';
+import { SCHEMA, jobOf, jobsOf, doneJobs, endJson } from './schema.mjs';
+import { event, readEvents } from './events.mjs';
 import { requireDeclaration, described, declared } from './declare.mjs';
 import { scan as scanAlerts, alertLines, onBoard } from './alerts.mjs';
 import { door, briefing, gitHead, isEnv } from './envs.mjs';
+import { outputWatch, note as noteProgress, progressOf } from './jobprogress.mjs';
+import { yieldsOf, yieldLine } from './history.mjs';
 
 const REQUESTS = path.join(HOME, 'requests.jsonl');
 // Exit codes dibs gives its own meaning (AGENTS.md).
-const DIBS_CODES = new Set([1, 2, 3, 70, 74, 75, 76, 77, 78, 127]);
+const DIBS_CODES = new Set([1, 2, 3, 70, 74, 75, 76, 77, 78, 124, 127]);
+// --time-limit's code: timeout(1)'s, which scripts already read as "ran out of time".
+export const OVER_LIMIT = 124;
+// After --time-limit's SIGTERM, how long the command gets to save and exit before SIGKILL.
+const LIMIT_GRACE = 5e3;
 const json = x => console.log(JSON.stringify(x, null, 1));
 
 export function freePort() {
@@ -119,6 +127,8 @@ export async function run(o, cfg) {
   for (const line of briefing(lease)) say(line);
   const head = lease.res.some(isEnv) ? gitHead(process.cwd()) : null;
   const env = { ...process.env, DIBS_LEASE: String(lease.id) };
+  // --pausable: the signal that asks this job to save its progress and exit 0 (src/preempt.mjs yieldFor).
+  if (lease.pausable) Object.assign(env, { DIBS_PAUSABLE: '1', DIBS_CHECKPOINT_SIGNAL: 'USR1' });
   const sim = await simFor(lease, cfg);
   if (sim) { Object.assign(env, { SIM: sim.udid, SIM_NAME: sim.name }); say(`SIM=${sim.udid} SIM_NAME=${sim.name}`); }
   await addPorts(env, o.ports);
@@ -144,11 +154,12 @@ export async function run(o, cfg) {
     if (cur !== recorded && withStateIfRoom(s => { const l = s.leases.find(x => x.id === lease.id); if (l) Object.assign(l, { groups: [...groups], groupStarts: { ...groupStarts } }); return true; })) recorded = cur;
   };
   const stopAll = sig => { stopTree(child.pid, sig); if (OS !== 'windows') for (const g of groups) stopTree(g, sig); };
-  let finished = false, tracker = null, ran = null;
+  let finished = false, tracker = null, ran = null, overLimit = false;
   let took = null;   // how long a run the quick lane let in really took
   const finish = code => {
     if (finished) return;
     finished = true;
+    if (overLimit) code = OVER_LIMIT;
     clearInterval(tracker);
     stopAll('SIGKILL');
     wd.done();
@@ -166,7 +177,7 @@ export async function run(o, cfg) {
           + `${l.stopReason ? '' : ' Find out why before running it again: dibs history, or ask whoever stopped it.'}`);
         s.leases = s.leases.filter(x => x.id !== lease.id);
         // A failing run is often the one that ran out of memory: its size counts too.
-        if (l && (code === 0 || l.peak?.mem)) record(l.key, now() - l.start - pausedFor(l), l.who, peakOf(l), code !== 0);
+        if (l && (code === 0 || l.peak?.mem)) record(l.key, now() - l.start - pausedFor(l), l.who, peakOf(l), code !== 0, l.repo);
         if (l?.quick) took = now() - l.start - pausedFor(l);
         tellOverAsk(l);
       });
@@ -178,12 +189,18 @@ export async function run(o, cfg) {
       else say(`dibs hit a bug recording that this job ended (${e.message}). Your command's exit code comes back anyway, and the next dibs command cleans up. Report it: dibs ask "..."`);
     }
     if (again) return runAgain(o, lease, again);
+    // --json or DIBS_JSON=1: the end as one JSON line after the end line, the last thing dibs writes (docs/json.md).
+    // Written as the process exits, so it comes after every other line; writeSync, since a pipe's write may not finish otherwise.
+    if (o.json || process.env.DIBS_JSON === '1') {
+      const ranMs = ran == null ? null : now() - ran;
+      process.once('exit', () => { try { fs.writeSync(2, `${JSON.stringify(endJson(lease, code, ranMs))}\n`); } catch {} });
+    }
     // Over the quick lane's limit: its next runs wait their turn until one comes in under (src/schedule.mjs quickPass).
     const under = cfg.quickUnder == null ? null : ms(cfg.quickUnder);
     if (took != null && under != null && took >= under) say(`this took ${dur(took)}, over the ${dur(under)} the quick lane is for, so its next runs wait their turn until one finishes in under ${dur(under)}.`);
     // One line that says it all, for an agent that has lost the output above (a compacted context)
     // and for the person glancing at its session. The id goes last, for agents that look for it.
-    say(endLine(lease, code, ran == null ? null : now() - ran));
+    say(endLine({ ...lease, ...(overLimit && { overLimit: o.timeLimit }) }, code, ran == null ? null : now() - ran));
     process.exit(code);
   };
   // Signals are handled from here on, before the slow steps below, so one that
@@ -216,14 +233,37 @@ export async function run(o, cfg) {
     wd.done();
     die(`the disk is full, so dibs couldn't record your job before starting it. Your command did NOT run (exit 74). Free some disk space, then run it again. ${OFF_LIMITS}`, 74);
   }
+  // Progress the job prints, when its output goes to a file (src/jobprogress.mjs), until it reports its own.
+  let output = outputWatch();
+  const progressed = () => {
+    const p = output?.();
+    if (!p) return;
+    const t = now();
+    const r = withStateIfRoom(s => { const l = s.leases.find(x => x.id === lease.id); if (l?.progress?.src === 'job') return 'job'; if (l) noteProgress(l, p, t, 'output'); });
+    if (r === 'job') output = null;
+  };
   child.go();
   started = true;
   ran = now();
   if (child.pid) wd.add(child.pid);
   if (child.pid && !pgstart) withStateIfRoom(note({ pgstart: starts([child.pid])?.get(child.pid) ?? null }));
   // Each tick also measures every lease on the machine, when it's this run's turn (src/measure.mjs).
-  tracker = setInterval(() => { track(); sample(); if (!notify) heard(); }, 3000);
+  tracker = setInterval(() => { track(); sample(); if (!notify) heard(); progressed(); }, 3000);
   tracker.unref();
+  // --time-limit counts from here, the start, never the wait; time dibs kept it paused doesn't count either.
+  if (o.timeLimit) {
+    const check = () => {
+      const l = peek().leases?.find(x => x.id === lease.id);
+      const left = ran + o.timeLimit + (l ? pausedFor(l) : 0) - now();
+      if (left > 0) return void setTimeout(check, left).unref();
+      overLimit = true;
+      say(`it ran past its --time-limit of ${dur(o.timeLimit)} (counted from its start, not the wait), so dibs is stopping it (exit ${OVER_LIMIT}).`);
+      stopAll('SIGTERM');
+      if (OS !== 'windows') stopAll('SIGCONT');
+      setTimeout(() => finish(OVER_LIMIT), LIMIT_GRACE).unref();
+    };
+    setTimeout(check, o.timeLimit).unref();
+  }
   child.on('error', e => { say(`couldn't start ${o.cmd[0]}: ${e.message}`); finish(127); });
   // No last track(): once the child has exited, its process groups are found by the
   // reaping below (finish), and walking the process table here cost 30 ms of every return.
@@ -242,6 +282,7 @@ export function endLine(lease, code, ranMs) {
   // A failing command's code can look like one of dibs's own (75, 74, 127), so say whose it is.
   const exit = DIBS_CODES.has(code) ? `exit ${code}, your command's code, not dibs's` : `exit ${code}`;
   const verdict = ranMs == null ? `never started (exit ${code})${waited}`
+    : lease.overLimit ? `ran past its --time-limit of ${dur(lease.overLimit)} and was stopped (exit ${code}) after ${dur(ranMs)}${waited}`
     : code === 0 ? `${good} in ${dur(ranMs)}${waited}`
     : code >= 128 ? `was stopped (exit ${code}) after ${dur(ranMs)}${waited}`
     : `${bad} (${exit}) after ${dur(ranMs)}${waited}`;
@@ -256,9 +297,11 @@ function requeue(s, l, cfg) {
   const t = now();
   s.leases = s.leases.filter(x => x !== l);
   // What it really used goes into the history, so every later run of the command is planned at it too.
-  if (l.peak?.mem) record(l.key, t - l.start - pausedFor(l), l.who, peakOf(l), true);
+  if (l.peak?.mem) record(l.key, t - l.start - pausedFor(l), l.who, peakOf(l), true, l.repo);
   const res = l.res;
-  const front = Math.min(l.start - (l.waited || 0), ...s.queue.filter(q => q.res.some(r => res.includes(r))).map(q => q.enq)) - 1;
+  let front = Math.min(l.start - (l.waited || 0), ...s.queue.filter(q => q.res.some(r => res.includes(r))).map(q => q.enq)) - 1;
+  // A job that stepped aside for a waiter goes back in line behind it, not in front.
+  if (l.requeue.why === 'yield' && l.requeue.toEnq != null) front = Math.max(front, l.requeue.toEnq + 1);
   // Booked at what it really used, up to all the memory dibs shares out (usual keeps the rest).
   const used = Math.max(l.use?.mem || 0, l.peak?.mem || 0), budget = bytes(cfg.budget);
   const size = used > l.mem ? (used > budget ? { mem: Math.max(l.mem, budget), usual: used } : { mem: used, usual: l.usual }) : { mem: l.mem, usual: l.usual };
@@ -267,9 +310,13 @@ function requeue(s, l, cfg) {
     purpose: l.purpose, cmd: l.cmd, key: l.key, kind: 'run', agentId: l.agentId, sessionId: l.sessionId, cwd: l.cwd, ppid: l.ppid, requeued: l.requeue.why };
   if (l.prio) q.prio = l.prio;
   if (l.by) q.by = l.by;
+  if (l.repo) q.repo = l.repo;
+  if (l.pausable) q.pausable = true;
   if (l.requeue.why === 'over') q.requeues = (l.requeues || 0) + 1;
+  // Whom it stepped aside for: it doesn't start again until that one has (src/schedule.mjs decide).
+  if (l.requeue.why === 'yield') Object.assign(q, { yieldTo: l.requeue.to, yieldToWho: l.requeue.toWho, yieldedAt: t });
   s.queue.push(q);
-  return { id: q.id, why: l.requeue.why, mem: q.mem };
+  return { id: q.id, why: l.requeue.why, mem: q.mem, to: l.requeue.to, toWho: l.requeue.toWho, toPrio: l.requeue.toPrio, killed: !!l.requeue.killed };
 }
 
 // Run the same dibs run again, as this same process where Node allows it
@@ -278,7 +325,11 @@ function requeue(s, l, cfg) {
 const BIN = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'dibs.mjs');
 let handedOn = false;
 function runAgain(o, lease, again) {
-  say(again.why === 'over'
+  say(again.why === 'yield'
+    ? `#${lease.id} stepped aside for ${again.toWho}'s ${again.toPrio === 'normal' ? '' : `${again.toPrio} `}job (#${again.to}), which needed the room: you started it with --pausable.`
+      + `${again.killed ? ` It didn't exit within ${dur(YIELD_GRACE)} of SIGUSR1, so dibs ended it.` : ''}`
+      + ` It's back in line as #${again.id}, right behind #${again.to}, and runs the same command again (it picks up where it left off if it saved a checkpoint). Nothing for you to do: this call carries on.`
+    : again.why === 'over'
     ? `stopped #${lease.id}: it was using far more memory than it booked while swap filled the disk. It's back at the front of the line as #${again.id},`
       + ` booked at ${gb(again.mem)}, and runs again from the start once that much memory is really free. Nothing for you to do: this call carries on.`
     : again.why === 'memory'
@@ -445,7 +496,7 @@ export function when(o, cfg) {
   const res = [...new Set(o.res)];
   const key = `${res.join(',')}|${o.cmd ? commandKey(o.cmd) : 'hold'}`;
   const probe = { id: -1, res, enq: t, pid: 1, who: id.who, agent: id.agent, spid: id.spid, prio: o.prio, by: o.by, est: o.est, declared: o.mem != null,
-    ...sized(jobSize(cfg, res, o), hist, key, cfg), key };
+    ...sized(jobSize(cfg, res, o), hist, key, cfg, projectKey(process.cwd())), key };
   const s = marked();
   probe.holding = holdingOf(s, probe, cfg, t);
   const v = verdict(s, probe, cfg, hist, t);
@@ -474,11 +525,18 @@ export function when(o, cfg) {
 // dibs why: why you're waiting, in sentences. --detail: how your place in line was worked out.
 export function why(o, cfg) {
   stamp(o, 'why');
+  if (o.json) return json(whyJson(cfg, caller(o)));
   const id = caller(o);
   const hist = history();
   const t = now();
   const s = marked();
   const mine = s.queue.filter(q => q.pid && ours(q, id));
+  // Who stepped aside for whom, so an agent whose job lost hours can see who made it.
+  const ys = yieldsOf(id.who, t);
+  if (ys.length) {
+    console.log(bold('In the last day:'));
+    for (const y of ys.slice(-5)) console.log(wrap(`${clock(y.at)} ${yieldLine(y)}.`, '    '));
+  }
   for (const a of aftersNow(s, t).filter(a => ours(a, id))) console.log(afterSentence(a, cfg, ` (#${a.id}${a.purpose ? `, "${a.purpose}"` : ''})`));
   if (!mine.length && (s.afters || []).some(a => ours(a, id))) return;
   if (!mine.length) {
@@ -515,6 +573,39 @@ export function why(o, cfg) {
   }
 }
 
+// dibs why --json: each of the caller's waits as a job (docs/json.md), with the sentences plain why prints
+// and how its place in line was worked out; its leases beside them.
+function whyJson(cfg, id) {
+  const hist = history(), t = now(), s = marked();
+  const mine = s.queue.filter(q => q.pid && ours(q, id));
+  const order = s.queue.filter(q => q.pid).sort(byRank(hist, t));
+  const ctx = { s, cfg, hist, t, order, fc: forecast(s, cfg, hist, t), mine: () => true };
+  const p = mine.length ? plainBoard(s, cfg, hist, t, undefined, id) : null;
+  const jobs = mine.map(q => ({ ...jobOf(q, ctx), why: whyLines(p, q, cfg).map(x => x.trim()),
+    rank: rankParts(q, hist, t).parts.map(x => ({ reason: x.label, aheadMs: x.shift })) }));
+  return { schema: SCHEMA, waiting: jobs.length > 0, jobs, holding: s.leases.filter(l => ours(l, id)).map(l => jobOf(l, ctx)) };
+}
+
+// dibs jobs [--since 1h] [--json]: every job on this machine, running, paused and waiting, and the
+// ones that ended lately with their exit codes. The ids are what dibs stop, boost and pause take.
+const DONE_SHOWN = 36e5;
+export function jobs(o, cfg) {
+  const hist = history();
+  const t = now();
+  const s = marked();
+  const id = identity(o);
+  const order = [...s.queue].sort(byRank(hist, t));
+  const mineOf = x => isMine(x, id);
+  const list = [...jobsOf(s, { s, cfg, hist, t, order, fc: forecast(s, cfg, hist, t), mine: mineOf }),
+    ...doneJobs(readEvents(t), t - (o.since ? ms(o.since) : DONE_SHOWN), x => x.who === id.who).reverse()];
+  if (o.json) return json({ schema: SCHEMA, jobs: list });
+  if (!list.length) return console.log(`No jobs now, and none ended in the last ${dur(o.since ? ms(o.since) : DONE_SHOWN)}.`);
+  const when = j => j.state === 'waiting' ? `waiting ${dur(j.waitedMs)}${j.place ? `, #${j.place} in line` : ', place kept'}${j.blocked ? `, ${j.blocked}` : ''}`
+    : j.state === 'done' ? `ended ${clock(j.endedAt)}, exit ${j.exitCode ?? 'unknown'} after ${dur(j.ranMs)}`
+    : `${j.state === 'paused' ? j.paused : j.kind === 'hold' ? 'reserved' : 'running'} ${dur(j.ranMs)}`;
+  console.log(columns(list.map(j => [`#${j.id}`, `${j.agent}${j.label ? ` (${j.label})` : ''}, ${j.resource}, "${j.what || j.cmd || 'reserved'}": ${when(j)}`])).join('\n'));
+}
+
 // dibs mine [res]: what you hold and wait for. Exit 1 if nothing matches, so scripts can ask "do I hold sim?".
 export function mine(o, cfg) {
   stamp(o, 'mine');
@@ -525,7 +616,13 @@ export function mine(o, cfg) {
   const held = s.leases.filter(l => ours(l, id) && match(l));
   const waiting = s.queue.filter(q => ours(q, id) && match(q));
   const after = aftersNow(s).filter(a => ours(a, id) && match(a));
-  if (o.json) { json({ held, waiting, after }); process.exit(held.length || waiting.length || after.length ? 0 : 1); }
+  if (o.json) {
+    const hist = history(), t = now();
+    const order = s.queue.filter(q => q.pid).sort(byRank(hist, t));
+    const ctx = { s, cfg, hist, t, order, fc: forecast(s, cfg, hist, t), mine: () => true };
+    json({ schema: SCHEMA, jobs: [...held, ...waiting].map(x => jobOf(x, ctx)), held, waiting, after });
+    process.exit(held.length || waiting.length || after.length ? 0 : 1);
+  }
   if (!held.length && !waiting.length && !after.length) {
     console.log(`You don't have ${want.size ? andList(o.res.map(r => named(cfg, r).the)) : 'anything'} and aren't waiting for ${want.size ? 'it' : 'anything'}.`);
     process.exit(1);
@@ -570,7 +667,7 @@ export function who(o, cfg) {
     const perProject = !isFiles(r) && resCfg(cfg, r).exclusiveBy === 'repo' && held.length
       ? (roomFor(s, { repo: projectKey(process.cwd()), cwd: process.cwd() }, r, cfg).open > 0 ? ' (other projects: one from this folder starts beside them)' : '')
       : '';
-    const using = held.length ? `${usingText(held.map(l => ({ who: l.who, hold: l.kind === 'hold', ...ends(l, hist, t) })), n)}${perProject}` : `free (${room})${hold ? `, but nothing new starts until ${hold}` : ''}`;
+    const using = held.length ? `${usingText(held.map(l => ({ who: l.who, id: l.id, hold: l.kind === 'hold', ...ends(l, hist, t) })), n)}${perProject}` : `free (${room})${hold ? `, but nothing new starts until ${hold}` : ''}`;
     rows.push([n.label, using, next.length ? nextText(next) : 'Nobody waiting',
       ...held.map(l => dim(`${l.who}: "${described(l, cfg)}", ${l.cmd ? `running ${l.cmd.slice(0, 40)}` : 'reserved'}, started ${t - l.start < 6e4 ? 'just now' : `${minutes(t - l.start)} ago`}`
         + `${isFiles(r) ? ` (${s.leases.filter(x => x.who === l.who).flatMap(x => x.res.filter(y => clash(y, r))).map(x => short(x).slice('files:'.length)).join(', ')})` : ''}`))]);
@@ -626,7 +723,7 @@ export function ask(args, cfg) {
 
 export function requests(o) {
   let list = [];
-  try { list = fs.readFileSync(REQUESTS, 'utf8').trim().split('\n').filter(Boolean).map(l => JSON.parse(l)); } catch {}
+  try { list = jsonLines(fs.readFileSync(REQUESTS, 'utf8')); } catch {}   // a line cut short hides only itself
   if (o.json) return json(list);
   if (!list.length) return console.log('no requests yet');
   for (const r of list.slice(-30)) console.log(`${new Date(r.at).toLocaleString()}  ${r.who}: ${r.text}`);
@@ -637,7 +734,7 @@ const KNOBS = ['cores', 'budget', 'maxLoad', 'coolLoad', 'roomyLoad', 'roomyMemF
 // What `dibs pace --json` prints, for dibs web too.
 export function paceJson() {
   const cfg = loadConfig();
-  const file = JSON.parse(fs.readFileSync(paths.config, 'utf8'));
+  const file = readConfig();
   const hw = hardware();
   return { pace: cfg.pace || null, hardware: { cores: hw.cores, mem: hw.mem }, knobs: Object.fromEntries(KNOBS.map(k => [k, cfg[k] ?? null])),
     pinned: cfg.pace ? paced(file).pinned : [], paces: Object.fromEntries(Object.keys(PACES).map(p => [p, paceKnobs(p, hw)])), overlap: cfg.overlap };
@@ -648,7 +745,7 @@ export function pace(args) {
   if (word && word !== 'off' && !PACES[word]) die(`pace is one of ${Object.keys(PACES).join(', ')}, or off. See them: dibs pace`);
   if (word) { writePace(word === 'off' ? null : word); logChange('pace', { pace: word }); }
   const cfg = loadConfig();
-  const file = JSON.parse(fs.readFileSync(paths.config, 'utf8'));
+  const file = readConfig();
   const pinned = cfg.pace ? paced(file).pinned : [];
   const hw = hardware();
   if (args.includes('--json')) return json(paceJson());
@@ -698,19 +795,22 @@ function untracked(s) {
 // What `dibs --json` prints, as an object: the CLI prints it, and dibs web
 // serves it from a read of the state taken without the lock (src/state.mjs peek).
 // outside: the CPU hogs no lease accounts for, which costs a walk of the process table.
-export function boardJson(s, cfg, { hist = history(), m = machine(), t = now(), rc = remoteConf(() => null), away = null, outside = true } = {}) {
+export function boardJson(s, cfg, { hist = history(), m = machine(), t = now(), rc = remoteConf(() => null), away = null, outside = true, mine = null } = {}) {
   const fc = forecast(s, cfg, hist, t);
   const p = plainBoard(s, cfg, hist, t, m);
   const fair = fairShare(s, cfg, t);
   const order = [...s.queue].sort(byRank(hist, t, fair));
   return {
+    schema: SCHEMA,
+    // Every job in the documented shape (docs/json.md); held and waiting below are the older view of the same.
+    jobs: jobsOf(s, { s, cfg, hist, t, order, fc, mine }),
     // The name the group knows this machine by, so the app can tell its own section from the others.
     me: { name: rc?.name || shortHost() },
     machine: { ...m, memHandedOut: sum(s.leases, l => l.mem), memBudget: bytes(cfg.budget), coresHandedOut: sum(s.leases.filter(l => !lent(l)), l => l.cpu ?? 1), cores: cfg.cores,
       pace: cfg.pace, maxLoad: cfg.maxLoad, loadAhead: loadAhead(s, m) },
     resets: s.resets || [],
     // purpose is what the job is doing in words, its agent's or made from what's known (declared false): screens lead with it.
-    held: s.leases.map(l => ({ ...l, purpose: described(l, cfg), declared: declared(l), remaining: remaining(l, hist, t), idleMs: idleFor(l, t), plain: p.held.get(l.id) })),
+    held: s.leases.map(l => ({ ...l, purpose: described(l, cfg), declared: declared(l), remaining: remaining(l, hist, t), idleMs: idleFor(l, t), progress: progressOf(l, t), plain: p.held.get(l.id) })),
     waiting: order.map((q, i) => ({ place: i + 1, ...q, purpose: described(q, cfg), declared: declared(q), expectStart: fc.get(q.id) || null, rank: rankParts(q, hist, t, fair),
       blocked: q.pid ? waitReason(verdict(s, q, cfg, hist, t)) : null, plain: p.waiting.get(q.id) })),
     lines: p.lines,
@@ -765,7 +865,7 @@ export async function status(o, cfg) {
   let broken = null;
   const rc = remoteConf(msg => { broken = msg; return null; });
   const away = rc ? await elsewhere(rc) : broken && { error: broken };
-  if (o.json) return json(boardJson(s, cfg, { hist, m, t, rc, away }));
+  if (o.json) { const id = identity(o); return json(boardJson(s, cfg, { hist, m, t, rc, away, mine: x => isMine(x, id) })); }
   stamp(o, 'status');
   const me = caller(o);
   // The person at the terminal reads agents first, in plain words; agents keep the board as it was, resources first,
@@ -796,14 +896,14 @@ export async function status(o, cfg) {
   if (sw) out.push(`${sw.rule === 'pressure' ? 'memory pressure' : 'swapping'}: ${swapWhy(sw)}`);
   const squeeze = diskSqueeze(cfg, bytes(cfg.minDisk), m);
   if (squeeze) out.push(`${squeeze.rule === 'drain' ? 'disk filling' : 'disk for swap'}: ${squeeze.why}`);
-  if (m.diskFree != null && m.diskFree < bytes(cfg.minDisk)) out.push(`disk: ${gb(m.diskFree)} free, under minDisk ${cfg.minDisk}, so nothing starts`);
+  if (m.diskFree != null && m.diskFree < bytes(cfg.minDisk)) out.push(`disk: ${gb(m.diskFree)} free; dibs keeps ${keptFree(cfg)}, so nothing starts`);
   for (const x of s.resets || []) out.push(`resetting ${x.res} after ${x.agent || x.who}'s turn (onRelease, ${dur(t - (x.started || x.at))} so far)`);
   out.push(...boardLines(b, t), ...afterLines(aftersNow(s, t), a => `  #${a.id}${isMine(a, me) ? '  <- you' : ''}`), ...laterLines(laterBoard(t)));
   const outside = untracked(s);
   if (outside.length) out.push(`busy outside dibs: ${outside.map(x => `${x.name}${x.n > 1 ? ` x${x.n}` : ''} ${Math.round(x.cpu)}%`).join(', ')}`);
   if (broken) out.push(`other machines: ${broken}`);
   else if (away) out.push(...elsewhereLines(away, rc, me, t));
-  out.push(`you are ${me.agent || me.who}. Why you're waiting: dibs why. To trade places, ${inClaudeCode() ? 'SendMessage the agent ahead' : 'ask the agent ahead to let you go first'}; they run: dibs yield <your name>`);
+  out.push(`you are ${me.agent || me.who}. Why you're waiting: dibs why. dibs yield <your name>, run by an agent ahead of you, puts you ahead of it.`);
   console.log(out.join('\n'));
 }
 

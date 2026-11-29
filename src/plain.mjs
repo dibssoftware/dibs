@@ -7,12 +7,13 @@
 // job in the way has a run time from history or --est, "as soon as X finishes"
 // when X has none, and "unknown" when the wait is on the machine (disk, memory,
 // load), which no clock predicts.
-import { IDLE_MEM_FREE, verdict, forecastDetail, expected, known, remaining, rankParts, byRank, fairShare, shareText, sessionOf, OVER_SHARE, recentUse, coveredNow, memUsed, memHolders, shownFree, NOT_PRIORITY, swapping, diskSqueeze, overLoad, STALL, QUICK_LINE, halted, haltUntil, haltBy } from './schedule.mjs';
+import { IDLE_MEM_FREE, verdict, forecastDetail, expected, known, remaining, rankParts, byRank, recentUse, coveredNow, memUsed, memHolders, shownFree, NOT_PRIORITY, swapping, diskSqueeze, overLoad, STALL, QUICK_LINE, EASED_LINE, keptFree, halted, haltUntil, haltBy, fairShare, shareText, sessionOf, OVER_SHARE } from './schedule.mjs';
 import { quotaBlock, isQuota, QUOTA } from './quota.mjs';
 import { isFiles, short, elsewhere } from './files.mjs';
 import { machine, resCfg } from './config.mjs';
 import { hogHint } from './hogs.mjs';
 import { useHint } from './diskuse.mjs';
+import { progressOf, slowness, cpuLeft } from './jobprogress.mjs';
 import { gb, clock, now, bytes, inClaudeCode, agentLabel } from './util.mjs';
 
 const MIN = 6e4;
@@ -61,8 +62,8 @@ export const ordinal = n => {
 export const andList = xs => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
 // A job held by the load ceiling starts on its own by v.by at the latest (schedule.mjs LOAD_STARVE).
 export const heldByLoad = v => `held by load since ${clock(v.since)}, starts by ${clock(v.by)} at the latest`;
-// High and urgent work passes the load ceiling, so here raising it is the fix, when it's really needed.
-const LOAD_ADVICE = 'If a person is waiting on it now, run it with -p high -m "why". Or send it to another machine: --on <machine> (dibs machines lists them)';
+// What passes the load ceiling, said as facts: whether a job needs it is its agent's call.
+const LOAD_ADVICE = 'A run with -p high -m "why" starts past the load limit, and so does a job sent to another machine (--on <machine>; dibs machines lists them)';
 export const minutes = t => {
   const m = Math.max(1, Math.round(t / MIN));
   return m < 60 ? `${m} min` : `${Math.floor(m / 60)} hr${m % 60 ? ` ${m % 60} min` : ''}`;
@@ -92,23 +93,57 @@ const who = x => {
 const MOVE_SHOWN = MIN;
 
 // When a running job ends. A hold's end is only its longest: it may be given back sooner.
+// A job that says how far it is (src/jobprogress.mjs) leads with that: "40% done, about 2 hr left".
+// One far off its own pace says how, so a job hogging a line reads as one.
 export function ends(l, hist, t) {
   if (l.kind === 'hold') { const left = Math.max(l.expires - t, 0); return { endsIn: left, endsText: `up to ${minutes(left)} left` }; }
   const left = remaining(l, hist, t);
-  return left == null ? { endsIn: null, endsText: 'time left unknown' } : { endsIn: left, endsText: `${about(left)} left` };
+  const pr = progressOf(l, t), sl = slowness(l, hist, t);
+  const pace = sl?.stalled ? `no progress for ${minutes(sl.quiet)}` : sl?.share ? `going at ${fractionText(sl.share)} of its earlier speed` : '';
+  // Past several times its usual run, with nothing but the clock to go on, "under a minute left" is no estimate.
+  const own = pr?.left != null || cpuLeft(l, hist, t) != null;
+  const time = !own && sl?.times ? `running ${Math.round(sl.times)} times as long as usual (${minutes(sl.usual)})` : left == null ? (pr ? '' : 'time left unknown') : `${about(left)} left`;
+  return { endsIn: left, endsText: [pr ? doneText(pr) : '', time, pace, sl?.cpu != null ? cpuText(sl) : ''].filter(Boolean).join(', ') };
+}
+
+// The CPU a job gets against what its own runs usually get, with the numbers:
+// "getting about a sixth of its usual processing (0.3 of the 1.8 cores its runs usually get)".
+const cpuText = sl => `getting ${sl.starved ? `about ${fractionText(sl.cpu / sl.usualCpu)} of its usual` : 'almost no'} processing`
+  + ` (${sl.cpu.toFixed(1)} of the ${sl.usualCpu.toFixed(1)} cores its runs usually get)`;
+
+// A job's own count in words: "13% done, 1200/9000 flops solved". Never 100% before it is.
+// No parentheses: it goes inside them in a wait line.
+export function doneText(pr) {
+  const pct = pr.pct >= 100 ? '100%' : pr.pct < 1 ? 'under 1%' : `${Math.floor(pr.pct)}%`;
+  return `${pct} done${pr.total != null ? `, ${pr.done}/${pr.total}${pr.unit ? ` ${pr.unit}` : ''}` : ''}`;
+}
+// A rate as a share of an earlier one: "a sixth". slowness only reports under a quarter.
+const SHARES = { 2: 'half', 3: 'a third', 4: 'a quarter', 5: 'a fifth', 6: 'a sixth', 7: 'a seventh', 8: 'an eighth', 9: 'a ninth', 10: 'a tenth' };
+const fractionText = share => { const n = Math.round(1 / share); return n > 10 ? 'under a tenth' : SHARES[n] || 'a quarter'; };
+// How a job is off its pace (src/jobprogress.mjs slowness), to follow its name:
+// "is going at a sixth of its earlier speed (40% done after 7 hr)".
+export function slowText(sl) {
+  const parts = [];
+  if (sl.stalled) parts.push(`has made no progress for ${minutes(sl.quiet)} (${Math.floor(sl.pct)}% done)`);
+  else if (sl.share) parts.push(`is going at ${fractionText(sl.share)} of its earlier speed (${Math.floor(sl.pct)}% done after ${minutes(sl.ran)})`);
+  if (sl.times) parts.push(`has run ${minutes(sl.ran)}, ${Math.round(sl.times)} times as long as it usually takes (${minutes(sl.usual)})`);
+  if (sl.cpu != null) parts.push(`${sl.starved ? 'is starved' : 'looks stuck'}, ${cpuText(sl)}`);
+  return andList(parts);
 }
 
 // Who has a line now. rows: { who, endsIn, endsText, hold }.
 // "onboarding is using it, about 4 min left"; "web-app and ios-checkout are using it, time left unknown for both"
+// Each with its job number, the one dibs stop, boost and why take, unless its name already has it.
+const numbered = (name, x) => (x.id == null || /#\d/.test(name) ? name : `${name} (#${x.id})`);
 export function usingText(rows, n) {
   if (rows.length === 1) {
     const x = rows[0];
-    return `${x.who} ${x.hold && n.one !== 'has reserved them' ? 'has reserved it' : n.one}, ${x.endsText}`;
+    return `${numbered(x.who, x)} ${x.hold && n.one !== 'has reserved them' ? 'has reserved it' : n.one}, ${x.endsText}`;
   }
   const soon = rows.filter(x => x.endsIn != null).sort((a, b) => a.endsIn - b.endsIn)[0];
   const tail = !soon ? `time left unknown for ${rows.length === 2 ? 'both' : `all ${rows.length}`}`
     : soon.hold ? `one is free within ${minutes(soon.endsIn)}` : `the first should be done in ${about(soon.endsIn)}`;
-  return `${andList(rows.map(who))} ${n.many}, ${tail}`;
+  return `${andList(rows.map(x => numbered(who(x), x)))} ${n.many}, ${tail}`;
 }
 
 // "Next: api-refactor, then onboarding and 2 others"
@@ -119,6 +154,7 @@ export function nextText(names) {
 
 // Why a job was paused, as a sentence, or null.
 function pausedText(l, cfg) {
+  if (l.requeue?.why === 'yield') return `Stepping aside for ${l.requeue.toWho}'s job (#${l.requeue.to}): asked to save its progress, then it goes back in line`;
   if (!l.pausedAt) return null;
   const hand = l.pauses?.find(p => p.owner);
   if (hand) return `Paused by ${hand.by || 'the person at this machine'}`;
@@ -150,10 +186,13 @@ export const stuckText = (l, t = now()) => { const d = stuckFor(l, t); return d 
 // The memory picture a memory wait needs: what it needs, what's left of the
 // budget and of the machine's real free memory, and who holds the most, so
 // an agent can tell which of its own jobs to end.
+const SAME = 0.05 * 1024 ** 3;   // two sizes this close read the same at one decimal
 export function memoryPicture(s, cfg, m, need, t = now()) {
   const budget = bytes(cfg.budget), out = memUsed(s), free = shownFree(m);
   const left = Math.max(0, budget - out);
-  const holders = memHolders(s).map(h => `${h.who} #${h.id}${h.purpose ? ` ("${h.purpose}")` : ''}: ${h.use != null ? `using ${GB(h.use)}` : 'not measured yet'}, asked ${GB(h.asked)}`
+  // What each one counts at, when that's neither its use nor its ask: a run measured a few minutes books its use plus a margin.
+  const counted = h => (Math.abs(h.mem - h.asked) > SAME && (h.use == null || Math.abs(h.mem - h.use) > SAME) ? `, counted at ${GB(h.mem)}` : '');
+  const holders = memHolders(s).map(h => `${h.who} #${h.id}${h.purpose ? ` ("${h.purpose}")` : ''}: ${h.use != null ? `using ${GB(h.use)}` : 'not measured yet'}, asked ${GB(h.asked)}${counted(h)}`
     + `${h.idleSince && t - h.idleSince >= STUCK_AFTER ? `, idle for ${minutes(t - h.idleSince)}` : ''}`);
   return `it needs ${GB(need)}; ${GB(out)} of the ${GB(budget)} dibs shares out is taken, ${left ? `${GB(left)} left` : 'none left'}`
     + `${free != null ? `, and the machine has ${GB(free)} free or reclaimable` : ''}${m.vmPressure >= 1 ? ' with memory pressure high' : ''}`
@@ -167,12 +206,12 @@ export function machineHold(s, cfg, m = machine()) {
   const h = halted(s);
   if (h) return `the hold on new jobs lifts (${haltUntil(h)}, set by ${haltBy(h)})`;
   const othersRun = s.leases.some(l => (l.mem || 0) > 0 || (l.cpu ?? 1) > 0);
-  if (m.diskFree != null && m.diskFree < bytes(cfg.minDisk)) return `more disk is free (${GB(m.diskFree)} free, under minDisk ${GB(bytes(cfg.minDisk))})`;
+  if (m.diskFree != null && m.diskFree < bytes(cfg.minDisk)) return `more disk is free (${GB(m.diskFree)} free; dibs keeps ${keptFree(cfg)})`;
   const hot = overLoad(s, cfg, m);
   if (hot) return `the machine cools down (load ${(hot.load + hot.ahead).toFixed(1)}, over maxLoad ${cfg.maxLoad})`;
   if (!othersRun) return '';
   const sq = diskSqueeze(cfg, bytes(cfg.minDisk), m);
-  if (sq) return sq.rule === 'drain' ? `free disk stops falling (it fell ${GB(sq.fell)} in 5 min)` : `${GB(sq.need)} of disk is free for swap to grow into`;
+  if (sq) return sq.rule === 'drain' ? `free disk stops falling (it fell ${GB(sq.fell)} in 5 min)` : `${GB(sq.need)} of disk is free (${GB(sq.free)} now; dibs keeps ${keptFree(cfg)}, and it's swapping now)`;
   const sw = swapping(cfg, m);
   if (sw) return sw.rule === 'pressure' ? 'memory pressure eases' : `swap stops growing (it grew ${GB(sw.grew)} in 5 min)`;
   const out = memUsed(s), budget = bytes(cfg.budget);
@@ -225,7 +264,7 @@ function waitingFor(s, q, v, cfg, hist, t, m, f) {
     case 'cpu': return `free processor cores (jobs running now are using ${v.used} of the ${v.of} cores dibs shares out, and it needs ${v.need})`;
     case 'disk': return `more free disk (${GB(v.free)} free, it needs ${GB(v.need)}${v.floorWhy ? `: ${v.floorWhy}` : ''})${hogHint() || useHint()}`;
     case 'pressure': return `memory pressure to ease (the OS says it's high, so dibs starts nothing new until it eases): ${memoryPicture(s, cfg, m, q.mem, t)}`;
-    case 'swaproom': return `more free disk for swap to grow into (${GB(v.free)} free; while this machine swaps, dibs starts nothing new until ${GB(v.need)} is free or nothing else is running)${hogHint()}`;
+    case 'swaproom': return `more free disk (${GB(v.free)} free; dibs keeps ${keptFree(cfg)}, and it's swapping now, so nothing new starts until ${GB(v.need)} is free or nothing else is running)${hogHint()}`;
     case 'drain': return `free disk to stop falling (it fell ${GB(v.fell)} in 5 min to ${GB(v.free)}; dibs starts nothing new while it falls this fast and anything else is running)${hogHint()}`;
     case 'swap': return `this machine to stop swapping (swap grew ${GB(v.grew)} in 5 min, ${GB(v.used)} in use, so dibs starts nothing new until it stops growing): ${memoryPicture(s, cfg, m, q.mem, t)}`;
     case 'ram':
@@ -329,8 +368,8 @@ export function askFirst(s, p, q) {
   const them = x?.agent;
   if (!them || them === q.agent) return '';
   // SendMessage is Claude Code's, and reaches only another Claude Code session.
-  if (inClaudeCode() && x.sessionId) return `To ask ${them} to let you go first: SendMessage ${them}. They run: dibs yield ${q.agent || q.who}`;
-  return `To go first, ask ${them} to run: dibs yield ${q.agent || q.who}`;
+  const yieldTo = `dibs yield ${q.agent || q.who}, run by ${them}, puts you ahead of ${them}.`;
+  return inClaudeCode() && x.sessionId ? `${yieldTo} SendMessage reaches ${them}.` : yieldTo;
 }
 
 // Waits whose start dibs can forecast from the jobs in the way. The others
@@ -419,7 +458,7 @@ export function plainBoard(s, cfg, hist, t = now(), m = machine(), me = null) {
   const someoneWaits = order.length > 0;
   const held = new Map(s.leases.map(l => [l.id, {
     headline: l.res.map((r, i) => (i ? lower(named(cfg, r).doing) : named(cfg, r).doing)).join(' and '),
-    endsText: ends(l, hist, t).endsText, paused: pausedText(l, cfg), ...(l.alongside ? { alongside: alongsideText(l.alongside) } : l.breaker ? { alongside: `Let in although the machine is short of disk or memory, since nothing had started for ${STALL / 6e4} min` } : l.quick ? { alongside: upper(QUICK_LINE) } : {}),
+    endsText: ends(l, hist, t).endsText, paused: pausedText(l, cfg), ...(l.alongside ? { alongside: alongsideText(l.alongside) } : l.eased ? { alongside: upper(EASED_LINE) } : l.breaker ? { alongside: `Let in although the machine is short of disk or memory, since nothing had started for ${STALL / 6e4} min` } : l.quick ? { alongside: upper(QUICK_LINE) } : {}),
     ...(someoneWaits && stuckFor(l, t) ? { stuck: `${stuckText(l, t)} (#${l.id}${l.purpose ? `, "${l.purpose}"` : ''})` } : {}) }]));
   return { lines, held, waiting, rules, names: new Map(s.queue.map(q => [q.id, holderName(q)])), holds: new Set(s.leases.filter(l => l.kind === 'hold').map(l => l.id)), cfg,
     hold: machineHold(s, cfg, m) };

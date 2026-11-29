@@ -7,6 +7,7 @@ import { isFiles, overlap, short, clash, coversAgent, elsewhere } from './files.
 import { poolBlock } from './simpool.mjs';
 import { dibsMem } from './platform.mjs';
 import { alongside, merge, onTop } from './overlap.mjs';
+import { progressOf, cpuLeft } from './jobprogress.mjs';
 
 const MIN = 6e4;
 
@@ -140,9 +141,13 @@ export const lent = (l, r) => !!l.pauses?.some(p => p.lease != null && (!r || !p
 const OVER_SLACK = 0.1;
 export const overBy = l => { const m = Math.max(l.mem, l.usual || 0); return l.use && l.use.mem > m * (1 + OVER_SLACK) ? l.use.mem - m : 0; };
 
-// Time left on a lease, or null when there's nothing to go on.
+// Time left on a lease, or null when there's nothing to go on. The job's own
+// progress, once it has a rate, says more than any history; then the CPU its own
+// runs usually take against what it has had (src/jobprogress.mjs); then their clock time.
 export function remaining(l, hist, t = now()) {
   if (l.kind === 'hold') return Math.max(l.expires - t, 0);
+  const own = progressOf(l, t)?.left ?? cpuLeft(l, hist, t);
+  if (own != null) return Math.max(own, MIN_LEFT);
   const e = typical(hist, l.key) || l.est;
   return e == null ? null : Math.max(e - (t - l.start - pausedFor(l, t)), MIN_LEFT);
 }
@@ -311,6 +316,12 @@ const drainRate = m => (m.diskDrain || 0) / Math.max(m.drainMs || 0, 30e3);
 // disk with 200 GB free hold nobody up. Null when neither applies.
 // drain false: only the room kept for swap, for a job that writes next to nothing (tinyDisk),
 // which can't make a falling disk fall faster.
+// The floor as every message states it, so the rule agents read is the rule enforced: minDisk, and
+// while the machine swaps, minDisk plus swapRoom. On 2026-11-27 one line said "until 8.0 GB of disk
+// is free for swap to grow into" with 6.8 GB free while every other said the floor was 5 GB.
+// swapNote is what follows the floor wherever it's named; keptFree is the two together.
+export const swapNote = cfg => (cfg.swapRoom != null && bytes(cfg.swapRoom) > 0 ? `, ${GBs(bytes(cfg.minDisk) + bytes(cfg.swapRoom))} while the machine swaps` : '');
+export const keptFree = cfg => `${GBs(bytes(cfg.minDisk))} free${swapNote(cfg)}`;
 export function diskSqueeze(cfg, need, m = machine(), { drain = true } = {}) {
   if (m.diskFree == null) return null;
   // Swap over maxSwap that holds still with pressure normal is left over from
@@ -320,7 +331,7 @@ export function diskSqueeze(cfg, need, m = machine(), { drain = true } = {}) {
   const room = cfg.swapRoom != null ? bytes(cfg.swapRoom) : 0;
   if (cfg.swapRoom != null && paging && m.diskFree < need + room)
     return { rule: 'swaproom', free: m.diskFree, need: need + room, room, used: m.swapUsed,
-             why: `disk: ${gb(m.diskFree)} free, and while the machine swaps (${gb(m.swapUsed)} of swap) dibs keeps ${gb(need + room)} free before starting anything new, so swap has room to grow (swapRoom ${gb(room)})` };
+             why: `disk: ${GBs(m.diskFree)} free. dibs keeps ${keptFree(cfg)}, and the machine is swapping now (${GBs(m.swapUsed)} of swap), so nothing new starts until ${GBs(need + room)} is free${need > bytes(cfg.minDisk) ? ` (what this job needs plus the ${GBs(room)} kept for swap)` : ''}` };
   const ahead = m.diskFree - drainRate(m) * DRAIN_AHEAD;
   if (drain && diskDraining(m) && ahead < need + room)
     return { rule: 'drain', free: m.diskFree, fell: m.diskDrain, projected: Math.max(0, ahead),
@@ -358,19 +369,24 @@ export const coresOf = l => (l.kind === 'run' && l.use?.cpu != null ? l.use.cpu 
 //
 // Once a run is measured and its memory has stopped climbing (settled), the
 // plan gives way to what it uses now. A run idle IDLE_BOOK books only that:
-// it isn't climbing anywhere. A busy one books it plus BUSY_MARGIN: footprints
-// move by hundreds of MB between 10-second samples, and a test worker starting
-// a browser adds most of a gigabyte. On 2026-10-15 two Playwright runs booked
+// it isn't climbing anywhere. A busy one books it plus a margin (marginOf):
+// footprints move between 10-second samples, and a test worker starting a
+// browser adds most of a gigabyte. On 2026-10-15 two Playwright runs booked
 // 12 of 11 GB on the strength of past peaks while using 3 GB between them, one
 // idle for 7 minutes, and a high deploy waited 11 minutes with 12 GB free.
 //
-// A run measured for BOOK_AFTER books its peak plus BUSY_MARGIN even while it
+// A run measured for BOOK_AFTER books its peak plus the margin even while it
 // still climbs, never more than its plan: on 2026-10-19 a test suite that asked
 // 8 GB used 0.8, and three like it held 16 GB of an 11 GB budget while 18 jobs
 // waited with 12 GB free. A waiter let into that gap still needs the memory to
 // be really free (overBudget): the OS's pressure is the guard, not the asks.
 const IDLE_BOOK = 5 * MIN;   // the same 5 minutes acquire.mjs marks a run idle at (IDLE_AFTER)
-const BUSY_MARGIN = 1024 ** 3;
+// The margin grows with the job: a fifth of what it was measured at, at least MARGIN_MIN and at most
+// BUSY_MARGIN. A flat gigabyte was nearly half again on a 2.3 GB solver, and on
+// 2026-11-27 three of them, asked 5 GB and using 2.3 to 3 GB each, held about 9 GB of the 11 GB
+// budget while a 2 GB browser run waited hours.
+const BUSY_MARGIN = 1024 ** 3, MARGIN_MIN = 256 * 1024 ** 2, MARGIN_SHARE = 0.2;
+export const marginOf = x => Math.min(BUSY_MARGIN, Math.max(MARGIN_MIN, x * MARGIN_SHARE));
 // Long enough for a test suite to start its workers and a build its compiler:
 // eighteen 10-second samples.
 const BOOK_AFTER = 3 * MIN;
@@ -383,10 +399,10 @@ export const memOf = (l, t = now()) => {
   // Stopped, it keeps every byte it had (they go to swap, not back to the machine), and it isn't
   // measured while paused: never the idle discount, always the most it was seen using.
   if (l.pausedAt) return Math.max(planned, l.peak?.mem || 0);
-  if (steady(l, t)) return l.idleSince && t - l.idleSince >= IDLE_BOOK ? l.use.mem : l.use.mem + BUSY_MARGIN;
+  if (steady(l, t)) return l.idleSince && t - l.idleSince >= IDLE_BOOK ? l.use.mem : l.use.mem + marginOf(l.use.mem);
   if (t - l.start - pausedFor(l, t) < BOOK_AFTER) return planned;
   const peak = Math.max(l.peak?.mem || 0, l.use.mem);
-  return Math.min(peak + BUSY_MARGIN, Math.max(planned, peak));
+  return Math.min(peak + marginOf(peak), Math.max(planned, peak));
 };
 
 // How far into a run this command reaches its peak, the latest of its last
@@ -501,6 +517,26 @@ function breaksStall(s, me, cfg, hist, t, m) {
   const pick = held.sort((a, b) => (a.mem || 0) - (b.mem || 0) || expected(a, hist) - expected(b, hist) || a.enq - b.enq || a.id - b.id)[0];
   return pick.id === me.id;
 }
+// Warning-level memory pressure is a flag on the whole machine, and on 2026-11-27 it held every
+// start below urgent for hours, a 2 GB browser run included, with gigabytes really free: light jobs
+// passing it kept resetting the stall breaker's clock. So a job up to PRESSURE_SMALL that a person
+// waits on (high, or a --by with its reason) or that has waited PRESSURE_PATIENCE starts through it
+// when what the machine really has free (memAvail: free plus what the OS reclaims on demand) holds
+// it and PRESSURE_SPARE more. One at a time: the next waits until that one's memory holds steady.
+// Critical pressure, swap growing past maxSwap and the memory budget still hold it, and the watcher
+// pauses jobs as before if pressure turns critical.
+export const PRESSURE_SMALL = 3 * 1024 ** 3;   // a browser suite or a test run; bigger is what makes pressure
+export const PRESSURE_PATIENCE = 10 * MIN;     // the stall breaker's STALL, counted from this job's own wait
+const PRESSURE_SPARE = 1024 ** 3;
+function easesPast(s, me, sw, m, t) {
+  if (sw.rule !== 'pressure' || sw.level === 'critical' || (me.mem || 0) > PRESSURE_SMALL || me.kind === 'hold') return false;
+  if (!waitedOn(me) && !(me.enq != null && t - me.enq >= PRESSURE_PATIENCE)) return false;
+  const free = shownFree(m);
+  if (free == null || free < (me.mem || 0) + PRESSURE_SPARE) return false;
+  return !s.leases.some(l => l.eased && !settled(l, t));
+}
+export const EASED_LINE = 'let in through memory pressure: it is small, the machine really has the room, and it had waited long or a person waits on it';
+
 export const BREAKER_LINE = `let in: nothing had started for ${STALL / MIN} min, so dibs starts the smallest waiter, one at a time`;
 
 // strict: the roomy rule doesn't apply (a job on top of a full resource has
@@ -518,7 +554,8 @@ const YOUNG = 3 * MIN, REAL_WAIT = 2 * MIN;
 export const swapTaken = m => (swapGrowing(m) ? m.swapGrowth : 0);
 // noSwap: swap growth doesn't count (the stall breaker let it by).
 // hist: what the running jobs' own runs say about when they peak (growTo); without it, asks stand.
-function overBudget(s, q, cfg, strict = false, noSwap = false, t = now(), hist = null) {
+// eased: let past warning pressure (easesPast), which checked the room is really free.
+function overBudget(s, q, cfg, strict = false, noSwap = false, t = now(), hist = null, eased = false) {
   // A job as big as the whole budget runs when nothing else is.
   if (!othersOf(s, q).length) return null;
   const m = machine();
@@ -534,7 +571,7 @@ function overBudget(s, q, cfg, strict = false, noSwap = false, t = now(), hist =
   // for minutes after it falls; on 2026-10-20 twenty jobs waited "blocked by
   // memory" with 8.6 GB free and 1 of 10 cores busy.
   // A light job can't make the paging worse, so only critical pressure takes the room away from it (as for the swap gate).
-  const room = () => ((q.mem || 0) <= LIGHT_MEM && !(m.vmPressure >= 2)) || realRoom(q, cfg, m);
+  const room = () => ((q.mem || 0) <= LIGHT_MEM && !(m.vmPressure >= 2)) || eased || realRoom(q, cfg, m);
   const fitsUse = () => memUsed(s, usedNow) + swap + q.mem <= budget && room();
   if (mem + q.mem > budget && !fitsUse())
     return { rule: 'memory', used: mem, of: budget, need: q.mem, ...(swap && { swap }),
@@ -559,7 +596,7 @@ function overBudget(s, q, cfg, strict = false, noSwap = false, t = now(), hist =
   // A big job that started under YOUNG ago isn't in those readings yet, so the next one waits for it.
   const bigYoung = s.leases.some(l => !covers(l, q) && l.kind === 'run' && (l.mem || 0) > LIGHT_MEM && t - (l.start || 0) < YOUNG);
   const waitedOut = q.enq != null && t - q.enq >= REAL_WAIT && !bigYoung && !swapGrowing(m) && !(m.vmPressure >= 1);
-  if (!noSwap && !waitedOut && m.memAvail != null && (q.mem || 0) > LIGHT_MEM) {
+  if (!noSwap && !waitedOut && !eased && m.memAvail != null && (q.mem || 0) > LIGHT_MEM) {
     // Its own hold or the dibs run it's nested in booked memory for it: that's no one else's.
     // Only a job that just started may still grow into its booking: one that has run
     // a while at less is done growing. On 2026-10-22 a ship's deploy and simulator,
@@ -722,7 +759,8 @@ export function mostHere(cfg, sent) {
 // a bigger machine) is booked at most at mostHere instead: a lone job past the
 // budget still runs. On 2026-10-18 a test run that had used 5 cores on the
 // 10-core Mac was refused on a 4-core VM, though it asked for 3.
-export const explicitAsk = q => ({ mem: q.declared ? q.asked ?? q.mem : 0, cpu: q.cpuDeclared ? q.askedCpu ?? q.cpu : 0, sent: q.sent });
+// A --mem dibs has replaced with what the command's runs used (learnedMem, src/measure.mjs sized) can't make it never fit.
+export const explicitAsk = q => ({ mem: q.declared && !q.learnedMem ? q.asked ?? q.mem : 0, cpu: q.cpuDeclared ? q.askedCpu ?? q.cpu : 0, sent: q.sent });
 export function capToMachine(cfg, q) {
   const most = mostHere(cfg, q.sent);
   let changed = false;
@@ -939,7 +977,7 @@ export function brokenClaim(me, hist, cfg) {
 const GBs = b => gb(b).replace(/G$/, ' GB');
 export function floorWhy(me, cfg, hist) {
   const floor = floorFor(me, cfg);
-  const base = `the ${GBs(floor)} dibs keeps free${waitedOn(me) && floor < bytes(cfg.minDisk) ? ' for a job a person waits on' : ''}`;
+  const base = waitedOn(me) && floor < bytes(cfg.minDisk) ? `the ${GBs(floor)} dibs keeps free for a job a person waits on` : `the ${GBs(floor)} dibs keeps free${swapNote(cfg)}`;
   if (!me.diskDeclared || (me.disk || 0) >= floor) return base;
   const broke = brokenClaim(me, hist, cfg);
   if (broke != null) return `${base}; its --disk ${size(me.disk || 0)} isn't believed, because its last run of this command ate ${GBs(broke)} of free disk.`
@@ -975,11 +1013,16 @@ export const halted = (s, t = now()) => (s.halt && !(s.halt.until != null && t >
 export const haltUntil = h => (h.until != null ? `until ${clock(h.until)}` : "until it's lifted");
 export const haltBy = h => `${h.by || 'the person'}${h.reason ? `: "${h.reason}"` : ''}`;
 
+const YIELD_HOLD = 10 * MIN;
 function decide(s, me, cfg, hist, t) {
   const h = halted(s, t);
   if (h && !me.res.every(isFiles))
     return { ok: false, rule: 'halt', until: h.until ?? null, by: h.by || null,
       why: `the hold on new jobs to lift (${haltUntil(h)}, set by ${haltBy(h)}). Jobs already running go on. It lifts on its own; dibs halt off lifts it now` };
+  // A job that stepped aside for a waiter (src/preempt.mjs yieldFor) lets it start first, or it would
+  // take back the room it gave. At most YIELD_HOLD: a waiter held by something else mustn't keep it out for good.
+  const yieldedTo = me.requeued === 'yield' && me.yieldTo != null && t - (me.yieldedAt ?? 0) < YIELD_HOLD && s.queue.find(q => q.id === me.yieldTo && q.pid);
+  if (yieldedTo) return { ok: false, rule: 'ahead', why: `it stepped aside for #${yieldedTo.id} (${tag(yieldedTo)}), which hasn't started yet`, ahead: yieldedTo };
   // In the quick lane while there's room in it; the cap counts quick jobs running now.
   const quick = !!(me.quickPass ?? quickPass(me, hist, cfg)) && s.leases.filter(l => l.quick).length < QUICK_MAX;
   // A quick job dibs hasn't seen use much memory is booked small, as a featherweight is.
@@ -1097,7 +1140,8 @@ function decide(s, me, cfg, hist, t) {
   let sw = (me.prio || 'normal') !== 'urgent' && busy && swapping(cfg, m);
   let trial = false;
   if (sw && sw.level !== 'critical' && !light && sw.rule === 'pressure' && probation(s, me, cfg, hist, t)) trial = true;
-  if (sw && (light || trial || quick) && sw.level !== 'critical') sw = null;
+  const eased = !!sw && !light && !trial && !quick && easesPast(s, me, sw, m, t);
+  if (sw && (light || trial || quick || eased) && sw.level !== 'critical') sw = null;
   // The same for the disk swap grows on: one job may still start alone, since waiting frees nothing then.
   // Swap grows with memory, not with what a job writes, so a job let under the floor (tinyDisk) keeps the room past the floor.
   // A light job can't grow the swap, so on a resource that writes little (exclusive, or declaring
@@ -1120,7 +1164,7 @@ function decide(s, me, cfg, hist, t) {
     && q.res.every(r => roomFor(s, q, r, cfg).open > 0)
     && (overBudget(s, q, cfg, false, false, t, hist) || memUsed(s) + (me.mem || 0) + (q.mem || 0) > bytes(cfg.budget)));
   if (fairHead) return { ok: false, rule: 'ahead', why: `${tag(fairHead)} goes first: ${shareText(overMe, 'your session')}, more than its share`, ahead: fairHead, fair: overMe };
-  let budget = overBudget(s, me, cfg, side.length > 0, breaker, t, hist);
+  let budget = overBudget(s, me, cfg, side.length > 0, breaker, t, hist, eased);
   // Nothing starts past the memory budget (0.0.125). Jobs book what they're
   // measured using once they've run a few minutes (memOf), so the gap between
   // asks and use goes to waiters that way, with the machine's pressure as the guard.
@@ -1132,7 +1176,7 @@ function decide(s, me, cfg, hist, t) {
   // test whose last run took 14.9 s at 95 MB waited 29 minutes on the budget, then ran in 0.8 s (#18336).
   if (budget && quick && me.feather) budget = null;
   if (budget) return { ok: false, ...budget, ...(swapOnly && { machine: true }) };
-  if (me.mem >= BIG_JOB && m.memFree < cfg.minFreeMem && s.leases.some(working) && !breaker)
+  if (me.mem >= BIG_JOB && m.memFree < cfg.minFreeMem && s.leases.some(working) && !breaker && !eased)
     return { ok: false, rule: 'ram', why: `machine memory: ${m.memFree}% free, big jobs need ${cfg.minFreeMem}%` };
   // Stopped last time for using far more than it booked (src/preempt.mjs diskRequeue):
   // it starts again only once what it's now booked at is really free and swap
@@ -1155,7 +1199,7 @@ function decide(s, me, cfg, hist, t) {
   if ((me.prio || 'normal') === 'idle') {
     if (m.memFree < IDLE_MEM_FREE) return { ok: false, rule: 'idle', why: `idle work waits for ${IDLE_MEM_FREE}% memory free (now ${m.memFree}%)` };
   }
-  return { ok: true, covered: me.res.filter(r => mine.has(r)), ...(quick && { quick: true }), ...(trial && { trial: true }), ...(side.length && { alongside: merge(side) }), ...(breaker && { breaker: true }), ...(loadPast && { loadPast: true, loadWaited: t - since }),
+  return { ok: true, covered: me.res.filter(r => mine.has(r)), ...(quick && { quick: true }), ...(trial && { trial: true }), ...(side.length && { alongside: merge(side) }), ...(breaker && { breaker: true }), ...(eased && { eased: true }), ...(loadPast && { loadPast: true, loadWaited: t - since }),
     ...(!breaker && (me.prio || 'normal') !== 'urgent' && { gated: true }) };
 }
 

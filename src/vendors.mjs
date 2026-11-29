@@ -11,10 +11,8 @@
 //   OpenCode    a plugin file (below) that hands each call to the hook in a small format of
 //               our own: { block }, { args } or { context }.
 //
-// Only Claude Code and Codex say whether the session approves everything anyway
-// (permission_mode), so only there does the guard rewrite a command by default. In the
-// others it turns the command away with the exact dibs run line, unless guard.rewrite is
-// "always": the person's own approval still sees the retry.
+// The guard never rewrites a command (since 0.0.191): in every tool it turns a heavy one away
+// with the exact dibs run line, and the tool's own approval sees the agent's retry.
 //
 // Loaded only for calls from these tools, and for dibs guard install and status.
 import fs from 'node:fs';

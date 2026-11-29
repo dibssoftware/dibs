@@ -487,7 +487,7 @@ test('the first dibs command of a session or subagent brings the rest of the rul
   const text = JSON.parse(first.out).hookSpecificOutput.additionalContext;
   assert.match(text, /^dibs, the first time you use it here:/);
   assert.match(text, /No dibs for .*long jobs that mostly wait on the network .*crawlers, pollers, HTTP checks/);
-  assert.match(text, /keep waiting, and never lower `--mem` or raise `-p`/);
+  assert.match(text, /keep waiting, never raise `-p`\. `--mem` is a first guess; dibs learns real use\. `--pausable`: it saves and exits 0 on SIGUSR1/);
   assert.match(text, /Exit 75: .*Exit 74: /);
   assert.match(text, /Ask the person only before something you can't undo/);
   assert.match(text, /dibs progress /);

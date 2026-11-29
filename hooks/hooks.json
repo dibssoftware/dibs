@@ -1,5 +1,5 @@
 {
-  "description": "dibs guard: heavy Bash commands run through dibs run or are blocked with the exact dibs command to use, edits to files another agent leased are turned away, subagents running at once are capped across sessions, messages from the person (dibs tell) and notices about an agent's own jobs reach it on its next tool call, every new session and subagent starts with a few lines on how to use dibs, and in repos whose .dibs.json asks for reviews a merge or push into main waits for another agent's approval",
+  "description": "dibs guard: heavy Bash commands run through dibs run or are blocked with the exact dibs command to use, edits to files another agent leased are turned away, subagents running at once are capped across sessions, messages from the person (dibs tell) and notices about an agent's own jobs reach it on its next tool call, every new session and subagent starts with a few lines on how to use dibs, in repos whose .dibs.json asks for reviews a merge or push into main waits for another agent's approval, and commits, merges, tags, releases and uploads are noted for the trail dibs keeps of what agents did",
   "hooks": {
     "PreToolUse": [
       {

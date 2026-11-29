@@ -273,7 +273,7 @@ test('dibs pending lists every open ask (questions, polls, needs-you notes) for 
   assert.match(sync(home, ['pending']).out, /^Nothing is waiting on you\./);
 });
 
-test('the apps\' names: /api/decisions lists and clears what /api/pending does, /api/seen marks a thread seen, /api/reveal shows a file in Finder, and a tell that answers a question answers it', { skip: posixOnly('the stand-in for Finder is a sh script') }, async t => {
+test('the page reads and clears what is pending, /api/seen marks a thread seen, /api/reveal shows a file in Finder, and a tell that answers a question answers it', { skip: posixOnly('the stand-in for Finder is a sh script') }, async t => {
   const home = tmp(t, 'media');
   const d = files(t);
   const shown = path.join(home, 'revealed.txt');
@@ -288,7 +288,7 @@ test('the apps\' names: /api/decisions lists and clears what /api/pending does, 
   const login = await (await fetch(`${base}/api/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: sync(home, ['pair']).out.split('\n')[0].trim() }) })).json();
   const auth = { Authorization: `Bearer ${login.token}`, 'Content-Type': 'application/json' };
   const post = (route, body) => fetch(base + route, { method: 'POST', headers: auth, body: JSON.stringify(body) });
-  const dec = await (await fetch(`${base}/api/decisions`, { headers: auth })).json();
+  const dec = await (await fetch(`${base}/api/pending`, { headers: auth })).json();
   assert.deepEqual(dec.pending.map(x => x.id), ['m1', 'q1']);
 
   const file = said(home).find(m => m.attachments)?.attachments[0];
@@ -305,8 +305,10 @@ test('the apps\' names: /api/decisions lists and clears what /api/pending does, 
   assert.equal((await post('/api/tell', { to: 'alice', text: 'No', answers: '1' })).status, 200);
   assert.equal(JSON.parse(sync(home, ['questions', '--json']).out).questions[0].answer, 'no');
   assert.match(sync(home, ['why'], agent('alice')).err, /\(answering your question #1\) no\n\(That answers your question #1: "Drop the old staging tables now\?"; they picked no\.\)/);
-  assert.equal((await post('/api/decisions/clear', { id: 'm1' })).status, 200);
-  assert.deepEqual((await (await fetch(`${base}/api/decisions`, { headers: auth })).json()).pending, []);
+  assert.equal((await post('/api/pending/clear', { id: 'm1' })).status, 200);
+  assert.deepEqual((await (await fetch(`${base}/api/pending`, { headers: auth })).json()).pending, []);
+  // /api/decisions is the decisions kept (src/decisions.mjs), not the pending list.
+  assert.ok(Array.isArray((await (await fetch(`${base}/api/decisions`, { headers: auth })).json()).decisions));
 });
 
 // With two people named, jordan's vote reached the asker as "Message from the person: ... The person chose red".

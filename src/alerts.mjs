@@ -7,10 +7,11 @@
 // list; the app turns a new one into a notification, at most one per cause
 // every 30 minutes.
 //
-// Seven causes:
+// Eight causes:
 //   wait      a job waiting far longer than usual, worst when a person waits on it
 //   memory    memory pressure or swap holding new jobs back, with what to close
 //   idle      a slot held by a job that has done nothing for a long time
+//   slow      a job far off its own pace, or running several times its usual time (src/jobprogress.mjs)
 //   ended     jobs that failed, were stopped, or were lost on another machine
 //   dibs      dibs itself: a service down or restarting, a crash, the hook failing
 //   disk      free disk under the floor
@@ -27,7 +28,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { HOME, paths, machine } from './config.mjs';
 import { verdict, keptFree } from './schedule.mjs';
-import { stuckFor, minutes, andList, waitingText } from './plain.mjs';
+import { stuckFor, minutes, andList, waitingText, slowText } from './plain.mjs';
+import { slowness } from './jobprogress.mjs';
 import { processesNow, memoryUse } from './platform.mjs';
 import { treeOf } from './measure.mjs';
 import { withState, history } from './state.mjs';
@@ -37,7 +39,9 @@ import { EVENTS } from './events.mjs';
 import { serviceHealth, logName } from './service.mjs';
 import { hogHint } from './hogs.mjs';
 import { useHint } from './diskuse.mjs';
+import { reportHint } from './diskreport.mjs';
 import { underLock, heldBy } from './lock.mjs';
+import { writeWhole, parsed } from './durable.mjs';
 import { now, bytes, clock, gb, die } from './util.mjs';
 import { dim, red, amber, wrap } from './style.mjs';
 import { described } from './declare.mjs';
@@ -120,9 +124,7 @@ function load() {
 }
 
 function save(st) {
-  const tmp = `${FILE}.${process.pid}`;
-  fs.writeFileSync(tmp, JSON.stringify(st));
-  fs.renameSync(tmp, FILE);
+  writeWhole(FILE, JSON.stringify(st));
 }
 
 // One scan at a time. Whoever finds the lock taken shows what the file already
@@ -172,7 +174,8 @@ function readEvents(st, t) {
       const x = { at: e.at, id: e.id, who: e.who, res: e.res, cmd: e.cmd, purpose: e.purpose, key: e.key, code: e.code, prio: e.prio, due: e.due };
       if (by || STOPPED.has(e.code)) st.ended.push({ kind: 'stopped', ...x, by: by || null });
       else if (e.code != null && e.code !== 0) st.ended.push({ kind: 'failed', ...x });
-    } else if (e.kind === 'lockstuck') st.ended.push({ kind: e.kind, at: e.at, key: e.key, pid: e.pid, cmd: e.cmd, held: e.held });
+    } else if (e.kind === 'recovered') st.ended.push({ kind: e.kind, at: e.at, file: e.file, saved: e.saved, from: e.from, kept: e.kept, using: e.using });
+    else if (e.kind === 'lockstuck') st.ended.push({ kind: e.kind, at: e.at, key: e.key, pid: e.pid, cmd: e.cmd, held: e.held });
     else if (e.kind === 'lost' || e.kind === 'crash') st.ended.push({ kind: e.kind, at: e.at, who: e.who, cmd: e.cmd, code: e.code, why: e.why, verb: e.verb });
   }
   st.ended = st.ended.filter(x => t - x.at < EVENT_KEEP);
@@ -289,7 +292,22 @@ export function detect({ s, cfg, hist, m, t, st, users }) {
     if (!behind.length) continue;
     out.push({ id: `idle:#${l.id}`, cause: 'idle', level: behind.some(personWaits) ? 'urgent' : 'warn', job: l.id, who: l.who, at: l.idleSince,
       title: `${job(l)} has held ${l.res.join(', ')} for ${minutes(t - l.start)} and used no CPU for ${minutes(idle)}, while ${behind.length} job${behind.length > 1 ? 's wait' : ' waits'}`,
-      fix: "A job waiting on the network or another machine uses no CPU either. Stopping it ends it and lets the next job start.", run: `dibs stop ${l.id} --owner ${l.who}` });
+      fix: "A job waiting on the network or another machine uses no CPU either. Stopping it ends it and lets the next job start.", run: `dibs stop ${l.id}` });
+  }
+
+  // A job far below its own earlier rate, or running several times as long as the same
+  // command usually takes (src/jobprogress.mjs slowness, which needs real history and a
+  // big gap). On 2026-11-27 a solver held the machine 7 hours at a sixth of its speed
+  // while a test waited 6 behind it, and nobody knew. dibs never stops it: whoever owns it decides.
+  for (const l of s.leases || []) {
+    const sl = slowness(l, hist, t);
+    if (!sl) continue;
+    const behind = waiting.filter(q => q.res.some(r => l.res.includes(r)));
+    const names = andList([...behind.slice(0, 2).map(job), ...(behind.length > 2 ? [`${behind.length - 2} more`] : [])]);
+    out.push({ id: `slow:#${l.id}`, cause: 'slow', level: behind.some(personWaits) ? 'urgent' : behind.length ? 'warn' : 'note', job: l.id, who: l.who,
+      title: `${job(l)} ${slowText(sl)}${behind.length ? `, while ${names} ${behind.length > 1 ? 'wait' : 'waits'} behind it` : ''}`,
+      fix: `dibs won't stop it. ${l.who} decides: if it's stuck or no longer worth the wait, stopping it lets ${behind.length ? 'the next one' : 'other work'} start; if it's working, leave it.`,
+      run: `dibs stop ${l.id}` });
   }
 
   // Jobs that failed, were stopped, or were lost, and dibs's own crashes. An
@@ -327,6 +345,25 @@ export function detect({ s, cfg, hist, m, t, st, users }) {
       out.push({ id: `lockstuck:${x.key}`, cause: 'dibs', level: 'urgent', at: x.at - x.held,
         title: `dibs is stuck behind pid ${x.pid}${x.cmd ? ` (${x.cmd.slice(0, 80)})` : ''}: it has held the state lock for ${minutes(now.held)}, and every dibs command waits for it`,
         fix: `Ending pid ${x.pid} frees the lock, and every dibs command goes on at once.`, run: `kill ${x.pid}` });
+    } else if (x.kind === 'recovered') {
+      // A state file that didn't parse, put right (src/durable.mjs heal): what came back, what didn't.
+      const name = path.basename(x.file);
+      if (x.using) {
+        // The person's config.json, never written over: open until it parses again.
+        let fixed = false;
+        try { fixed = !!parsed(fs.readFileSync(x.file, 'utf8')); } catch {}
+        if (!fixed) out.push({ id: `recovered:${x.at}`, cause: 'dibs', level: 'warn', at: x.at,
+          title: `${name} isn't valid JSON since ${stamp(x.at, t)}, so dibs runs on its copy from ${stamp(x.from, t)}: changes made to it since aren't used`,
+          fix: `Fix ${x.file}, or remove it to get the defaults back. This closes once it reads.` });
+        continue;
+      }
+      out.push({ id: `recovered:${x.at}`, cause: 'dibs', level: 'warn', at: x.at,
+        title: x.from
+          ? `${name} was broken at ${stamp(x.at, t)}, and dibs put back its copy from ${stamp(x.from, t)}${x.kept ? ` (${x.kept})` : ''}: whatever changed after that is lost`
+          : `${name} was broken at ${stamp(x.at, t)}, and with no earlier copy dibs started it empty: what it held is lost`,
+        fix: `${name !== 'state.json' ? '' : x.from ? 'A running job missing from the copy keeps running untracked, and a waiter missing from it was told to run again (exit 75). '
+          : 'Running jobs keep running untracked, and waiters were told to run again (exit 75). '}`
+          + `The broken file is kept at ${x.saved}. dibs doctor checks every other file.`, run: 'dibs doctor' });
     } else if (x.kind === 'crash') {
       out.push({ id: `crash:${x.at}`, cause: 'dibs', level: 'urgent', at: x.at, who: x.who,
         title: `dibs crashed at ${stamp(x.at, t)} running dibs ${x.verb || ''} for ${x.who}`,
@@ -400,7 +437,7 @@ function waitFix(s, q, v, t, users) {
     // With one deploy per project (the per-repo lock), the one in the way is this project's.
     const on = (s.leases || []).filter(x => x.res.includes(v.on));
     const l = on.find(x => q.repo && x.repo === q.repo) || on[0] || v.ahead;
-    if (l && stuckFor(l, t)) return { fix: `${job(l)} holds ${v.on} and has done nothing for ${minutes(stuckFor(l, t))}: stopping it lets this one start.`, run: `dibs stop ${l.id} --owner ${l.who}` };
+    if (l && stuckFor(l, t)) return { fix: `${job(l)} holds ${v.on} and has done nothing for ${minutes(stuckFor(l, t))}: stopping it lets this one start.`, run: `dibs stop ${l.id}` };
     // The yield protocol (src/preempt.mjs): a --pausable job steps aside for urgent work by itself; any other is never stopped by dibs.
     if (l) return { fix: `${job(l)} has had ${v.on} for ${minutes(t - l.start)}. High priority moves a waiter 1 hour ahead in line, urgent 2 hours. ${l.pausable
       ? 'It was started with --pausable: for urgent or high work, dibs pauses it, or has it save its progress and step aside, and picks it up again after.'
@@ -431,7 +468,7 @@ function memoryFix(list) {
 }
 
 function diskFix() {
-  return `Free disk: build output, caches and scratch folders${hogHint()}${useHint()}.`;
+  return `Free disk: build output, caches and scratch folders${hogHint()}${useHint()}${reportHint()}.`;
 }
 
 const median = xs => { if (!xs.length) return 0; const a = [...xs].sort((x, y) => x - y); return a[Math.floor(a.length / 2)]; };

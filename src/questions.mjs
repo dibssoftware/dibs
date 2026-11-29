@@ -33,9 +33,11 @@ import { messageAsker } from './talk.mjs';
 import { precedent, rememberQuestion, projectHere, cite, verdict, same as sameWords, place } from './decisions.mjs';
 import { checkProof } from './signed.mjs';
 import { ruleFor, noteHit, describeRule, ABOUT } from './rules.mjs';
+import { doorOf, yesFromAnswer, KINDS } from './doors.mjs';
 import { underLock, commit } from './lock.mjs';
-import { clock, die, dur, ms, now, say, sleep, fakeFull } from './util.mjs';
+import { clock, die, dur, ms, now, say, sleep, fakeFull, SCHEMA } from './util.mjs';
 import { bold, dim, amber, wrap } from './style.mjs';
+import { readJSON } from './durable.mjs';
 
 // Exit code for an answer turned away because only a person's word counts (as dibs secret's refusals).
 const REFUSED = 78;
@@ -73,7 +75,7 @@ function locked(fn) {
 // Writes are renames, so reading without the lock always sees a whole file.
 function load() {
   let s = {};
-  try { s = JSON.parse(fs.readFileSync(FILE, 'utf8')); } catch (e) {
+  try { s = readJSON(FILE); } catch (e) {
     if (e.code !== 'ENOENT') say(`${FILE} was unreadable (${e.message}); starting with no questions.`);
   }
   s.seq ||= 0; s.questions ||= [];
@@ -178,7 +180,7 @@ const shown = (q, cfg, t) => ({
 // groups: the open questions by project, in the order they come, so a screen can head each project's.
 export function questionsJson(cfg, t = now(), list = null, me = null) {
   list ??= ordered(asked(t).map(q => ({ ...q })), cfg, t, me);
-  return { questions: list.map(q => shown(q, cfg, t)), hours: hours(cfg), open: list.filter(q => q.state === OPEN).length, groups: groupsOf(list) };
+  return { schema: SCHEMA, questions: list.map(q => shown(q, cfg, t)), hours: hours(cfg), open: list.filter(q => q.state === OPEN).length, groups: groupsOf(list) };
 }
 function groupsOf(list) {
   const out = [];
@@ -257,6 +259,10 @@ function junk(o) {
 export async function question(args, cfg, { print = true, personOnly = false } = {}) {
   const out = x => { if (print) console.log(x); };
   const o = parseAsk(args);
+  // With dibs doors on, a question about a kind of door (deploy, testflight, ...) can't be undone whatever the
+  // asker says, and only the person's answer counts: their yes is what lets the command through (src/doors.mjs).
+  const door = o.needsYou == null ? doorOf(cfg, o.about) : null;
+  if (door) { o.oneWay ??= KINDS[door].cant; personOnly = true; }
   const bad = junk(o);
   if (bad) die(bad);
   if (o.options) o.recommend = o.options.find(x => x.toLowerCase() === o.recommend.toLowerCase());
@@ -287,7 +293,7 @@ export async function question(args, cfg, { print = true, personOnly = false } =
   let folded = null;
   const project = projectHere();
   const q = locked(s => {
-    let q = s.questions.find(x => { const w = askedBy(x, id, o.text); return w && (x.state === OPEN || x.state === DECIDED || (!w.collected && x.state !== 'expired')); });
+    let q = s.questions.find(x => { const w = askedBy(x, id, o.text); return w && (!door || x.door === door) && (x.state === OPEN || x.state === DECIDED || (!w.collected && x.state !== 'expired')); });
     const twin = !q && !byRule && !personOnly && (o.oneWay != null || o.needsYou != null) && sameAsOpen(s, o, project, forWho);
     if (twin) {
       const by = process.env.CLAUDE_CODE_SESSION_ID ? takeAgent('question', [], talkKey('question', args)) : null;
@@ -308,7 +314,7 @@ export async function question(args, cfg, { print = true, personOnly = false } =
             oneWay: o.oneWay != null || o.needsYou != null, cantUndo: o.oneWay ?? null, ...(o.needsYou != null && { needsYou: o.needsYou }),
             ...(o.about && { about: o.about }), ...(ruled.clash && { ruleClash: ruled.clash.map(r => r.id) }),
             ...(owner && { owner }), ...(forWho && { for: forWho }), ...(o.for != null && { onlyFor: true }),
-            ...(personOnly && { personOnly: true }), ...(supersedes && { supersedes }) };
+            ...(personOnly && { personOnly: true }), ...(door && { door }), ...(supersedes && { supersedes }) };
       q.project = projectHere();
       // A rule covers it: nobody is asked, and the rule's answer is the answer, now.
       if (byRule) Object.assign(q, byRule, { answeredAt: t });
@@ -513,7 +519,7 @@ function close(idArg, verb, change) {
     }
     // Agents may answer what the person can, except where only the person's word counts.
     if (q.personOnly && who.agent && verb === 'answer')
-      return { no: [`only the person can answer question ${n} (${tag(q)} needs the person's own word: spending past a cap, or a one-way environment). You're an agent (${who.name}), so nothing was answered and it stays open for them (exit 78: refused).`, REFUSED] };
+      return { no: [`only the person can answer question ${n} (${tag(q)} needs the person's own word: spending past a cap, a one-way environment, or a command that can't be undone). You're an agent (${who.name}), so nothing was answered and it stays open for them (exit 78: refused).`, REFUSED] };
     const no = change(q);
     if (no) return { no: [no, 2] };
     q.answeredAt = now();
@@ -533,7 +539,7 @@ function close(idArg, verb, change) {
 // dibs answer <id> <text>: one of its options, or any words. Words that pick
 // no option are the answer too, and reach the asker as a message as well, so
 // the person can reply in words instead of picking.
-export function answer(args) {
+export async function answer(args) {
   const [idArg, ...rest] = args;
   const text = rest.join(' ').trim();
   if (!text) die('answer with what? dibs answer <id> <text>');
@@ -549,7 +555,8 @@ export function answer(args) {
   if (told) messageAsker(q, q.answer);
   // Agents that asked the same thing since hear it the same way, in their own threads.
   for (const a of q.askers || []) if (q.freeText || !a.pid) messageAsker({ ...q, who: a.who, label: a.label, session: a.session, agentId: a.agentId, spid: a.spid, sstart: a.sstart, owner: q.owner }, q.answer);
-  console.log(`answered question ${q.id} for ${tag(q)}: ${q.answer}${told ? '. It reaches them as a message, with their next tool call.' : ''}`);
+  const opens = await yesFromAnswer(q);
+  console.log(`answered question ${q.id} for ${tag(q)}: ${q.answer}${told ? '. It reaches them as a message, with their next tool call.' : ''}${opens ? `${told ? '' : '.'} ${opens[0].toUpperCase()}${opens.slice(1)}.` : ''}`);
 }
 
 function dismiss(args) {
