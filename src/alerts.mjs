@@ -306,7 +306,7 @@ export function detect({ s, cfg, hist, m, t, st, users }) {
     out.push({ id: `slow:#${l.id}`, cause: 'slow', level: behind.some(personWaits) ? 'urgent' : behind.length ? 'warn' : 'note', job: l.id, who: l.who,
       title: `${job(l)} ${slowText(sl)}${behind.length ? `, while ${names} ${behind.length > 1 ? 'wait' : 'waits'} behind it` : ''}`,
       fix: `dibs won't stop it. ${l.who} decides: if it's stuck or no longer worth the wait, stopping it lets ${behind.length ? 'the next one' : 'other work'} start; if it's working, leave it.`,
-      run: `dibs stop ${l.id} --owner ${l.who}` });
+      run: `dibs stop ${l.id}` });
   }
 
   // Jobs that failed, were stopped, or were lost, and dibs's own crashes. An
