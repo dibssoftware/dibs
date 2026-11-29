@@ -30,6 +30,7 @@ dibs run sim,xcode-build -m "build and install the beta" -- ./build-and-install.
 dibs run playwright --port WEB --port API -m "browser tests for signup" -- npx playwright test   # free ports in $WEB and $API
 dibs run test -p high -m "release blocker: the checkout tests" --by 23:30 -- npm test
 dibs run test --after #42 -m "end-to-end tests on the new API" -- npm run e2e   # joins the line once your job #42 has ended
+dibs run test --after-ok "drift test" -m "the flop test, only if drift passed" -- npm run flop   # by number, agent or -m words; failed or never ran: exit 75, nothing ran
 dibs hold sim --for 20m -m "take the App Store screenshots"   # across several tool calls; again to extend
 dibs release sim
 dibs hold 'files:src/auth/**' -m "rework how sessions refresh"   # other agents' edits there are turned away
@@ -192,7 +193,7 @@ Agents branch on these, so they don't change.
 | code | meaning |
 |---|---|
 | the command's own | it ran |
-| 75 | dibs stopped waiting in line. The command never started and did not fail. Run the same command again within 2 minutes to keep your place. For `dibs question --wait`: no answer (timed out or dismissed), nothing was decided. For `dibs tell <agent> --wait`: no answer in time (the message stays with that agent, and a later answer arrives like any message), or that agent's session has ended |
+| 75 | dibs stopped waiting in line. The command never started and did not fail. Run the same command again within 2 minutes to keep your place. With `--after` or `--after-ok`: the job it waited on never ran, or (`--after-ok`) failed, so nothing ran; see to that job first. For `dibs question --wait`: no answer (timed out or dismissed), nothing was decided. For `dibs tell <agent> --wait`: no answer in time (the message stays with that agent, and a later answer arrives like any message), or that agent's session has ended |
 | 74 | this run can't fit on this disk even when it's empty of other jobs, or (outside Claude Code) its wait limit ran out while disk held it. Low disk otherwise just means you wait. Other sessions' `/private/tmp/claude-*` folders are off limits for making room |
 | 76 | lost the coordinator or the other machine before a remote job started. Nothing ran there: sending it again is safe |
 | 77 | lost the other machine after a remote job started. It may have run, or may still be running: check before running it again |

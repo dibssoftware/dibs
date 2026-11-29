@@ -29,6 +29,7 @@ dibs run sim-own -m "install today's build on a fresh simulator" -- sh -c 'xcrun
 dibs run sim-own,xcode-build -m "run the UI tests for the checkout flow" -- sh -c 'xcodebuild test -scheme App -destination "id=$SIM"'
 dibs run playwright --port WEB -m "browser tests for the signup page" -- npx playwright test   # a free port in $WEB
 dibs run test --after #42 -m "end-to-end tests once the API deploy is up" -- npm run e2e   # joins the line once job #42 has ended
+dibs run test --after-ok "drift test" -m "the flop test, only if drift passed" -- npm run flop   # by number, agent or -m words; failed or never ran: exit 75, nothing ran
 dibs run test -m "build, then run the unit tests after the date fix" -- sh -c 'npm run build && npm test'   # a shell line goes in sh -c
 ```
 
@@ -94,6 +95,7 @@ A script running under `dibs run deploy` that calls `dibs run xcode-build` waits
 - **Paused** ("paused your job: free disk is low", or for urgent work): leave it, it resumes by itself.
 - **Load** ("waiting for the machine to cool down"): ends within 20 minutes.
 - **A person is waiting on the job now:** run it with `-p high -m "why"`, or send it to another machine with `--on <machine>` (`dibs machines`). That's the only reason to raise it.
+- **Another session over its share** ("session X has 3 of 3 heavy turns and 7.1 GB; you're next when one ends"): while sessions wait, one holding more than its share of a resource or of memory goes behind them. Nothing is paused for it. If it's your session, your next jobs go once one of yours ends or nobody else waits: keep waiting, don't raise `-p`.
 - **Someone ahead of you:** agents appear by session name, the same name SendMessage uses. Message the agent ahead and ask; whoever is ahead runs `dibs yield <your name>`. If someone asks you and their work is more urgent, run `dibs yield <their name>`.
 - **Lines from the dibs hook about your jobs** (stuck with no CPU for 20 minutes while others wait, over its memory, paused, a progress task overdue): they're about your own work. Act on them.
 
@@ -102,7 +104,7 @@ A script running under `dibs run deploy` that calls `dibs run xcode-build` waits
 | code | meaning | what to do |
 |---|---|---|
 | the command's own | it ran | read it as usual |
-| 75 | gave up waiting: your command never started and didn't fail (outside Claude Code, after `--max-wait`, 8m by default), or a question or `dibs tell --wait` got no answer | rerun the same command within 2 minutes to keep your place, or add `--wait`. On a question: nothing was decided, skip that step. On `tell --wait`: the message stays with the agent; its answer reaches you later like any message |
+| 75 | gave up waiting: your command never started and didn't fail (outside Claude Code, after `--max-wait`, 8m by default), or a question or `dibs tell --wait` got no answer, or the job a `--after` run waited on never ran (or, with `--after-ok`, failed) | rerun the same command within 2 minutes to keep your place, or add `--wait`. After `--after`: nothing ran; see to the job it waited on first. On a question: nothing was decided, skip that step. On `tell --wait`: the message stays with the agent; its answer reaches you later like any message |
 | 74 | this run can't fit on this disk even when it's empty of other jobs, or (outside Claude Code) its wait limit ran out. Low disk otherwise just means you wait | the message says how much it needed. Free your own build output, or tell the person; if this run needs less, pass a smaller `--disk` on that `dibs run` (a hold's `--disk` doesn't cover the runs under it). Never delete in another session's `/private/tmp/claude-*` folder |
 | 76 | lost the coordinator or the other machine before the job started | nothing ran there: send it again |
 | 77 | lost the other machine after the job started | it may have run, or still be running: check before running it again, above all a deploy |

@@ -142,15 +142,16 @@ test('--after #id joins the line only once that job has ended', async t => {
   const id = board(h).held[0].id;
   // test is free all along: only --after holds the second step back.
   const second = bg(t, h, ['run', '-m', 'check how dibs handles this', 'test', '--after', `#${id}`, '--', 'sh', '-c', `echo second >> '${order}'`]);
-  await until(() => second.err.includes(`waiting for #${id}`));
+  await until(() => second.err.includes(`waits for #${id}`));
   assert.ok(!fs.existsSync(order));
   fs.writeFileSync(gate, '');
   assert.equal(await second.done, 0, second.err);
   assert.equal(await first.done, 0);
   assert.equal(fs.readFileSync(order, 'utf8'), 'first\nsecond\n');
   const gone = sync(h, ['run', '-m', 'check how dibs handles this', 'test', '--after', '#999', '--', 'true']);
-  assert.equal(gone.code, 0);
-  assert.match(gone.err, /#999 isn't running or waiting/);
+  // A job dibs has no record of is a slip, not one that ended: it says so rather than run anyway.
+  assert.equal(gone.code, 1);
+  assert.match(gone.err, /nothing on the board is #999, and dibs has no record of it ending\. Your command did NOT run/);
 });
 
 test('yield with -m still finds the agent and moves them ahead', async t => {

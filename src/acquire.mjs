@@ -769,13 +769,15 @@ export async function acquire(o, kind, cfg) {
     // Stamped as looked-at now: a place picked up is decided for again from here on.
     if (q) { Object.assign(q, { pid, pstart: myStart, keepUntil: null, polledAt: now() }); delete q.wake; delete q.keptFor; }
     else {
-      q = { id: ++s.seq, ticket, res, mem, cpu, disk, asked, askedCpu, usual, pid, pstart: myStart, enq: now(), polledAt: now(),
+      q = { id: o.afterId ?? ++s.seq, ticket, res, mem, cpu, disk, asked, askedCpu, usual, pid, pstart: myStart, enq: now(), polledAt: now(),
             who: id.who, agent: id.agent, label: id.label, spid: id.spid, purpose: o.purpose || '', cmd, key, kind,
             agentId: o.agentId, sessionId: process.env.CLAUDE_CODE_SESSION_ID, ...(codexThread() && { codex: codexThread() }), cwd: process.cwd(), ppid: callerPid(), repo };
       if (outer) q.outer = outer.id;
       if (sent) q.sent = true;   // placed here by the coordinator for its size (neverFits)
       s.queue.push(q);
     }
+    // Waiting --after another job, it joins the line under the same id, in this one change (src/after.mjs).
+    if (o.afterId && s.afters) { s.afters = s.afters.filter(x => x.id !== o.afterId); if (!s.afters.length) delete s.afters; }
     // A process waits for one thing: any other place under it was left behind, and only holds others back.
     s.queue = s.queue.filter(x => x === q || !(me(x) || (!x.pid && x.keptFor === pid)));
     // Without -m, a wait for the rest of what a ship needs says what the ship is for.

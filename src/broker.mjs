@@ -16,8 +16,8 @@ import { pstart, makeAlive } from './proc.mjs';
 import { processes } from './platform.mjs';
 import { withState, history, kick, quiet, KEEP_PLACE } from './state.mjs';
 import { sweepLock } from './lock.mjs';
-import { decide, step, waiter, full, markIdle, saidText, abandon, leftText, POLL } from './acquire.mjs';
-import { byRank } from './schedule.mjs';
+import { decide, step, waiter, full, markIdle, saidText, abandon, POLL } from './acquire.mjs';
+import { byRank, fairShare } from './schedule.mjs';
 import { inversions, lift } from './override.mjs';
 import { noticeScan } from './notices.mjs';
 import { event } from './events.mjs';
@@ -111,10 +111,7 @@ function inlineCall(shell, fifo) {
     wait: w => {
       if (!process.execve) return 'stay';
       withState(s => { const q = s.queue.find(x => x.id === w.me.id && x.pid === shell); if (q) keepFor(q, shell); });
-      // What this wait has said and when it began go with it: the Node that gets in line again
-      // said the whole picture a second time, and logged a second wait (2026-11-28, #26960).
-      const carry = JSON.stringify({ started: w.started, talk: w.talk.save(), blocked: w.blocked, saidAhead: w.saidAhead, warnedHolding: w.warnedHolding });
-      process.execve('/bin/sh', ['/bin/sh', THIN_SH, BIN, ...process.argv.slice(2)], { ...process.env, DIBS_THIN_RESUME: '1', DIBS_THIN_WAIT: carry });
+      process.execve('/bin/sh', ['/bin/sh', THIN_SH, BIN, ...process.argv.slice(2)], { ...process.env, DIBS_THIN_RESUME: '1' });
     },
   };
 }
@@ -195,7 +192,6 @@ function keepFor(q, shell) {
 // up on the broker (why is keep: the place stays for its in-process retry).
 // id 0: interrupted before it knew its id; its place is the one under its pid.
 export function leaveLine(id, shell, why) {
-  let text = '';
   // A low job lifted for this waiter alone goes back down as it leaves (src/override.mjs inversions).
   lift(withState(s => {
     // Its place by id when it knows it, else by its pid. A place kept with nobody on it (for its own
@@ -204,17 +200,11 @@ export function leaveLine(id, shell, why) {
       || (why !== 'keep' && x.keptFor === shell));
     if (!q) return [];
     if (why === 'keep') { keepFor(q, shell); return []; }
-    // A signal: this shell's stderr is the caller's, so it hears why its command never ran,
-    // and the place stays KEEP_PLACE for the same command (src/acquire.mjs leftText).
-    text = leftText(s, q, why, { again: q.wake?.again, started: q.wake?.started, ppid: q.wake?.ppid ?? q.ppid }, history());
+    s.queue = s.queue.filter(x => x !== q);
     if (q.wake?.notify) notified(q, signalExit(why));
     if (q.wake) event({ kind: 'left', id: q.id, res: q.res, who: q.who, prio: q.prio || 'normal', type: q.kind, ms: now() - q.enq, why });
-    Object.assign(q, { pid: null, keepUntil: now() + KEEP_PLACE });
-    delete q.wake;
-    delete q.keptFor;
     return inversions(s, loadConfig());
   }));
-  if (text) process.stderr.write(text);
 }
 
 // --notify's line for a thin wait that ended before its command started (src/commands.mjs notifyOnExit).
@@ -330,7 +320,7 @@ export function broker() {
         if (s.broker && s.broker.pid !== me.pid) return null;   // taken for hung and replaced: step aside
         if (t - beat > BEAT || !s.broker) s.broker = { ...me, beat: (beat = t) };
         markIdle(s);
-        const thin = thinWaiters(s).sort(byRank(hist));
+        const thin = thinWaiters(s).sort(byRank(hist, undefined, fairShare(s, cfg)));
         for (const [id, w] of waits) if (!thin.some(q => q.id === id)) { w.out.close(); waits.delete(id); }
         return thin.map(q => {
           let w = waits.get(q.id);

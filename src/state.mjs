@@ -109,7 +109,7 @@ function change(fn, lock) {
 }
 
 // Every pid the state names, whose start times reap() checks.
-export const pidsOf = s => [...(s.leases || []).map(l => l.pid), ...(s.queue || []).map(q => q.pid || q.keptFor), ...(s.resets || []).flatMap(x => [x.pid, x.cpid])];
+export const pidsOf = s => [...(s.leases || []).map(l => l.pid), ...(s.queue || []).map(q => q.pid || q.keptFor), ...(s.resets || []).flatMap(x => [x.pid, x.cpid]), ...(s.afters || []).map(x => x.pid)];
 
 // Read those start times before taking the lock, so reap() under it finds them in
 // makeAlive's cache instead of running ps: on 2026-11-11 that ps (100 to 700 ms on a
@@ -213,6 +213,15 @@ function reap(s) {
     }
     return q.pid || (q.keepUntil && t < q.keepUntil);
   });
+  // A job waiting --after another (src/after.mjs) whose dibs is gone leaves with it, as a waiter does.
+  if (s.afters) {
+    s.afters = s.afters.filter(x => {
+      if (alive(x.pid, x.pstart)) return true;
+      vanished.push({ at: t, kind: 'left', id: x.id, res: x.res, who: x.who, type: 'after', ms: t - x.enq, why: 'gone' });
+      return false;
+    });
+    if (!s.afters.length) delete s.afters;
+  }
   // A dibs halt past its time lifts itself (src/halt.mjs).
   if (s.halt?.until != null && t >= s.halt.until) delete s.halt;
   // What the owner stopped, for a waiter that finds its place gone to say why.

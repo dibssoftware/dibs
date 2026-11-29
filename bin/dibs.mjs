@@ -122,7 +122,10 @@ get a turn
                                            wait for the resources, run cmd, release when it exits. -m is required: plain
                                            words the person reads on the board and their phone, at least 3, not the command
                                            ("run the login tests after fixing the redirect", not "npm test"); exit 2 without
-  dibs run <res> --after #42 -m "..." -- <cmd>   ...but join the line only once job #42 has ended
+  dibs run <res> --after #42 -m "..." -- <cmd>   ...but join the line only once job #42 has ended (also on hold). By number,
+                                           agent name, or the words a job was run with (--after "drift test"). The wait
+                                           counts against no time limit; the board shows it as "after #42". --after-ok:
+                                           only if it succeeded; if it failed or never ran, exit 75 and nothing runs
   dibs hold <res> [--for 20m] -m "..."     keep a resource across several tool calls (max 1h); again to extend (no -m needed)
   dibs release [<res>]                     give back your holds
   dibs hold 'files:src/auth/**' -m "..."    keep other agents' edits off these paths (from the git root; * ** ?; quote it)
@@ -440,7 +443,8 @@ A profile is a name for a resource with its ports and sizes, set once in config.
 files:<path or glob> is a file lease: while you hold it, dibs guard turns away other sessions' edits and writes there.
 sim is the one shared booted simulator. sim-own boots a private one for your command: its udid is in $SIM, its name in $SIM_NAME.
 Exit codes: the command's own, or 75 gave up waiting (NOT a failure: your command never started; run the
-same command again within 2 minutes to keep your place; for dibs tell --wait and dibs question --wait: no answer in time), 74 this run can't fit on this disk even empty of
+same command again within 2 minutes to keep your place; for dibs tell --wait and dibs question --wait: no answer in time;
+for --after and --after-ok: the job it waited on never ran, or with --after-ok failed, so nothing ran: see to that job first), 74 this run can't fit on this disk even empty of
 other jobs, or its wait limit ran out on disk (low disk otherwise just means you wait),
 76 lost the coordinator or the other machine before the job started (safe to send again),
 77 lost it after the job started on another machine (it may have run: check before running it again),
@@ -484,6 +488,7 @@ function parse(argv) {
     else if (a === '--for') o.for = ms(next());
     else if (a === '--lease') o.lease = Number(next());   // src/thin.sh's, on its turn
     else if (a === '--after') o.after = next();
+    else if (a === '--after-ok') { o.after = next(); o.afterOk = true; }
     else if (a === '--since') o.since = next();
     else if (a === '--as') o.as = next();
     else if (a === '--port') o.ports.push(next());
@@ -677,7 +682,15 @@ async function main() {
     case 'leave': return (await lazy('admin')).leave();
     case 'limit': return (await lazy('admin')).limit(parse(rest));
     case 'service': return (await lazy('service')).service(rest);
-    case 'hold': { const o = profiled(parse(rest), cfg); o.typed = ['hold', ...rest]; if (o.notify || o.after) die(`${o.notify ? '--notify' : '--after'} works with dibs run`); checkNames(o.res, cfg); o.thin = thin; return hold(o, cfg); }
+    case 'hold': {
+      const o = profiled(parse(rest), cfg); o.typed = ['hold', ...rest];
+      if (o.notify) die('--notify works with dibs run');
+      checkNames(o.res, cfg);
+      // --after waits outside the line, in Node.
+      if (o.after && thin) { if (thin.inline) thin = null; else return thin.fat(); }
+      o.thin = thin;
+      return hold(o, cfg);
+    }
     case 'release': return release(parse(rest));
     case 'when': { const o = profiled(parse(rest), cfg); checkNames(o.res, cfg); return when(o, cfg); }
     case 'why': return why(parse(rest), cfg);
