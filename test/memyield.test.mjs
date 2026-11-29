@@ -141,11 +141,15 @@ test('for memory, a --pausable job is asked to checkpoint, steps aside, and runs
   await until(() => leaseOf(h, 'boss'));
   assert.ok(fs.existsSync(ck), 'it saved its progress');
   assert.match(flat(urgent.err), /asked #\d+ \(solver's job on a, started with --pausable\) to save its progress and step aside so you can start/);
-  // Back in line behind the urgent job, and not started while that one runs.
-  await until(() => board(h).waiting?.some(q => q.who === 'solver'));
   fs.writeFileSync(gate, '');
   assert.equal(await urgent.done, 0);
   assert.equal(await solver.done, 0);
+  // Back in line behind the urgent job: its second start came after that job ended.
+  const ev = events(h);
+  const bossEnd = ev.find(e => e.kind === 'end' && e.who === 'boss').at;
+  const starts = ev.filter(e => e.kind === 'start' && e.who === 'solver');
+  assert.equal(starts.length, 2, 'it ran twice: before stepping aside and after');
+  assert.ok(starts[1].at >= bossEnd, 'not before the job it made room for was done');
   assert.match(flat(solver.out + solver.err), /stepped aside for boss's urgent job \(#\d+\), which needed the room: you started it with --pausable/);
   assert.match(solver.out, /picked up from the checkpoint/);
   const y = events(h).find(e => e.kind === 'yield');
