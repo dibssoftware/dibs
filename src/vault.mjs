@@ -23,6 +23,7 @@ import { projectKey } from './files.mjs';
 import { event } from './events.mjs';
 import { writePrints, readPrints, find, MIN_LEN } from './prints.mjs';
 import { die, say, now, dur, clock, fakeFull } from './util.mjs';
+import { readJSON } from './durable.mjs';
 
 const FILE = path.join(HOME, 'vault.json');
 const LOCK = path.join(HOME, 'vault.lock');
@@ -111,7 +112,7 @@ const dropValue = name => (keychain() ? kcDelete(name) : fileSet(name, null));
 
 function load() {
   try {
-    const s = JSON.parse(fs.readFileSync(FILE, 'utf8'));
+    const s = readJSON(FILE);
     return { secrets: s.secrets || {}, approved: s.approved || {}, log: Array.isArray(s.log) ? s.log : [] };
   } catch { return { secrets: {}, approved: {}, log: [] }; }
 }

@@ -15,18 +15,30 @@ import path from 'node:path';
 import { HOME } from './config.mjs';
 import { makeAlive, sessionFiles } from './proc.mjs';
 import { actor, logChange } from './owner.mjs';
-import { whoAmI, messageTo, send, tellAll, toldLine, unreachable, delivery } from './talk.mjs';
+import { whoAmI, messageTo, send, tellAll, toldLine, unreachable, delivery, projectName } from './talk.mjs';
 import { underLock, commit } from './lock.mjs';
 import { minutes } from './plain.mjs';
 import { bold, dim, columns } from './style.mjs';
 import { die, now, say, fakeFull } from './util.mjs';
+import { gather, proofLine } from './proof.mjs';
+import { readJSON } from './durable.mjs';
 
 const FILE = path.join(HOME, 'handoffs.json');
 const LOCK = path.join(HOME, 'handoffs.lock');
 // Writes take milliseconds: a live holder past this is stuck on something else, and the caller hears so.
 const LOCK_WAIT = 15e3;
-// A week, as messages keep: an open handoff nobody took in that time is stale, and a closed one is history.
+// A week, as messages keep: an open handoff for a named agent nobody took in that time is stale,
+// and a closed one is history.
 const KEEP_FOR = 7 * 24 * 36e5;
+// An open item for whoever takes it is a backlog, not a message: it waits a month for an agent
+// with time for it. An older dibs still lets it go after KEEP_FOR when it writes the file, which
+// only matters while both run, during an update.
+const KEEP_OPEN = 30 * 24 * 36e5;
+// An item offered to an idle agent (src/pickup.mjs) is its alone this long; unclaimed by then,
+// it goes to the next idle agent. Long enough to read it, look at the code and decide.
+export const OFFER_FOR = 10 * 6e4;
+// The offer standing on an open item, or null.
+export const liveOffer = (x, t = now()) => (x.state === OPEN && x.offer && t - x.offer.at < OFFER_FOR ? x.offer : null);
 const KEEP_DONE = 200;
 // A title is a line; the context says the rest, as long as a message may be.
 const MAX_TITLE = 200;
@@ -34,7 +46,8 @@ const MAX_CONTEXT = 4000;
 // The list shows this many of the most recently closed.
 const RECENT = 5;
 
-const USAGE = `dibs handoff "title" [--to <agent>] [-m "context"]   hand a task over (no --to: whichever agent takes it first)
+const USAGE = `dibs handoff "title" [--to <agent>] [-m "context"] [--project <name>]
+                                                     hand a task over (no --to: whichever agent on its project takes it first)
 dibs handoff take <id>                               it's yours now; its sender is told
 dibs handoff give <id> <agent>                       an open one is that agent's to take; it hears it now
 dibs handoff done <id> ["what you did"]               finished; its sender gets your note
@@ -63,7 +76,7 @@ export function locked(fn) {
 // Writes are renames, so reading without the lock always sees a whole file.
 export function load() {
   let s = {};
-  try { s = JSON.parse(fs.readFileSync(FILE, 'utf8')); } catch (e) {
+  try { s = readJSON(FILE); } catch (e) {
     if (e.code !== 'ENOENT') say(`${FILE} was unreadable (${e.message}); starting with no handoffs.`);
   }
   s.seq ||= 0; s.handoffs ||= [];
@@ -73,7 +86,7 @@ export function load() {
 // A taken handoff goes back to open once its taker's Claude Code session is gone (a resumed
 // session runs under a new pid, so its session's live process counts too). Open ones expire after
 // KEEP_FOR; closed ones stay that long for the list. Returns the ones it opened again.
-function reap(s, t = now()) {
+export function reap(s, t = now()) {
   // A taker outside Claude Code with no process on record can't be checked: it keeps its handoff.
   const taken = s.handoffs.filter(x => x.state === TAKEN && (x.taker?.spid || x.taker?.session));
   const back = [];
@@ -88,26 +101,44 @@ function reap(s, t = now()) {
       Object.assign(x, { state: OPEN, taker: null, takenAt: null });
     }
   }
-  for (const x of s.handoffs) if (x.state === OPEN && t - x.at > KEEP_FOR) Object.assign(x, { state: 'expired', closedAt: t });
+  for (const x of s.handoffs) if (x.state === OPEN && t - x.at > (x.to ? KEEP_FOR : KEEP_OPEN)) Object.assign(x, { state: 'expired', closedAt: t });
   const closed = s.handoffs.filter(x => x.state !== OPEN && x.state !== TAKEN && t - (x.closedAt || x.at) < KEEP_FOR).slice(-KEEP_DONE);
   s.handoffs = s.handoffs.filter(x => x.state === OPEN || x.state === TAKEN || closed.includes(x));
   return back;
 }
 
-export const hid = x => `h${x.id}`;
-const fromName = x => x.from?.name || 'the person';
-const nameOf = me => me?.name || actor().name;
+// One id prefix everywhere: a handoff is a work item (src/work.mjs). h3 still reads as w3.
+export const hid = x => `w${x.id}`;
+export const fromName = x => x.from?.name || 'the person';
+export const nameOf = me => me?.name || actor().name;
+// An agent as an item stores it: whoAmI's shape, less the project it's on now.
+export const withoutProject = ({ project, ...me }) => me;
 // A message to an agent about its handoff. Best effort: the handoff changed whether or not it lands.
-function tryTell(to, text) { try { messageTo(to, text); } catch {} }
+export function tryTell(to, text) { try { messageTo(to, text); } catch {} }
 
-// The handoff an id names (h3, or 3). A refusal is returned, not said, so it's said after the lock.
+// The items x waits on (dibs work add --after) that aren't done yet. One no longer kept was
+// closed over a week ago, so it waits on nothing. A dropped one still blocks: the person or
+// an agent decides whether the work goes ahead without it.
+export const waitingOn = (s, x) => (x.after || []).map(n => find(s, n)).filter(d => d && d.state !== 'done');
+// Why x can't be taken now, or null: it says it's blocked, or it waits on another item.
+export function blockedWhy(s, x) {
+  if (x.blocked) return x.blocked.why || `blocked by ${x.blocked.by}`;
+  const w = waitingOn(s, x);
+  if (!w.length) return null;
+  return `waits on ${w.map(d => `w${d.id} ("${d.title}", ${d.state === TAKEN ? `${d.taker.name} has it` : d.state === OPEN ? 'not claimed yet' : d.state})`).join(', ')}`;
+}
+// Items an item's being done lets go: those waiting on it with nothing else in their way.
+export const freedBy = (s, x) => s.handoffs.filter(y => y.state === OPEN && (y.after || []).includes(x.id) && !blockedWhy(s, y));
+
+// The handoff an id names (w3, h3 or 3). A refusal is returned, not said, so it's said after the lock.
 const refuse = (err, code = 1) => ({ err, code });
-const idOf = arg => {
-  const n = Number(String(arg ?? '').replace(/^h/i, ''));
-  return arg && Number.isInteger(n) && n > 0 ? n : die('which handoff? Its id is the h number: dibs handoff take h3. Open ones: dibs handoff list');
+// w3 names an item, and h3, from before handoffs and items were one list, names the same one.
+export const idOf = (arg, how = 'which handoff? Its id is the w number: dibs handoff take w3. Open ones: dibs handoff list') => {
+  const n = Number(String(arg ?? '').replace(/^[hw]/i, ''));
+  return arg && Number.isInteger(n) && n > 0 ? n : die(how);
 };
 export const find = (s, n) => s.handoffs.find(x => x.id === n);
-const gone = n => refuse(`no handoff h${n}. Open ones: dibs handoff list`);
+const gone = n => refuse(`no handoff w${n}. Open ones: dibs handoff list`);
 const said = r => (r.err ? die(r.err, r.code) : r);
 
 export function handoff(args) {
@@ -127,6 +158,7 @@ function create(args) {
   for (let i = 0; i < args.length; i++) {
     const a = args[i], next = () => args[++i] ?? die(`${a} needs a value.\n${USAGE}`);
     if (a === '--to') o.to = next();
+    else if (a === '--project') o.project = projectName(next());
     else if (a === '-m' || a === '--msg') o.context = next().trim();
     else if (a === '--json') o.json = true;
     else if (a.startsWith('-')) die(`unknown flag ${a}.\n${USAGE}`);
@@ -137,10 +169,11 @@ function create(args) {
   if (title.length > MAX_TITLE) die(`a title is one line (under ${MAX_TITLE} characters); put the rest in -m "...". Nothing was handed over.`);
   if ((o.context || '').length > MAX_CONTEXT) die(`the context is ${o.context.length} characters; keep it under ${MAX_CONTEXT}, or point to a file. Nothing was handed over.`);
   if (o.to) { const no = unreachable(o.to); if (no) die(no, 1); }
-  const from = whoAmI('handoff', args);
-  if (o.to && from && o.to === from.name) die("that's you. Hand it to another agent, or leave out --to for whichever takes it first.");
+  const { project: own, ...from } = whoAmI('handoff', args) || {};
+  const project = o.project || own || null;
+  if (o.to && from.name && o.to === from.name) die("that's you. Hand it to another agent, or leave out --to for whichever takes it first.");
   const x = locked(s => {
-    const x = { id: ++s.seq, title, ...(o.context && { context: o.context }), from, to: o.to || null, state: OPEN, at: now() };
+    const x = { id: ++s.seq, title, ...(o.context && { context: o.context }), from: from.name ? from : null, to: o.to || null, state: OPEN, at: now(), ...(project && { project }) };
     s.handoffs.push(x);
     return { ...x };
   });
@@ -153,9 +186,12 @@ function create(args) {
     const d = delivery(r);
     return console.log(`${hid(x)} is handed to ${r.to}${d.startsWith('but ') ? ', ' : ': '}${d} You hear when it's taken and when it's done.`);
   }
-  const told = tellAll(`Handoff ${hid(x)}, for whichever agent takes it first: ${what}\nTake it if you can: dibs handoff take ${hid(x)} (the first to take it gets it). ${how}`, 'handoff', args);
+  // Only agents on its project hear of it (dibs project): one on another product shouldn't be pulled off it.
+  const told = project ? tellAll(`Handoff ${hid(x)}, for whichever agent on ${project} takes it first: ${what}\nTake it if you can: dibs handoff take ${hid(x)} (the first to take it gets it). ${how}`, 'handoff', args, { project }) : [];
   if (o.json) return console.log(JSON.stringify({ handoff: shown(x), told }));
-  console.log(`${hid(x)} is open for whichever agent takes it first. ${told.length ? toldLine(told) : 'No agent is running here now; it waits on the board.'} You hear when it's taken and when it's done.`);
+  const nobody = project ? `No other agent on ${project} is running here now; it waits on the board.`
+    : 'It has no project, so no agent was told; it waits on the board. Say which product you work on (dibs project <name>), or name one: --project <name>.';
+  console.log(`${hid(x)} is open for whichever agent takes it first. ${told.length ? toldLine(told) : nobody} You hear when it's taken and when it's done.`);
 }
 
 function take(args) {
@@ -168,7 +204,10 @@ function take(args) {
     if (x.state === TAKEN) return refuse(`${hid(x)} is already taken by ${x.taker.name}${x.taker.name === name ? ' (you)' : ''}.`);
     if (x.state !== OPEN) return refuse(`${hid(x)} is ${x.state}, so there's nothing to take.`);
     if (x.to && x.to !== name) return refuse(`${hid(x)} is handed to ${x.to}, not you. If ${x.to} gives it back, it's open to anyone.`);
-    Object.assign(x, { state: TAKEN, taker: me || { name }, takenAt: now() });
+    const why = blockedWhy(s, x);
+    if (why) return refuse(`${hid(x)} can't be taken yet: ${why}.`);
+    Object.assign(x, { state: TAKEN, taker: me ? withoutProject(me) : { name }, takenAt: now() });
+    delete x.offer;
     return { ...x };
   }));
   logChange('handoff take', { id: hid(x) });
@@ -216,18 +255,26 @@ function finish(args, verb) {
   const name = nameOf(me);
   const note = args.slice(2).join(' ').trim().slice(0, MAX_CONTEXT);
   const n = idOf(args[1]);
+  // Gathered before the lock: it reads the event log and asks git.
+  const before = verb === 'done' ? find(load(), n) : null;
+  const proof = before?.taker ? gather({ who: before.taker.who || before.taker.name, since: before.takenAt || before.at }) : null;
+  let freed = [];
   const x = said(locked(s => {
     const x = find(s, n);
     if (!x) return gone(n);
     if (x.state !== OPEN && x.state !== TAKEN) return refuse(`${hid(x)} is already ${x.state}.`);
     if (verb === 'done' && x.state !== TAKEN) return refuse(`nobody has taken ${hid(x)} yet. Take it first: dibs handoff take ${hid(x)}`);
     const was = { ...x };
-    if (verb === 'done') Object.assign(x, { state: 'done', closedAt: now(), doneBy: name, ...(note && { note }) });
+    if (verb === 'done') {
+      Object.assign(x, { state: 'done', closedAt: now(), doneBy: name, ...(note && { note }), ...(proof && { proof }) });
+      freed = freedBy(s, x).map(y => ({ ...y }));
+    }
     else if (verb === 'cancel') Object.assign(x, { state: 'cancelled', closedAt: now(), cancelledBy: name });
     else {
       // Given back, it's open to anyone: the one it was handed to can't do it.
       (x.returns ||= []).push({ by: name, ...(note && { why: note }), at: now() });
       Object.assign(x, { state: OPEN, to: null, taker: null, takenAt: null });
+      delete x.offer;
     }
     return { x: { ...x }, was };
   }));
@@ -235,7 +282,8 @@ function finish(args, verb) {
   const h = x.x, t = `${hid(h)} ("${h.title}")`;
   const mine = me && h.from && me.session === h.from.session && me.agentId === h.from.agentId;
   if (verb === 'done') {
-    if (h.from && !mine) tryTell(h.from, `${name} finished your handoff ${t}.${note ? ` Their note: ${note}` : ''}`);
+    if (h.from && !mine) tryTell(h.from, `${name} finished your handoff ${t}.${note ? ` Their note: ${/[.!?]$/.test(note) ? note : `${note}.`}` : ''} Done, ${proofLine(h.proof)}.`);
+    tellFreed(freed);
     return console.log(`${hid(h)} is done.${h.from ? ` ${fromName(h)} gets your note.` : ''}`);
   }
   if (verb === 'back') {
@@ -247,9 +295,17 @@ function finish(args, verb) {
   console.log(`${hid(h)} is cancelled.`);
 }
 
+// Agents an item was handed to hear when the last thing it waited on is done.
+export function tellFreed(items) {
+  for (const y of items) {
+    if (!y.to || unreachable(y.to)) continue;
+    try { send(y.to, `Work item w${y.id} ("${y.title}") for you can be claimed now: what it waited on is done. Claim it: dibs work claim w${y.id}`, 'work', []); } catch {}
+  }
+}
+
 // What the board, the page and --json show of one: names, never sessions or pids.
 const shown = x => ({ id: hid(x), title: x.title, context: x.context || null, from: fromName(x), to: x.to || null, state: x.state, at: x.at,
-  taker: x.taker?.name || null, takenAt: x.takenAt || null, closedAt: x.closedAt || null, note: x.note || null,
+  taker: x.taker?.name || null, takenAt: x.takenAt || null, closedAt: x.closedAt || null, note: x.note || null, ...(x.kind && { kind: x.kind }), project: x.project || null,
   ...(x.carry && { carry: carryShown(x) }) });
 // Work a session left unfinished: what the screens say of it. Paths and names, never sessions.
 const carryShown = x => ({ who: x.carry.who || fromName(x), at: x.carry.at || x.at, stoppedAt: x.carry.stoppedAt || x.at, project: x.carry.project || null, branch: x.carry.branch || null,
@@ -295,7 +351,7 @@ function list(args) {
   if (json) return console.log(JSON.stringify({ handoffs: [...live, ...(all ? closed : [])].map(shown) }, null, 1));
   if (!live.length && !closed.length) return console.log(`No handoffs. Hand a task to another agent: dibs handoff "title" --to <agent> -m "context"`);
   const out = [bold(live.length ? `${live.length} open or taken:` : 'Nothing open.')];
-  out.push(...columns(live.map(x => [hid(x), handoffLine(shown(x), t).replace(/^h\d+ /, '')])));
+  out.push(...columns(live.map(x => [hid(x), handoffLine(shown(x), t).replace(/^w\d+ /, '')])));
   const old = all ? closed : closed.slice(0, RECENT);
   if (old.length) {
     out.push('', dim(all ? 'Closed:' : 'Closed lately:'));

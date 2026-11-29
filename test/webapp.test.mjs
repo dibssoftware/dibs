@@ -368,6 +368,8 @@ test('a read the page can\'t do answers 500 with what went wrong, a busy lock 50
   const w = await server(t);
   const cfg = path.join(w.home, 'config.json');
   const good = fs.readFileSync(cfg, 'utf8');
+  // With no last good copy to run on (src/config.mjs readConfig), a broken config.json is a read that fails.
+  fs.rmSync(`${cfg}.bak`, { force: true });
   fs.writeFileSync(cfg, '{ not json');
   const r = await w.get('/api/threads');
   assert.equal(r.status, 500);

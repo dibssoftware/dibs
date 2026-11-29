@@ -25,6 +25,7 @@ import { projectKey } from './files.mjs';
 import { underLock, commit } from './lock.mjs';
 import { clock, die, now, say, fakeFull } from './util.mjs';
 import { bold, dim, amber, red } from './style.mjs';
+import { readJSON } from './durable.mjs';
 
 const FILE = path.join(HOME, 'spend.json');
 const LOCK = path.join(HOME, 'spend.lock');
@@ -60,7 +61,7 @@ function locked(fn) {
 // Writes are renames, so reading without the lock always sees a whole file.
 function load() {
   let s = {};
-  try { s = JSON.parse(fs.readFileSync(FILE, 'utf8')); } catch (e) {
+  try { s = readJSON(FILE); } catch (e) {
     if (e.code !== 'ENOENT') say(`${FILE} was unreadable (${e.message}); reading it as an empty ledger.`);
   }
   s.seq ||= 0; s.entries ||= []; s.caps ||= [];

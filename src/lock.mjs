@@ -37,6 +37,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { isMainThread, threadId, workerData } from 'node:worker_threads';
 import { sleepSync } from './util.mjs';
+import { writeSynced, keepLast, heal } from './durable.mjs';
 
 const WIN = process.platform === 'win32';
 // This process's start, to tell it from a later process given the same pid.
@@ -94,12 +95,12 @@ export function acquire(lock, { wait = Infinity, fake, files = [], onStuck } = {
     // an empty folder (made, its pid not written yet) would replace it under its writer.
     const o = holder(lock);
     if (!o) {
-      if (make(lock, owner, fake)) return handle(lock, owner);
+      if (make(lock, owner, fake)) return healed(lock, owner, files);
       continue;
     }
     if (seen?.key !== o.key) seen = { key: o.key, since: Date.now(), asked: 0, gap: ASK_AFTER };
     if (stale(o, seen)) {
-      if (claim(lock, o, owner)) { sweep(lock, files); return handle(lock, owner); }
+      if (claim(lock, o, owner)) { sweep(lock, files); return healed(lock, owner, files); }
       if (++failed >= CLAIM_TRIES) throw new LockBroken(lock);
     } else failed = 0;
     if (Date.now() - t0 >= wait) return null;
@@ -109,6 +110,17 @@ export function acquire(lock, { wait = Infinity, fake, files = [], onStuck } = {
     }
     sleepSync(10 + Math.random() * 20);
   }
+}
+
+// The lock's handle, once every data file under it parses: a broken one is put back from its
+// last good copy before the holder reads it (src/durable.mjs heal), so a reader that takes a
+// broken file for an empty one never writes the empty one over everything. A full disk while
+// putting it back gives the lock up and throws, as any write would.
+function healed(lock, owner, files) {
+  const h = handle(lock, owner);
+  try { for (const f of files) heal(f); }
+  catch (e) { h.release(); throw e; }
+  return h;
 }
 
 // How long the owner has held it: its owner file dates from when it took the lock (a claim
@@ -237,7 +249,7 @@ export const sweepLock = (lock, files = []) => sweep(lock, files);
 function sweep(lock, files) {
   const dir = path.dirname(lock), base = path.basename(lock);
   const dibsMade = [new RegExp(`^${re(base)}\\.(?:new|gone)\\.(\\d+)\\.`), new RegExp(`^${re(base)}\\.stale-(\\d+)-`),
-    ...files.filter(f => path.dirname(f) === dir).map(f => new RegExp(`^${re(path.basename(f))}\\.(\\d+)(?:\\.t\\d+)?\\.tmp$`))];
+    ...files.filter(f => path.dirname(f) === dir).map(f => new RegExp(`^${re(path.basename(f))}(?:\\.bak)?\\.(\\d+)(?:\\.t\\d+)?\\.tmp$`))];
   let names = [];
   try { names = fs.readdirSync(dir); } catch { return; }
   for (const n of names) {
@@ -266,7 +278,8 @@ function handle(lock, owner) {
 }
 
 // The holder's write of a whole file: a temporary copy named for this process (no two writers share
-// one, and a write cut short by a full disk leaves the old file whole), then a rename, only while it
+// one, and a write cut short by a full disk leaves the old file whole), flushed to disk, the version
+// it replaces kept as <file>.bak (src/durable.mjs), then a rename, only while it
 // still holds the lock (LostLock if not, with nothing written). fake as in acquire.
 // Returns whether it still held the lock just after the rename: false means another writer took it in
 // the moment between the check and the rename (only possible from a holder stopped right there), and
@@ -285,11 +298,11 @@ export function commitAll(h, files) {
       const tmp = `${file}.${process.pid}${isMainThread ? '' : `.t${threadId}`}.tmp`;
       tmps.push(tmp);
       fake?.();
-      fs.writeFileSync(tmp, text, mode ? { mode } : undefined);
+      writeSynced(tmp, text, mode);   // on disk before the rename, so a power cut never leaves an empty file
     }
     if (!h.owns()) throw new LostLock(path.dirname(files[0][0]));
   } catch (e) { for (const tmp of tmps) try { fs.rmSync(tmp, { force: true }); } catch {} throw e; }
-  files.forEach(([file], i) => replace(tmps[i], file));
+  files.forEach(([file], i) => { keepLast(file); replace(tmps[i], file); });
   return h.owns();
 }
 

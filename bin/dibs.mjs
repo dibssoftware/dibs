@@ -138,6 +138,8 @@ ask without joining the queue
   dibs mine [<res>]                        what you hold and wait for (exit 1 if nothing: "do I hold sim?")
   dibs alerts [--json] [--all]             what's wrong, each with its fix: long waits, memory holding work back, stuck or failed
                                            jobs, dibs's services and hook, a full disk. dibs alerts dismiss <id|all> closes one for a day
+  dibs doctor [--check]                    checks every state file parses and no lease or waiter is left from a process that
+                                           ended, and puts right what it can (a broken file from its last good copy); --check only looks
   dibs history [--since 7d] [--json]       what happened: busy time, waits and who waited, by resource, agent and hour
   dibs disk [--json] [--fresh]             what fills the disk. First the biggest folders on the machine, dibs's or not (simulators,
                                            agents' worktrees, swap, DerivedData, caches, Claude Code's temp folder): what each is, who
@@ -545,7 +547,7 @@ const ALIASES = { done: 'release', renew: 'hold', news: 'changes', cool: 'thrott
 const VERBS = new Set(['run', 'hold', 'release', 'when', 'why', 'mine', 'who', 'yield', 'ask', 'requests', 'port', 'throttle', 'changes', 'status', 'help',
   'machines', 'serve', 'join', 'leave', 'worker', 'service', 'invite', 'kick', 'limit', 'guard', 'sims', 'pace', 'setup', 'history', 'stats',
   'question', 'questions', 'answer', 'hours', 'say', 'tell', 'threads', 'listen', 'boost', 'pause', 'resume', 'stop', 'cap', 'later',
-  'progress', 'web', 'pair', 'relay', 'connect', 'alerts', 'init', 'halt', 'handoff', 'council', 'recap', 'decide', 'decisions', 'trail', 'rules', 'attention', 'work', 'secret', 'people', 'project', 'spend', 'review', 'disk', 'env', 'agents', 'poll', 'pending']);
+  'progress', 'web', 'pair', 'relay', 'connect', 'alerts', 'init', 'halt', 'handoff', 'council', 'recap', 'decide', 'decisions', 'trail', 'rules', 'attention', 'work', 'secret', 'people', 'project', 'spend', 'review', 'disk', 'env', 'agents', 'poll', 'pending', 'doctor']);
 
 // A job sent from another machine ends when the worker that started it does,
 // even if the worker was killed outright and couldn't say so.
@@ -675,6 +677,7 @@ async function main() {
     case 'history': return (await lazy('history')).history(parse(rest), cfg);
     case 'stats': return (await lazy('stats')).stats(rest, cfg);
     case 'alerts': return (await lazy('alerts')).alerts(rest, cfg);
+    case 'doctor': return (await lazy('doctor')).doctor(rest);
     case 'question': return question(rest, cfg);
     case 'questions': return questions(rest, cfg);
     case 'answer': return answer(rest);

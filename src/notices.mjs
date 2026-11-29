@@ -22,6 +22,7 @@ import { sessionFiles } from './proc.mjs';
 import { read as readPosts, tasks, QUIET_AFTER, EXPIRE_AFTER } from './progress.mjs';
 import { quoted } from './style.mjs';
 import { described } from './declare.mjs';
+import { writeWhole } from './durable.mjs';
 
 // Which runs look stuck and which used more memory than they asked for is
 // decided where the board decides it (stuckLeases, l.overAsk), so the notice
@@ -149,7 +150,7 @@ export function progressScan(t = now()) {
     }
     // A lead's one word about a subagent's task is kept as long as the task can be: never twice.
     for (const [k, at] of Object.entries(nagged)) if (t - at >= (k.endsWith(':lead') ? DAY : NAG_EVERY)) delete nagged[k];
-    if (JSON.stringify(nagged) !== before) fs.writeFileSync(NAGS, JSON.stringify(nagged));
+    if (JSON.stringify(nagged) !== before) writeWhole(NAGS, JSON.stringify(nagged));
   } catch {}
 }
 
@@ -188,7 +189,7 @@ export async function unsaidScan(t = now()) {
     const found = unsaidNoticesIn(sessionFiles().filter(f => alive(f.pid)), id => workFor(id, 'main'), readPosts({ since: t - DAY }), t, nagged);
     if (!found.length) return;
     for (const [to, once, text, key] of found) if (!sent.has(once) && notify(to, once, text)) { sent.add(once); nagged[key] = t; }
-    fs.writeFileSync(NAGS, JSON.stringify(nagged));
+    writeWhole(NAGS, JSON.stringify(nagged));
   } catch {}
 }
 

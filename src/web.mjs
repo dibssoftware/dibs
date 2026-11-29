@@ -65,6 +65,7 @@ import { quotasNow } from './quota.mjs';
 import { machine } from './config.mjs';
 import { qr } from './qr.mjs';
 import { VERSION } from './version.mjs';
+import { readJSON } from './durable.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const BIN = path.join(ROOT, 'bin', 'dibs.mjs');
@@ -146,7 +147,7 @@ const fail = (status, msg, extra = {}) => Object.assign(new Error(msg), { status
 // relay count on their own (rfails, rregistered), so the internet can't lock out this machine.
 function load() {
   try {
-    const w = JSON.parse(fs.readFileSync(FILE, 'utf8'));
+    const w = readJSON(FILE);
     const list = k => (Array.isArray(w[k]) ? w[k] : []);
     return { codes: w.codes || [], fails: list('fails'), rfails: list('rfails'), registered: list('registered'), rregistered: list('rregistered'),
       clients: w.clients || {}, grants: w.grants || {}, tokens: w.tokens || {} };

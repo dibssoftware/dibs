@@ -41,6 +41,7 @@ import { hogHint } from './hogs.mjs';
 import { useHint } from './diskuse.mjs';
 import { reportHint } from './diskreport.mjs';
 import { underLock, heldBy } from './lock.mjs';
+import { writeWhole, parsed } from './durable.mjs';
 import { now, bytes, clock, gb, die } from './util.mjs';
 import { dim, red, amber, wrap } from './style.mjs';
 import { described } from './declare.mjs';
@@ -123,9 +124,7 @@ function load() {
 }
 
 function save(st) {
-  const tmp = `${FILE}.${process.pid}`;
-  fs.writeFileSync(tmp, JSON.stringify(st));
-  fs.renameSync(tmp, FILE);
+  writeWhole(FILE, JSON.stringify(st));
 }
 
 // One scan at a time. Whoever finds the lock taken shows what the file already
@@ -175,7 +174,8 @@ function readEvents(st, t) {
       const x = { at: e.at, id: e.id, who: e.who, res: e.res, cmd: e.cmd, purpose: e.purpose, key: e.key, code: e.code, prio: e.prio, due: e.due };
       if (by || STOPPED.has(e.code)) st.ended.push({ kind: 'stopped', ...x, by: by || null });
       else if (e.code != null && e.code !== 0) st.ended.push({ kind: 'failed', ...x });
-    } else if (e.kind === 'lockstuck') st.ended.push({ kind: e.kind, at: e.at, key: e.key, pid: e.pid, cmd: e.cmd, held: e.held });
+    } else if (e.kind === 'recovered') st.ended.push({ kind: e.kind, at: e.at, file: e.file, saved: e.saved, from: e.from, kept: e.kept, using: e.using });
+    else if (e.kind === 'lockstuck') st.ended.push({ kind: e.kind, at: e.at, key: e.key, pid: e.pid, cmd: e.cmd, held: e.held });
     else if (e.kind === 'lost' || e.kind === 'crash') st.ended.push({ kind: e.kind, at: e.at, who: e.who, cmd: e.cmd, code: e.code, why: e.why, verb: e.verb });
   }
   st.ended = st.ended.filter(x => t - x.at < EVENT_KEEP);
@@ -345,6 +345,25 @@ export function detect({ s, cfg, hist, m, t, st, users }) {
       out.push({ id: `lockstuck:${x.key}`, cause: 'dibs', level: 'urgent', at: x.at - x.held,
         title: `dibs is stuck behind pid ${x.pid}${x.cmd ? ` (${x.cmd.slice(0, 80)})` : ''}: it has held the state lock for ${minutes(now.held)}, and every dibs command waits for it`,
         fix: `If pid ${x.pid} is hung, ending it lets everyone go on at once.`, run: `kill ${x.pid}` });
+    } else if (x.kind === 'recovered') {
+      // A state file that didn't parse, put right (src/durable.mjs heal): what came back, what didn't.
+      const name = path.basename(x.file);
+      if (x.using) {
+        // The person's config.json, never written over: open until it parses again.
+        let fixed = false;
+        try { fixed = !!parsed(fs.readFileSync(x.file, 'utf8')); } catch {}
+        if (!fixed) out.push({ id: `recovered:${x.at}`, cause: 'dibs', level: 'warn', at: x.at,
+          title: `${name} isn't valid JSON since ${stamp(x.at, t)}, so dibs runs on its copy from ${stamp(x.from, t)}: changes made to it since aren't used`,
+          fix: `Fix ${x.file}, or remove it to get the defaults back. This closes once it reads.` });
+        continue;
+      }
+      out.push({ id: `recovered:${x.at}`, cause: 'dibs', level: 'warn', at: x.at,
+        title: x.from
+          ? `${name} was broken at ${stamp(x.at, t)}, and dibs put back its copy from ${stamp(x.from, t)}${x.kept ? ` (${x.kept})` : ''}: whatever changed after that is lost`
+          : `${name} was broken at ${stamp(x.at, t)}, and with no earlier copy dibs started it empty: what it held is lost`,
+        fix: `${name !== 'state.json' ? '' : x.from ? 'A running job missing from the copy keeps running untracked, and a waiter missing from it was told to run again (exit 75). '
+          : 'Running jobs keep running untracked, and waiters were told to run again (exit 75). '}`
+          + `The broken file is kept at ${x.saved}. dibs doctor checks every other file.`, run: 'dibs doctor' });
     } else if (x.kind === 'crash') {
       out.push({ id: `crash:${x.at}`, cause: 'dibs', level: 'urgent', at: x.at, who: x.who,
         title: `dibs crashed at ${stamp(x.at, t)} running dibs ${x.verb || ''} for ${x.who}`,

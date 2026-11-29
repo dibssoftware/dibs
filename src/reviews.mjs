@@ -25,6 +25,7 @@ import { expand } from './files.mjs';
 import { minutes } from './plain.mjs';
 import { bold, dim, columns } from './style.mjs';
 import { die, now, say, fakeFull } from './util.mjs';
+import { readJSON } from './durable.mjs';
 
 const LOCK = path.join(HOME, 'reviews.lock');
 // Writes take milliseconds: a live holder past this is stuck on something else, and the caller hears so.
@@ -75,7 +76,7 @@ function locked(fn) {
 
 function load() {
   let s = {};
-  try { s = JSON.parse(fs.readFileSync(FILE, 'utf8')); } catch (e) {
+  try { s = readJSON(FILE); } catch (e) {
     if (e.code !== 'ENOENT') say(`${FILE} was unreadable (${e.message}); starting with no reviews.`);
   }
   s.seq ||= 0; s.reviews ||= [];

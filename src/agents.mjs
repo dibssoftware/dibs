@@ -15,6 +15,7 @@ import { HOME } from './config.mjs';
 import { identity, makeAlive } from './proc.mjs';
 import { underLock, commit } from './lock.mjs';
 import { now, fakeFull } from './util.mjs';
+import { readJSON } from './durable.mjs';
 
 const FILE = path.join(HOME, 'agents.json');
 const LOCK = path.join(HOME, 'agents.lock');
@@ -41,7 +42,7 @@ export const agentSlots = cfg => (Number(cfg?.agents?.slots) > 0 ? Number(cfg.ag
 function locked(fn) {
   const r = underLock(LOCK, h => {
     let list = [];
-    try { list = JSON.parse(fs.readFileSync(FILE, 'utf8')).agents || []; } catch (e) { if (e.code !== 'ENOENT' && !(e instanceof SyntaxError)) throw e; }
+    try { list = readJSON(FILE).agents || []; } catch (e) { if (e.code !== 'ENOENT' && !(e instanceof SyntaxError)) throw e; }
     const before = JSON.stringify(list);
     list = reap(list);
     const out = fn(list);

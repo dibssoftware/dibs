@@ -80,6 +80,7 @@ dibs review check fix-login   # exit 0 if that commit has an approving review, 1
 dibs halt --for 7m -m "restarting the mini"   # no new dibs job starts until then; running ones go on; every agent is told. dibs halt off
 dibs alerts             # what's wrong and the one fix for each: long waits, memory holding work back (and what to close), stuck jobs, failed or lost jobs, dibs itself, a full disk
 dibs alerts dismiss <id>   # close one for a day; it comes back if its cause is still there
+dibs doctor             # every state file parses and no lease or waiter is left from a process that ended; puts right what it can, on the record (--check only looks, exit 1 if something needs it)
 dibs listen                                    # an agent waits for a message (run_in_background), as long as its session lives
 dibs history            # the last 7 days: busy time, waits and who waited, by resource, agent and hour
 dibs recap              # since your last look: tasks done and stuck, agents that stopped mid-task, deadlines missed, decisions made without you, reviews agents gave, notes, spend, and what dibs saw agents ship

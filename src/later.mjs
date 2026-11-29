@@ -27,6 +27,7 @@ import { requireDeclaration, described, declared } from './declare.mjs';
 import { bold, dim, columns } from './style.mjs';
 import { underLock, commit } from './lock.mjs';
 import { clock, deadline, die, dur, log, ms, now, say, sleep, fakeFull, LEAN } from './util.mjs';
+import { readJSON } from './durable.mjs';
 
 const BIN = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'dibs.mjs');
 export const DIR = path.join(HOME, 'later');
@@ -84,7 +85,7 @@ function locked(fn) {
 
 function load() {
   let s = {};
-  try { s = JSON.parse(fs.readFileSync(FILE, 'utf8')); } catch (e) {
+  try { s = readJSON(FILE); } catch (e) {
     if (e.code !== 'ENOENT') say(`${FILE} was unreadable (${e.message}); starting with no scheduled jobs.`);
   }
   s.seq ||= 0; s.jobs ||= [];

@@ -4,7 +4,7 @@ import net from 'node:net';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { resCfg, machine, HOME, paths, PACES, PACE_OVERLAP, paced, paceKnobs, hardware, writePace, loadConfig } from './config.mjs';
+import { resCfg, machine, HOME, paths, PACES, PACE_OVERLAP, paced, paceKnobs, hardware, writePace, loadConfig, readConfig } from './config.mjs';
 import { logChange, actor } from './owner.mjs';
 import { identity, isMine, tag, makeAlive } from './proc.mjs';
 import { launch, stopTree, processes, descendants, which, starts, scoped, watchdog, OS } from './platform.mjs';
@@ -14,6 +14,7 @@ import { rank, rankParts, byRank, forecast, verdict, remaining, used, sum, lent,
 import { noticeHandler } from './preempt.mjs';
 import { checkout, checkin, jobSize, shutNamed } from './simpool.mjs';
 import { bytes, dur, gb, clock, die, say, now, ms, sleep, SIGNALS, signalExit, noSpace, inClaudeCode, OFF_LIMITS } from './util.mjs';
+import { jsonLines } from './durable.mjs';
 import { boardOf, boardLines, handedOut, elsewhere, elsewhereLines, elsewherePlain, waitReason, limitsLine } from './board.mjs';
 import { plainBoard, lineParts, headline, startPhrase, whyLines, askFirst, named, andList, minutes, lower, usingText, nextText, ends, freeText, machineHold } from './plain.mjs';
 import { bold, dim, amber, columns, wrap, quoted } from './style.mjs';
@@ -672,7 +673,7 @@ export function ask(args, cfg) {
 
 export function requests(o) {
   let list = [];
-  try { list = fs.readFileSync(REQUESTS, 'utf8').trim().split('\n').filter(Boolean).map(l => JSON.parse(l)); } catch {}
+  try { list = jsonLines(fs.readFileSync(REQUESTS, 'utf8')); } catch {}   // a line cut short hides only itself
   if (o.json) return json(list);
   if (!list.length) return console.log('no requests yet');
   for (const r of list.slice(-30)) console.log(`${new Date(r.at).toLocaleString()}  ${r.who}: ${r.text}`);
@@ -683,7 +684,7 @@ const KNOBS = ['cores', 'budget', 'maxLoad', 'coolLoad', 'roomyLoad', 'roomyMemF
 // What `dibs pace --json` prints, for dibs web too.
 export function paceJson() {
   const cfg = loadConfig();
-  const file = JSON.parse(fs.readFileSync(paths.config, 'utf8'));
+  const file = readConfig();
   const hw = hardware();
   return { pace: cfg.pace || null, hardware: { cores: hw.cores, mem: hw.mem }, knobs: Object.fromEntries(KNOBS.map(k => [k, cfg[k] ?? null])),
     pinned: cfg.pace ? paced(file).pinned : [], paces: Object.fromEntries(Object.keys(PACES).map(p => [p, paceKnobs(p, hw)])), overlap: cfg.overlap };
@@ -694,7 +695,7 @@ export function pace(args) {
   if (word && word !== 'off' && !PACES[word]) die(`pace is one of ${Object.keys(PACES).join(', ')}, or off. See them: dibs pace`);
   if (word) { writePace(word === 'off' ? null : word); logChange('pace', { pace: word }); }
   const cfg = loadConfig();
-  const file = JSON.parse(fs.readFileSync(paths.config, 'utf8'));
+  const file = readConfig();
   const pinned = cfg.pace ? paced(file).pinned : [];
   const hw = hardware();
   if (args.includes('--json')) return json(paceJson());

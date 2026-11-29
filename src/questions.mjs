@@ -35,6 +35,7 @@ import { ruleFor, noteHit, describeRule, ABOUT } from './rules.mjs';
 import { underLock, commit } from './lock.mjs';
 import { clock, die, dur, ms, now, say, sleep, fakeFull } from './util.mjs';
 import { bold, dim, amber, wrap } from './style.mjs';
+import { readJSON } from './durable.mjs';
 
 // Exit code for an answer turned away because only a person's word counts (as dibs secret's refusals).
 const REFUSED = 78;
@@ -72,7 +73,7 @@ function locked(fn) {
 // Writes are renames, so reading without the lock always sees a whole file.
 function load() {
   let s = {};
-  try { s = JSON.parse(fs.readFileSync(FILE, 'utf8')); } catch (e) {
+  try { s = readJSON(FILE); } catch (e) {
     if (e.code !== 'ENOENT') say(`${FILE} was unreadable (${e.message}); starting with no questions.`);
   }
   s.seq ||= 0; s.questions ||= [];

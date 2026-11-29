@@ -4,7 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { pressure, dibsMem } from './platform.mjs';
 import { isFiles, FILES_COST } from './files.mjs';
-import { die, ms, now, bytes } from './util.mjs';
+import { die, ms, now, bytes, say } from './util.mjs';
+import { parsed, lastGood, bakOf, writeWhole, note } from './durable.mjs';
 
 export const HOME = process.env.DIBS_HOME || path.join(os.homedir(), '.dibs');
 export const paths = {
@@ -103,8 +104,7 @@ const COUNCIL_QUOTA = { per: '1h', limit: 60, quiet: true };
 export function loadConfig() {
   fs.mkdirSync(HOME, { recursive: true });
   if (!fs.existsSync(paths.config)) writeDefault();
-  let c;
-  try { c = JSON.parse(fs.readFileSync(paths.config, 'utf8')); } catch { die(`${paths.config} isn't valid JSON`); }
+  const c = readConfig();
   const merged = { ...DEFAULT_CONFIG, ...c, resources: { ...DEFAULT_CONFIG.resources }, quotas: { council: COUNCIL_QUOTA, ...c.quotas } };
   for (const [k, v] of Object.entries(c.resources || {})) merged.resources[k] = { ...(DEFAULT_CONFIG.resources[k] || {}), ...v };
   if (c.pace != null && !PACES[c.pace]) die(`pace in ${paths.config} is one of ${Object.keys(PACES).join(', ')}, or null`);
@@ -242,14 +242,46 @@ export function paced(c, hw = hardware()) {
   return { knobs, pinned };
 }
 
+// The person's settings file, as written (loadConfig adds the defaults). One that doesn't parse (a typo mid-edit, a disk error) used to stop every
+// dibs command on the machine. Now dibs runs on the last copy that parsed, config.json.bak (kept
+// whenever the file changes and parses), says so on every command and once in the alerts, and never
+// writes over the person's file: they may be editing it.
+let warned = false;
+export function readConfig() {
+  let raw;
+  try { raw = fs.readFileSync(paths.config, 'utf8'); } catch (e) { die(`can't read ${paths.config}: ${e.message}`); }
+  const c = parsed(raw);
+  if (c) { keepGood(raw); return c; }
+  const good = lastGood(paths.config);
+  let why = 'empty';
+  try { JSON.parse(raw); } catch (e) { why = e.message; }
+  if (!good) die(`${paths.config} isn't valid JSON (${why}). Fix it, or remove it to get the defaults back.`);
+  if (!warned) say(`${paths.config} isn't valid JSON (${why}), so dibs is using the copy from ${new Date(good.at).toLocaleString()} until it's fixed.`);
+  warned = true;
+  // Once per broken version: the copy of it kept for the alert is made only if it isn't there yet.
+  try {
+    const saved = `${paths.config}.corrupt-${Math.round(fs.statSync(paths.config).mtimeMs)}`;
+    fs.writeFileSync(saved, raw, { flag: 'wx' });
+    note({ kind: 'recovered', file: paths.config, saved, from: good.at, using: true });
+  } catch {}
+  return good.v;
+}
+
+function keepGood(raw) {
+  try {
+    const bak = bakOf(paths.config);
+    let had = 0;
+    try { had = fs.statSync(bak).mtimeMs; } catch {}
+    if (had < fs.statSync(paths.config).mtimeMs) writeWhole(bak, raw);
+  } catch {}
+}
+
 // dibs pace: set or clear the pace in the user's file, leaving the rest as written.
 export function writePace(pace) {
   loadConfig();
-  const c = JSON.parse(fs.readFileSync(paths.config, 'utf8'));
+  const c = parsed(fs.readFileSync(paths.config, 'utf8')) || die(`${paths.config} isn't valid JSON. Fix it first, then set the pace.`);
   c.pace = pace;
-  const tmp = `${paths.config}.${process.pid}`;
-  fs.writeFileSync(tmp, JSON.stringify(c, null, 2) + '\n');
-  fs.renameSync(tmp, paths.config);
+  writeWhole(paths.config, JSON.stringify(c, null, 2) + '\n');
 }
 
 // Two first calls can race here. Written aside and linked into place, so a

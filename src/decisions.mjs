@@ -22,6 +22,7 @@ import { words } from './answers.mjs';
 import { underLock, commit } from './lock.mjs';
 import { die, now, say, fakeFull } from './util.mjs';
 import { bold, dim, wrap } from './style.mjs';
+import { readJSON } from './durable.mjs';
 
 const FILE = path.join(HOME, 'decisions.json');
 const LOCK = path.join(HOME, 'decisions.lock');
@@ -54,7 +55,7 @@ function locked(fn) {
 // Writes are renames, so reading without the lock always sees a whole file.
 function load() {
   let s = {};
-  try { s = JSON.parse(fs.readFileSync(FILE, 'utf8')); } catch (e) {
+  try { s = readJSON(FILE); } catch (e) {
     if (e.code !== 'ENOENT') say(`${FILE} was unreadable (${e.message}); reading it as no decisions.`);
   }
   s.seq ||= 0; s.decisions ||= [];

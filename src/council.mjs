@@ -25,6 +25,7 @@ import { actor } from './owner.mjs';
 import { identity } from './proc.mjs';
 import { bold, dim, wrap } from './style.mjs';
 import { die, now, dur, ms, sleep } from './util.mjs';
+import { jsonLines } from './durable.mjs';
 
 const DIR = path.join(HOME, 'council');
 export const FILE = path.join(HOME, 'council.json');
@@ -396,7 +397,7 @@ async function askLive(run, o) {
 // can differ from what the person typed) goes to the one agent still unanswered, if only one is.
 function replies(id, asked) {
   let lines = [];
-  try { lines = fs.readFileSync(repliesFile(id), 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l)); } catch {}
+  try { lines = jsonLines(fs.readFileSync(repliesFile(id), 'utf8')); } catch {}
   const out = [];
   for (const l of lines) {
     const open = asked.filter(n => !out.some(x => x.seat === n));

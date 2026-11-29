@@ -36,6 +36,7 @@ import { logChange } from './owner.mjs';
 import { remoteAccess, talkRoute, LOCAL_ONLY_TEXT, lookOnlyText, talkText, remoteMcp, MCP_ORIGIN, mcpCodes } from './web.mjs';
 import { pusher } from './push.mjs';
 import { giveDevice } from './people.mjs';
+import { readJSON } from './durable.mjs';
 
 export const PAGE = process.env.DIBS_RELAY_PAGE || 'https://app.dibs.cc/';
 export const RELAY = process.env.DIBS_RELAY_URL || 'wss://app.dibs.cc';
@@ -288,7 +289,7 @@ function parseKeys(s) {
 // push: the dibs app on that phone asked for notifications ({ tok, key, at }, registerPush).
 export function load() {
   try {
-    const j = JSON.parse(fs.readFileSync(FILE, 'utf8'));
+    const j = readJSON(FILE);
     const obj = k => (j[k] && typeof j[k] === 'object' && !Array.isArray(j[k]) ? j[k] : {});
     return { devices: obj('devices'), pairs: Array.isArray(j.pairs) ? j.pairs : [], mcp: j.mcp === true, accounts: obj('accounts'), approvals: obj('approvals'), pins: obj('pins'), conn: typeof j.conn === 'string' ? j.conn : null };
   } catch { return { devices: {}, pairs: [], mcp: false, accounts: {}, approvals: {}, pins: {}, conn: null }; }

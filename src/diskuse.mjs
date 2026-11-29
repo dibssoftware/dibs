@@ -28,6 +28,7 @@ import { logChange } from './owner.mjs';
 import { event } from './events.mjs';
 import { bold, dim, columns } from './style.mjs';
 import { gb, bytes, now, die, fakeFull, dur } from './util.mjs';
+import { readJSON } from './durable.mjs';
 
 const FILE = path.join(HOME, 'disposable.json');
 const LOCK = path.join(HOME, 'disposable.lock');
@@ -65,7 +66,7 @@ const tilde = p => (inside(p, os.homedir()) ? '~' + p.slice(os.homedir().length)
 
 function load() {
   let s = {};
-  try { s = JSON.parse(fs.readFileSync(FILE, 'utf8')); } catch {}
+  try { s = readJSON(FILE); } catch {}
   s.dirs ||= []; s.cleared ||= [];
   return s;
 }

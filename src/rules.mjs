@@ -18,6 +18,7 @@ import { actor, logChange } from './owner.mjs';
 import { underLock, commit } from './lock.mjs';
 import { clock, die, dur, now, say, fakeFull } from './util.mjs';
 import { bold, dim, amber, wrap } from './style.mjs';
+import { readJSON } from './durable.mjs';
 
 const FILE = path.join(HOME, 'rules.json');
 const LOCK = path.join(HOME, 'rules.lock');
@@ -42,7 +43,7 @@ function locked(fn) {
 
 function load() {
   let s = {};
-  try { s = JSON.parse(fs.readFileSync(FILE, 'utf8')); } catch (e) {
+  try { s = readJSON(FILE); } catch (e) {
     if (e.code !== 'ENOENT') say(`${FILE} was unreadable (${e.message}); no rule answers anything until it's fixed or removed.`);
   }
   s.seq ||= 0; s.rules ||= [];

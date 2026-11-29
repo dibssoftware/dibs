@@ -29,6 +29,7 @@ import { projectKey } from './files.mjs';
 import { identity, isMine, tag } from './proc.mjs';
 import { bold, dim, amber, wrap } from './style.mjs';
 import { clock, die, dur, now, say, fakeFull } from './util.mjs';
+import { readJSON } from './durable.mjs';
 
 const FILE = path.join(HOME, 'envs.json');
 const LOCK = path.join(HOME, 'envs.lock');
@@ -58,7 +59,7 @@ export const projectName = repo => String(repo || '').replace(/\.git$/, '').spli
 
 function load() {
   let s = {};
-  try { s = JSON.parse(fs.readFileSync(FILE, 'utf8')); } catch (e) {
+  try { s = readJSON(FILE); } catch (e) {
     if (e.code !== 'ENOENT') say(`${FILE} was unreadable (${e.message}); starting with no environment history.`);
   }
   s.envs ||= [];
