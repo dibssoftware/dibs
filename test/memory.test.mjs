@@ -113,7 +113,7 @@ test('a job that used far more memory than it asked: what to pass next time', ()
   assert.equal(overAsk(lease({ mem: 4 * G, asked: 2 * G, peak: { mem: 7 * G } })).asked, 2 * G, 'asked keeps what it asked, before dibs raised it');
 });
 
-test('the real CLI: a run that uses far more than it asked hears it, and the event log has it', async t => {
+test('the real CLI: a run that uses far more than it asked hears it once on its own output, with no --mem to pass, and the event log has it', async t => {
   const h = tmp(t), cwd = tmp(t, 'job');
   const foot = path.join(h, 'footprint.json');
   fs.writeFileSync(foot, '{}');
@@ -121,7 +121,7 @@ test('the real CLI: a run that uses far more than it asked hears it, and the eve
   const job = bg(t, h, ['run', '-m', 'check how dibs handles this', 'test', '--', 'sh', '-c', 'while [ ! -f stop ]; do sleep 0.1; done'], { ...opts, agent: 'a', cwd });
   await until(() => board(h, opts).held[0]?.pgid);
   fs.writeFileSync(foot, JSON.stringify({ [board(h, opts).held[0].pgid]: 5.7 * G }));
-  await until(() => /this job used 5\.7 GB of memory but asked for 2\.0 GB\. Next time pass --mem 6G/.test(flat(job.err)));
+  await until(() => /this job used 5\.7 GB of memory, more than the 2\.0 GB dibs planned for it\. dibs plans its next runs from what they use: no --mem to change\./.test(flat(job.err)));
   assert.equal(board(h, opts).held[0].overAsk.suggest, '6G');
   fs.writeFileSync(path.join(cwd, 'stop'), '');
   assert.equal(await job.done, 0);

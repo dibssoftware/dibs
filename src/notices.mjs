@@ -1,8 +1,8 @@
 // Notices about an agent's own jobs, left in its inbox (src/talk.mjs) so the
 // guard hook hands each over once, beside its next tool call. Most agents have
 // nobody watching the board for them: this is how they hear that a job of
-// theirs looks stuck while others wait, used far more memory than it asked
-// for, or was paused for low disk or memory and shouldn't be run again.
+// theirs looks stuck while others wait, or was paused for low disk or memory
+// and shouldn't be run again.
 //
 // The scan reads state.json without its lock (writes are renames, so it is
 // always whole) and runs from processes that are alive anyway: every waiting
@@ -16,7 +16,6 @@ import { notify } from './talk.mjs';
 import { minutes, stuckFor, slowText, andList } from './plain.mjs';
 import { slowness, LONG_OVER } from './jobprogress.mjs';
 import { stuckLeases } from './acquire.mjs';
-import { overAskLine } from './measure.mjs';
 import { now, callerPid, clock } from './util.mjs';
 import { sessionFiles } from './proc.mjs';
 import { read as readPosts, tasks, QUIET_AFTER, FILE as POSTS } from './progress.mjs';
@@ -48,8 +47,10 @@ export function noticesIn(s, t = now(), hist = []) {
       out.push([l, `idle:#${l.id}`, `your job ${what(l)} has used no CPU for ${minutes(stuckFor(l, t))} while ${others.length} other `
         + `${others.length === 1 ? 'job waits' : 'jobs wait'} for ${l.res.join(', ')}. A job waiting on the network or another machine uses no CPU either. `
         + `Ending it frees the turn: stop the tool call or background task running it, or kill ${l.pid} (its dibs run, which takes the whole job down).`]);
-    if (l.overAsk?.used && l.overAsk.asked && l.overAsk.suggest)
-      out.push([l, `mem:#${l.id}`, `your job ${what(l)}: ${overAskLine(l.overAsk)}`, true]);
+    // A job over its memory plan gets no notice: dibs plans its next runs from what it used
+    // (src/measure.mjs sized), so there's nothing for the agent to do. These were 25 of 223
+    // notices in the week to 2026-12-06, one telling an agent that asked 6.0 GB and used 6.1
+    // to pass --mem 7G next time. Its own run still says it once on stderr (tellOverAsk).
     if (l.loadPast)
       out.push([l, `loadpast:#${l.id}`, `your job ${what(l)} waited ${minutes(l.loadWaited || 0)} for the machine's load to fall, so it started anyway at background priority on the efficiency cores. `
         + 'It runs slower there. If a person is waiting on it now, raise it: dibs boost ' + l.id + ' high -m "why".', true]);

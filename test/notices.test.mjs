@@ -28,10 +28,10 @@ test('a run idle 20 min while others wait for what it holds is flagged to its ow
   assert.deepEqual(noticesIn({ leases: [idle], queue: [{ ...waiter(13), pid: null }] }, T), [], 'a place kept for a waiter that left is nobody waiting');
 });
 
-test('a job that used far more memory than it asked for, and one paused for low disk, each get one notice', () => {
+// 25 of 223 notices in the week to 2026-12-06, one telling an agent whose job asked 6.0 GB and used 6.1 to pass --mem 7G.
+test('a job that used far more memory than it asked for gets no notice, since dibs plans its next runs from it; one paused for low disk gets one', () => {
   const big = run(3, { overAsk: { used: 5.1 * G, asked: 2 * G, planned: 2 * G, suggest: '6G' } });
-  assert.deepEqual(noticesIn({ leases: [big], queue: [] }, T).map(x => x.slice(1)), [['mem:#3',
-    'your job #3 ("unit tests", npm test): this job used 5.1 GB of memory but asked for 2.0 GB. Next time pass --mem 6G, so dibs plans for it and doesn\'t start other jobs into memory this one will take.', true]], 'asks nothing of the agent now: quiet, so it never wakes a listener');
+  assert.deepEqual(noticesIn({ leases: [big], queue: [] }, T), [], 'nothing for the agent to do');
   const paused = run(4, { pausedAt: T - MIN, pauses: [{ watcher: 77, disk: true }] });
   assert.match(noticesIn({ leases: [paused], queue: [] }, T)[0][2], /was paused because free disk is low\. It keeps its turn and resumes by itself .*don't run it again/);
   assert.equal(noticesIn({ leases: [paused], queue: [] }, T)[0][1], `paused:#4:${T - MIN}`, 'a second pause later is news again');

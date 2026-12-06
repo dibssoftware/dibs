@@ -197,7 +197,7 @@ export function sample(t = now()) {
 }
 
 // A job that used far more memory than it asked for: what it used, what it
-// asked, what dibs planned and the --mem to pass next time, or null. Over
+// asked, what dibs planned and the most it used rounded up (suggest, which the board and app read), or null. Over
 // OVER_ASK times its plan and by OVER_ASK_MIN or more: footprints wobble, and
 // half a gigabyte over on a small job isn't worth an agent's attention. A job
 // dibs already plans at the whole budget (usual) has nothing better to ask for.
@@ -208,10 +208,12 @@ export function overAsk(l) {
   if (!l || l.usual != null || !(l.mem > 0) || used < l.mem * OVER_ASK || used - l.mem < OVER_ASK_MIN) return null;
   return { used, asked: l.asked ?? l.mem, planned: l.mem, suggest: `${Math.ceil(used / 1024 ** 3)}G` };
 }
-// Running leases that used far more than they asked, with overAsk on each: for the hook's notice to the holder.
+// Running leases that used far more than they asked, with overAsk on each.
 export const overAsks = s => s.leases.filter(l => l.overAsk);
-export const overAskLine = x => `this job used ${GB(x.used)} of memory but asked for ${GB(x.asked)}${x.planned > x.asked ? ` (dibs planned ${GB(x.planned)})` : ''}.`
-  + ` Next time pass --mem ${x.suggest}, so dibs plans for it and doesn't start other jobs into memory this one will take.`;
+// No --mem advice: the next runs are planned from what this one used whatever they ask (sized), and
+// "pass --mem 7G" went to an agent whose job asked 6.0 GB and used 6.1 (2026-12-06).
+export const overAskLine = x => `this job used ${GB(x.used)} of memory, more than the ${GB(x.planned)} dibs planned for it`
+  + `${x.asked !== x.planned ? ` (it asked for ${GB(x.asked)})` : ''}. dibs plans its next runs from what they use: no --mem to change.`;
 // Said once per run, on its stderr: while it runs (the sampler's SIGUSR2) or when it ends.
 let told = false;
 export function tellOverAsk(l) {

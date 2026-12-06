@@ -47,7 +47,7 @@ An agent may answer another agent's question with `dibs answer <id> <text>` when
 
 ## The person's threads, and the desk
 
-`dibs threads` holds what's for the person: one-way questions, and agents' `dibs say` notes, marked FYI. dibs's own notices to an agent about its jobs (bookings, stuck-job advice, "pass --mem 7G") go only to that agent through the hook, never into the person's threads. Neither do the notes dibs writes in an agent's name (how a `dibs later` run ended), or one agent's `dibs tell` to another.
+`dibs threads` holds what's for the person: one-way questions, and agents' `dibs say` notes, marked FYI. dibs's own notices to an agent about its jobs (stuck-job advice, a job paused for low disk) go only to that agent through the hook, never into the person's threads. Neither do the notes dibs writes in an agent's name (how a `dibs later` run ended), or one agent's `dibs tell` to another.
 
 `dibs threads --json` keeps those apart for the page and the Mac app: `between` lists what agents told each other (`from`, `to`, delivery state), and `fromDibs` lists dibs's notices and notes to agents. Each thread's `reach` says how a message sent now would get to its agent: `listening` (within seconds), `working` (its next tool call), `idle` (not until it works again), `ended`, or `command` (not a Claude Code session). A message the person sent carries `deliveredAt` and `via` (`tool`, `stop`, `listen`, `say`, `command`) once it's handed over.
 
@@ -164,7 +164,7 @@ How a message reaches the agent, with `dibs guard install` (or the plugin):
 - An agent that's idle, waiting for its person to type, gets it on its next tool call. A session that has ended keeps the message queued, shown as not delivered, in case it's resumed.
 - Without the guard, the agent gets queued messages the next time it runs `dibs say`.
 
-dibs leaves notices of its own in an agent's thread, as lines from dibs: a job of the agent's that has used no CPU for 20 minutes while others wait for it, one that used far more memory than it asked for (with the `--mem` to pass next time), and one paused for low disk or memory (it resumes by itself). Each is said once and handed over the same way as your messages, beside the next tool call, with "dibs has a notice about your jobs". A notice never keeps an agent from stopping, and one nobody picked up expires after an hour. Outside Claude Code (Codex, opencode, a terminal), notices and messages arrive on stderr with the agent's next dibs command, or at once while it runs `dibs listen`.
+dibs leaves notices of its own in an agent's thread, as lines from dibs: a job of the agent's that has used no CPU for 20 minutes while others wait for it, and one paused for low disk or memory (it resumes by itself). A job that used far more memory than it asked for says so once on its own output, not as a notice: dibs plans its next runs from what it used. Each is said once and handed over the same way as your messages, beside the next tool call, with "dibs has a notice about your jobs". A notice never keeps an agent from stopping, and one nobody picked up expires after an hour. Outside Claude Code (Codex, opencode, a terminal), notices and messages arrive on stderr with the agent's next dibs command, or at once while it runs `dibs listen`.
 
 ### Who a message is from
 
