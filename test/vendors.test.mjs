@@ -11,6 +11,7 @@ import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 // helpers first: it points DIBS_HOME at a temp folder before any src module loads.
 import { tmp, env, sync, BIN, HOOK, PERSON, posixOnly } from './helpers.mjs';
+import { fileRes } from '../src/files.mjs';
 
 const TALK = path.join(path.dirname(BIN), '..', 'src', 'talk.mjs');
 // OpenCode's project folder: a real one on every system (/tmp isn't a folder on Windows).
@@ -28,13 +29,14 @@ function hook(home, input, agent = 'codex-a', extra = {}) {
   return r.stdout.trim() ? JSON.parse(r.stdout) : null;
 }
 
-// A folder another agent holds a file lease on.
+// A folder another agent holds a file lease on, written as dibs hold writes it (fileRes): on Windows
+// with / between folders and long folder names, not the short, backslashed path a test is handed.
 function leased(t) {
   const home = tmp(t);
   const dir = fs.realpathSync(tmp(t));
   const at = Date.now();
   fs.writeFileSync(path.join(home, 'state.json'), JSON.stringify({ seq: 1, queue: [],
-    leases: [{ id: 1, res: [`files:${dir}`], kind: 'hold', who: 'other', agent: 'other', sessionId: 'other', start: at, expires: at + 6e5 }] }));
+    leases: [{ id: 1, res: [fileRes(`files:${dir}`)], kind: 'hold', who: 'other', agent: 'other', sessionId: 'other', start: at, expires: at + 6e5 }] }));
   return { home, dir };
 }
 
