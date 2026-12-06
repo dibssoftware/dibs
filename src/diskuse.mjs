@@ -144,7 +144,9 @@ function add(args) {
     if (why) die(`${why}, so dibs won't delete it. Nothing was added.`);
     const st = fs.statSync(p);
     if (olderThan(st, me.sstart)) die(`${tilde(p)} was there before your session started, so it isn't yours to give away. Nothing was added.`);
-    found.push({ path: p, dev: st.dev, ino: st.ino });
+    // Its birth time too: Linux hands a deleted folder's inode to the next one made, so on a CI runner
+    // a folder deleted and made again under the same name read as the one marked (2026-12-06).
+    found.push({ path: p, dev: st.dev, ino: st.ino, ...(st.birthtimeMs > 0 && { born: st.birthtimeMs }) });
   }
   locked(s => {
     for (const f of found) {
@@ -229,7 +231,7 @@ export async function reapDisposable(t = now()) {
       let now_;
       try { now_ = fs.lstatSync(x.path); } catch { continue; }   // gone already
       // Not the folder that was named (deleted and made again), or not one dibs may delete now: left alone.
-      if (now_.dev !== x.dev || now_.ino !== x.ino || refusal(x.path)) continue;
+      if (now_.dev !== x.dev || now_.ino !== x.ino || (x.born && now_.birthtimeMs > 0 && now_.birthtimeMs !== x.born) || refusal(x.path)) continue;
       const size = await du([x.path]);
       const gitdir = worktreeOf(x.path);
       try { await fs.promises.rm(x.path, { recursive: true, force: true }); }
