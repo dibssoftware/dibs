@@ -171,10 +171,14 @@ test('a --pausable job that ignores SIGUSR1 is ended after the grace and put bac
 
 test('a job without --pausable is never asked to step aside for memory', { skip: posixOnly('sleep jobs in sh') }, async t => {
   const h = home(t, { budget: '2G', roomyMemFree: 101, resources: { a: { slots: 1, mem: '1.5G', cpu: 1 }, b: { slots: 1, mem: '1.5G', cpu: 1 } } });
-  const job = bg(t, h, ['run', 'a', '-m', 'a long job', '--', 'sh', '-c', LOOP], { agent: 'solver' });
+  // The machine shows no room: once the solver is measured using next to nothing, the urgent job
+  // may start in the gap between its booking and its use when the room is really there, and in
+  // the full suite that measurement often lands within the 3 seconds this waits.
+  const tight = machine({ memFree: 5 });
+  const job = bg(t, h, ['run', 'a', '-m', 'a long job', '--', 'sh', '-c', LOOP], { agent: 'solver', ...tight });
   await until(() => leaseOf(h, 'solver')?.pgid);
-  const r = sync(h, ['run', 'b', '-p', 'urgent', '-m', 'prod is down', '--max-wait', '3s', '--', 'true'], { agent: 'boss' });
-  assert.equal(r.code, 75);
+  const r = sync(h, ['run', 'b', '-p', 'urgent', '-m', 'prod is down', '--max-wait', '3s', '--', 'true'], { agent: 'boss', ...tight });
+  assert.equal(r.code, 75, r.err);
   assert.ok(leaseOf(h, 'solver'), 'still running');
   assert.ok(!events(h).some(e => e.kind === 'yield'));
   job.kill('SIGTERM');
