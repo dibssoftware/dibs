@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 // helpers first: it points DIBS_HOME at a temp folder before any src module loads.
-import { tmp, sync, bg, until, board, flat } from './helpers.mjs';
+import { tmp, sync, bg, until, board, flat, MACHINE } from './helpers.mjs';
 
 const config = (h, c) => fs.writeFileSync(path.join(h, 'config.json'), JSON.stringify({ cores: 32, ...c }));
 const M = ['-m', 'solve the next batch of hands'];
@@ -55,15 +55,19 @@ test('with nobody else waiting, a session goes past its share', async t => {
 
 test('a session over its share of memory leaves the memory to another session waiting for it', async t => {
   const h = tmp(t);
+  // 4 GB free of 16: under what starting in the gap between the solvers' bookings and their measured
+  // use needs (the job plus 3 GB to spare), so nothing starts there before the line forms (Windows CI
+  // measured them first), and enough for web once a solver ends.
+  const tight = { env: { DIBS_FAKE_MACHINE: JSON.stringify({ ...MACHINE, memFree: 25 }) } };
   config(h, { budget: '4G', resources: { solve: { slots: 8, mem: '1.5G', cpu: 1 }, web: { slots: 2, mem: '2G', cpu: 1 } } });
   const solvers = ['a', 'b'].map(n => gated(t, h, n));
-  for (const s of solvers) bg(t, h, ['run', 'solve', ...M, '--', ...s.cmd], { agent: 'solver' });
+  for (const s of solvers) bg(t, h, ['run', 'solve', ...M, '--', ...s.cmd], { agent: 'solver', ...tight });
   await until(() => board(h).held.length === 2);
   const third = gated(t, h, 'c');
-  bg(t, h, ['run', 'solve', '--wait', ...M, '--', ...third.cmd], { agent: 'solver' });
+  bg(t, h, ['run', 'solve', '--wait', ...M, '--', ...third.cmd], { agent: 'solver', ...tight });
   await until(() => board(h).waiting.length === 1);
   const web = gated(t, h, 'web');
-  bg(t, h, ['run', 'web', '--wait', '-m', 'nightly browser checks', '--', ...web.cmd], { agent: 'web' });
+  bg(t, h, ['run', 'web', '--wait', '-m', 'nightly browser checks', '--', ...web.cmd], { agent: 'web', ...tight });
   await until(() => board(h).waiting.length === 2);
   // 3 GB of 4 handed out: neither fits until a solver ends, and then only one of them does.
   solvers[0].open();
