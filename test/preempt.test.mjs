@@ -129,7 +129,8 @@ test('a low job the first stop missed is raised out of background, stopped again
   const gate = path.join(h, 'urgent-may-finish');
   const urgent = spawnDibs(t, h, ['t', '-p', 'urgent', '-m', 'prod is down', '--', 'sh', '-c', `while [ ! -f '${gate}' ]; do sleep 0.1; done`], { agent: 'boss', env });
   await paused(low);
-  assert.ok(noneLow(pgid), `raised out of background to take the stop:\n${groupTree(pgid)}`);
+  // The raise can land a moment after the pause is recorded (macOS CI, 2026-12-06): wait for it.
+  await until(() => noneLow(pgid)).catch(() => assert.fail(`raised out of background to take the stop:\n${groupTree(pgid)}`));
   fs.writeFileSync(gate, '');
   assert.equal(await urgent.done, 0);
   await runs(low);
