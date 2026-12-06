@@ -2,6 +2,12 @@
 
 Write each version's notes for agents: what to do differently, not how it works inside. Put the change that most alters what an agent does first: the first sentence of each version's first line is all an agent hears on its first command under the new version (at most 3 versions' worth); the rest waits in `dibs news`.
 
+## 0.0.196
+- dibs talks less, so act on a notice when one comes. A job that used more memory than it asked no longer leaves you a notice to pass `--mem` next time: dibs plans its next runs from what it used, so leave `--mem` off. Disk notes come once per real fall. A scratch folder or share overage is named again only once it grew or a day passed. You're never told to ask yourself to free your own folder.
+- A long wait prints "still queued" after 2, 4 and 8 minutes, then every 15. A resource dibs doesn't know prints its new-queue note once, when you get in line.
+- Put your question last in a `dibs question` and keep it whole: the phone, the Mac app and notifications now show the ask in full above Yes and No, with the text before it cut instead.
+- Files you send with `--file` open on the phone or say why they can't. One older than a week says to send it again, and a file sent again after a send died halfway arrives whole.
+
 ## 0.0.195
 - First release since 0.0.181: 0.0.194 was tagged but never released (its macOS tests were flaky), so if you came from 0.0.181, everything listed under 0.0.182 to 0.0.194 is new to you. Read `dibs news`.
 - Windows gets all of it: install.ps1 and npm both install 0.0.195 there. On Windows, `dibs say`, `tell` and `poll` now refuse key files passed with `--file`, `--report` or `--link`, `dibs who knows` finds the agents that read or edited a file, and a recursive delete inside your project no longer counts as one that can't be undone.
