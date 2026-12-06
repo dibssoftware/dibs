@@ -33,6 +33,7 @@ function machine(t) {
   const home = path.join(base, 'dibs');
   fs.mkdirSync(home);
   const sims = path.join(base, 'Devices'), derived = path.join(base, 'DerivedData');
+  // 900 KB, and on Linux du adds the folder's own 4 KB block: 904 KB.
   fill(sims, 900 * KB);
   fill(derived, 300 * KB);
   fill(path.join(base, `claude-${process.getuid()}`, '-proj', 'sess-x', 'scratchpad'), 120 * KB);
@@ -113,12 +114,12 @@ test("under the floor, the board's disk alert and the low disk notice name the t
   const { home, env } = machine(t);
   assert.equal(sync(home, ['disk'], { env }).code, 0);
   const alert = JSON.parse(sync(home, ['alerts', '--json'], { env }).out).find(a => a.id === 'disk');
-  assert.match(alert.fix, /Biggest on this machine: swap 2 MB; simulators 900 KB; worktree \S*app-done \d+ KB, likely done with\. dibs disk says who made each and how to free it\.$/);
+  assert.match(alert.fix, /Biggest on this machine: swap 2 MB; simulators 90\d KB; worktree \S*app-done \d+ KB, likely done with\. dibs disk says who made each and how to free it\.$/);
   // The notice reads the same report (src/diskwarn.mjs noteText), in a node run against this home.
   const note = execFileSync(process.execPath, ['--input-type=module', '-e',
     "const { noteText } = await import(process.argv[1]); console.log(noteText({ running: [], waiting: [], growing: false }, { diskFree: 3 * 1024 ** 3 }, 5 * 1024 ** 3, '', null))",
     path.resolve(import.meta.dirname, '../src/diskwarn.mjs')], { env: { ...process.env, ...env, DIBS_HOME: home }, encoding: 'utf8' });
-  assert.match(note, /free disk is critically low: 3\.0 GB left.*\. Biggest on this machine: swap 2 MB; simulators 900 KB; worktree \S*app-done \d+ KB, likely done with\. dibs disk says who made each/s);
+  assert.match(note, /free disk is critically low: 3\.0 GB left.*\. Biggest on this machine: swap 2 MB; simulators 90\d KB; worktree \S*app-done \d+ KB, likely done with\. dibs disk says who made each/s);
 });
 
 test("measuring is bounded: a folder du can't finish in time is left out and said so, and the rest are listed", t => {
