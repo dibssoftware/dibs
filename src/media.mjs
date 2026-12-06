@@ -62,8 +62,10 @@ const FILE_ID = /^[0-9a-f]{32}$/;
 const LINK_ID = /^[A-Za-z0-9_-]{22}$/;
 
 // Why this path may not leave the Mac, or null.
+// SECRET reads / between folders: a Windows path's backslashes become / first, or C:/Users/x/id_ed25519 written with backslashes went out.
+const fwd = x => String(x).replace(/\\/g, '/');
 function refusal(p, real) {
-  if (SECRET.test(p) || SECRET.test(real) || SECRET.test(`${real}/`)) return `${p} looks like it holds keys or passwords, so dibs won't send it. Send what the reader needs instead (a redacted copy, or the line that matters in the message).`;
+  if (SECRET.test(fwd(p)) || SECRET.test(fwd(real)) || SECRET.test(`${fwd(real)}/`)) return `${p} looks like it holds keys or passwords, so dibs won't send it. Send what the reader needs instead (a redacted copy, or the line that matters in the message).`;
   const home = fs.realpathSync(HOME);
   if (real === home || real.startsWith(home + path.sep)) return `${p} is inside dibs's own folder, which holds its tokens, so dibs won't send it.`;
   return null;
