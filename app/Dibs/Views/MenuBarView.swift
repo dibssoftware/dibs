@@ -200,10 +200,7 @@ struct MenuAsk: View {
             Text("\(Text(store.chatName(item)).foregroundStyle(Palette.ink)) needs your answer")
                 .font(Typeface.headline)
                 .foregroundStyle(Palette.ink2)
-            Text(item.text)
-                .foregroundStyle(Palette.ink)
-                .lineLimit(4)
-                .fixedSize(horizontal: false, vertical: true)
+            AskLines(text: item.text, context: 3, font: Typeface.body)
             if let pick = q?.recommend {
                 Text("Recommends: \(pick)")
                     .font(Typeface.small)

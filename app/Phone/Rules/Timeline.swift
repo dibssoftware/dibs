@@ -197,30 +197,8 @@ enum Timeline {
         return Asked(id: last.id, line: question(last.text))
     }
 
-    // The question a text ends on: its last sentence, the one before it too when the last is only
-    // a "Yes or no?" tag or too short to stand alone ("Ship it?").
-    static func question(_ text: String) -> String {
-        let plain = text.replacingOccurrences(of: "**", with: "").replacingOccurrences(of: "`", with: "")
-        var sentences: [String] = []
-        var cur = ""
-        for (i, c) in zip(plain.indices, plain) {
-            cur.append(c)
-            let next = plain.index(after: i)
-            let ends = c == "\n" || (".!?".contains(c) && (next == plain.endIndex || plain[next].isWhitespace))
-            if ends {
-                let t = cur.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !t.isEmpty { sentences.append(t) }
-                cur = ""
-            }
-        }
-        let rest = cur.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !rest.isEmpty { sentences.append(rest) }
-        guard var line = sentences.popLast() else { return text }
-        let tags = ["yes or no?", "yes or no.", "yes or no", "(yes/no)", "y/n?"]
-        if tags.contains(line.lowercased()), let before = sentences.popLast() { line = before }
-        if line.count < 24, let before = sentences.last, !before.hasSuffix(":") { line = before + " " + line }
-        return line
-    }
+    // The question a text ends on (Ask.split, shared with the Mac app and the Inbox rows).
+    static func question(_ text: String) -> String { Ask.split(text).ask }
 
     // How many lines a text takes in a bubble, near enough.
     static func lines(_ text: String) -> Int {

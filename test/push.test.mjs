@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { HOME, sync } from './helpers.mjs';
 import * as relay from '../src/relay.mjs';
 import * as web from '../src/web.mjs';
-import { pusher, openPush, sealPush, describe } from '../src/push.mjs';
+import { pusher, openPush, sealPush, describe, askOf } from '../src/push.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 vm.runInThisContext(fs.readFileSync(path.join(ROOT, 'web', 'transport.js'), 'utf8'), { filename: 'transport.js' });
@@ -377,4 +377,24 @@ test('a phone paired for a person is theirs from its first connection; a name no
     people('remove', 'sam');
     people('remove', 'jordan');
   }
+});
+
+// w2: a question whose ask came last ("...hard cap $250. Yes or no?") reached the phone cut before
+// the ask, with Yes and No under it.
+test('a long question notification leads with what it asks, so its buttons never sit under text cut before the question', () => {
+  const gpu = 'Solver: the new engine is 22x faster on 3-player rivers, 9x on 3-player turns, only 2x on 4-player. Same answers as before.\n\n'
+    + 'GPU, your call: the plan is 2 cheap GPUs (RTX 4090) at $0.89/hour each for 7 days, about 7,400 spots from real app hands. About $230 total, hard cap $250. '
+    + 'Day 1 is a ~$2 test that stops everything if the answers don\'t match this Mac or it isn\'t 3x faster. Yes or no?';
+  const one = describe([{ kind: 'question', who: 'd5', text: gpu, q: '4', options: ['Yes', 'No'] }]);
+  assert.match(one.body, /^GPU, your call: the plan is 2 cheap GPUs/);
+  assert.match(one.body, /\nSolver: the new engine/);
+  assert.deepEqual(one.options, ['Yes', 'No']);
+  // Short ones read as written; notes aren't questions.
+  assert.equal(describe([{ kind: 'question', who: 'a', text: 'Ship build 214 to the App Store?', q: '5', options: ['Yes', 'No'] }]).body, 'Ship build 214 to the App Store?');
+  assert.match(describe([{ kind: 'note', who: 'a', text: gpu }]).body, /^Solver:/);
+  // Several at once: a long question's line is its ask.
+  const many = describe([{ kind: 'question', who: 'd5', text: 'Done. '.repeat(70) + 'Should I ship build 214 to TestFlight now?', q: '6' }, { kind: 'note', who: 'b', text: 'done' }]);
+  assert.match(many.body, /^d5: Should I ship build 214 to TestFlight now\?/);
+  assert.deepEqual(askOf('Rebuilt it.\n\nShould I merge **phoneui** into main?'), { context: 'Rebuilt it.', ask: 'Should I merge phoneui into main?' });
+  assert.deepEqual(askOf('Tests pass on all three. Ship it?'), { context: '', ask: 'Tests pass on all three. Ship it?' });
 });

@@ -86,12 +86,25 @@ struct QuestionCard: View {
                     .font(Typeface.label).tracking(0.4).textCase(.uppercase)
                     .foregroundStyle(Palette.accent)
             }
-            Text(q.text)
-                .font(Typeface.question)
-                .foregroundStyle(Palette.ink)
-                .lineLimit(compact ? 6 : nil)
-                .fixedSize(horizontal: false, vertical: true)
-                .textSelection(.enabled)
+            if compact {
+                // Cut short, the question it asks still shows whole above its answers (w2).
+                let parts = Ask.split(q.text)
+                if !parts.context.isEmpty {
+                    Text(parts.context)
+                        .font(Typeface.callout).foregroundStyle(Palette.ink2)
+                        .lineLimit(4)
+                }
+                Text(parts.ask)
+                    .font(Typeface.question)
+                    .foregroundStyle(Palette.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text(q.text)
+                    .font(Typeface.question)
+                    .foregroundStyle(Palette.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+            }
             if let needs = q.needsYou, !needs.isEmpty {
                 onlyYou(needs)
             } else if let cantUndo = q.cantUndo, !cantUndo.isEmpty {

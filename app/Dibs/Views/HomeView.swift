@@ -381,12 +381,17 @@ struct NeedBody: View {
                         .monospacedDigit()
                 }
             }
-            Text(need.detail)
-                .font(need.kind == .question && !compact ? Typeface.question : Typeface.body)
-                .foregroundStyle(need.kind == .question || need.kind == .note ? Palette.ink : Palette.ink2)
-                .lineLimit(compact ? 3 : nil)
-                .fixedSize(horizontal: false, vertical: true)
-                .copyable(need.detail)
+            if compact && need.question != nil {
+                AskLines(text: need.detail, context: 2)
+                    .copyable(need.detail)
+            } else {
+                Text(need.detail)
+                    .font(need.kind == .question && !compact ? Typeface.question : Typeface.body)
+                    .foregroundStyle(need.kind == .question || need.kind == .note ? Palette.ink : Palette.ink2)
+                    .lineLimit(compact ? 3 : nil)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .copyable(need.detail)
+            }
             actions
                 .padding(.top, 2)
                 .disabled(store.running.contains(need.question.map { "q-\($0.id)" } ?? need.row?.id ?? ""))

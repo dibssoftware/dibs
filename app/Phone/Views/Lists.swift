@@ -291,8 +291,7 @@ private struct QuestionRow: View {
                         if q.waiting {
                             Text("Stopped until you answer").font(Typeface.footnote.weight(.semibold)).foregroundStyle(Palette.accent)
                         }
-                        Text(q.text).font(Typeface.body).foregroundStyle(Palette.ink)
-                            .lineLimit(4).multilineTextAlignment(.leading)
+                        AskedText(text: q.text, context: 3)
                         if let needs = q.needsYou, !needs.isEmpty {
                             (Text("Only you can: ").fontWeight(.semibold) + Text(needs))
                                 .font(Typeface.callout).foregroundStyle(Palette.ink)
@@ -360,6 +359,9 @@ private struct PendingRow: View {
     let open: () -> Void
     @State private var clearing = false
 
+    // A yes or no question in the note, answered from the row.
+    private var asks: Bool { store.canTalk && item.poll == nil && (Timeline.yesNo(item.text) || item.body.map(Timeline.yesNo) == true) }
+
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
             Tile(text: store.known(item.who))
@@ -373,8 +375,19 @@ private struct PendingRow: View {
                                 .font(Typeface.footnote).foregroundStyle(Palette.ink3)
                         }
                         if item.poll == nil {
-                            Text(item.text).font(Typeface.body).foregroundStyle(Palette.ink).lineLimit(4).multilineTextAlignment(.leading)
-                            if let b = item.body { Text(b).font(Typeface.callout).foregroundStyle(Palette.ink2).lineLimit(3).multilineTextAlignment(.leading) }
+                            // Yes and No below answer the text's last sentence: that sentence shows whole.
+                            if asks && Timeline.yesNo(item.text) {
+                                AskedText(text: item.text, context: 3)
+                            } else {
+                                Text(item.text).font(Typeface.body).foregroundStyle(Palette.ink).lineLimit(4).multilineTextAlignment(.leading)
+                            }
+                            if let b = item.body {
+                                if asks && !Timeline.yesNo(item.text) {
+                                    AskedText(text: b, context: 2, quiet: true)
+                                } else {
+                                    Text(b).font(Typeface.callout).foregroundStyle(Palette.ink2).lineLimit(3).multilineTextAlignment(.leading)
+                                }
+                            }
                         }
                     }
                     .contentShape(.rect)
@@ -383,7 +396,7 @@ private struct PendingRow: View {
                 .accessibilityHint("Opens the agent")
                 if let poll = item.poll {
                     PollCard(poll: poll, asker: item.who, fallbackQuestion: item.text)
-                } else if store.canTalk && (Timeline.yesNo(item.text) || item.body.map(Timeline.yesNo) == true) {
+                } else if asks {
                     // A yes or no question in a note: answered here in one tap, which clears it.
                     HStack(spacing: 8) {
                         ForEach(["Yes", "No"], id: \.self) { r in
@@ -883,5 +896,30 @@ struct AlertFixButton: View {
         acting = true
         if await store.act(a, on: j) { done += 1 }
         acting = false
+    }
+}
+
+// A text whose last sentence is the question its row's buttons answer: what comes before it cut to
+// `context` lines, the question itself never cut (w2: Yes and No showed under a text cut off before
+// its question).
+struct AskedText: View {
+    let text: String
+    var context = 3
+    // A note's body under its summary: smaller and quieter.
+    var quiet = false
+
+    var body: some View {
+        let parts = Ask.split(text)
+        VStack(alignment: .leading, spacing: 4) {
+            if !parts.context.isEmpty {
+                Text(parts.context)
+                    .font(quiet ? Typeface.callout : Typeface.body).foregroundStyle(Palette.ink2)
+                    .lineLimit(context).multilineTextAlignment(.leading)
+            }
+            Text(parts.ask)
+                .font((quiet ? Typeface.callout : Typeface.body).weight(.semibold)).foregroundStyle(Palette.ink)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 }

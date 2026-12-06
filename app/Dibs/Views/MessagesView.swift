@@ -700,13 +700,17 @@ struct AskCard: View {
                 }
             }
             let short = compact && !open
-            Text(item.text)
-                .font(short ? Typeface.lede.weight(.semibold) : Typeface.question.weight(.semibold))
-                .foregroundStyle(Palette.ink)
-                .lineSpacing(2)
-                .lineLimit(short ? 2 : nil)
-                .fixedSize(horizontal: false, vertical: true)
-                .copyable(item.text)
+            if short {
+                AskLines(text: item.text, context: 1, font: Typeface.lede.weight(.semibold))
+                    .copyable(item.text)
+            } else {
+                Text(item.text)
+                    .font(Typeface.question.weight(.semibold))
+                    .foregroundStyle(Palette.ink)
+                    .lineSpacing(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .copyable(item.text)
+            }
             if let why = q?.why, !short {
                 Text(why)
                     .foregroundStyle(Palette.ink2)
@@ -865,5 +869,30 @@ struct SubMark: View {
             .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).stroke(Palette.hairline, lineWidth: 1))
             .fixedSize()
             .accessibilityHidden(true)
+    }
+}
+
+// A question cut short above its answers: what comes before the ask cut to `context` lines, the
+// ask itself whole, so the options never sit under text that stops before the question (w2).
+struct AskLines: View {
+    let text: String
+    var context = 2
+    var font: Font = Typeface.body
+
+    var body: some View {
+        let parts = Ask.split(text)
+        VStack(alignment: .leading, spacing: 2) {
+            if !parts.context.isEmpty {
+                Text(parts.context)
+                    .font(Typeface.body)
+                    .foregroundStyle(Palette.ink2)
+                    .lineLimit(context)
+            }
+            Text(parts.ask)
+                .font(font)
+                .foregroundStyle(Palette.ink)
+                .lineSpacing(2)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 }

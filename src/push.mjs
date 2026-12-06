@@ -67,6 +67,59 @@ const AAD = 'dibs-push-v1';
 const b64u = b => Buffer.from(b).toString('base64url');
 const cut = (s, n) => { const x = String(s ?? '').replace(/\s+/g, ' ').trim(); return x.length > n ? `${x.slice(0, n - 3)}...` : x; };
 
+// A collapsed notification shows about this much of its body. A question longer than that is cut
+// before its ask, which an agent writing in its own words puts last ("...hard cap $250. Yes or no?"):
+// w2, Yes and No under a question nobody could see. So a long question's body leads with the ask.
+const ASK_FIRST = 150;
+const ASK_TAGS = new Set(['yes or no?', 'yes or no.', 'yes or no', '(yes/no)', 'y/n?']);
+// Shorter than this, a last sentence ("Ship it?") doesn't stand alone.
+const ASK_ALONE = 24;
+// A last paragraph up to this long is the ask whole: about four lines on a phone.
+const ASK_PARAGRAPH = 320;
+
+// { context, ask }: a text's last paragraph when that's short, else its last sentence (the one
+// before too when the last is a "Yes or no?" tag or too short to stand alone), and what comes before it. The phone and Mac apps split the same way
+// (app/Dibs/Models/Ask.swift).
+export function askOf(text) {
+  const plain = String(text ?? '').replace(/\*\*|`/g, '');
+  const sentences = [];
+  let start = 0;
+  for (let i = 0; i < plain.length; i++) {
+    const c = plain[i];
+    if (c === '\n' || ('.!?'.includes(c) && (i + 1 === plain.length || /\s/.test(plain[i + 1])))) {
+      const t = plain.slice(start, i + 1).trim();
+      if (t) sentences.push({ start, text: t });
+      start = i + 1;
+    }
+  }
+  const rest = plain.slice(start).trim();
+  if (rest) sentences.push({ start, text: rest });
+  if (!sentences.length) return { context: '', ask: plain.trim() };
+  // A short last paragraph is the ask whole, less a "Yes or no?" tag at its end.
+  const para = plain.trimEnd().lastIndexOf('\n\n');
+  const mine = sentences.filter(x => x.start >= (para < 0 ? 0 : para + 2));
+  if (mine.length > 1 && ASK_TAGS.has(mine.at(-1).text.toLowerCase())) mine.pop();
+  const whole = mine.map(x => x.text).join(' ');
+  if (mine.length && whole.length <= ASK_PARAGRAPH) return { context: plain.slice(0, mine[0].start).trim(), ask: whole };
+  let last = sentences.pop();
+  if (ASK_TAGS.has(last.text.toLowerCase()) && sentences.length) last = sentences.pop();
+  if (last.text.length < ASK_ALONE && sentences.length && !sentences.at(-1).text.endsWith(':')) {
+    const before = sentences.pop();
+    last = { start: before.start, text: `${before.text} ${last.text}` };
+  }
+  return { context: plain.slice(0, last.start).trim(), ask: last.text };
+}
+
+// A question's body: as written when it's short, else its ask first, then what came before it.
+const askBody = (text, n) => {
+  const x = String(text ?? '').replace(/\s+/g, ' ').trim();
+  if (x.length <= ASK_FIRST) return cut(x, n);
+  const { context, ask } = askOf(text);
+  const first = cut(ask, n);
+  return context && first.length < n - 10 ? `${first}\n${cut(context, n - first.length - 1)}` : first;
+};
+const ASKING = new Set(['question', 'needs']);
+
 // AES-256-GCM under the phone's push key, the machine and device ids as associated data, so a box
 // opens only on the phone it was sealed for, as from this Mac. iv (12) || ciphertext || tag (16).
 export function sealPush(key, mid, did, obj) {
@@ -161,14 +214,14 @@ const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 export function describe(items) {
   if (items.length === 1) {
     const [x] = items;
-    return { v: 1, kind: x.kind, title: cut(TITLES[x.kind](x.who, x), TITLE_MAX), body: cut(x.text, BODY_MAX), ...(x.auto && { auto: true }),
+    return { v: 1, kind: x.kind, title: cut(TITLES[x.kind](x.who, x), TITLE_MAX), body: ASKING.has(x.kind) ? askBody(x.text, BODY_MAX) : cut(x.text, BODY_MAX), ...(x.auto && { auto: true }),
       ...(x.q && { q: x.q }), ...(x.thread && { thread: x.thread }), ...(x.options && x.kind === 'question' && { options: x.options.slice(0, 4).map(o => cut(o, 40)) }) };
   }
   const count = k => items.filter(x => x.kind === k).length;
   const qs = items.filter(x => x.q).length, notes = count('note'), done = count('done'), stuck = count('stuck'), shipped = count('shipped');
   const rest = items.length - qs - notes - done - stuck - shipped;
   const title = [stuck && `${stuck} stuck`, qs && plural(qs, 'question'), notes && plural(notes, 'note'), done && `${done} finished`, shipped && `${shipped} shipped`, rest && plural(rest, 'other thing')].filter(Boolean).join(', ');
-  const lines = items.slice(0, LINES).map(x => cut(`${x.who}: ${x.text}`, LINE_MAX));
+  const lines = items.slice(0, LINES).map(x => cut(`${x.who}: ${ASKING.has(x.kind) && x.text?.length > LINE_MAX ? askOf(x.text).ask : x.text}`, LINE_MAX));
   if (items.length > LINES) lines.push(`and ${items.length - LINES} more`);
   const threads = [...new Set(items.map(x => x.thread).filter(Boolean))];
   return { v: 1, kind: 'many', title, body: lines.join('\n'), n: items.length,
