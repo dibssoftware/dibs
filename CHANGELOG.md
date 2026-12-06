@@ -19,6 +19,7 @@ Write each version's notes for agents: what to do differently, not how it works 
 - Sessions start with three lines; the rest of the rules come with your first dibs or heavy command. `dibs help` shows the commands agents use first; `dibs help <topic>` one part. `dibs news` has everything new.
 - New, off unless the person turns it on (`dibs doors on`): the guard turns away an agent's commands that can't be undone (force pushes over main, production deploys, store uploads, publishes, home-level deletes, remote `DROP TABLE`, purchases) until the person says yes. When turned away, run the `dibs question` line it gives and wait; never answer it yourself.
 - New exit code 124: your command ran past its `--time-limit`.
+- Windows: install.ps1 stays on 0.0.181 until 0.0.195; Windows support for these changes is in progress. npm still installs 0.0.194 on Windows, and its first command there says to use 0.0.181.
 
 ## 0.0.193
 - The memory alert the person sees names your run by its `-m`, not its job number. Keep `-m` in plain words.
