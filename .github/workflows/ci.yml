@@ -78,5 +78,5 @@ jobs:
             node --test test/install.test.mjs
             DIBS_SOURCE=$HOME/dibs sh install.sh
             export DIBS_HOME=$(mktemp -d)
-            ~/.local/bin/dibs run test -m "wsl check" -- echo hi from wsl
+            ~/.local/bin/dibs run test -m "check that dibs runs a job under WSL" -- echo hi from wsl
           '
