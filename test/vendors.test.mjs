@@ -5,6 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
@@ -12,6 +13,11 @@ import { pathToFileURL } from 'node:url';
 import { tmp, env, sync, BIN, HOOK, PERSON, posixOnly } from './helpers.mjs';
 
 const TALK = path.join(path.dirname(BIN), '..', 'src', 'talk.mjs');
+// The guard names `dibs` as agents type it only when a dibs is on PATH (src/guard.mjs dibsCommand),
+// else this copy's full path. CI runners have none installed, so a stand-in goes first on PATH.
+const ON_PATH = fs.mkdtempSync(path.join(os.tmpdir(), 'dibs-onpath-'));
+fs.writeFileSync(path.join(ON_PATH, 'dibs'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+process.env.PATH = ON_PATH + path.delimiter + process.env.PATH;
 
 // The hook as each tool runs it: its JSON on stdin, as an agent called agent.
 function hook(home, input, agent = 'codex-a', extra = {}) {
