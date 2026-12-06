@@ -8,6 +8,7 @@ import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { BIN, tmp, env, sync, track, until, posixFile } from './helpers.mjs';
 import { declarationProblem, MIN_WORDS } from '../src/declare.mjs';
+import { quoted } from '../src/style.mjs';
 import { runArgs as workerArgs } from '../src/worker.mjs';
 import { runArgs as laterArgs } from '../src/later.mjs';
 
@@ -21,7 +22,8 @@ test('a run without -m is refused with exit 2 before it gets in line, and shows 
   assert.ok(!fs.existsSync(ran), 'nothing ran');
   assert.equal(state(home).queue.length, 0, 'nothing got in line');
   assert.match(r.err, /dibs run needs -m with plain words saying what this does and why/);
-  assert.ok(r.err.includes(`  dibs run test -p low -m "..." -- touch ${ran}\n`), r.err);
+  // The path as dibs quotes it for a shell: a Windows path's backslashes come in quotes.
+  assert.ok(r.err.includes(`  dibs run test -p low -m "..." -- touch ${quoted([ran])}\n`), r.err);
   assert.match(r.err, /Like -m "run the login tests after fixing the redirect", not -m "npm test"/);
 });
 
@@ -32,7 +34,7 @@ test('words that only repeat the command, too few words, shell, or the placehold
     const r = sync(home, ['run', 'test', '-m', words, '--', 'touch', ran]);
     assert.equal(r.code, 2, words);
     assert.match(r.err, why, words);
-    assert.ok(r.err.includes(`dibs run test -m "..." -- touch ${ran}`), 'the -m it had is replaced, not kept');
+    assert.ok(r.err.includes(`dibs run test -m "..." -- touch ${quoted([ran])}`), 'the -m it had is replaced, not kept');
   }
   assert.ok(!fs.existsSync(ran));
 });
