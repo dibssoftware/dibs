@@ -47,7 +47,14 @@ DIST="${DIBS_DIST:-app/dist}"
 [ -z "$(git status --porcelain)" ] || fail "the checkout has uncommitted changes, so the tarball wouldn't match the tag. Commit or stash first."
 [ "$(git rev-parse HEAD)" = "$(git rev-parse "$TAG^{commit}" 2>/dev/null)" ] || fail "HEAD isn't the tag $TAG. Tag the release (git tag $TAG) or check it out first."
 grep -q "^DEFAULT_VERSION=\"$TAG\"$" install.sh || fail "install.sh's DEFAULT_VERSION isn't $TAG"
-grep -q "^  \$DefaultVersion = '$TAG'$" install.ps1 || fail "install.ps1's \$DefaultVersion isn't $TAG"
+# install.ps1 follows the release, or stays pinned to an older one whose sum is written in it
+# (0.0.194 left Windows on 0.0.181): then dibs.cc's install.ps1 is left as it is.
+PS1_VERSION=$(sed -n "s/^  \$DefaultVersion = '\(v[0-9.]*\)'$/\1/p" install.ps1)
+[ -n "$PS1_VERSION" ] || fail "no \$DefaultVersion in install.ps1"
+PS1=""
+if [ "$PS1_VERSION" = "$TAG" ]; then PS1=1
+else grep -q "^  \$DefaultSha256 = '[0-9a-f]\{64\}'$" install.ps1 || fail "install.ps1 is pinned to $PS1_VERSION but has no sum for it in \$DefaultSha256"
+fi
 # Everything public is written as the project, never as a person's own address.
 prev=$(git describe --tags --abbrev=0 "$TAG^" 2>/dev/null || true)
 others=$(git log --format='%an <%ae>%n%cn <%ce>' ${prev:+"$prev.."}"$TAG" | sort -u | grep -vx 'dibs maintainers <licensing@dibs.cc>' || true)
@@ -64,8 +71,15 @@ sum=$(shasum -a 256 "$out/$tarball" | cut -d' ' -f1)
 printf '%s  %s\n' "$sum" "$tarball" > "$out/$tarball.sha256"
 sed "s/^DEFAULT_SHA256=\"\"$/DEFAULT_SHA256=\"$sum\"/" install.sh > "$out/install.sh"
 grep -q "^DEFAULT_SHA256=\"$sum\"$" "$out/install.sh" || fail "couldn't write the sum into install.sh (is DEFAULT_SHA256=\"\" still in it?)"
-sed "s/^  \$DefaultSha256 = ''$/  \$DefaultSha256 = '$sum'/" install.ps1 > "$out/install.ps1"
-grep -q "^  \$DefaultSha256 = '$sum'$" "$out/install.ps1" || fail "couldn't write the sum into install.ps1 (is \$DefaultSha256 = '' still in it?)"
+if [ -n "$PS1" ]; then
+  sed "s/^  \$DefaultSha256 = ''$/  \$DefaultSha256 = '$sum'/" install.ps1 > "$out/install.ps1"
+  grep -q "^  \$DefaultSha256 = '$sum'$" "$out/install.ps1" || fail "couldn't write the sum into install.ps1 (is \$DefaultSha256 = '' still in it?)"
+else
+  pinned=$(sed -n "s/^  \$DefaultSha256 = '\([0-9a-f]*\)'$/\1/p" install.ps1)
+  served=$(curl -fsSL "$SITE/releases/dibs-$PS1_VERSION.tar.gz.sha256" | cut -d' ' -f1) || fail "$SITE/releases/dibs-$PS1_VERSION.tar.gz.sha256 doesn't download"
+  [ "$pinned" = "$served" ] || fail "install.ps1's pinned sum isn't the one $SITE serves for $PS1_VERSION"
+  say "install.ps1 stays on $PS1_VERSION"
+fi
 say "dibs $TAG: $tarball, sha256 $sum"
 
 if [ -n "$MAC" ]; then
@@ -83,8 +97,10 @@ put "releases/$tarball" "$out/$tarball" application/gzip
 put "releases/$tarball.sha256" "$out/$tarball.sha256" text/plain
 put "releases/install-$TAG.sh" "$out/install.sh" text/plain
 put install.sh "$out/install.sh" text/plain
-put "releases/install-$TAG.ps1" "$out/install.ps1" text/plain
-put install.ps1 "$out/install.ps1" text/plain
+if [ -n "$PS1" ]; then
+  put "releases/install-$TAG.ps1" "$out/install.ps1" text/plain
+  put install.ps1 "$out/install.ps1" text/plain
+fi
 if [ -n "$MAC" ]; then
   put "mac/dibs-$VERSION.dmg" "$dmg" application/x-apple-diskimage
   put mac/latest.json "$DIST/latest.json" application/json
@@ -100,8 +116,13 @@ check() { # url, local file
 check "$SITE/releases/$tarball" "$out/$tarball"
 check "$SITE/releases/$tarball.sha256" "$out/$tarball.sha256"
 check "$SITE/install.sh" "$out/install.sh"
-check "$SITE/releases/install-$TAG.ps1" "$out/install.ps1"
-check "$SITE/install.ps1" "$out/install.ps1"
+if [ -n "$PS1" ]; then
+  check "$SITE/releases/install-$TAG.ps1" "$out/install.ps1"
+  check "$SITE/install.ps1" "$out/install.ps1"
+else
+  curl -fsSL "$SITE/install.ps1" | grep -q "^  \$DefaultVersion = '$PS1_VERSION'" || fail "$SITE/install.ps1 isn't on $PS1_VERSION"
+  say "checked $SITE/install.ps1 is still $PS1_VERSION"
+fi
 if [ -n "$MAC" ]; then
   check "$SITE/mac/dibs-$VERSION.dmg" "$dmg"
   check "$SITE/mac/latest.json" "$DIST/latest.json"

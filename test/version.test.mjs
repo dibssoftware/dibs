@@ -17,7 +17,6 @@ test('the version is the same in every file a release bumps, and the CHANGELOG s
     '.claude-plugin/plugin.json version': JSON.parse(read('.claude-plugin/plugin.json')).version,
     'package.json version': JSON.parse(read('package.json')).version,
     'install.sh DEFAULT_VERSION': found(/^DEFAULT_VERSION="v([\d.]+)"/m, read('install.sh')),
-    'install.ps1 $DefaultVersion': found(/^\s*\$DefaultVersion = 'v([\d.]+)'/m, read('install.ps1')),
     'README.md install link': found(/raw\.githubusercontent\.com\/[^/]+\/dibs\/v([\d.]+)\/install\.sh/, read('README.md')),
     'app/project.yml MARKETING_VERSION': found(/MARKETING_VERSION: "([\d.]+)"/, read('app/project.yml')),
     'CHANGELOG.md top section': found(/^## ([\d.]+)$/m, read('CHANGELOG.md')),
@@ -28,6 +27,12 @@ test('the version is the same in every file a release bumps, and the CHANGELOG s
   for (const [i, v] of pbx.entries()) places[`app/Dibs.xcodeproj/project.pbxproj MARKETING_VERSION #${i + 1} (run xcodegen in app/)`] = v;
   const wrong = Object.entries(places).filter(([, v]) => v !== VERSION).map(([where, v]) => `${where}: ${v ?? 'not found'}`);
   assert.deepEqual(wrong, [], `src/version.mjs says ${VERSION}, but:\n  ${wrong.join('\n  ')}`);
+  // install.ps1 follows the release, or stays pinned to an older one with that one's sum written in
+  // (Windows stayed on 0.0.181 while 0.0.194's Windows tests failed).
+  const ps1 = read('install.ps1');
+  const v = found(/^\s*\$DefaultVersion = 'v([\d.]+)'/m, ps1), sum = found(/^\s*\$DefaultSha256 = '([0-9a-f]*)'/m, ps1);
+  if (v === VERSION) assert.equal(sum, '', 'release.sh writes the sum into install.ps1: leave $DefaultSha256 empty');
+  else assert.match(sum ?? '', /^[0-9a-f]{64}$/, `install.ps1 says v${v}, not ${VERSION}: pinned to an older release, it needs that release's sum in $DefaultSha256`);
 });
 
 
