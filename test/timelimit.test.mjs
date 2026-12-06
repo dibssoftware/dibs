@@ -28,7 +28,7 @@ const waiting = (h, who) => board(h).waiting.find(q => q.who === who && q.pid);
 const THIN = path.join(path.dirname(BIN), '..', 'src', 'thin.sh');
 const hasTimeout = spawnSync('sh', ['-c', 'command -v timeout'], { encoding: 'utf8' }).status === 0;
 
-test('a wait ended by SIGTERM says the command never ran, what was ahead, and the line to rerun, and keeps its place', async t => {
+test('a wait ended by SIGTERM says the command never ran, what was ahead, and the line to rerun, and keeps its place', { skip: posixOnly("Windows has no SIGTERM to catch: kill ends the process outright") }, async t => {
   const h = home(t);
   const first = blocker(t, h);
   await until(() => held(h, 'first'));
@@ -92,7 +92,7 @@ test('--time-limit counts from the start: a job that waited longer than its limi
   assert.match(bad.err, /dibs run has no --timeout\. --time-limit 1h ends the command an hour after it starts/);
 });
 
-test('dibs run under timeout(1) warns when it has to wait, and names the --time-limit to use', { skip: !hasTimeout && 'needs timeout(1) on PATH' }, async t => {
+test('dibs run under timeout(1) warns when it has to wait, and names the --time-limit to use', { skip: posixOnly("Windows' timeout.exe only waits; it isn't timeout(1)") || (!hasTimeout && 'needs timeout(1) on PATH') }, async t => {
   const h = home(t);
   blocker(t, h);
   await until(() => held(h, 'first'));
