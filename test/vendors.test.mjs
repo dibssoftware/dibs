@@ -13,6 +13,8 @@ import { pathToFileURL } from 'node:url';
 import { tmp, env, sync, BIN, HOOK, PERSON, posixOnly } from './helpers.mjs';
 
 const TALK = path.join(path.dirname(BIN), '..', 'src', 'talk.mjs');
+// OpenCode's project folder: a real one on every system (/tmp isn't a folder on Windows).
+const PROJECT_DIR = os.tmpdir();
 // The guard names `dibs` as agents type it only when a dibs is on PATH (src/guard.mjs dibsCommand),
 // else this copy's full path. CI runners have none installed, so a stand-in goes first on PATH.
 const ON_PATH = fs.mkdtempSync(path.join(os.tmpdir(), 'dibs-onpath-'));
@@ -56,9 +58,11 @@ function notice(home, who, text) {
 // agent leased inside it.
 const FIXTURES = path.join(path.dirname(BIN), '..', 'test', 'fixtures', 'vendors');
 function fixture(name, { work = '/w', leased = `${work}/leased`, ...over } = {}) {
+  // Written into JSON text, so escaped as JSON: a Windows path's backslashes broke the parse.
+  const esc = p => JSON.stringify(p).slice(1, -1);
   const text = fs.readFileSync(path.join(FIXTURES, `${name}.json`), 'utf8')
-    .replace(/\/private\/tmp\/dibs-vendors-live\/[^/"]+\/(work\/)?leased/g, leased)
-    .replace(/\/private\/tmp\/dibs-vendors-live\/[^/"]+\/work/g, work);
+    .replace(/\/private\/tmp\/dibs-vendors-live\/[^/"]+\/(work\/)?leased/g, () => esc(leased))
+    .replace(/\/private\/tmp\/dibs-vendors-live\/[^/"]+\/work/g, () => esc(work));
   return { ...JSON.parse(text), ...over };
 }
 const withCommand = (input, command) => ({ ...input, tool_input: { ...input.tool_input, command } });
@@ -246,7 +250,7 @@ async function plugin(t, home) {
 test('OpenCode: the plugin turns a heavy bash call away by throwing, the way OpenCode blocks a tool', async t => {
   const home = tmp(t);
   const p = await plugin(t, home);
-  const v1 = await p.server({ directory: '/tmp' });
+  const v1 = await p.server({ directory: PROJECT_DIR });
   await assert.rejects(v1['tool.execute.before']({ tool: 'bash', sessionID: 's', callID: 'c' }, { args: { command: 'npm test' } }),
     /dibs run test -m '<what this does and why, in plain words>' -- npm test/);
   const quick = { args: { command: 'git status' } };
@@ -265,7 +269,7 @@ test('OpenCode: the plugin turns a heavy bash call away by throwing, the way Ope
 // OpenCode 2's hooks as setup() registers them.
 async function v2(p) {
   const hooks = {};
-  await p.setup({ location: { directory: '/tmp' }, tool: { hook: async (n, f) => { hooks[n] = f; } }, session: { hook: async (n, f) => { hooks[`session.${n}`] = f; } } });
+  await p.setup({ location: { directory: PROJECT_DIR }, tool: { hook: async (n, f) => { hooks[n] = f; } }, session: { hook: async (n, f) => { hooks[`session.${n}`] = f; } } });
   return hooks;
 }
 
@@ -295,7 +299,7 @@ test('OpenCode 1: rewrite "always" no longer changes the args, the call is refus
   const { home, dir } = leased(t);
   config(home, { rewrite: 'always' });
   const p = await plugin(t, home);
-  const v1 = await p.server({ directory: '/tmp' });
+  const v1 = await p.server({ directory: PROJECT_DIR });
   const out = { args: { command: 'npx jest', description: 'tests' } };
   await assert.rejects(v1['tool.execute.before']({ tool: 'bash', sessionID: 's', callID: 'c' }, out), /dibs run test -m '<what this does and why, in plain words>' -- npx jest/);
   assert.deepEqual(out.args, { command: 'npx jest', description: 'tests' });
@@ -324,7 +328,7 @@ test('dibs guard install --for writes each tool\'s own hooks file, keeps what el
   const i = cli('install', '--for', 'codex,gemini,cursor,opencode');
   assert.equal(i.code, 0, i.err);
   assert.match(i.out, /for Codex: installed in .*codex-hooks\.json\. Codex runs it once you trust it: open \/hooks/);
-  assert.match(i.out, /for OpenCode: installed in .*opencode-plugins\/dibs\.js/);
+  assert.match(i.out, /for OpenCode: installed in .*opencode-plugins[\\/]dibs\.js/);
 
   const c = JSON.parse(fs.readFileSync(files.codex, 'utf8'));
   assert.equal(c.hooks.PreToolUse[0].matcher, 'Bash|apply_patch|Edit|Write');
