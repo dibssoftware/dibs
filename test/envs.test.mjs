@@ -15,6 +15,8 @@ const ENVS = { envs: { staging: { about: 'https://staging.example.com' }, prod: 
 function project(t, envs = ENVS) {
   const d = gitProject(t, { '.dibs.json': JSON.stringify(envs) });
   execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'one'], { cwd: d });
+  // main whatever git's default branch is: a CI runner's git still says master.
+  execFileSync('git', ['branch', '-M', 'main'], { cwd: d });
   return d;
 }
 const envOf = (h, cwd, name) => JSON.parse(sync(h, ['env', name, '--json'], { cwd }).out).envs[0];
