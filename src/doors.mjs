@@ -258,9 +258,13 @@ function dibsDoors(a, ctx) {
 // A home-level folder, the home folder itself, /, or a top-level folder: what one rm -r takes with it.
 // System temp folders are where scratch lives, and are left alone.
 const TEMP_TOP = new Set(['tmp', 'var', 'private']);
+// A path with / between folders and no drive letter: on Windows a path with backslashes split on /
+// was one part, so every recursive delete read as one of a top-level folder.
+const posixy = p => p.replace(/\\/g, '/').replace(/^[A-Za-z]:(?=\/)/, '');
 function sweeping(abs) {
-  const home = os.homedir();
-  if (abs === home || path.dirname(abs) === home) return true;
+  abs = posixy(abs);
+  const home = posixy(os.homedir());
+  if (abs === home || path.posix.dirname(abs) === home) return true;
   const parts = abs.split('/').filter(Boolean);
   return parts.length <= 1 || (parts.length === 2 && !TEMP_TOP.has(parts[0]));
 }
@@ -279,7 +283,7 @@ function rmDoors(a, ctx) {
     if (p == null) continue;   // a $VARIABLE: src/files.mjs tmpGuard looks at those
     const e = expand(p);
     if (!path.isAbsolute(e) && !ctx.dir) continue;
-    const abs = path.resolve(ctx.dir || '/', e).replace(/\/\*$/, '/x');   // dir/* takes everything in dir
+    const abs = posixy(path.resolve(ctx.dir || '/', e)).replace(/\/\*$/, '/x');   // dir/* takes everything in dir
     if (sweeping(abs)) return [{ kind: 'delete', what: `a recursive delete of ${p}` }];
   }
   return [];
