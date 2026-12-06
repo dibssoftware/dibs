@@ -576,6 +576,9 @@ async function npmNotes() {
   try {
     const notes = await lazy('notes');
     if (!notes.stale()) return;
+    // 0.0.194 only: its Windows tests fail, so dibs.cc's install.ps1 stays on 0.0.181. Take this out in 0.0.195.
+    if (process.platform === 'win32' && VERSION === '0.0.194')
+      process.stderr.write('dibs: 0.0.194 is not tested on Windows yet. On Windows, use 0.0.181 until 0.0.195: npm i -g @dibssoftware/dibs@0.0.181\n');
     for (const f of notes.write()) process.stderr.write(`dibs: wrote ${f}\n`);
   } catch (e) { process.stderr.write(`dibs: couldn't write dibs.md or the agents' notes (${e.message}). dibs init tries again\n`); }
 }
