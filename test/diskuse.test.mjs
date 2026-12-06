@@ -51,7 +51,9 @@ test("an agent hears when its session fills more than its share, once each time 
   session('sess-small', b.pid, 'web-app');
   const big = path.join(root, 'sess-big', 'scratchpad');
   fill(big, 500 * KB);
-  fill(path.join(root, 'sess-small'), 1 * KB);
+  // An empty file: with blocks of 4 KB a 1 KB file and its folder read 8 KB on Linux, past the 5 KB
+  // (0.05 "GB" here) a session needs to be listed.
+  fill(path.join(root, 'sess-small'), 0);
   const cfg = { minDisk: '5G' };
   const m = { diskFree: 4.4 * G };
   const t0 = Date.now() - 40 * 6e4;
