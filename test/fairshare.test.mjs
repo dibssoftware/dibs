@@ -85,6 +85,9 @@ test('a scheduled dibs later job counts as its own session, not its scheduler\'s
   const r = sync(h, ['later', 'heavy', '--in', '1s', '-m', 'nightly browser checks', '--', ...nightly.cmd], { agent: 'solver' });
   assert.equal(r.code, 0, r.err);
   await until(() => board(h).waiting.length === 2);
+  // The order settles on the next pass after the later job gets in line: a board read straight
+  // after can still show the old order (macOS CI, 2026-12-06).
+  await until(() => /later l1/.test(board(h).waiting[0]?.label || ''), 15000).catch(() => {});
   assert.match(board(h).waiting[0].label, /later l1/, "the solver's own later job goes before the solver's next one");
   solvers[0].open();
   await until(() => nightly.ran());
