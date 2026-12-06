@@ -129,17 +129,23 @@ struct DownloadTests {
         #expect(liar.asked.count == 2)
     }
 
-    @Test("a file gone from the Mac fails at once, without waiting through retries")
+    // w2: a PDF a week old read "Moved or deleted on the Mac", though dibs had kept a copy it then let go.
+    @Test("a kept file the Mac no longer has fails at once, in the Mac's words; a live one is gone")
     func goneIsFinal() async throws {
-        let to = dest()
         let asked = Count()
-        await #expect(throws: Download.Failure.gone) {
-            try await Download.run(to: to, size: 1000, resume: true, get: { _ in
+        let week = "dibs keeps a sent file for a week, and this one is older than that or was never sent. Ask the agent to send it again."
+        await #expect(throws: Download.Failure.said(week)) {
+            try await Download.run(to: self.dest(), size: 1000, resume: true, get: { _ in
                 asked.n += 1
-                return Download.Answer(status: 404, json: Data(#"{"error":"no such file"}"#.utf8))
+                return Download.Answer(status: 404, json: try JSONSerialization.data(withJSONObject: ["error": week]))
             }, wait: self.noWait)
         }
         #expect(asked.n == 1)
+        await #expect(throws: Download.Failure.gone) {
+            try await Download.run(to: self.dest(), size: 1000, resume: false, get: { _ in
+                Download.Answer(status: 404, json: Data(#"{"error":"that file is gone from this Mac"}"#.utf8))
+            }, wait: self.noWait)
+        }
     }
 
     @Test("an empty file opens: the Mac has no range to give, and says its size is 0")

@@ -805,7 +805,7 @@ export async function api({ method = 'GET', path: where = '/', body = null, sess
       const found = typeof a.file === 'string' ? fileOf(a.file) : typeof a.link === 'string' ? linkOf(a.link, typeof a.path === 'string' ? a.path : '') : bad('reveal a file id (file) or a link id (link, path)');
       if (found?.refused) return { status: 403, json: { error: found.refused } };
       const where = found?.file || (found?.dir && path.join(found.dir.root, found.dir.path));
-      if (!where) return { status: 404, json: { error: 'no such file: it was never sent, or it is more than a week old' } };
+      if (!where) return { status: 404, json: { error: 'dibs keeps a sent file for a week, and this one is older than that or was never sent. Ask the agent to send it again.' } };
       const [cmd, ...pre] = process.env.DIBS_REVEAL ? [process.env.DIBS_REVEAL] : process.platform === 'darwin' ? ['open', '-R'] : ['xdg-open'];
       const args = process.platform === 'darwin' || process.env.DIBS_REVEAL ? [...pre, where] : [path.dirname(where)];
       await new Promise(done => execFile(cmd, args, { timeout: 5000 }, () => done()));
@@ -885,7 +885,7 @@ export async function api({ method = 'GET', path: where = '/', body = null, sess
 // range asked for. Through the relay, whose frames carry JSON: the bytes as base64, at most
 // RELAY_CHUNK at a time, and next says the range to ask for after these.
 function bytesOf(found, spec, remote) {
-  if (!found?.file) return { status: 404, json: { error: 'no such file: it was never sent, or it is more than a week old' } };
+  if (!found?.file) return { status: 404, json: { error: 'dibs keeps a sent file for a week, and this one is older than that or was never sent. Ask the agent to send it again.' } };
   const { file, meta } = found;
   let size;
   try { size = fs.statSync(file).size; } catch { return { status: 404, json: { error: 'that file is gone from this Mac' } }; }

@@ -322,3 +322,26 @@ test('with several people, a vote reaches the asker under the name of the person
   const heard = sync(home, ['why'], agent('alice')).err;
   assert.match(heard, /Unsigned message from this Mac, said to be from jordan \(a person[^)]*\): \(a vote on your poll p1, "which color\?"\) jordan chose red\./);
 });
+
+// w2: files that wouldn't open on the phone. A send that died mid-write leaves part of the bytes in
+// a .tmp; the same file sent again under another name was hard-linked to that part.
+test('a file sent again after a send died mid-write: the person gets every byte, not the part the first send left', async t => {
+  const home = tmp(t, 'media');
+  const d = tmp(t, 'media-src');
+  const bytes = Buffer.from('%PDF-1.4 ' + 'x'.repeat(5000));
+  fs.writeFileSync(path.join(d, 'plan.pdf'), bytes);
+  const crypto = await import('node:crypto');
+  const id = crypto.createHash('sha256').update(bytes).digest('hex').slice(0, 32);
+  fs.mkdirSync(path.join(home, 'media', id), { recursive: true });
+  fs.writeFileSync(path.join(home, 'media', id, 'old-plan.pdf.4242.tmp'), bytes.subarray(0, 100));
+  assert.equal(sync(home, ['say', 'the plan again', '--file', path.join(d, 'plan.pdf')], agent('alice')).code, 0);
+  const a = said(home).find(x => x.text === 'the plan again').attachments[0];
+  assert.equal(a.id, id);
+  const get = await server(t, home);
+  const r = await get(`/api/file/${a.id}`);
+  assert.equal(r.status, 200);
+  assert.equal(Buffer.from(await r.arrayBuffer()).length, bytes.length);
+  const gone = await get('/api/file/0123456789abcdef0123456789abcdef');
+  assert.equal(gone.status, 404);
+  assert.match((await gone.json()).error, /keeps a sent file for a week.*send it again/);
+});

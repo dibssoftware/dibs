@@ -90,7 +90,11 @@ enum Download {
                 do {
                     let r = try await get(range(from: got, size: size, chunk: chunk))
                     switch r.status {
-                    case 404: throw Failure.gone
+                    case 404:
+                        // A kept file never moves: the Mac says why it's missing (over a week old,
+                        // say). Before build 17 every 404 read "Moved or deleted on the Mac" (w2).
+                        if resume, let p = try? JSONDecoder().decode(Piece.self, from: r.json), let e = p.error, !e.isEmpty { throw Failure.said(e) }
+                        throw Failure.gone
                     case 403: throw Failure.refused
                     case 200, 206:
                         if let p = try? JSONDecoder().decode(Piece.self, from: r.json), let d = bytes(p, from: got) {

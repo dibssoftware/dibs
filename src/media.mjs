@@ -94,7 +94,8 @@ function keep(p, as) {
   if (!had && stored() + data.length > MAX_STORE) die(`dibs keeps at most ${sized(MAX_STORE)} of attachments, and this would pass it. Older ones go after a week; share this one live with --link ${p}. Nothing was sent.`);
   fs.mkdirSync(dir, { recursive: true });
   if (!fs.existsSync(file)) {
-    const other = fs.readdirSync(dir)[0];
+    // Never a .tmp: a send that died mid-write leaves part of the bytes under that name.
+    const other = fs.readdirSync(dir).find(n => !n.endsWith('.tmp'));
     if (other) fs.linkSync(path.join(dir, other), file);
     else { const tmp = `${file}.${process.pid}.tmp`; fs.writeFileSync(tmp, data); fs.renameSync(tmp, file); }
   }
