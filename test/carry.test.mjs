@@ -8,14 +8,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync, execFileSync } from 'node:child_process';
 // helpers first: it points DIBS_HOME at a temp folder before any src module loads.
-import { tmp, env, sync, bg, until, board, gitProject, HOOK } from './helpers.mjs';
+import { tmp, env, sync, bg, until, board, gitProject, HOOK, shPid } from './helpers.mjs';
 
 const owner = { env: { DIBS_OWNER: '1' } };
 const line = x => `${JSON.stringify(x)}\n`;
 // A process standing for web-app's Claude Code session: a sleep no test process is the parent of,
 // so it's gone the moment it's killed (a child would linger as a zombie, and a zombie looks alive).
 function claudeProcess(t) {
-  const pid = Number(execFileSync('sh', ['-c', 'sleep 300 >/dev/null 2>&1 & echo $!'], { encoding: 'utf8' }).trim());
+  // shPid: on Windows $! is Git Bash's own number, not the pid dibs knows, so the session read as ended.
+  const pid = Number(execFileSync('sh', ['-c', `sleep 300 >/dev/null 2>&1 & echo ${shPid('$!')}`], { encoding: 'utf8' }).trim());
   const kill = () => { try { process.kill(pid, 'SIGKILL'); } catch {} };
   t.after(kill);
   return { pid, kill };
