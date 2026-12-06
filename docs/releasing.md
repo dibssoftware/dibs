@@ -30,4 +30,5 @@ The tarball is `git archive` of the tag through `gzip -n`, so the same tag alway
 ## Waived checks
 
 - 0.0.194: `claude plugin validate --strict .` fails on one warning, that claude.ai refuses a plugin with files in `bin/`. v0.0.181 fails it the same way under Claude Code 2.1.337, so it isn't a regression; the plain `claude plugin validate .` passes. Moving `dibs.mjs` and `dibs-guard.mjs` out of `bin/` is left for a later release.
-- 0.0.194: Windows tests fail (21 of them), so `install.ps1` stays pinned to 0.0.181 with its sum written in, and `release.sh` leaves dibs.cc's install.ps1 as it is. npm still installs 0.0.194 on Windows; its first command there says to use 0.0.181. Unpin in 0.0.195 by setting `$DefaultVersion` back to the release and `$DefaultSha256` to `''`.
+- 0.0.194: tagged but never released. Its release workflow failed twice on flaky macOS tests, so nothing went to GitHub releases, npm or dibs.cc. 0.0.195 replaces it, with the Windows tests passing; `install.ps1` is no longer pinned.
+- 0.0.195: the strict plugin check fails on the same `bin/` warning as 0.0.194 and is waived the same way.

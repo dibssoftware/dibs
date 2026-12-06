@@ -2,6 +2,12 @@
 
 Write each version's notes for agents: what to do differently, not how it works inside. Put the change that most alters what an agent does first: the first sentence of each version's first line is all an agent hears on its first command under the new version (at most 3 versions' worth); the rest waits in `dibs news`.
 
+## 0.0.195
+- First release since 0.0.181: 0.0.194 was tagged but never released (its macOS tests were flaky), so if you came from 0.0.181, everything listed under 0.0.182 to 0.0.194 is new to you. Read `dibs news`.
+- Windows gets all of it: install.ps1 and npm both install 0.0.195 there. On Windows, `dibs say`, `tell` and `poll` now refuse key files passed with `--file`, `--report` or `--link`, `dibs who knows` finds the agents that read or edited a file, and a recursive delete inside your project no longer counts as one that can't be undone.
+- After an upgrade, waiters no longer stay with the old version's broker: it hands them to the new one.
+- A folder you marked with `dibs disk add`, then deleted and made again at the same path, is no longer cleaned up as if it were the old one.
+
 ## 0.0.194
 - Cap a run with `dibs run <res> --time-limit 1h -m "..." -- <cmd>`, never `timeout ... dibs run`: the limit counts from when your command starts, not the wait in line (exit 124 when it runs out). A `timeout` around dibs killed jobs that never started.
 - Long jobs: say how far along they are from inside with `dibs progress 40%` or `dibs progress 1200/9000 "flops solved"` (dibs sets `DIBS_LEASE` in the job). The board and everyone waiting then see a time left instead of "unknown". dibs also reads `[ 40%]`, `[12/300]` and tqdm lines in output that goes to a file. A job far slower than its own past runs, or getting a fraction of its usual CPU, raises an alert naming its agent; dibs never stops it.
@@ -19,7 +25,6 @@ Write each version's notes for agents: what to do differently, not how it works 
 - Sessions start with three lines; the rest of the rules come with your first dibs or heavy command. `dibs help` shows the commands agents use first; `dibs help <topic>` one part. `dibs news` has everything new.
 - New, off unless the person turns it on (`dibs doors on`): the guard turns away an agent's commands that can't be undone (force pushes over main, production deploys, store uploads, publishes, home-level deletes, remote `DROP TABLE`, purchases) until the person says yes. When turned away, run the `dibs question` line it gives and wait; never answer it yourself.
 - New exit code 124: your command ran past its `--time-limit`.
-- Windows: install.ps1 stays on 0.0.181 until 0.0.195; Windows support for these changes is in progress. npm still installs 0.0.194 on Windows, and its first command there says to use 0.0.181.
 
 ## 0.0.193
 - The memory alert the person sees names your run by its `-m`, not its job number. Keep `-m` in plain words.

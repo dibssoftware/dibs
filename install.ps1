@@ -28,11 +28,9 @@
 function Install-Dibs {
   $ErrorActionPreference = 'Stop'
   # Release settings. DefaultVersion is set at each release; release.sh writes
-  # DefaultSha256 into the copy dibs.cc serves. Pinned to an older release (its sum
-  # written here), release.sh leaves dibs.cc's install.ps1 as it is: Windows stays on
-  # 0.0.181 until its tests pass on 0.0.195.
-  $DefaultVersion = 'v0.0.181'
-  $DefaultSha256 = 'b50fee0cff2578b8bb876b9ef5ba3d3805cc03d8e57f4dd92dcbdd616d85cefb'
+  # DefaultSha256 into the copy dibs.cc serves.
+  $DefaultVersion = 'v0.0.195'
+  $DefaultSha256 = ''
   $DefaultBase = 'https://dibs.cc/releases'
   # Node 20 is the oldest that has every built-in dibs uses.
   $MinNode = 20
