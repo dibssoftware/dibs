@@ -750,7 +750,12 @@ test('a full disk while thin waiters wait: the broker tells them and keeps waiti
   const b = state(home).broker.pid;
   // Every change to the state fails as on a full disk, starting with taking its lock.
   fs.writeFileSync(fake, 'lock');
-  await until(() => /disk is too full for dibs to save your place/.test(flat(p.err)));
+  // Kick the broker so its next look is now, not on its own poll, and give a loaded machine a minute:
+  // on macOS CI (2026-12-06) the message took past the default 30 s to arrive.
+  const kick = () => { try { const fd = fs.openSync(path.join(home, 'ctl'), fs.constants.O_WRONLY | fs.constants.O_NONBLOCK); fs.writeSync(fd, 'k\n'); fs.closeSync(fd); } catch {} };
+  let kicked = 0;
+  const nudge = () => { if (Date.now() - kicked > 1000) { kicked = Date.now(); kick(); } return false; };
+  await until(() => /disk is too full for dibs to save your place/.test(flat(p.err)) || nudge(), 60e3);
   await new Promise(r => setTimeout(r, 2000));   // a few more broker ticks on the full disk
   assert.ok(alive(b), `the broker died: ${JSON.stringify(events(home).filter(e => e.kind === 'crash'))}`);
   assert.deepEqual(events(home).filter(e => e.kind === 'crash'), []);
