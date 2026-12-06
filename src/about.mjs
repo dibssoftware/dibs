@@ -11,6 +11,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { outcomeOf, firstSentence } from './outcome.mjs';
 
+const fwd = p => (process.platform === 'win32' ? p.replace(/\\/g, '/') : p);
+
 const PROJECTS = process.env.DIBS_CLAUDE_PROJECTS || path.join(os.homedir(), '.claude', 'projects');
 // The last 256 KB holds the newest title, tool call and model in all but the longest tool outputs.
 const TAIL = 256 * 1024;
@@ -274,7 +276,9 @@ function touchedIn(file) {
         const p = use.input?.file_path ?? use.input?.notebook_path;
         if (typeof p !== 'string' || !p) continue;
         const how = WRITES.has(use.name) ? 'edited' : 'read';
-        const abs = path.resolve(typeof e.cwd === 'string' ? e.cwd : '/', p);
+        // With / between folders, as dibs writes paths everywhere (src/files.mjs): on Windows a
+        // transcript path with backslashes never matched dibs who knows.
+        const abs = fwd(path.resolve(typeof e.cwd === 'string' ? e.cwd : '/', p));
         newest.set(`${how}\0${abs}`, { path: abs, at, how });
       }
     }

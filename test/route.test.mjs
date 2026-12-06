@@ -48,7 +48,7 @@ test('dibs who knows <path>: the agent that edited files under it, with what and
   ]);
   const r = w.dibs('viewer', ['who', 'knows', 'src/payments']);
   assert.equal(r.code, 0, r.err);
-  assert.match(r.out, /web-app: edited \/work\/web-app\/src\/payments\/charge\.ts 12 min ago, on branch fix-refunds, working/);
+  assert.match(r.out, /web-app: edited (?:[A-Za-z]:)?\/work\/web-app\/src\/payments\/charge\.ts 12 min ago, on branch fix-refunds, working/);
   assert.doesNotMatch(r.out, /^ *api:/m, 'an agent that never touched it is not a match');
   assert.match(r.out, /dibs tell --who-knows src\/payments "\.\.\." --wait 5m \(it goes to web-app\)/);
 
