@@ -47,9 +47,13 @@ async function nextPoll(started) {
 // A full disk seldom clears in seconds. Backing off to this keeps a line of
 // waiters from retrying it constantly, and still starts soon after space is back.
 const FULL_POLL_MAX = 15e3;
-// With nothing new to say, a waiter hears from dibs this often: often enough
-// to know it's alive, rare enough not to fill an agent's log.
+// With nothing new to say, a waiter hears from dibs after this long: often enough
+// to know it's alive, rare enough not to fill an agent's log. Each repeat in a row
+// waits twice as long as the last, up to REPEAT_MAX: in the week to 2026-12-06 waits
+// printed about 39,000 "still queued" lines at one every 2 minutes, 30 for each hour
+// waited, and an agent reads them all when the run ends.
 const REPEAT_STATUS = 2 * 6e4;
+const REPEAT_MAX = 15 * 6e4;
 // A new kind of wait is said once it has held for this many polls in a row
 // (3 seconds): memory pressure and an over-budget reading take turns every
 // few seconds in one crunch, and each turn used to print a line.
@@ -171,22 +175,24 @@ function waitLine(s, me, v, cfg, hist, prev) {
 // What a waiter says on this poll, given its wait line: 'full' (the first
 // time), 'change' (a new kind of wait that has held STEADY polls), 'moved'
 // (its place changed, at most every MOVE_EVERY), 'repeat' (nothing new for
-// REPEAT_STATUS) or null. One per wait; it keeps what was last said. seed is
-// what save() gave, for a wait that carries on in another process (src/broker.mjs).
+// REPEAT_STATUS, then twice as long each time) or null. One per wait; it keeps
+// what was last said. seed is what save() gave, for a wait that carries on in
+// another process (src/broker.mjs); one saved before repeats were counted starts from none.
 export function talker(seed) {
-  let lastSaid = seed?.lastSaid || 0, lastKey = seed?.lastKey || '', pending = null;
+  let lastSaid = seed?.lastSaid || 0, lastKey = seed?.lastKey || '', repeats = seed?.repeats || 0, pending = null;
   const out = { told: seed?.told ? { ...seed.told, ahead: new Set(seed.told.ahead) } : null };
-  out.save = () => ({ lastSaid, lastKey, told: out.told && { ...out.told, ahead: [...out.told.ahead] } });
+  out.save = () => ({ lastSaid, lastKey, repeats, told: out.told && { ...out.told, ahead: [...out.told.ahead] } });
   out.step = (l, t = now()) => {
     pending = l.key === lastKey ? null : pending?.key === l.key ? { key: l.key, n: pending.n + 1 } : { key: l.key, n: 1 };
     let what = null;
     if (!lastSaid) what = 'full';
     else if (pending?.n >= STEADY) what = 'change';
     else if (l.moved && t - out.told.at >= MOVE_EVERY) what = 'moved';
-    else if (t - lastSaid > REPEAT_STATUS) what = 'repeat';
+    else if (t - lastSaid > Math.min(REPEAT_STATUS * 2 ** repeats, REPEAT_MAX)) what = 'repeat';
     if (!what) return null;
     if (what !== 'repeat') out.told = { place: l.place, res: l.res, ahead: new Set(l.ahead), at: t };
     if (what === 'full' || what === 'change') { lastKey = l.key; pending = null; }
+    repeats = what === 'repeat' ? repeats + 1 : 0;
     lastSaid = t;
     return what;
   };

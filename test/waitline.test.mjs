@@ -90,6 +90,27 @@ test('two readings of one crunch taking turns print nothing new; a real change p
   assert.equal(talk.step(line('disk|test', 2, [1]), (t += 2 * MIN + 1)), 'repeat');
 });
 
+// In the week to 2026-12-06 waits printed about 39,000 "still queued" lines, one every 2 minutes.
+test('a long wait with nothing new says so after 2 minutes, then 4, then 8, then every 15; news starts the count over', () => {
+  const talk = talker();
+  const line = { key: 'line|test', place: 2, res: 'test', ahead: [1], moved: '' };
+  let t = T;
+  const said = [];
+  talk.step(line, t);
+  // Two hours, polled every 5 seconds.
+  for (let i = 0; i < 1440; i++) if (talk.step(line, (t += 5e3)) === 'repeat') said.push(Math.round((t - T) / MIN));
+  assert.deepEqual(said.slice(0, 4), [2, 6, 14, 29], 'each wait twice the last');
+  assert.ok(said.slice(4).every((m, i) => m - said[3 + i] <= 16), 'never more than 15 minutes apart');
+  assert.ok(said.length <= 10, `${said.length} lines in two hours, not 60`);
+  // A real change resets it: the next repeat is two minutes after.
+  for (const k of ['disk|test', 'disk|test', 'disk|test']) talk.step({ ...line, key: k }, (t += 1500));
+  assert.equal(talk.step({ ...line, key: 'disk|test' }, (t += 2 * MIN + 1)), 'repeat');
+  // A wait carried on in another process keeps its count.
+  const again = talker(talk.save());
+  assert.equal(again.step({ ...line, key: 'disk|test' }, (t += 2 * MIN + 1)), null, 'the next one waits four minutes, not two');
+  assert.equal(again.step({ ...line, key: 'disk|test' }, (t += 2 * MIN)), 'repeat');
+});
+
 test('a place lost says who went ahead and why; low priority says normal work that arrives later goes first', () => {
   const me = waiter({ prio: 'low', enq: T - 5 * MIN });
   const old = waiter({ enq: T - 6 * MIN });
