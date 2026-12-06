@@ -26,3 +26,7 @@ From the public repo, after the AGENTS.md steps and with the version bumped ever
 5. Plugin users get the new version once the `version` in `.claude-plugin/plugin.json` changes and their marketplace refreshes (`claude plugin marketplace update dibs`).
 
 The tarball is `git archive` of the tag through `gzip -n`, so the same tag always gives the same bytes and the same sum.
+
+## Waived checks
+
+- 0.0.194: `claude plugin validate --strict .` fails on one warning, that claude.ai refuses a plugin with files in `bin/`. v0.0.181 fails it the same way under Claude Code 2.1.337, so it isn't a regression; the plain `claude plugin validate .` passes. Moving `dibs.mjs` and `dibs-guard.mjs` out of `bin/` is left for a later release.
