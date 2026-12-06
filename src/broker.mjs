@@ -263,6 +263,9 @@ const thinWaiters = s => s.queue.filter(q => q.wake && q.pid && q.wake.pid === q
 export function broker() {
   fs.mkdirSync(WAKE, { recursive: true });
   const me = { pid: process.pid, pstart: pstart(process.pid) };
+  // The code it runs, read before it says it's the broker: read after, a release that landed in
+  // between went unnoticed and this broker never handed its waiters on (a flaky test, 2026-12-06).
+  const code = fs.readFileSync(path.join(SRC, 'version.mjs'), 'utf8');
   const mine = withState(s => {
     const b = s.broker;
     if (b && b.pid !== me.pid && now() - b.beat < HUNG && makeAlive([b.pid])(b.pid, b.pstart)) return false;
@@ -276,7 +279,6 @@ export function broker() {
   try { fs.unlinkSync(paths.ctl); } catch {}
   if (spawnSync('mkfifo', ['-m', '600', paths.ctl], { stdio: 'ignore' }).status !== 0) throw new Error(`couldn't make the control FIFO ${paths.ctl}`);
   const ctl = new net.Socket({ fd: fs.openSync(paths.ctl, O_RDWR | O_NONBLOCK), readable: true, writable: false });
-  const code = fs.readFileSync(path.join(SRC, 'version.mjs'), 'utf8');
   const waits = new Map();   // queue id -> its wait (src/acquire.mjs waiter), with its FIFO as out
   let cfg = loadConfig(), hist = history(), histAt = 0, beat = 0, idleSince = now(), pending = false, forced = false, pruned = 0, seen = '', fullAt = 0;
 
