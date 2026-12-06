@@ -1,6 +1,6 @@
 // Who is filling the disk: under the disk floor, the biggest session folders
 // in Claude Code's temp folder are measured, their agents hear about it once
-// per drop, and a disk wait names the biggest and whose it is.
+// (again once it grew, or a day later), and a disk wait names the biggest and whose it is.
 import nodeTest, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -36,7 +36,7 @@ function session(id, worktrees, perModule) {
   return pad;
 }
 
-test('under the disk floor, the biggest scratch folders\' agents hear once per drop what fills them and how to free it', async t => {
+test('under the disk floor, the biggest scratch folders\' agents hear what fills them and how to free it, again only once it grew or a day later', async t => {
   t.after(() => { for (const f of ['state.json', 'messages.json', 'hogs.json']) fs.rmSync(path.join(HOME, f), { force: true }); fs.rmSync(path.join(HOME, 'scratch'), { recursive: true, force: true }); });
   session('sess-b1', 3, 100 * KB);
   session('sess-small', 1, 4 * KB);
@@ -68,7 +68,14 @@ test('under the disk floor, the biggest scratch folders\' agents hear once per d
   await hogsOnce(cfg, { diskFree: 7 * G }, t0 + 13 * 6e4);
   assert.equal(hogs().under, false);
   await hogsOnce(cfg, { diskFree: 3 * G }, t0 + 14 * 6e4);
-  assert.equal(messages().length, 2, 'a new drop: told again');
+  assert.equal(messages().length, 1, 'a new drop, the same folder no bigger: not again (33 times in a week for one 2.5 GB folder, 2026-12-06)');
+  await hogsOnce(cfg, { diskFree: 6.5 * G }, t0 + 15 * 6e4);
+  fs.writeFileSync(path.join(root, 'sess-b1', 'scratchpad', 'more.bin'), Buffer.alloc(150 * KB));
+  await hogsOnce(cfg, { diskFree: 3 * G }, t0 + 16 * 6e4);
+  assert.equal(messages().length, 2, 'a new drop with the folder grown by half the size worth a notice: told again');
+  await hogsOnce(cfg, { diskFree: 6.5 * G }, t0 + 17 * 6e4);
+  await hogsOnce(cfg, { diskFree: 3 * G }, t0 + 25 * 36e5);
+  assert.equal(messages().length, 3, 'a day later: told again');
 
   // A waiter held for its own disk need counts, over the floor too.
   fs.rmSync(path.join(HOME, 'hogs.json'));

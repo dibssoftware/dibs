@@ -1,8 +1,8 @@
 // Who is filling the disk. When free disk is under minDisk, or a waiter is
 // held for disk, the throttle watcher measures the session folders in Claude
 // Code's temp folder (claude-<uid>/<project>/<session>), keeps the biggest in
-// hogs.json, and leaves each one's agent a notice once per time the disk goes
-// under. On 2026-10-19 one session's scratchpad held 58 git worktrees with a
+// hogs.json, and leaves each one's agent a notice when the disk goes under
+// (again only once its folder grew, or a day later). On 2026-10-19 one session's scratchpad held 58 git worktrees with a
 // node_modules each, 18 GB, the Mac sat under the floor, and every agent
 // waiting saw only "free disk". dibs why and the wait name the biggest, so a
 // waiting agent knows whom to ask: only that session (or the person) may
@@ -22,6 +22,15 @@ const HOG_MIN = () => Number(process.env.DIBS_HOG_MIN) || 2 * 1024 ** 3;
 const TOP = 3;   // how many of the biggest hear about it
 const REMEASURE = 10 * 6e4;   // while under, how often the sizes are read again: du over 18 GB takes a while
 const OVER = 1024 ** 3;   // free disk must come back this far over the floor before the next drop counts as new
+// And this far over twice the floor before a later fall is news to the sessions told about the
+// last one. On 2026-12-06 readings swung between 8.1 and 10.4 GB within minutes around twice
+// a 5 GB floor, and two sessions heard "free disk is getting low" at 18:49 and again at 18:53.
+const ROOM_OVER = 1024 ** 3;
+// A session told its scratch folder is big hears it again only once the folder grew this much
+// since (half the size worth a notice, 1 GB), or a day later. One session's 2.5 GB folder, never
+// growing, was named 33 times in the week to 2026-12-06, once each time the disk dipped under the floor.
+const HOG_GREW = () => HOG_MIN() / 2;
+const HOG_AGAIN = 24 * 36e5;
 const DU_TIMEOUT = 120e3;
 // The writer: what grew most between two readings. On 2026-10-20 the Mac kept
 // falling under the floor and no session folder was big, so nobody knew what to
@@ -138,7 +147,7 @@ function bigFolders(folders, size) {
 
 // One pass, from the throttle watcher: measure on a new drop (and every
 // REMEASURE while it lasts), and leave the biggest folders' agents a notice
-// once per drop. Never throws.
+// on a drop, unless they heard about the same folder lately (hogsTold). Never throws.
 let busy = false;
 export async function hogsOnce(cfg, m, t = now()) {
   if (busy) return;
@@ -154,8 +163,8 @@ export async function hogsOnce(cfg, m, t = now()) {
       write(was = { ...was, cleaned: await clean(t), cleanedCritical: critical });
     }
     if (!short(cfg, m, s)) {
-      // Room again (twice the floor): a later fall is news to each session, band by band (src/diskwarn.mjs).
-      const room = m.diskFree != null && m.diskFree >= 2 * floor;
+      // Room again (twice the floor and ROOM_OVER): a later fall is news to each session, band by band (src/diskwarn.mjs).
+      const room = m.diskFree != null && m.diskFree >= 2 * floor + ROOM_OVER;
       if (was?.under && m.diskFree >= floor + OVER) { const { warned, ...rest } = was; write({ ...(room ? rest : was), under: false, endedAt: t }); }
       else if (was?.warned && room) { const { warned, ...rest } = was; write(rest); }
       else if (m.diskFree != null && m.diskFree < 2 * floor) {
@@ -166,7 +175,7 @@ export async function hogsOnce(cfg, m, t = now()) {
           // The folders big enough to be worth freeing: their sessions are the ones told.
           write(x = { ...x, under: false, folders: bigFolders(folders, size), ...await withSwap(readings(folders, size, m, was, t), s) });
         }
-        const keep = await warnOnce(cfg, m, x, hintOf(x), t);
+        const keep = await warnOnce(cfg, m, x, session => hintOf(x, session), t);
         if (Object.keys(keep).length) write({ ...x, ...keep });
       }
       return;
@@ -174,7 +183,7 @@ export async function hogsOnce(cfg, m, t = now()) {
     const drop = was?.under ? was.drop : t;
     // Between measurements the notes still go out on time, from the last measurement.
     if (was?.under && t - was.at < REMEASURE) {
-      const keep = await warnOnce(cfg, m, was, hintOf(was), t);
+      const keep = await warnOnce(cfg, m, was, session => hintOf(was, session), t);
       if (Object.keys(keep).length) write({ ...was, ...keep });
       return;
     }
@@ -182,18 +191,23 @@ export async function hogsOnce(cfg, m, t = now()) {
     const size = await sizes([...folders, ...Object.values(places())]);
     const big = bigFolders(folders, size);
     const waiting = (s.queue || []).filter(q => q.pid).length;
-    const x = { ...(was?.cleaned && { cleaned: was.cleaned, cleanedCritical: was.cleanedCritical }), ...(was?.warned && { warned: was.warned }), ...(was?.fall && { fall: was.fall }), under: true, drop, at: t, free: m.diskFree, floor, waiting, folders: big, ...await withSwap(readings(folders, size, m, was, t), s) };
+    // Which sessions heard about their folder, and at what size: { session: { at, bytes } }.
+    const hogsTold = Object.fromEntries(Object.entries(was?.hogsTold || {}).filter(([, k]) => t - k.at < HOG_AGAIN));
+    const x = { ...(was?.cleaned && { cleaned: was.cleaned, cleanedCritical: was.cleanedCritical }), ...(was?.warned && { warned: was.warned }), ...(was?.fall && { fall: was.fall }), hogsTold, under: true, drop, at: t, free: m.diskFree, floor, waiting, folders: big, ...await withSwap(readings(folders, size, m, was, t), s) };
     write(x);
-    const keep = await warnOnce(cfg, m, x, hintOf(x), t);
-    if (Object.keys(keep).length) write({ ...x, ...keep });
+    const keep = await warnOnce(cfg, m, x, session => hintOf(x, session), t);
+    let told = false;
     const { notify } = await import('./talk.mjs');
     for (const h of big) {
-      notify({ sessionId: h.session, agentId: h.agentId, who: h.who }, `diskhog:${drop}:${h.session}`,
+      const k = hogsTold[h.session];
+      if (k && h.bytes < k.bytes + HOG_GREW()) continue;
+      if (notify({ sessionId: h.session, agentId: h.agentId, who: h.who }, `diskhog:${drop}:${h.session}`,
         `your session's scratch folder ${h.folder} holds ${GB(h.bytes)}${h.what ? ` (${h.what})` : ''}. This machine is under its disk floor `
         + `(${GB(m.diskFree)} free, the floor is ${GB(floor)}) and ${waiting} ${waiting === 1 ? 'job waits' : 'jobs wait'}. `
         + 'Free what you can: remove merged worktrees (git worktree remove <path>), and symlink node_modules from one install instead of installing in each. '
-        + 'Delete only exact paths your session made: other agents of your session may still use the rest.');
+        + 'Delete only exact paths your session made: other agents of your session may still use the rest.')) told = hogsTold[h.session] = { at: t, bytes: h.bytes };
     }
+    if (Object.keys(keep).length || told) write({ ...x, ...keep });
   } catch {} finally { busy = false; }
 }
 
@@ -235,7 +249,8 @@ export function hogHint(t = now()) {
   if (!x?.under || t - x.at >= 3 * REMEASURE) return '';
   return hintOf(x);
 }
-function hintOf(x) {
+// session: whom the words are for. Its own folder is "your scratch folder", never "ask <itself>" (2026-12-06).
+function hintOf(x, session = null) {
   const w = x.writer;
   const fastest = w ? `. Growing fastest: ${named(w.label, x)}, up ${GB(w.by)} in ${Math.max(1, Math.round(w.ms / 6e4))} min` : '';
   // Swap is memory: what to close, not what to delete.
@@ -244,6 +259,7 @@ function hintOf(x) {
     : '');
   const h = x.folders?.[0];
   if (!h) return grew;
+  if (h.session === session) return `${grew}. The most is in your own scratch folder (${GB(h.bytes)}${h.what ? `, ${h.what}` : ''})`;
   const name = h.who || `session ${h.session.slice(0, 8)}`;
   return `${grew}. The most is in ${name}'s scratch folder (${GB(h.bytes)}${h.what ? `, ${h.what}` : ''}): ask ${h.who ? `${h.who} (SendMessage)` : 'that session'} to free it, or the person`;
 }

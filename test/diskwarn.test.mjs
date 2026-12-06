@@ -59,7 +59,8 @@ test('under twice the floor, dibs clears caches and tells only the sessions with
   n = notes();
   assert.equal(n.length, 2, 'under the floor: a new band, at once');
   const a = n.at(-1).text;
-  assert.match(a, /^free disk is critically low: 0\.2 GB left .*Save your work now/);
+  assert.match(a, /^free disk is critically low: 0\.2 GB left .*Save your work now: commit or copy anything in progress\. Your running/);
+  assert.doesNotMatch(a, /\.\./, 'one period between sentences');
   assert.match(a, /Your running dibs job #1 \("suite"\) may fail writing: save what it has done if you can/);
   assert.match(a, /Your waiting job #2 \("lint"\) won't start until there's room/);
   await hogsOnce(cfg, { diskFree: 0.2 * G }, t0 + 60 * 6e4);
@@ -107,6 +108,28 @@ test("a session whose own scratch folder is big hears it's low on disk, though i
   await hogsOnce(cfg, { diskFree: 7 * G }, Date.now());
   assert.deepEqual(notes().map(m => m.session), ['sess-f']);
   assert.doesNotMatch(notes()[0].text, /Free what you can of your own/, 'its files hold still: no telling it to free them again and again (e4)');
+  // 2026-12-06: "The most is in alex-40's scratch folder: ask alex-40 (SendMessage) to free it", sent to alex-40.
+  assert.match(notes()[0].text, /The most is in your own scratch folder \(0\.\d+ GB/);
+  assert.doesNotMatch(notes()[0].text, /ask (that session|sess-f)/);
+});
+
+// 2026-12-06: readings swung between 8.1 and 10.4 GB within minutes around twice a 5 GB floor, and
+// two sessions heard "free disk is getting low" at 18:49 and again at 18:53.
+test('free disk bouncing just over twice the floor is the same fall: told again only once it was a gigabyte over', async t => {
+  t.after(clear);
+  const t0 = Date.now(), MIN = 6e4;
+  fs.writeFileSync(path.join(HOME, 'state.json'), JSON.stringify({ seq: 1,
+    leases: [{ id: 1, res: ['test'], kind: 'run', who: 'builder', sessionId: 'sess-a', pid: process.pid, start: t0, purpose: 'suite', cmd: 'npm test', ate: 2 * G }], queue: [] }));
+  await hogsOnce(cfg, { diskFree: 7 * G }, t0);
+  assert.equal(notes().length, 1);
+  await hogsOnce(cfg, { diskFree: 10.4 * G }, t0 + MIN);
+  await hogsOnce(cfg, { diskFree: 7 * G }, t0 + 2 * MIN);
+  await hogsOnce(cfg, { diskFree: 10.9 * G }, t0 + 3 * MIN);
+  await hogsOnce(cfg, { diskFree: 7.2 * G }, t0 + 4 * MIN);
+  assert.equal(notes().length, 1, 'a reading or two over twice the floor is not room again');
+  await hogsOnce(cfg, { diskFree: 11 * G }, t0 + 5 * MIN);
+  await hogsOnce(cfg, { diskFree: 7 * G }, t0 + 6 * MIN);
+  assert.equal(notes().length, 2, 'back a gigabyte over twice the floor, then a new fall: told again');
 });
 
 test("with the throttle watcher down, the coordinator sends the low-disk notes itself", async t => {

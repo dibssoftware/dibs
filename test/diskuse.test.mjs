@@ -119,6 +119,32 @@ test("a session hovering at its share hears once; its notices never wake a liste
   assert.equal(mine().length, 1, 'never far under: still the same time over');
 });
 
+// 2026-11-30: a session holding still at 1.2 GB was told it was over its share at 19:40 and again at
+// 00:55, as free disk rose and fell and moved the share under it.
+test("a session holding still hears it's over its share once, however the share moves; again once it grew or a day later", async t => {
+  const a = standIn(t);
+  t.after(() => { for (const f of ['messages.json', 'diskuse.json']) fs.rmSync(path.join(HOME, f), { force: true }); fs.rmSync(root, { recursive: true, force: true }); for (const f of fs.readdirSync(sessions)) fs.rmSync(path.join(sessions, f)); });
+  session('sess-still', a.pid, 'alex-40');
+  const pad = path.join(root, 'sess-still', 'scratchpad');
+  fill(pad, 450 * KB);
+  const m = { diskFree: 4.4 * G }, t0 = Date.now() - 30 * 36e5;
+  const at = share => ({ minDisk: '5G', diskShare: share * KB });
+  await useOnce(at(400), m, t0);
+  assert.equal(notices().length, 1, 'over its share');
+  await useOnce(at(700), m, t0 + 5 * 6e4);
+  await useOnce(at(400), m, t0 + 10 * 6e4);
+  await useOnce(at(900), m, t0 + 15 * 6e4);
+  await useOnce(at(400), m, t0 + 20 * 6e4);
+  assert.equal(notices().length, 1, 'the share moved, the session did not: nothing new');
+  fill(pad, 110 * KB);
+  await useOnce(at(400), m, t0 + 3 * 36e5);
+  assert.equal(notices().length, 2, 'it filled a "gigabyte" more since: told again');
+  await useOnce(at(400), m, t0 + 3 * 36e5 + 10 * 6e4);
+  assert.equal(notices().length, 2);
+  await useOnce(at(400), m, t0 + 28 * 36e5);
+  assert.equal(notices().length, 3, 'a day later, still over: told again');
+});
+
 // The live state, a session's record and a stand-in process, for dibs disk add from that session.
 const from = (id, agent) => ({ agent, env: { ...shared, DIBS_NO_SESSION: undefined, CLAUDE_CODE_SESSION_ID: id } });
 

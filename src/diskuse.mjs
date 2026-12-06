@@ -339,11 +339,15 @@ export function useNote(r, x) {
   return lines.join('. ') + '.';
 }
 
-// Tell each running session over its share (once each time it goes over: back under means under
-// UNDER of it, since the share moves with free disk and a session at its line crossed it back and
-// forth) or growing fast (at most every FAST_AGAIN). Quiet: it comes with the agent's next tool
-// call and never wakes a dibs listen, since nothing fails yet. Returns whom it told, to keep.
+// Tell each running session over its share (once each time it goes over) or growing fast (at most
+// every FAST_AGAIN). Over again is news only once the session itself changed: it freed down to
+// UNDER of what it filled when told (then filled up again), it filled FAST more since, or a day
+// passed. The share moves with free disk, and a session holding still at 1.2 GB crossed it back
+// and forth and was told at 19:40 and again at 00:55 (2026-11-30); records from before kept no
+// size, and count the share instead. Quiet: it comes with the agent's next tool call and never
+// wakes a dibs listen, since nothing fails yet. Returns whom it told, to keep.
 const UNDER = 0.75;
+const OVER_AGAIN = 24 * 36e5;
 async function tell(x, was, t) {
   const { notify } = await import('./talk.mjs');
   const told = {};
@@ -351,10 +355,10 @@ async function tell(x, was, t) {
     const k = { ...(was?.told?.[r.key] || {}) };
     if (!r.live) continue;
     const over = r.bytes > x.share;
-    if (r.bytes < UNDER * x.share) delete k.over;
+    if (r.bytes < UNDER * (k.bytes ?? x.share) || r.bytes >= (k.bytes ?? Infinity) + FAST || t - (k.over ?? t) >= OVER_AGAIN) delete k.over;
     const say = (over && !k.over) || (r.grew >= FAST && !(t - (k.fast || 0) < FAST_AGAIN));
     if (say && notify({ sessionId: r.session, who: r.who }, `diskuse:${r.key}:${t}`, useNote(r, x), { quiet: true })) {
-      if (over) k.over = t;
+      if (over) Object.assign(k, { over: t, bytes: r.bytes });
       if (r.grew >= FAST) k.fast = t;
     }
     if (Object.keys(k).length) told[r.key] = k;
