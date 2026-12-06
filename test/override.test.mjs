@@ -397,11 +397,13 @@ test('dibs stop lists your jobs with their numbers, and stops by number, by word
   const all = asAgent(h, 'me', ['stop', 'mine']);
   assert.equal(all.code, 0, all.err);
   assert.match(all.out, new RegExp(`stopped #${run1} me's t run`));
-  assert.equal(await mine1.done, 137);
+  // Killed: 128 + SIGKILL on macOS and Linux; Windows' taskkill leaves exit 1.
+  const killed = process.platform === 'win32' ? 1 : 137;
+  assert.equal(await mine1.done, killed);
   // A number that already ended says how and when.
   const late = asAgent(h, 'me', ['stop', String(run1)]);
   assert.equal(late.code, 1);
-  assert.match(flat(late.err), new RegExp(`#${run1} \\(me's "flop timing test for this check"\\) already ended \\d+s ago, at .*: it ended with exit 137, after me stopped it\\. Nothing to stop\\.`));
+  assert.match(flat(late.err), new RegExp(`#${run1} \\(me's "flop timing test for this check"\\) already ended \\d+s ago, at .*: it ended with exit ${killed}, after me stopped it\\. Nothing to stop\\.`));
   assert.match(asAgent(h, 'me', ['stop']).out, /You have no running or waiting jobs/);
 });
 
