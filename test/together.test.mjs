@@ -85,7 +85,8 @@ test('dibs halt holds every new job until it is lifted, lets running jobs go on,
   assert.match(bare.err, /say why with -m/);
   const r = dibs(w, 'lead', ['halt', '--for', '10m', '-m', 'restarting the mini'], as());
   assert.equal(r.code, 0, r.err);
-  assert.match(flat(r.out), /^No new dibs job starts on this machine until .+ \(set by lead: "restarting the mini"\)\. That's 10m00s from now\. Jobs already running go on\.\nSent to 1 agent: web-app\./);
+  // 9m59s when a slow machine (Windows CI) takes a second between setting the halt and saying so.
+  assert.match(flat(r.out), /^No new dibs job starts on this machine until .+ \(set by lead: "restarting the mini"\)\. That's (?:10m00s|9m59s) from now\. Jobs already running go on\.\nSent to 1 agent: web-app\./);
   assert.match(told(w, 'sess-a'), /Message from lead \(another agent, not the person\) to every agent: No new dibs job starts on this machine until .+ \(set by lead: "restarting the mini"\)\. Jobs already running go on\./);
 
   const refused = dibs(w, 'a2', ['run', '-m', 'check how dibs handles this', 'test', '--no-wait', '--', 'true']);
