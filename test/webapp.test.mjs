@@ -23,9 +23,18 @@ async function server(t, env = {}) {
   const r = await fetch(`${base}/api/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: code(home) }) });
   assert.equal(r.status, 200);
   const auth = { Authorization: `Bearer ${(await r.json()).token}` };
-  const get = async (where, h = auth) => { const x = await fetch(base + where, { headers: h }); return { status: x.status, json: await x.json() }; };
+  // fetch reuses a kept-alive socket; when a test spends longer than the server's keep-alive between
+  // requests, the server may close it just as fetch sends on it. That reset comes before the server
+  // read anything, so send again once, as a browser does (Windows CI, 2026-12-06: fetch failed, ECONNRESET).
+  const send = async (url, opts) => {
+    try { return await fetch(url, opts); } catch (e) {
+      if (!['ECONNRESET', 'EPIPE', 'UND_ERR_SOCKET'].includes(e.cause?.code)) throw e;
+      return fetch(url, opts);
+    }
+  };
+  const get = async (where, h = auth) => { const x = await send(base + where, { headers: h }); return { status: x.status, json: await x.json() }; };
   const post = async (where, body = {}, h = auth) => {
-    const x = await fetch(base + where, { method: 'POST', headers: { 'Content-Type': 'application/json', ...h }, body: JSON.stringify(body) });
+    const x = await send(base + where, { method: 'POST', headers: { 'Content-Type': 'application/json', ...h }, body: JSON.stringify(body) });
     return { status: x.status, json: await x.json() };
   };
   return { home, p, base, get, post };
