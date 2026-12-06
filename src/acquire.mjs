@@ -744,14 +744,15 @@ export async function acquire(o, kind, cfg) {
 
   const quotaWrong = quotaProblem(cfg, res, o.cost);
   if (quotaWrong) die(quotaWrong);
+  // A thin waiter's shell getting in line again carries on the wait its first Node began (src/broker.mjs inlineCall).
+  const carry = carried();
   const unknown = res.filter(r => !isQuota(r) && !isFiles(r) && !isEnv(r) && !cfg.resources[r] && !hist.some(h => h.key.split('|')[0].split(',').includes(r)));
-  if (unknown.length)
+  // Said where the wait began, not again at its turn when the wait carries on here (2026-12-06: twice in one run).
+  if (unknown.length && !carry)
     said(`note: ${unknown.join(', ')} isn't a resource dibs knows, so this starts a new queue for it: one job at a time, planned at ${resCfg(cfg, unknown[0]).mem} of memory.`
       + ` Known: ${Object.keys(cfg.resources).join(', ')}. Use the same name as the other agents, or you'll each have your own queue for one thing.`);
   if (machine().diskFree == null) say("couldn't read free disk space, so the disk check is off for this request.");
 
-  // A thin waiter's shell getting in line again carries on the wait its first Node began (src/broker.mjs inlineCall).
-  const carry = carried();
   const started = carry?.started ?? now();
   if (maxWait !== Infinity) setLockDeadline(started + maxWait);
   const w = waiter({ ...carry, started, maxWait, waitSet: o.maxWait != null, for: o.for, est: o.est, agentId: o.agentId, sessionId: process.env.CLAUDE_CODE_SESSION_ID, codex: codexThread(),

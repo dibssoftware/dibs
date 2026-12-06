@@ -135,6 +135,18 @@ test('a thin waiter and an in-process one take turns in arrival order', async t 
   assert.deepEqual(starts, ['fat', 'thin']);
 });
 
+// 2026-12-06: dibs run xcode-build,deriveddata-tiny said the new queue's note when it got in line and again at its turn.
+test('a thin waiter asking for a resource dibs doesn\'t know hears the note once, not again at its turn', async t => {
+  const home = tmp(t);
+  stopBroker(t, home);
+  block(home);
+  const p = thin(t, home, ['run', '-m', 'check how dibs handles this', 'deploy,tiny-queue', '--', 'true'], { agent: 'thin' });
+  await inLine(home, p);
+  unblock(home);
+  assert.equal(await p.done, 0, p.err);
+  assert.equal(flat(p.err).match(/tiny-queue isn't a resource dibs knows/g)?.length, 1, p.err);
+});
+
 test('a thin waiter past --max-wait exits 75 and keeps its place', async t => {
   const home = tmp(t);
   stopBroker(t, home);
