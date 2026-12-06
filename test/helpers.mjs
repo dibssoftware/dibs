@@ -89,7 +89,7 @@ process.env.DIBS_HOME = HOME;
 // And no dibs a test starts, with env() or without, rewrites the checkout's own dibs.md (see env()).
 process.env.DIBS_KEEP_MD = '0';
 process.env.DIBS_FAKE_MACHINE = JSON.stringify(MACHINE);
-for (const k of ['DIBS_LEASE', 'DIBS_REMOTE_JOB', 'DIBS_LATER_JOB']) delete process.env[k];
+for (const k of ['DIBS_LEASE', 'DIBS_REMOTE_JOB', 'DIBS_LATER_JOB', 'DIBS_REPO']) delete process.env[k];
 // src/simctl.mjs picks the fake when it loads, so no test, in-process or spawned,
 // can reach the real CoreSimulator. simpool.test.mjs fills this file with devices.
 export const SIMCTL = path.join(HOME, 'simctl.json');
@@ -148,7 +148,9 @@ export function env(home, opts = {}) {
     DIBS_MAX_WAIT: undefined, FORCE_COLOR: undefined, NO_COLOR: undefined, DIBS_PERSON: undefined,
     // Nor what a suite run as a dibs job carries: on another machine, DIBS_REMOTE_JOB made every
     // dibs a test started follow its parent and act as a shipped job (4 failures on boat-1, 2026-10-19).
-    DIBS_LEASE: undefined, DIBS_REMOTE_JOB: undefined, DIBS_LATER_JOB: undefined,
+    // DIBS_REPO too: the worker names the sender's repo with it, and every gitProject in a test
+    // then read as that one project (the decisions tests failed on boat-1, 2026-12-06).
+    DIBS_LEASE: undefined, DIBS_REMOTE_JOB: undefined, DIBS_LATER_JOB: undefined, DIBS_REPO: undefined,
     // Nor this runner's own: a job that runs node --test would think it's one of our files and skip its own.
     NODE_TEST_CONTEXT: undefined, DIBS_SHARD: undefined,
     // Nor any agent tool's real config: dibs guard install --for and dibs init write there.
