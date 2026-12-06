@@ -298,7 +298,8 @@ test('dibs updated under a listener: it carries on under the new code in the sam
   fs.writeFileSync(file, "export const VERSION = '99.0.0';\n");
   // The same process (exec keeps the pid) now runs the code on disk, and says which.
   await until(() => entry(w).v === '99.0.0');
-  assert.equal(entry(w).pid, p.pid);
+  // Windows has no exec: a child runs the new code and takes this one's place, under its own pid.
+  if (process.platform !== 'win32') assert.equal(entry(w).pid, p.pid);
   await new Promise(r => setTimeout(r, 500));
   assert.equal(p.exitCode, null, `still listening: ${p.out}${p.err}`);
   w.tell('after the update');
