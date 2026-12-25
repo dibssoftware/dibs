@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { HOME } from './config.mjs';
-import { ensureServices, installedKinds, removeService, canInstall } from './service.mjs';
+import { ensureServices, notReady, installedKinds, removeService, canInstall } from './service.mjs';
 import { installed, guard } from './guard.mjs';
 import { remoteConf } from './remote.mjs';
 import { load as loadRelay } from './relay.mjs';
@@ -22,26 +22,31 @@ const LOCAL = /^http:\/\/(127\.0\.0\.1|localhost)(:|$)/;
 const PAGE = `http://127.0.0.1:${process.env.DIBS_WEB_PORT || 7421}/`;
 
 // The parts this machine needs: its page and the hook's fast answer always, the way in from outside
-// once something is connected, and the group's two once it's in one.
+// once something is connected, and the group's two once it's in one. The hook's fast answer listens on
+// a socket file, which Windows doesn't have: there the hook answers by itself.
+const here = kinds => kinds.filter(k => OS !== 'windows' || k !== 'guard');
 export function needed() {
-  const r = loadRelay(), rc = remoteConf(() => null), out = ['web', 'guard'];
+  const r = loadRelay(), rc = remoteConf(() => null), out = here(['web', 'guard']);
   if (Object.keys(r.devices).length || Object.keys(r.accounts).length || r.pairs.length || r.mcp) out.push('relay');
   if (rc) out.push(...(LOCAL.test(rc.url) ? ['serve', 'worker'] : ['worker']));
   return out;
 }
 
-const holes = () => { const h = !process.env.DIBS_ALLOW_UNPATCHED && unpatched(); if (h) die(`${h}. dibs would run on that Node (${process.execPath}): put a fixed one first on your PATH and run this again.`); };
+const hole = () => { const h = !process.env.DIBS_ALLOW_UNPATCHED && unpatched(); return h ? `${h}. dibs would run on that Node (${process.execPath}): put a fixed one first on your PATH` : null; };
 
 // Starts what a connection needs, for the commands that make one (dibs connect, dibs pair, dibs join).
 // The person's own call only: an agent doesn't put things in someone's login items. Returns whether
-// they're up, so the caller can say what to do when they aren't.
-export async function start(kinds) {
+// they're up, so the caller can say what to do when they aren't: it never ends the command that asked,
+// which may already have spent a one-time code.
+export async function start(wanted) {
   if (!canInstall()) return false;
+  const kinds = here(wanted);
   const have = installedKinds();
   if (actor().agent && !kinds.every(k => have.includes(k))) return false;
-  holes();
-  const fresh = ensureServices(kinds);
-  if (fresh.length) logChange('on', { services: fresh });
+  if (!notReady(kinds).length) return true;
+  const h = hole();
+  if (h) { console.log(`${h}, then: dibs on`); return false; }
+  try { logChange('on', { services: ensureServices(kinds) }); } catch (e) { console.log(`dibs couldn't set itself to run in the background here: ${e.message}`); return false; }
   return true;
 }
 
@@ -51,12 +56,19 @@ export async function on(args) {
   // An agent may bring back up what the person already turned on (an alert says to), never turn it on.
   if (me.agent && !have.length) die('dibs is off here, and turning it on is the person\'s to do: ask them to run dibs on in their own terminal.');
   if (!canInstall()) die('this dibs keeps its files in DIBS_HOME, so it won\'t add itself to your login items. Without DIBS_HOME: dibs on');
-  holes();
   let was = [];
   try { was = JSON.parse(fs.readFileSync(WAS, 'utf8')); } catch {}
-  const kinds = [...new Set([...needed(), ...have, ...(Array.isArray(was) ? was : [])])];
-  const fresh = ensureServices(kinds);
+  const kinds = me.agent ? have : here([...new Set([...needed(), ...have, ...(Array.isArray(was) ? was : [])])]);
+  const h = notReady(kinds).length && hole();
+  if (h) die(`${h} and run this again.`);
+  // The hook first: from here on agents take turns, whatever the system says to the rest.
   if (!me.agent && !installed()) await guard(['install']);
+  let fresh;
+  try { fresh = ensureServices(kinds); } catch (e) {
+    process.exitCode = 1;
+    return console.log(`Your agents take turns now, but dibs couldn't set itself to run in the background: ${e.message}
+${OS === 'windows' ? '  Open a terminal as administrator and run dibs on again.' : OS === 'linux' ? '  It needs systemd for your user. Without it, keep your page going in a terminal with: dibs web' : '  Try again from a terminal on this Mac\'s own screen: dibs on'}`);
+  }
   if (fresh.length) logChange('on', { services: fresh });
   fs.rmSync(WAS, { force: true });
   console.log(`dibs is on${fresh.length ? ', and starts by itself when you log in' : ' already'}.

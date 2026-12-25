@@ -9,11 +9,13 @@ import { fileURLToPath } from 'node:url';
 import { HOME } from './config.mjs';
 import { OS } from './platform.mjs';
 import { makeAlive } from './proc.mjs';
+import { runtimes } from './platform.mjs';
 import { die, sleepSync } from './util.mjs';
 import { logChange } from './owner.mjs';
 import { unpatched } from './nodecheck.mjs';
 
 const BIN = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'dibs.mjs');
+const VERSION_FILE = path.join(path.dirname(BIN), '..', 'src', 'version.mjs');
 const KINDS = {
   serve:    { args: ['serve'],               what: 'the coordinator for your machines' },
   worker:   { args: ['worker'],              what: 'takes jobs from the coordinator' },
@@ -80,7 +82,7 @@ function unload(k) {
 function bootstrap(k) {
   for (let i = 1; ; i++) {
     try { execFileSync(LAUNCHCTL, ['bootstrap', `gui/${uid()}`, plist(k)], { stdio: ['ignore', 'pipe', 'pipe'] }); return; }
-    catch (e) { if (i >= BOOT_TRIES) die(`launchctl couldn't load ${label(k)}: ${String(e.stderr || e.message).trim()}. Try again: dibs service install ${k}`); }
+    catch (e) { if (i >= BOOT_TRIES) throw new Error(`launchctl couldn't load ${label(k)}: ${String(e.stderr || e.message).trim()}. Try again: dibs service install ${k}`); }
     sleepSync(1000);
   }
 }
@@ -88,12 +90,25 @@ function bootstrap(k) {
 // A dibs with a home of its own (a test's, a second copy) must not put itself in the person's login items.
 export const canInstall = () => !process.env.DIBS_HOME || !!process.env.DIBS_LAUNCH_AGENTS;
 export const installedKinds = () => Object.keys(KINDS).filter(k => state(k) !== 'not installed');
-// Installs or starts again those that aren't running, and says which it had to.
+// An upgrade swaps the files and leaves the running services on the old code: one that started before
+// this dibs was put here is out of date. The file's change time, since archives carry their own mtime.
+function outdated(k) {
+  const pid = OS === 'macos' ? sh(LAUNCHCTL, ['print', `gui/${uid()}/${label(k)}`]).match(/\bpid = (\d+)/)?.[1]
+    : OS === 'linux' ? sh('systemctl', ['--user', 'show', '-p', 'MainPID', '--value', `dibs-${k}.service`]).trim() : null;
+  if (!Number(pid)) return false;
+  try { return Date.now() - runtimes([Number(pid)]).get(Number(pid)).age < fs.statSync(VERSION_FILE).ctimeMs - 1000; } catch { return false; }
+}
+export const notReady = kinds => kinds.filter(k => !/^(running|active|Running)/.test(state(k)) || outdated(k));
+// Starts those that aren't running, or run an older dibs, and says which it had to. Throws when the
+// system won't have them (no systemd for this user, a task Windows keeps for administrators).
 export function ensureServices(kinds) {
-  const down = kinds.filter(k => !/^(running|active|Running)/.test(state(k)));
+  const down = notReady(kinds);
   for (const k of down) install(k, { quiet: true });
   return down;
 }
+
+// The words a system gave for refusing, for the person.
+const run = (cmd, args, quiet) => { try { execFileSync(cmd, args, { stdio: quiet ? ['ignore', 'pipe', 'pipe'] : 'inherit' }); } catch (e) { throw new Error(String(e.stderr || e.message).trim().split('\n')[0]); } };
 
 function install(k, { quiet = false } = {}) {
   const argv = [stableNode(), BIN, ...KINDS[k].args];
@@ -141,13 +156,14 @@ StandardError=append:${logFile(k)}
 [Install]
 WantedBy=default.target
 `);
-    execFileSync('systemctl', ['--user', 'daemon-reload'], { stdio: 'inherit' });
-    execFileSync('systemctl', ['--user', 'enable', '--now', `dibs-${k}.service`], { stdio: 'inherit' });
-    console.log(`  to keep it running while you're logged out: loginctl enable-linger ${os.userInfo().username}`);
+    run('systemctl', ['--user', 'daemon-reload'], quiet);
+    run('systemctl', ['--user', 'enable', `dibs-${k}.service`], quiet);
+    run('systemctl', ['--user', 'restart', `dibs-${k}.service`], quiet);
+    if (!quiet) console.log(`  to keep it running while you're logged out: loginctl enable-linger ${os.userInfo().username}`);
   } else {
     const cmd = `cmd /c ""${argv[0]}" "${argv[1]}" ${KINDS[k].args.join(' ')} >> "${logFile(k)}" 2>&1"`;
-    execFileSync('schtasks', ['/Create', '/F', '/SC', 'ONLOGON', '/TN', `dibs ${k}`, '/TR', cmd], { stdio: 'inherit' });
-    execFileSync('schtasks', ['/Run', '/TN', `dibs ${k}`], { stdio: 'inherit' });
+    run('schtasks', ['/Create', '/F', '/SC', 'ONLOGON', '/TN', `dibs ${k}`, '/TR', cmd], quiet);
+    run('schtasks', ['/Run', '/TN', `dibs ${k}`], quiet);
   }
   if (!quiet) console.log(`installed dibs ${k}: ${KINDS[k].what}. Log: ${logFile(k)}`);
 }
@@ -230,7 +246,7 @@ export async function service(args) {
   const hole = action === 'install' && !process.env.DIBS_ALLOW_UNPATCHED && unpatched();
   if (hole) die(`${hole}. The service would run on that Node (${process.execPath}): put a fixed one first on your PATH and run this again.`);
   if (action === 'install' || action === 'remove') logChange(`service ${action}`, { services: kinds });
-  if (action === 'install') kinds.forEach(k => install(k));
+  if (action === 'install') { try { kinds.forEach(k => install(k)); } catch (e) { die(e.message); } }
   else if (action === 'remove') kinds.forEach(k => remove(k));
   else die('dibs service install|remove|status [serve] [worker] [throttle] [web] [relay]');
 }

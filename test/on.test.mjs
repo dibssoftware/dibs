@@ -17,15 +17,15 @@ function machine(t) {
   fs.mkdirSync(up);
   fs.writeFileSync(path.join(bin, 'launchctl'), `#!/bin/sh
 case "$1" in
-  print) l=\${2##*/}; [ -f "${up}/$l" ] || exit 113; echo "	pid = 4242" ;;
-  bootstrap) l=\$(basename "$3" .plist); touch "${up}/$l" ;;
+  print) l=\${2##*/}; [ -f "${up}/$l" ] || exit 113; echo "	pid = \$(cat "${bin}/pid" 2>/dev/null || echo 4194303)" ;;
+  bootstrap) [ -f "${bin}/refuse" ] && { echo "Bootstrap failed: 125: Domain does not support specified action" >&2; exit 125; }; l=\$(basename "$3" .plist); touch "${up}/$l" ;;
   bootout) rm -f "${up}/\${2##*/}" ;;
 esac
 `, { mode: 0o755 });
   const env = { DIBS_LAUNCHCTL: path.join(bin, 'launchctl'), DIBS_LAUNCH_AGENTS: items, DIBS_ALLOW_UNPATCHED: '1', DIBS_OWNER: '1' };
   const parts = () => fs.readdirSync(items).map(f => /^dev\.dibs\.(\w+)\.plist$/.exec(f)[1]).sort();
   const hook = () => { try { return /dibs-guard/.test(fs.readFileSync(path.join(home, 'claude-settings.json'), 'utf8')); } catch { return false; } };
-  return { home, up, env, parts, hook, dibs: (...a) => sync(home, a, { agent: '', env }), agent: (...a) => sync(home, a, { env: { ...env, ...AGENT.env } }) };
+  return { home, up, bin, env, parts, hook, dibs: (...a) => sync(home, a, { agent: '', env }), agent: (...a) => sync(home, a, { env: { ...env, ...AGENT.env } }) };
 }
 
 test('dibs on starts the page and the hook, says what to do next in three lines, and off undoes all of it', mac, t => {
@@ -70,6 +70,40 @@ test('turning dibs on and off, and signing a browser in, are the person\'s; an a
   fs.rmSync(path.join(m.up, 'dev.dibs.web'));
   assert.equal(m.agent('on').code, 0);
   assert.ok(fs.existsSync(path.join(m.up, 'dev.dibs.web')));
+});
+
+test('after an upgrade, dibs on starts again what still runs the old code', mac, t => {
+  const m = machine(t);
+  m.dibs('on');
+  const pid = x => fs.writeFileSync(path.join(m.bin, 'pid'), String(x));
+  // launchd itself has run since before these files were put here; this test, since after.
+  pid(1);
+  assert.match(m.dibs('on').out, /dibs is on, /);
+  pid(process.pid);
+  assert.match(m.dibs('on').out, /dibs is on already\./);
+});
+
+test('where the system won\'t have it, agents still take turns, and the command that asked still finishes', mac, t => {
+  const m = machine(t);
+  fs.writeFileSync(path.join(m.bin, 'refuse'), '');
+  const r = m.dibs('on');
+  assert.equal(r.code, 1, r.err);
+  assert.match(r.out, /^Your agents take turns now, but dibs couldn't set itself to run in the background: .*Domain does not support/m);
+  assert.ok(m.hook());
+  // A pairing's code is made after this, and a join's is already spent: neither may end here.
+  const p = m.dibs('connect', '--phone');
+  assert.equal(p.code, 0, p.err);
+  assert.match(p.out, /couldn't set itself to run in the background here/);
+  assert.match(p.out, /#p=/);
+});
+
+test('an agent bringing dibs back starts only what the person had', mac, t => {
+  const m = machine(t);
+  m.dibs('on');
+  m.dibs('service', 'remove', 'guard');
+  fs.rmSync(path.join(m.up, 'dev.dibs.web'));
+  assert.equal(m.agent('on').code, 0);
+  assert.deepEqual(m.parts(), ['web']);
 });
 
 test('a dibs with a home of its own never adds itself to the login items', t => {

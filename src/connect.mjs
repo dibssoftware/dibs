@@ -78,7 +78,7 @@ export async function connect(args) {
     }
   }
   // The other computer's half: the code dibs connect showed there.
-  if (isCode(first)) return (await import('./remote.mjs')).join({ res: [first], name: rest[rest.indexOf('--name') + 1] && rest.includes('--name') ? rest[rest.indexOf('--name') + 1] : undefined, at: rest.includes('--at') ? rest[rest.indexOf('--at') + 1] : undefined });
+  if (isCode(first)) return (await import('./remote.mjs')).join({ start: true, res: [first], name: rest[rest.indexOf('--name') + 1] && rest.includes('--name') ? rest[rest.indexOf('--name') + 1] : undefined, at: rest.includes('--at') ? rest[rest.indexOf('--at') + 1] : undefined });
   if (first === '--browser') return (await web()).pair([]);
   if (first === '--phone') { await start(['web', 'guard', 'relay']); return (await web()).pair(['--remote', ...rest]); }
   if (first === '--account') {

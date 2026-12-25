@@ -516,13 +516,14 @@ async function joinWithCode(o, code) {
   saveRemote(rc);
   logChange('join', { url: found.url, code: true });   // never the code or the token
   console.log(`joined ${found.name || 'the coordinator'} at ${found.url} as ${r.name} (coordinator dibs ${r.version})`);
-  await takeJobs();
+  await takeJobs(o.start);
   console.log(`  send a job: dibs run test --anywhere -m "run the unit tests" -- npm test`);
 }
 
-// A machine in a group runs the group's jobs, so joining starts that part too.
-async function takeJobs() {
-  const up = await (await import('./on.mjs')).start(['web', 'guard', 'worker']);
+// A machine in a group can run the group's jobs. dibs connect <code> starts that too, since that's what
+// the person picked there; dibs join leaves it to them, as it always has.
+async function takeJobs(begin) {
+  const up = begin && await (await import('./on.mjs')).start(['web', 'guard', 'worker']);
   console.log(up ? '  this computer now takes jobs from the others, and starts doing so by itself when you log in' : '  to let it take jobs from the others: dibs on   (or dibs worker, in a terminal)');
 }
 
@@ -542,7 +543,7 @@ export async function join(o) {
   catch (e) { die(e.status === 401 ? `the coordinator rejected that token: ${e.message}` : `can't reach ${rc.url}: ${e.message}`, e.status ? 2 : LOST); }
   saveRemote(rc);
   console.log(`joined ${rc.url} as ${rc.name} (coordinator dibs ${hello.version}, ${hello.machines.length} machine${hello.machines.length === 1 ? '' : 's'} online${hello.machines.length ? `: ${hello.machines.join(', ')}` : ''})`);
-  await takeJobs();
+  await takeJobs(o.start);
   console.log(`  send a job: dibs run test --anywhere -m "run the unit tests" -- npm test`);
 }
 
