@@ -221,10 +221,20 @@ test('three messages in a burst arrive once each, between the listener, the next
 // stop until a dibs listen runs, from Claude Code's list of the session's background tasks.
 const stop = (o = {}) => ({ session_id: 'sess-a', transcript_path: '/t.jsonl', cwd: '/work/app', hook_event_name: 'Stop', stop_hook_active: false, background_tasks: [], ...o });
 const rearmed = out => out?.hookSpecificOutput?.hookEventName === 'Stop' && /no dibs listen is running for you[\s\S]*run_in_background: dibs listen$/.test(out.hookSpecificOutput.additionalContext);
+// A session that has used dibs, as the hook notes at its first dibs command.
+const used = w => { fs.writeFileSync(path.join(w.home, 'firstuse.json'), JSON.stringify(['sess-a|main'])); return w; };
 const shell = command => ({ id: 'b1', type: 'shell', status: 'running', description: command, command });
 
-test('a main agent ending its turn with no listener is kept going once to start one, without a blocking error', t => {
+test('an agent that never used dibs isn\'t asked for a listener when it stops; once it runs a dibs command, it is', t => {
   const w = setup(t);
+  assert.equal(w.hook(stop()), null);
+  assert.ok(!fs.existsSync(path.join(w.home, 'rearm.json')));
+  w.hook(bash('dibs when test'));
+  assert.ok(rearmed(w.hook(stop())));
+});
+
+test('a main agent ending its turn with no listener is kept going once to start one, without a blocking error', t => {
+  const w = used(setup(t));
   const out = w.hook(stop());
   assert.ok(rearmed(out), JSON.stringify(out));
   assert.equal(out.decision, undefined, 'feedback, not a "Stop hook blocking error"');
@@ -232,7 +242,7 @@ test('a main agent ending its turn with no listener is kept going once to start 
 });
 
 test('a listener already running as a background task: nothing to say, however dibs was named', t => {
-  const w = setup(t);
+  const w = used(setup(t));
   for (const c of ['dibs listen', '~/bin/dibs listen --json', 'node /x/bin/dibs.mjs listen', 'cd /w && dibs listen'])
     assert.equal(w.hook(stop({ background_tasks: [shell('npm run dev'), shell(c)] })), null, c);
   assert.ok(rearmed(w.hook(stop({ background_tasks: [shell('npm run dev'), shell('echo dibs listened')] }))), 'other background work is not a listener');
@@ -250,7 +260,7 @@ test('a subagent, a teammate, Codex, the SDK and a session without background ta
 });
 
 test('no loop across turns: at most 3 stops in a row with no listener, and a listener starting counts from zero', async t => {
-  const w = setup(t);
+  const w = used(setup(t));
   for (const n of [1, 2, 3]) assert.ok(rearmed(w.hook(stop())), `stop ${n}`);
   assert.equal(w.hook(stop()), null, 'a listen that never starts is not asked for a fourth time');
   const p = w.listen(['--for', '1s']);
@@ -259,7 +269,7 @@ test('no loop across turns: at most 3 stops in a row with no listener, and a lis
 });
 
 test('Claude Code without the background task list: listeners.json says whether one is up', async t => {
-  const w = setup(t);
+  const w = used(setup(t));
   const old = stop({ background_tasks: undefined });
   const p = w.listen();
   await until(() => listening(w));

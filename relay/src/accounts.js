@@ -102,6 +102,7 @@ export class Accounts extends DurableObject {
     if (method === 'POST' && path === '/account/signin/finish') return book.signInFinish(b.challenge, b.id, b.response, ip);
     if (method === 'GET' && path === '/account/keyring') return book.keyring(session, Date.now(), proof);
     if (method === 'POST' && path === '/account/keyring') return book.putKeyring(session, b);
+    if (method === 'POST' && path === '/account/start-over') return book.startOver(session);
     if (method === 'POST' && path === '/account/members') return book.addMember(session, b.proof, b.member, b.mid);
     if (method === 'POST' && path === '/account/approval') return book.askApproval(session, b.commit, b.label);
     if (method === 'POST' && path === '/account/approval/reveal') return book.reveal(session, b.id, b.pub, b.nonce);

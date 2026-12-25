@@ -62,6 +62,8 @@ const timeBytes = t => { const b = new Uint8Array(6); for (let i = 5, n = Math.f
 // What the relay keeps of the account key's proof: its hash, so a copy of the storage can't write.
 const authOf = proof => sha(`dibs-account-auth-v1\0${proof}`);
 
+const unfinished = a => !a.members.length && !a.creds.length;
+
 export class AccountBook {
   constructor(storage, { secret, rpId, origin, limits = {} } = {}) {
     this.s = storage;
@@ -334,7 +336,7 @@ export class AccountBook {
   async keyring(session, t = Date.now(), proof = null) {
     const { a, how } = await this.account(session, t);
     if (how === 'recovery') await this.owner(session, proof, t);
-    return { keyring: a.keyring, version: a.version, passkeyOnly: !!a.passkeyOnly, passkeys: a.creds.map(c => ({ id: c.id, label: c.label, created: c.created, prf: !!a.wrapped[c.id], ...(c.copied && { copied: c.copied }) })) };
+    return { keyring: a.keyring, version: a.version, empty: unfinished(a), passkeyOnly: !!a.passkeyOnly, passkeys: a.creds.map(c => ({ id: c.id, label: c.label, created: c.created, prf: !!a.wrapped[c.id], ...(c.copied && { copied: c.copied }) })) };
   }
   // The first write sets the proof every later one must carry: the browser that made the account
   // writes its keyring at once, before the account is any use to anyone. Only an account that has
@@ -355,6 +357,19 @@ export class AccountBook {
     }
     await this.s.put(`a:${aid}`, a);
     return { version: a.version };
+  }
+
+  // An account nobody finished: no Mac and no passkey holds its key, so only the browser that made
+  // it can open it, and that browser may be gone. With nothing on it to protect, a sign-in by its
+  // address may start it again with a new key. Every other session ends, so the first browser
+  // can't go on with the old key. One Mac or passkey on it, and this is refused for good.
+  async startOver(session, t = Date.now()) {
+    const { aid, a } = await this.account(session, t);
+    if (!unfinished(a)) throw err(409, 'This account has a Mac or a passkey, and one of those lets this browser in.');
+    Object.assign(a, { keyring: null, version: 0, wrapped: {}, since: t });
+    delete a.auth;
+    await this.s.put(`a:${aid}`, a);
+    return this.session(aid, 'renewed', t + 1);
   }
 
   // Macs that hold the account key, by the hash of a secret each was given when it joined. A Mac

@@ -263,6 +263,8 @@ The relay's own copy of `web/authorize.html`, with SRI and the same strict CSP a
 
 ## Accounts (app.dibs.cc/account)
 
+Setting one up, and what each message on the page means: [connect.md](connect.md). An account lets browsers look at your Macs. It doesn't let Macs reach each other: that's a machine group ([machines.md](machines.md)), whose traffic never goes through this relay.
+
 An account remembers your Macs, so any browser you sign in with opens all of them, still end to end. `dibs connect --account` adds a Mac; `dibs connect --approve <code>` lets a new browser have the account's key; `dibs connect --list` and `--remove <id>` show and undo it.
 
 ### The account key and the keyring
@@ -271,6 +273,10 @@ An account remembers your Macs, so any browser you sign in with opens all of the
 - The **keyring** is JSON the browser seals with AK (AES-256-GCM, additional data "dibs-keyring-v1") and stores at the relay: one Ed25519 **account device key** (its private key, pkcs8), and for each Mac its machine id, its pinned identity key and fingerprint, the device id it gave the account, and the relay token. Each Mac trusts the account device key as one paired device ("account <id>"), so every browser that opens the keyring talks to every Mac over the same sessions as a phone does (above). The keyring is versioned: a write naming an old version is refused, so two browsers can't overwrite each other's Macs.
 - A browser keeps AK, its session and the Macs in IndexedDB, which belongs to app.dibs.cc alone. The device key is imported there as non-extractable.
 - **Changing the account takes AK.** The first keyring write stores SHA-256 of a proof, HKDF(AK, "dibs-account-auth"); every later write (the keyring, wrapped AKs, adding a Mac, adding or removing a passkey, ending sessions) must carry that proof. A session alone, say from a stolen inbox, can read the sealed keyring and ask a Mac for AK, and nothing else. The relay keeps only the proof's hash, so a copy of its storage can't write either.
+- **Adding a Mac asks first.** A Mac's link gives that Mac AK, so the page shows "Add this Mac?" and does nothing until the person says yes. A link opened before signing in waits in IndexedDB, at most the 10 minutes it lasts, and goes once it's answered. Before 2026-12-25 opening one in a signed-in browser added the Mac at once, so a link from someone else's Mac was enough.
+- **The first keyring is written before the first passkey is offered.** The relay takes neither a passkey nor a Mac until there's a keyring.
+- **Which account.** The address typed at sign-in is kept in this browser, in the sealed keyring, and on each Mac that joins (`dibs connect --accounts`). The relay still has only its hash.
+- **An unfinished account** (no Mac, no passkey) can be started again by a sign-in with its address: a new AK, and every other session ends. With one Mac or passkey on it, the relay refuses.
 - A sign-in in a browser that already holds an account keeps AK when it's the same account, and asks before switching to another one.
 
 ### Signing in

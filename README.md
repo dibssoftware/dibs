@@ -39,24 +39,27 @@ With `dibs guard install`, an agent that forgets gets turned away with the exact
 
 - **The board.** Plain `dibs` says who has what and who's next, in sentences.
 - **A page for you.** Every agent's jobs, progress posts, questions and alerts, live, at `http://127.0.0.1:7421` (`dibs web`). You can move a job up, pause, resume or stop it from there.
-- **On your phone.** `dibs connect` opens the same page on a phone or any browser, end to end encrypted, or through a dibs account that sees all your machines.
+- **On your phone.** `dibs connect` opens the same page on a phone or any browser, end to end encrypted. A dibs account shows you every Mac you add to it.
 - **Messages.** One thread per agent. You write to an agent and it reads it on its next step; agents write to each other the same way. `dibs listen` wakes an idle agent the moment a message arrives.
 - **Questions only when it can't be undone.** An agent asks with its recommendation and keeps working. You answer from the page, the Mac app or the terminal.
 - **Caps on what agents spend.** Agents record ad budgets, cloud bills and paid API runs as they commit them, and check first with `dibs spend check`. You set caps per day or month, per project or category; past one, the agent has to ask you. Your phone hears at 80%.
 - **Alerts with the fix.** When something goes wrong (a long wait, a stuck job, memory holding work back, a full disk), dibs says what and the one thing to do about it.
 - **Your own Claude can see it.** The page is also an MCP server, so you can ask Claude "what are my agents doing?".
-- **More than one machine.** Add another computer with `dibs connect --machine`, and agents send work to whichever machine is free.
+- **More than one machine.** Join another computer with `dibs connect --machine`, and agents send work to whichever machine is free. This is separate from an account, which only lets you look ([which do I need?](docs/connect.md)).
 - **A Mac app.** The board in your menu bar: [dibs.cc/mac](https://dibs.cc/mac).
 
 ## Learn more
 
 - [dibs.cc](https://dibs.cc)
-- [docs/reference.md](docs/reference.md): every command, the rules to paste into your agents' instructions, exit codes, settings
-- [docs/](docs/): how turns are decided, the guard, questions, scheduled runs, private simulators, file locks, more machines, the relay
+- [Connecting Macs, phones and browsers](docs/connect.md): seeing your Macs from a browser or phone, or having them share work
+- [Approving what your agents run](docs/approvals.md)
+- [All the docs](docs/README.md)
 
 ## Details
 
 **Install.** `install.sh` downloads the release from dibs.cc and checks its sha256 before installing anything, puts dibs in `~/.dibs-cli` and links `~/.local/bin/dibs`. If anything fails, it says what and installs nothing. Each release is at `https://dibs.cc/releases/dibs-v<version>.tar.gz`, with its `.sha256` beside it. A pinned version from GitHub: `curl -fsSL https://raw.githubusercontent.com/dibssoftware/dibs/v0.0.196/install.sh | sh`. From a clone: `DIBS_SOURCE=<the clone> sh install.sh`.
+
+**If npm says EACCES.** npm's global folder on that computer belongs to another user, often root. Use the install line above instead: it only writes to your home folder. Don't use `sudo npm`.
 
 **Windows.** From PowerShell, no admin rights needed: `irm https://dibs.cc/install.ps1 | iex`. It checks the sha256 the same way, puts dibs in `~\.dibs-cli`, and makes `dibs.cmd` (PowerShell and cmd) and `dibs` (Git Bash, where Claude Code runs its commands on Windows) in `~\.local\bin`.
 

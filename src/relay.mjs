@@ -25,6 +25,7 @@
 //
 // The protocol, message by message, is written out in docs/relay.md.
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { HOME } from './config.mjs';
@@ -433,12 +434,17 @@ const hs = obj => Buffer.concat([Buffer.from([T_HS]), utf8(JSON.stringify(obj))]
 // waiting browsers (the relay keeps only its hash), and the account key itself. Kept in
 // relay.json (0600), never sent anywhere but sealed to a browser the person approves.
 const B64_32 = /^[A-Za-z0-9_-]{43}$/, B64_16 = /^[A-Za-z0-9_-]{22}$/;
+// The address the browser signed in with, so dibs connect --accounts can say which account this
+// Mac is on. It comes sealed from the browser; the relay only has its hash.
+const EMAIL = /^[^\s@\p{Cc}\p{Cf}]{1,64}@[^\s@\p{Cc}\p{Cf}]{1,190}$/u;
+const macName = () => os.hostname().replace(/\.(local|lan|home)$/i, '').slice(0, NAME_MAX);
+
 function joinAccount(dev, did, b) {
   if (!dev.acct) return { status: 403, json: { error: 'Only a dibs account paired with dibs connect --account can join this Mac to it.' } };
   if (!b || !B64_16.test(b.aid) || !B64_32.test(b.secret) || !B64_32.test(b.ak)) return { status: 400, json: { error: 'bad account' } };
-  locked(w => { w.accounts = { ...w.accounts, [b.aid]: { secret: b.secret, ak: b.ak, device: did, joined: now(), label: cleanName(b.label) } }; });
+  locked(w => { w.accounts = { ...w.accounts, [b.aid]: { secret: b.secret, ak: b.ak, device: did, joined: now(), label: cleanName(b.label), ...(EMAIL.test(b.email) && { email: b.email }) } }; });
   logChange('account join', { account: b.aid.slice(0, 8) });
-  return { status: 200, json: { ok: true } };
+  return { status: 200, json: { ok: true, name: macName() } };
 }
 
 // Handing the account key to a new browser of that account, in the four steps the relay's
@@ -981,10 +987,11 @@ export function pairAccount({ act = false } = {}) {
   const p = newPairing({ act, account: true });
   logChange('connect account', { actions: act });
   console.log(`${render(qr(p.link))}\n${p.link}\n`);
-  console.log('Open it in a browser signed in to your dibs account (app.dibs.cc/account), or scan it with a phone that is.');
-  console.log(`One use, until ${clockOf(p.exp)} (${p.life / MIN} minutes). After that, every browser you sign in to the account with opens this Mac.`);
+  console.log('Open this link in the browser where you use your dibs account. If you aren\'t signed in there yet, sign in on that page and it carries on.');
+  console.log(`One use, until ${clockOf(p.exp)} (${p.life / MIN} minutes). Then every browser you sign in with shows this Mac. Do the same on each Mac you want to see.`);
   console.log(act ? 'Those browsers can act: boost, pause, resume and stop jobs, cap an agent, set the pace, cancel scheduled runs.'
     : 'Those browsers can only look. To let them change things: dibs connect --account --allow-actions');
+  console.log('This doesn\'t join your Macs together. To run jobs on another one: dibs connect --machine');
   const s = statusLine();
   if (!s || s.startsWith('not running')) console.log(`\nThis Mac isn't connected to the relay yet. Turn it on: dibs service install relay`);
 }
@@ -996,7 +1003,7 @@ export function listRemote() {
   if (load().mcp) console.log(`(${mcpLine()})`);
   for (const d of ds) console.log(`${d.id.slice(0, 8)}  ${d.acct ? 'account' : 'remote'}: ${d.name}, ${level(d)}  paired ${new Date(d.created).toLocaleString()}, last connected ${ago(d.seen)}`);
   const accts = Object.entries(load().accounts);
-  for (const [aid, a] of accts) console.log(`${aid.slice(0, 8)}  dibs account${a.label && a.label !== 'a browser' ? ` ${a.label}` : ''}: this Mac holds its key and approves its new browsers (dibs connect --approve)  joined ${new Date(a.joined).toLocaleString()}`);
+  for (const [aid, a] of accts) console.log(`${aid.slice(0, 8)}  dibs account${a.email ? ` ${a.email}` : a.label && a.label !== 'a browser' ? ` ${a.label}` : ''}: this Mac holds its key and approves its new browsers (dibs connect --approve)  joined ${new Date(a.joined).toLocaleString()}`);
   const wait = waitingApprovals();
   if (wait.length) console.log(`${wait.length} browser${wait.length > 1 ? 's' : ''} waiting for approval: type the 6-digit code it shows, dibs connect --approve <code>`);
   return ds.length + accts.length;

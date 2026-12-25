@@ -5,16 +5,23 @@ import readline from 'node:readline';
 import { die } from './util.mjs';
 
 const CHOICES = [
-  ['browser', 'this browser', 'a one-time code for the page at http://127.0.0.1:7421', 'dibs connect --browser'],
-  ['phone', 'a phone or another browser', 'a link and QR code, end-to-end encrypted through the relay', 'dibs connect --phone [--allow-actions | --allow-talk] [--for <person>]'],
-  ['account', 'your dibs account', 'every browser you sign in with at app.dibs.cc opens this Mac', 'dibs connect --account [--allow-actions]'],
-  ['mcp', 'another Claude account', 'its connector reads dibs (or acts) over MCP at mcp.dibs.cc', 'dibs connect --mcp [--allow-actions]'],
-  ['machine', 'another machine', 'it takes jobs from this one and sends its own', 'dibs connect --machine [--name <name>]'],
+  ['browser', 'this browser', 'see this Mac at http://127.0.0.1:7421', 'dibs connect --browser'],
+  ['phone', 'a phone or another browser', 'see this Mac from it, anywhere', 'dibs connect --phone [--allow-actions | --allow-talk] [--for <person>]'],
+  ['account', 'your dibs account', 'see all your Macs in any browser you sign in with. Run it once on each Mac', 'dibs connect --account [--allow-actions]'],
+  ['mcp', 'another Claude account', 'ask that Claude what your agents are doing', 'dibs connect --mcp [--allow-actions]'],
+  ['machine', 'another machine', 'share work: agents on either one can run jobs on the other', 'dibs connect --machine [--name <name>]'],
 ];
+// What each flag lets the other end do, said wherever a person picks one.
+const ALLOWS = `What it can do from there:
+  no flag           look, and nothing else
+  --allow-actions   also pause, resume, stop and reorder jobs, and change settings such as your hours. It isn't asked to confirm
+  --allow-talk      all of that, and message your agents or answer their questions as you, with Face ID each time (phones only)`;
 
 function menu() {
   console.log('Connect something to dibs on this Mac:\n');
   CHOICES.forEach(([, what, why, cmd], i) => console.log(`  ${i + 1}  ${what.padEnd(27)} ${why}\n     ${cmd}\n`));
+  console.log(`${ALLOWS}\n`);
+  console.log('A dibs account shows you each Mac. It doesn\'t join them together: for that, pick 5.\n');
   console.log('dibs connect --list shows everything connected, dibs connect --remove <id> disconnects one,');
   console.log('and dibs connect --approve <code> lets a new browser of your account in.');
 }
@@ -31,7 +38,7 @@ const ask = q => new Promise(resolve => {
 export async function accountsJson() {
   const r = await import('./relay.mjs');
   return {
-    accounts: Object.entries(r.load().accounts).map(([aid, a]) => ({ id: aid.slice(0, 8), label: a.label || null, joined: a.joined })),
+    accounts: Object.entries(r.load().accounts).map(([aid, a]) => ({ id: aid.slice(0, 8), email: a.email || null, label: a.label || null, joined: a.joined })),
     waiting: r.waitingApprovals().map(a => ({ id: a.id, account: a.aid.slice(0, 8), label: a.label, expires: a.exp })),
   };
 }
@@ -75,8 +82,8 @@ export async function connect(args) {
   if (first === '--accounts') {
     const { accounts, waiting } = await accountsJson();
     if (rest.includes('--json')) return console.log(JSON.stringify({ accounts, waiting }));
-    if (!accounts.length) return console.log('This Mac isn\'t on a dibs account. dibs connect --account adds it.');
-    for (const a of accounts) console.log(`${a.id}  dibs account, joined ${new Date(a.joined).toLocaleString()}`);
+    if (!accounts.length) return console.log('This Mac isn\'t on a dibs account. dibs connect --account adds it.\nTo use the account another of your Macs is on, run dibs connect --accounts there: it says which.');
+    for (const a of accounts) console.log(`${a.id}  dibs account${a.email ? ` ${a.email}` : ' (its address isn\'t known here: this Mac joined before dibs kept it)'}, joined ${new Date(a.joined).toLocaleString()}`);
     for (const a of waiting) console.log(`${a.id}  ${a.label} is waiting, until ${clockOf(a.expires)}`);
     return;
   }

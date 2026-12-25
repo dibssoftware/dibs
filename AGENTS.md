@@ -106,6 +106,8 @@ Every bug fix comes with a test that failed before the fix.
 
 `test/live/vendors/run.mjs codex|gemini|opencode [default|bypass|deny|always]` drives the real Codex, Gemini CLI or OpenCode against a scripted model (`test/live/vendors/fake-model.mjs`, no paid call) with the guard installed by `dibs guard install --for` into a throwaway home, and saves the hook's raw input and answers. Run it after changing `src/vendors.mjs` or the guard's answers, and copy any new input shape into `test/fixtures/vendors`. Cursor's CLI only talks to Cursor's servers, so its fixtures are built from its shipped code (`*.from-code.json`).
 
+`bash test/live/approval/run.sh` shows what a person sees when Claude Code asks to approve a `dibs run`: the installed Claude Code in a throwaway home, this checkout's guard and a scripted model. Run it after changing the guard's wording or docs/approvals.md. `test/account-page.test.mjs` (in the suite) runs app.dibs.cc/account's own scripts against the relay's account code and pretend Macs.
+
 `test/live/two-machines.sh` runs multi-machine and on-demand VM behavior for real, between this machine and the boat VM its registry names (docs/machines.md). It bills a VM for a few minutes, so it's not in the suite: run it after changing `remote`, `serve`, `worker` or `ondemand`.
 
 ## Releasing

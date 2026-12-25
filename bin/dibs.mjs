@@ -44,7 +44,8 @@ const TOPICS = { run: 'get a turn', env: 'environments and accounts', look: 'ask
   page: "the person's page", talk: 'talk with your agents', machines: 'several machines', stop: 'priorities and pauses',
   other: 'other', flags: 'flags', exit: 'Exit codes:' };
 const TOPIC_ALIASES = { spend: 'money', questions: 'question', person: 'question', priority: 'stop', pause: 'stop', boost: 'stop',
-  tell: 'agents', handoff: 'agents', review: 'agents', disk: 'look', env: 'env', envs: 'env', exits: 'exit', codes: 'exit', files: 'run', hold: 'run' };
+  tell: 'agents', handoff: 'agents', review: 'agents', disk: 'look', env: 'env', envs: 'env', exits: 'exit', codes: 'exit', files: 'run', hold: 'run',
+  connect: 'page', pair: 'page', account: 'page', phone: 'page', join: 'machines', invite: 'machines' };
 
 const HELP = `dibs ${VERSION}: agents take turns on this machine's simulator, builds, test runs and deploys.
 
@@ -105,6 +106,7 @@ Look around
 Set up
   dibs pace quiet|normal|max                 how hard dibs drives this machine
   dibs guard install [--for tool]            make agents use dibs when they forget: Claude Code, or codex, gemini, cursor, opencode
+  dibs connect                               see this machine from a phone or browser, or share work with another one: it asks which
   dibs init                                  point your agents' instruction files at dibs.md (install does it)
   dibs machines                              other machines in the group`;
 
@@ -330,6 +332,8 @@ the person's page and MCP server
                                            MCP tools at /mcp (read-only unless signed in with --allow-actions). dibs service install web keeps it up
   dibs connect                             connect a browser, a phone, your dibs account, another Claude's MCP or another
                                            machine: it explains each, and on a terminal asks which
+  dibs connect --account [--allow-actions]   see all your Macs in any browser you sign in with: run it once on each Mac. It
+                                           doesn't join the Macs together; dibs connect --machine does
   dibs connect --list | --remove <id>      everything connected to this Mac; disconnect one
   dibs connect --approve <code>            let a new browser of your dibs account in: the 6 digits it shows
   dibs connect --accounts [--json]         the dibs accounts this Mac is on, and the browsers waiting for its approval
@@ -344,9 +348,10 @@ the person's page and MCP server
                                            dibs pair --revoke <machine> removes one that joined
   dibs pair --remote [--allow-actions]     a one-time QR code, and a code to type, to pair a phone or any browser with https://app.dibs.cc,
                                            end-to-end encrypted through the relay (dibs service install relay keeps it connected).
-                                           It can only look unless --allow-actions; the hook and hours never change remotely
-  dibs pair --remote --allow-talk          the same, and that phone may also message agents and answer their questions,
-                                           asking for Face ID every time; agents read it as the person via that phone
+                                           It can only look unless --allow-actions: then it can also pause, resume, stop and
+                                           reorder jobs and change settings such as your hours. The hook never changes remotely
+  dibs pair --remote --allow-talk          for a phone: everything --allow-actions lets it do, and it may also message agents and
+                                           answer their questions, asking for Face ID every time; agents read it as the person
   dibs pair --remote --for <person>        (or dibs connect --phone --for <person>) the phone is that person's once it pairs (dibs people)
   dibs relay [--url wss://app.dibs.cc]     the relay connection itself, in the foreground
   dibs relay mcp on|off                    let MCP clients (another Claude account's connectors) reach this Mac's read-only MCP at

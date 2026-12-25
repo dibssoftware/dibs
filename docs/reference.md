@@ -10,7 +10,7 @@ The install does this for you: it writes `dibs.md` beside dibs and a note pointi
 ```markdown
 ## dibs
 dibs runs on this machine: agents take turns through it for the simulator, builds, tests, browsers and deploys.
-- Wrap those: `dibs run <resource> -m "<what this does and why>" -- <command>` (resources: sim, sim-own, xcode-build, test, playwright, deploy, heavy). -m is required: plain words for the person, not the command.
+- Wrap those: `dibs run <resource> -m "<what this does and why>" -- <command>` (resources: sim, sim-own, xcode-build, test, playwright, deploy, heavy). -m is required: plain words for the person, not the command. Put the same words in the tool call's description, which is what they see when asked to approve it.
 - No dibs for reads, edits, small commands, or long jobs that mostly wait on the network (crawlers, pollers, HTTP checks). An output folder another agent uses: `dibs hold 'files:<dir>/**'` before writing or deleting there.
 - Run `dibs listen --stream` with Monitor if you have it, else `dibs listen` with run_in_background; again when it ends.
 - Waiting is normal, even backgrounded: don't rerun it. A memory, swap or disk wait protects the machine: keep waiting, never raise `-p`. `--mem` is a first guess; dibs learns real use. `--pausable`: it saves and exits 0 on SIGUSR1.
@@ -237,15 +237,6 @@ Memory pressure at warning level holds new jobs while others run, with two ways 
 
 ## The rest of docs/
 
-- [docs/scheduling.md](scheduling.md): how a turn is decided, what a lease guarantees, nested runs, measuring what jobs use, rate-limit quotas, pausing low-priority work, `dibs pace`, running jobs side by side, resetting a resource after each use, environments and accounts with what's on them, throttling
-- [docs/files.md](files.md): file leases, and which edits the guard turns away
-- [docs/questions.md](questions.md): agents queuing questions for the person, `--wait`, working hours, standing rules, the attention budget
-- [app/README.md](../app/README.md): the Mac app
-- [docs/later.md](later.md): runs scheduled for a time or after something else ends
-- [docs/relay.md](relay.md): the page from a phone or any browser, end to end encrypted, and dibs accounts
-- [docs/simulators.md](simulators.md): `sim-own`, the pool of private simulators
-- [docs/guard.md](guard.md): the hook, what it matches, the subagent limit, installing it for Claude Code and Codex, your own rules
-- [docs/machines.md](machines.md): sending jobs to other machines, adding one (`dibs pair --machine` on the coordinator, `dibs join <code>` on the new machine), tokens, and keeping a project's code on the machines you name
-- [AGENTS.md](../AGENTS.md): working on dibs itself
+[docs/README.md](README.md) lists every page, by who it's for.
 
-Platforms: macOS is what dibs is tested on. Linux uses the same code paths (`ps`, process groups, `/proc/pressure/memory`) but hasn't had a full test run yet. Windows support exists and is untested.
+Platforms: macOS, Linux and Windows run the test suite in CI on every push. What Windows doesn't have yet: [windows.md](windows.md).

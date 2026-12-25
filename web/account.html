@@ -15,7 +15,7 @@
   <div class="ticket-wrap"><div class="signin-card ticket">
     <section data-view="signed-out" hidden>
       <h1>Sign in to dibs</h1>
-      <p>Your account remembers your Macs, so any browser you sign in with opens all of them, encrypted end to end.</p>
+      <p>See what your agents are doing on each of your Macs, from any browser you sign in with.</p>
       <div class="ways">
         <button type="button" id="passkey-signin" class="way-passkey">Sign in with passkey</button>
         <form id="email-form" class="way-email" autocomplete="on">
@@ -72,10 +72,22 @@
       </form>
       <p class="sub">This browser uses the key it was sent only with that code, so a key from anywhere but your Mac is never used.</p>
     </section>
+    <section data-view="start-over" hidden>
+      <h1>Finish setting up here</h1>
+      <p>This account was started in another browser and has no Macs or passkeys yet. Set it up here instead? The other browser gets signed out.</p>
+      <button type="button" id="start-over">Set it up here</button>
+    </section>
+    <section data-view="join" hidden>
+      <h1>Add this Mac?</h1>
+      <p>Say yes only if you just ran <code>dibs connect --account</code> on your own Mac. That Mac gets the key to this account, which opens every Mac on it.</p>
+      <button type="button" id="join-yes">Add this Mac</button>
+      <button type="button" id="join-no" class="link">Don't add it</button>
+    </section>
     <section data-view="signed-in" hidden>
       <h1>Your Macs</h1>
+      <p id="signed-in-as" class="sub" hidden></p>
       <ul id="machines"></ul>
-      <p class="sub">Add a Mac: run <code>dibs connect --account</code> on it and open its link here.</p>
+      <p class="sub">To add a Mac, run <code>dibs connect --account</code> on it and open the link in this browser. Do it once on each Mac you want to see here.</p>
       <h2>Passkeys</h2>
       <ul id="passkeys"></ul>
       <button type="button" id="passkey-add">Add a passkey</button>
@@ -86,6 +98,7 @@
       <button type="button" id="signout" class="link">Sign out of this browser</button>
       <button type="button" id="signout-all" class="link">Sign out everywhere else</button>
     </section>
+    <p id="join-waiting" class="sub" hidden>Your Mac's link is saved. You can add it as soon as you're signed in.</p>
     <p id="status" class="status" role="status"></p>
   </div></div>
 </main>

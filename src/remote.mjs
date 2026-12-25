@@ -494,7 +494,7 @@ async function holder(urls, code) {
 // dibs join <code> [--at <address>]: the one step after dibs pair --machine on the coordinator.
 async function joinWithCode(o, code) {
   const name = o.name || shortHost();
-  let urls, where;
+  let urls, where, alone = false;
   if (o.at) {
     let u;
     try { u = new URL(/^https?:\/\//.test(o.at) ? o.at : `http://${o.at}`); } catch { die(`can't read ${o.at} as an address`); }
@@ -503,11 +503,12 @@ async function joinWithCode(o, code) {
     where = u.origin;
   } else {
     const net = await lookup(), peers = tailnetPeers();
+    alone = !net.length && !peers.length;
     urls = [...new Set([...net, ...peers.map(ip => `http://${ip}:${DEFAULT_PORT}`)])];
     where = `this network${net.length ? ` (${net.length} answered)` : ''}${peers.length ? ` and ${peers.length} Tailscale peer${peers.length === 1 ? '' : 's'}` : ''}`;
   }
   const found = urls.length ? await holder(urls, code) : null;
-  if (!found) die(`no coordinator holding that code answered on ${where}. Is the code still open (dibs pair --list on the coordinator)? If the coordinator is on another network, give its address: dibs join ${normCode(code).replace(/^(.{4})/, '$1-')} --at <address>`, 1);
+  if (!found) die(`no coordinator holding that code answered on ${where}. Is the code still open (dibs pair --list on the coordinator)?${alone ? ' This machine sees no Tailscale peers. A coordinator that listens only on Tailscale, the default, can\'t be found from the same Wi-Fi: put both machines on your Tailscale network.' : ''} If the coordinator is on another network, give its address: dibs join ${normCode(code).replace(/^(.{4})/, '$1-')} --at <address>`, 1);
   let r;
   try { r = await call({ url: found.url, token: '' }, 'POST', '/pair/join', { code: normCode(code), name }, { timeout: 8000 }); }
   catch (e) { die(e.status ? `the coordinator at ${found.url} refused: ${e.message}` : `can't reach ${found.url}: ${e.message}`, e.status ? (e.status === 401 ? 1 : 2) : LOST); }

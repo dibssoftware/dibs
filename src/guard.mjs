@@ -445,6 +445,7 @@ export function respond(input, guardCfg = {}, dibs = 'dibs') {
     permissionDecision: 'deny',
     permissionDecisionReason: `dibs guard: ${what} has to take its turn through dibs, or it collides with other agents. Run it through dibs, with -m in your own plain words`
       + ` saying what it does and why (the person reads them; "run the login tests after fixing the redirect", not "npm test"):\n  ${plan.command}\n`
+      + 'Put the same words in the tool call\'s description: if the person is asked to approve this, that\'s what tells them what it is.\n'
       + 'If it really is a quick read that builds, boots, tests and deploys nothing, put DIBS_GUARD=off in front of it.',
   } };
 }
@@ -497,13 +498,17 @@ function talked(input) {
 // background tasks die with the run), and at most REARM_MAX stops in a row with no listener
 // starting in between. Claude Code fires no Stop for an interrupt or a session that's ending.
 // Returns the line to keep the agent going with, or null.
-function rearm(input, env = process.env) {
+// Only a session that has used dibs, listened before, or was just handed a message (talking): agents that
+// never touched dibs were asked for a listener at every stop (five of eleven said so, 2026-12-25).
+const usedDibs = sid => { try { return JSON.parse(fs.readFileSync(FIRST_USE, 'utf8')).some(k => String(k).startsWith(`${sid}|`)); } catch { return false; } };
+function rearm(input, talking, env = process.env) {
   if (input?.hook_event_name !== 'Stop' || input.stop_hook_active || input.agent_id || 'turn_id' in input) return null;
   const sid = input.session_id;
   if (typeof sid !== 'string' || !sid) return null;
   if (/^sdk-/.test(env.CLAUDE_CODE_ENTRYPOINT || '') || /^(1|true|yes|on)$/i.test(env.CLAUDE_CODE_DISABLE_BACKGROUND_TASKS || '')) return null;
   let l = null;
   try { l = JSON.parse(fs.readFileSync(LISTENERS, 'utf8'))[`${sid}|main`] || null; } catch {}
+  if (!l && !talking && !usedDibs(sid)) return null;
   const listed = Array.isArray(input.background_tasks);
   if (listed && input.background_tasks.some(t => LISTEN_CMD.test(String(t?.command || '')))) return null;
   // A dibs listen --stream may run under a monitor, which the list of background tasks needn't name.
@@ -530,9 +535,9 @@ function rearm(input, env = process.env) {
 // The re-arm line added to a stop's answer: alone, or after the messages handed over at that stop.
 // additionalContext keeps the agent going without the "blocking error" a decision: 'block' shows.
 function withRearm(input, out) {
-  const line = rearm(input);
-  if (!line) return out;
   const prev = out?.hookSpecificOutput?.additionalContext;
+  const line = rearm(input, !!prev);
+  if (!line) return out;
   return { ...out, hookSpecificOutput: { ...out?.hookSpecificOutput, hookEventName: 'Stop', additionalContext: [prev, line].filter(Boolean).join('\n\n') } };
 }
 

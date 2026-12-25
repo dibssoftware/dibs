@@ -57,6 +57,13 @@ export async function limit(o) {
   console.log(`${name} now ${takes}, and ${sends}`);
 }
 
+// Where the coordinator can be reached, and what the new machine needs for that. One listening only
+// on Tailscale was said to be found "on the same network", which it isn't (2026-12-25).
+const TAILNET = /^https?:\/\/(100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|\[fd7a:115c:a1e0:)/i;
+export const reach = urls => (urls.every(u => TAILNET.test(u))
+  ? `This coordinator can be reached only over Tailscale (${urls.join(', ')}), so the new machine has to be on your Tailscale network. The same Wi-Fi isn't enough.`
+  : `dibs join finds this coordinator on the same network or through Tailscale (${urls.join(', ')}); if it can't, add --at <this machine's address>.`);
+
 // dibs pair --machine [--name <name>] [--json]: a one-time code a new machine joins with,
 // in one step on that machine: dibs join <code>.
 export async function pairMachine(args) {
@@ -71,8 +78,7 @@ export async function pairMachine(args) {
   logChange('pair machine', { code: r.id, ...(name && { machine: name }) });   // never the code itself
   if (json) return console.log(JSON.stringify(r));
   const out = [r.code, '', `On the new machine${name ? ` (it joins as ${name})` : ''}:`, '', `  dibs join ${r.code}`, '  dibs service install worker', '',
-    `One use, good for ${Math.round((r.exp - now()) / 6e4)} minutes. dibs join finds this coordinator on the same network or through Tailscale${r.urls.length ? ` (${r.urls.join(', ')})` : ''};`
-    + ' if it can\'t, add --at <this machine\'s address>.'];
+    `One use, good for ${Math.round((r.exp - now()) / 6e4)} minutes.${r.urls.length ? ` ${reach(r.urls)}` : ''}`];
   if (!r.urls.length) out.push('This coordinator listens only on this machine for now, so no other machine can reach it. Bring Tailscale up here (it starts listening on it within 30 seconds),'
     + ' or run the coordinator on this machine\'s network address: dibs serve --bind <address>.');
   out.push(`Whoever joins with it can run commands on every machine in the group. dibs pair --list shows it; dibs pair --revoke ${name || '<machine>'} removes a machine that joined.`);

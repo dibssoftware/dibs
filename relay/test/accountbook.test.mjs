@@ -411,3 +411,19 @@ test('a passkey added to an account signs in to it from anywhere, with the accou
   await assert.rejects(b.signInFinish(go3.challenge, id, await a.get({ challenge: go3.challenge }), 'i3'), /isn't on a dibs account/);
   assert.ok(!JSON.stringify([...s.m]).includes('d3JhcHBlZA'));
 });
+
+test('an account nobody finished can be started again by its address, which ends every other session; one with a Mac or a passkey can\'t', async () => {
+  const { b } = book();
+  const first = await owned(b);
+  const second = await b.redeemLink((await b.requestLink('me@example.com', 'i2')).token, 'i2');
+  assert.equal((await b.keyring(second.session)).empty, true);
+  const again = await b.startOver(second.session);
+  assert.equal(again.aid, first.aid);
+  await assert.rejects(b.keyring(first.session), /every session of this account was ended/);
+  const proof = rand();
+  await b.putKeyring(again.session, { keyring: 'c2VhbGVk', version: 0, proof });
+  await assert.rejects(b.addMember(again.session, first.proof, rand(), null), /holds the account key/, 'the old key changes nothing');
+  await b.addMember(again.session, proof, rand(), null);
+  assert.equal((await b.keyring(again.session)).empty, false);
+  await assert.rejects(b.startOver(again.session), /has a Mac or a passkey/);
+});

@@ -43,7 +43,7 @@ function peopleLine() {
 export function rules(res = resources(), more = 'is in dibs.md beside dibs (the dibs skill) and in `dibs help`') {
   return [
     'dibs runs on this machine: agents take turns through it for the simulator, builds, tests, browsers and deploys.',
-    `- Wrap those: \`dibs run <resource> -m "<what this does and why>" -- <command>\` (resources: ${res}). -m is required: plain words for the person, not the command.`,
+    `- Wrap those: \`dibs run <resource> -m "<what this does and why>" -- <command>\` (resources: ${res}). -m is required: plain words for the person, not the command. Put the same words in the tool call's description, which is what they see when asked to approve it.`,
     '- No dibs for reads, edits, small commands, or long jobs that mostly wait on the network (crawlers, pollers, HTTP checks). An output folder another agent uses: `dibs hold \'files:<dir>/**\'` before writing or deleting there.',
     '- Run `dibs listen --stream` with Monitor if you have it, else `dibs listen` with run_in_background; again when it ends.',
     '- Waiting is normal, even backgrounded: don\'t rerun it. A memory, swap or disk wait protects the machine: keep waiting, never raise `-p`. `--mem` is a first guess; dibs learns real use. `--pausable`: it saves and exits 0 on SIGUSR1.',

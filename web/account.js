@@ -18,6 +18,8 @@
   const hk = (salt, info) => ({ name: 'HKDF', hash: 'SHA-256', salt, info: enc.encode(info) });
   // How long a browser waits for a Mac to approve it: the relay keeps the request 10 minutes.
   const APPROVAL_WAIT = 10 * 60e3;
+  // How long a dibs connect --account link lasts (src/relay.mjs PAIR_LIFE).
+  const LINK_LIFE = 10 * 60e3;
   const POLL = 2000;
 
   // The keyring: sealed with the account key (AES-256-GCM), as base64url of iv then ciphertext.
@@ -106,7 +108,10 @@
     return old.aid === res.aid ? 'keep' : 'ask';
   }
 
-  const internals = { sealRing, openRing, newRing, deviceKeys, wrapAk, unwrapAk, approvalStart, approvalKeys, openSealed, acceptSealed, authProof, afterSignin, PRF_SALT };
+  // What the Mac calls itself, or its id when it's too old to say.
+  const macName = (name, mid) => (typeof name === 'string' && name.trim() ? name.trim().slice(0, 40) : `Mac ${mid.slice(0, 6)}`);
+
+  const internals = { sealRing, openRing, newRing, deviceKeys, wrapAk, unwrapAk, approvalStart, approvalKeys, openSealed, acceptSealed, authProof, afterSignin, macName, PRF_SALT };
 
   // ---- The page: only on /account, and only in a browser. ----
   if (!root.document || !root.document.getElementById('account')) { root.dibsAccount = { _internals: internals }; return; }
@@ -135,12 +140,19 @@
   const me = store('me');
   // A code on its way: { rid, to, exp }, so a reload (or another tab) still shows where to type it.
   const pending = store('pending');
+  // A link from dibs connect --account, kept until the person says yes or no to it, or it runs out:
+  // signing in first used to throw it away, and the person had to make another (2026-12-25).
+  const joining = store('joining');
   // This browser signed in with or added a passkey before: the passkey goes first next time.
   const hint = store('hint');
   const macs = T.idbStore();
 
   const say = (text, cls = '') => { const p = $('status'); p.textContent = text; p.className = `status ${cls}`; };
-  const show = id => { for (const s of root.document.querySelectorAll('[data-view]')) s.hidden = s.dataset.view !== id; };
+  const show = id => {
+    for (const s of root.document.querySelectorAll('[data-view]')) s.hidden = s.dataset.view !== id;
+    // On the way to being signed in, say the Mac's link isn't lost.
+    joining.get().then(j => { $('join-waiting').hidden = id === 'join' || id === 'signed-in' || !(j && j.exp > Date.now()); }, () => {});
+  };
 
   // Fragments, taken out of the address bar at once: #signin=<token> from the email, #code=<id>
   // from the person check on human.dibs.cc (the code to type is in the email), and
@@ -177,6 +189,17 @@
     for (const x of ring.machines) await macs.put({ mid: x.mid, m: x.m, fp: x.fp, did: x.did, keys, rt: x.rt, name: x.name || 'a Mac', paired: x.added || Date.now(), account: true });
   }
 
+  // The account's keyring, made if there's none: the relay takes no passkey and no Mac before the
+  // first one is written. The address goes in it, sealed, so every browser and Mac of the account
+  // can say which account this is; the relay only ever has its hash.
+  async function ringOf(m) {
+    const r = await loadRing(m);
+    if (r.ring) return r;
+    const ring = { ...await newRing(), ...(m.email && { email: m.email }) };
+    await saveRing(m, ring, r.version);
+    return { ...r, ring, version: r.version + 1 };
+  }
+
   async function render() {
     const m = await me.get();
     if (!m?.session) {
@@ -185,6 +208,10 @@
       return signedOut();
     }
     if (!m.ak) {
+      // No Mac and no passkey holds this account's key: only the browser that made it does, so
+      // asking a Mac would wait for an answer nobody can give.
+      const k = m.recovery ? null : await api('GET', '/account/keyring', null, m.session).catch(() => null);
+      if (k?.empty) return show('start-over');
       $('need-key-lede').textContent = m.recovery
         ? 'This account signs in with a passkey. Without yours, one of your Macs can let this browser in: ask here, then run the command this page shows on that Mac.'
         : 'You\'re signed in, but this browser doesn\'t have your account\'s key yet. One of your Macs can give it: ask here, then run the command this page shows on that Mac.';
@@ -194,13 +221,17 @@
       return;
     }
     let r;
-    try { r = await loadRing(m); } catch (e) {
+    try { r = await ringOf(m); } catch (e) {
       if (e.code === 401) { await me.clear(); return render(); }
       return say(e.message, 'error');
     }
-    if (!r.ring) { r = { ...r, ring: await newRing() }; await saveRing(m, r.ring, r.version); r.version++; }
     await install(r.ring);
+    const j = await joining.get();
+    if (j && j.exp > Date.now()) return show('join');
     show('signed-in');
+    const who = r.ring.email || m.email;
+    $('signed-in-as').textContent = who ? `Signed in as ${who}.` : '';
+    $('signed-in-as').hidden = !who;
     const list = $('machines');
     list.replaceChildren(...(r.ring.machines.length ? r.ring.machines.map(x => {
       const li = el('li');
@@ -208,7 +239,7 @@
       a.href = `/?m=${encodeURIComponent(x.mid)}`;
       li.append(a, el('span', ` fingerprint ${x.fp.slice(0, 12)}...`, 'sub'));
       return li;
-    }) : [el('li', 'No Macs yet. On a Mac, run dibs connect --account and open its link here.', 'sub')]));
+    }) : [el('li', 'No Macs on this account yet.', 'sub')]));
     const only = $('passkey-only');
     $('passkey-only-row').hidden = !r.passkeys.length;
     only.dataset.on = String(!!r.passkeyOnly);
@@ -234,7 +265,7 @@
 
   // A sign-in's session lands here. The account key stays when it's the same account, and is
   // never dropped for another account without asking; a new account gets a new key.
-  async function signedIn(res, ak = null) {
+  async function signedIn(res, ak = null, email = null) {
     const old = await me.get();
     const how = afterSignin(old, res);
     if (how === 'ask' && !root.confirm(`That sign-in is for a different dibs account than the one open here. Switch to it?${old.ak ? ' This browser forgets the other account\'s key; a passkey that holds it, or one of its Macs, can give it back.' : ''}`)) {
@@ -243,7 +274,7 @@
     }
     if (how === 'keep') ak = ak || old.ak;
     if (how !== 'keep') for (const r of await macs.all()) if (r.account) await macs.remove(r.mid);
-    await me.put({ session: res.session, aid: res.aid, ak: ak || (res.created ? b64u(random(32)) : null), ...(res.recovery && { recovery: true }) });
+    await me.put({ session: res.session, aid: res.aid, ak: ak || (res.created ? b64u(random(32)) : null), ...((email || (how === 'keep' && old.email)) && { email: email || old.email }), ...(res.recovery && { recovery: true }) });
   }
 
   // Email: a 6-digit code, typed here. The person check (Cloudflare Turnstile) runs in a frame
@@ -345,7 +376,7 @@
       const res = await api('POST', '/account/code', { rid: p.rid, code });
       await pending.clear();
       clearInterval(resendTimer);
-      await afterEmail(res);
+      await afterEmail(res, p.to || null);
     } catch (x) {
       if (x.expired) {
         await pending.clear();
@@ -378,10 +409,16 @@
 
   // Signed in by email (code or link): a first sign-in, or an account with no passkey yet, is
   // offered one at once, and skipping takes a second click that says what it costs.
-  async function afterEmail(res) {
-    await signedIn(res);
+  async function afterEmail(res, email = null) {
+    await signedIn(res, null, email);
     const supported = !!root.PublicKeyCredential;
-    if (!res.passkeys && supported && (await me.get())?.ak) return offerPasskey();
+    const m = await me.get();
+    if (!res.passkeys && supported && m?.ak) {
+      // The keyring first: without one the relay refuses the passkey, and every new account's
+      // first one failed with "This account has no keyring yet" (2026-12-25).
+      try { await ringOf(m); } catch (x) { await render(); return say(x.message, 'error'); }
+      return offerPasskey();
+    }
     render();
   }
   function offerPasskey() {
@@ -393,7 +430,7 @@
   }
   $('offer-add').addEventListener('click', async () => { if (await addPasskey()) render(); });
   $('offer-skip').addEventListener('click', () => { $('offer-skip').hidden = true; $('offer-sure').hidden = false; $('offer-skip-sure').focus(); });
-  $('offer-skip-sure').addEventListener('click', () => render());
+  $('offer-skip-sure').addEventListener('click', () => { say(''); render(); });
 
   // Passkeys: navigator.credentials with the PRF extension, so the same passkey opens the account key.
   const rpId = root.location.hostname;
@@ -593,24 +630,26 @@
     };
   }
 
-  // A link from dibs connect --account: pair that Mac with the account's device key, give it the
-  // account key (sealed in the pairing's own session), and add it to the keyring.
+  // A link from dibs connect --account, once the person said yes to it: pair that Mac with the
+  // account's device key, give it the account key (sealed in the pairing's own session), and add
+  // it to the keyring. Never on opening the link alone: whoever's Mac made it gets the account key.
   async function joinMac(link) {
     const m = await me.get();
-    if (!m?.ak) return say('Sign in to your dibs account here first, then open the link from dibs connect --account again.', 'error');
-    const r = await loadRing(m);
-    const ring = r.ring || await newRing();
+    if (!m?.ak) return render();
+    const r = await ringOf(m);
+    const ring = r.ring;
+    if (m.email) ring.email ||= m.email;
     const keys = await deviceKeys(ring);
     const url = `${root.location.protocol === 'https:' ? 'wss' : 'ws'}://${root.location.host}/ws/b/${link.mid}`;
     const ticket = await T.pairTicket(link);
     say('Adding this Mac to your account...');
     // The relay hears of a new link within a second or so of dibs connect --account; opened
     // sooner, it's turned away and tried again (as transport.js does for a phone).
-    let chan;
+    let chan, done = null;
     for (let i = 0; ; i++) {
       chan = T.socketChan(url, root.WebSocket, () => {}, { t: 'pair', ticket });
       try { await chan.macUp; break; } catch (e) {
-        if (!(e.relay && e.code === 'pair-expired') || i >= 3) return say(e.relay ? 'That link was already used or has expired. Run dibs connect --account for a new one.' : 'Couldn\'t reach the Mac. Is dibs relay running on it? (dibs service status)', 'error');
+        if (!(e.relay && e.code === 'pair-expired') || i >= 3) { await render(); return say(e.relay ? 'That link was already used or has expired. Run dibs connect --account for a new one.' : 'Couldn\'t reach the Mac. On it, check that dibs service status says the relay is connected.', 'error'); }
         await new Promise(r => setTimeout(r, 1000 * (i + 1)));
       }
     }
@@ -618,19 +657,40 @@
       const rec = await T.pair(chan, link, `account ${m.aid.slice(0, 8)}`, { put: async () => {} }, keys);
       const s = await T.open(chan, rec);
       const secret = b64u(random(32));
-      const j = await s.request('POST', '/api/account/join', { aid: m.aid, secret, ak: m.ak, label: T.deviceName() });
+      const j = await s.request('POST', '/api/account/join', { aid: m.aid, secret, ak: m.ak, label: T.deviceName(), ...(ring.email && { email: ring.email }) });
       if (j.status !== 200) throw fail('join', j.json?.error || 'the Mac refused to join');
       await api('POST', '/account/members', { member: b64u(await sha(enc.encode(`dibs-member-v1\0${secret}`))), mid: link.mid, proof: await proofOf(m) }, m.session);
-      ring.machines = [...ring.machines.filter(x => x.mid !== link.mid), { mid: link.mid, m: rec.m, fp: rec.fp, did: rec.did, rt: rec.rt, name: `Mac ${link.mid.slice(0, 6)}`, added: Date.now() }];
+      ring.machines = [...ring.machines.filter(x => x.mid !== link.mid), { mid: link.mid, m: rec.m, fp: rec.fp, did: rec.did, rt: rec.rt, name: macName(j.json?.name, link.mid), added: Date.now() }];
       await saveRing(m, ring, r.version);
       s.close();
-      say('Added. Every browser you sign in with now opens this Mac.');
+      done = 'Added. Every browser you sign in with now opens this Mac.';
     } catch (x) {
       chan.close(x.message);
-      say(x.code === 'pair-expired' ? 'That link was already used or has expired. Run dibs connect --account for a new one.' : x.message, 'error');
+      done = null;
+      await render();
+      return say(x.code === 'pair-expired' ? 'That link was already used or has expired. Run dibs connect --account for a new one.' : x.message, 'error');
     }
-    render();
+    await render();
+    say(done);
   }
+  $('join-yes').addEventListener('click', async () => {
+    const j = await joining.get();
+    await joining.clear();
+    if (!j || j.exp <= Date.now()) { await render(); return say('That link has expired. Run dibs connect --account on the Mac for a new one.', 'error'); }
+    $('join-yes').disabled = true;
+    try { await joinMac(j.link); } catch (x) { await render(); say(x.message, 'error'); } finally { $('join-yes').disabled = false; }
+  });
+  $('join-no').addEventListener('click', async () => { await joining.clear(); await render(); say('Not added. Nothing changed on that Mac or this account.'); });
+
+  // An account that was never finished: a new key and keyring, made here.
+  $('start-over').addEventListener('click', async () => {
+    const m = await me.get();
+    try {
+      const s = await api('POST', '/account/start-over', {}, m.session);
+      await me.put({ session: s.session, aid: s.aid, ak: b64u(random(32)), ...(m.email && { email: m.email }) });
+      await render();
+    } catch (x) { say(x.message, 'error'); }
+  });
 
   async function arrive() {
     const f = takeFragment();
@@ -642,8 +702,8 @@
       await pending.put({ ...f.code, sent: Date.now() });
       return showCode(f.code);
     }
+    if (f?.join) await joining.put({ link: f.join, exp: Date.now() + LINK_LIFE });
     await render();
-    if (f?.join) joinMac(f.join);
   }
   root.addEventListener('hashchange', arrive);
   root.addEventListener('pageshow', e => { if (e.persisted) arrive(); });
