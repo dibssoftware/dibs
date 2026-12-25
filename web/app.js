@@ -535,13 +535,13 @@
     return view === 'home';
   }
 
-  const STATE = { working: 'Working', waiting: 'Waiting for its turn', stuck: 'Stuck', idle: 'Stopped' };
+  const STATE = { working: 'Working', waiting: 'Waiting for its turn', stuck: 'Stuck', ready: 'Standing by', idle: 'Done for now' };
   // Minutes and hours in words: "5m" makes someone stop and read it as metres.
   function agoWords(ms) {
     const m = Math.round(ms / 6e4), h = Math.round(ms / 36e5);
     return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : h < 24 ? `${h} hr ago` : ms < 2 * 864e5 ? 'yesterday' : `${Math.floor(ms / 864e5)} days ago`;
   }
-  const HOME_DOT = { working: 'busy', waiting: 'waiting', stuck: 'blocked', idle: 'idle' };
+  const HOME_DOT = { working: 'busy', waiting: 'waiting', stuck: 'blocked', ready: 'idle', idle: 'idle' };
   const unfolded = new Set();
   let homeSig = '', homeless = false;
   function home() {
@@ -567,11 +567,11 @@
   }
 
   function homeLine() {
-    const n = brief.threads.length, on = brief.threads.filter(x => x.state !== 'idle').length;
+    const n = brief.threads.length, on = brief.threads.filter(x => x.state !== 'idle' && x.state !== 'ready').length;
     if (!n && !brief.strays.length) return 'No agents are working. They show up here once they run something through dibs.';
     if (!n) return '';
-    if (n === 1) return on ? 'Your agent is working.' : 'Your agent has stopped.';
-    return !on ? 'Your agents have all stopped.' : on === n ? `Your ${n} agents are working.` : `${on} of your ${n} agents ${on === 1 ? 'is' : 'are'} working.`;
+    if (n === 1) return on ? 'Your agent is working.' : 'Your agent is done for now.';
+    return !on ? 'Your agents are all done for now.' : on === n ? `Your ${n} agents are working.` : `${on} of your ${n} agents ${on === 1 ? 'is' : 'are'} working.`;
   }
 
   function homeParts(needs) {
@@ -607,7 +607,7 @@
     if (n.kind === 'ask') return answerCard(n);
     const card = el('article', 'need card'), acts = el('div', 'need-acts');
     const line = (title, detail) => { card.append(el('h3', 'home-need', title)); if (detail) card.append(el('p', 'home-text', detail)); };
-    const hide = () => acts.append(button('btn', 'Hide', () => clearNeed(n.id)));
+    const hide = () => acts.append(button('home-hide', 'Hide', () => clearNeed(n.id)));
     if (n.kind === 'halt') {
       line(n.text, `${n.until ? `Until ${clock(n.until)}. ` : ''}Agents can't start anything until you lift it.`);
       if (canTalk()) { const b = button('btn primary', 'Lift it', () => post('/api/halt/off', {}, 'halt')); b.disabled = busy.has('halt'); acts.append(b); }
@@ -645,9 +645,9 @@
     else { const l = el('ol', 'home-asks'); l.append(...n.all.map(x => q('li', x))); card.append(l); }
     if (n.more) card.append(el('p', 'home-text', `And ${plural(n.more, 'more question')} in its thread.`));
     const acts = el('div', 'need-acts');
-    const hide = button('btn', 'Hide', () => clearNeed(n.id));
+    const hide = button('home-hide', 'Hide', () => clearNeed(n.id));
     if (!n.hears || !canTalk()) {
-      card.append(el('p', 'home-text', n.hears ? 'Answer this on your computer.' : 'Answer in its own thread. It has stopped, so it would not see an answer from here.'));
+      card.append(el('p', 'home-text', n.hears ? 'Answer this on your computer.' : 'Open its own thread to answer. It isn\'t running, so it wouldn\'t see a reply from here.'));
       acts.append(hide);
       card.append(acts);
       return card;
@@ -667,8 +667,9 @@
     go1.disabled = busy.has(key);
     form.append(input, go1);
     form.addEventListener('submit', e => { e.preventDefault(); if (input.value.trim()) send(input.value.trim()); });
-    acts.append(hide);
-    card.append(form, acts);
+    // The quick answers first, then words. Hide keeps away from both.
+    if (acts.childElementCount) { acts.append(hide); card.append(acts, form); }
+    else { form.append(hide); card.append(form); }
     return card;
   }
 

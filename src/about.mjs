@@ -195,9 +195,10 @@ const NOT_THEIRS = /^(<|Delegated task\b|Caveat:|\[SYSTEM NOTIFICATION|\[Request
 const theirs = text => { const x = String(text || '').trim(); return !!x && !NOT_THEIRS.test(x) && !startedBy(x); };
 
 // What a session's agent last told the person, as it ended a turn ({ text, at }), and what it asked
-// them and hasn't heard back on ({ all, n, at }). It may have gone on working for hours since, so the
-// first look reads TOLD_TAIL back, and each one after that only what the transcript grew by.
-const TOLD_TAIL = 4 * 1024 ** 2;
+// them and hasn't heard back on ({ all, n, at }). It may have worked for hours since and looked at
+// pictures, megabytes each, so the first look goes back TOLD_TAIL, further if nothing's there, and
+// each one after that reads only what the transcript grew by.
+const TOLD_TAIL = [4 * 1024 ** 2, 32 * 1024 ** 2];
 const NOTHING = { told: null, ask: null };
 export function toPerson(session) {
   const file = transcriptOf(session);
@@ -205,23 +206,42 @@ export function toPerson(session) {
   let st;
   try { st = fs.statSync(file); } catch { return NOTHING; }
   let k = kept.get(`told:${file}`);
-  if (!k || k.read > st.size) k = { read: Math.max(0, st.size - TOLD_TAIL), ask: null, told: null, box: null, agent: false, first: st.size > TOLD_TAIL };
-  if (k.read < st.size) {
-    try {
-      const text = slice(file, k.read, st.size - k.read);
-      // The last line may be half written: it's read again next time.
-      const whole = text.slice(0, text.lastIndexOf('\n') + 1);
-      for (const e of lines(whole, { dropFirst: k.first })) toldStep(k, e);
-      k = { ...k, read: k.read + Buffer.byteLength(whole), first: whole ? false : k.first };
-    } catch { return NOTHING; }
-    kept.set(`told:${file}`, k);
-  }
+  if (k && k.read === st.size) return { told: k.told, ask: k.ask };
+  try {
+    if (k && k.read < st.size) k = toldFrom(file, k, st.size);
+    else for (const back of TOLD_TAIL) {
+      const from = Math.max(0, st.size - back);
+      k = toldFrom(file, { read: from, ask: null, told: null, box: null, agent: false, first: from > 0 }, st.size);
+      if (k.told || !from) break;
+    }
+  } catch { return NOTHING; }
+  kept.set(`told:${file}`, k);
   return { told: k.told, ask: k.ask };
+}
+// Nearly all of a transcript is tool calls and their output: only lines that can hold a turn's end, a
+// question or a prompt are worth parsing.
+const matters = (l, k) => l.includes('"stop_reason":"end_turn"') || l.includes('"AskUserQuestion"') || l.includes('"queued_command"') || l.includes('"hook_additional_context"')
+  || (l.includes('"type":"user"') && (!l.includes('"type":"tool_result"') || (k.box && l.includes(k.box))));
+function toldFrom(file, was, size) {
+  const k = { ...was }, text = slice(file, k.read, size - k.read);
+  // The last line may be half written: it's read again next time.
+  const whole = text.slice(0, text.lastIndexOf('\n') + 1);
+  if (!whole) return k;
+  const all = whole.split('\n');
+  if (k.first) all.shift();
+  for (const l of all) if (l && matters(l, k)) { let e; try { e = JSON.parse(l); } catch { continue; } toldStep(k, e); }
+  return { ...k, read: k.read + Buffer.byteLength(whole), first: false };
 }
 function toldStep(k, e) {
   const at = Date.parse(e.timestamp) || null, content = e.message?.content;
+  // A message another agent sent through dibs, handed over by the hook as it stopped: what it says next is to that agent.
+  if (e.type === 'attachment' && e.attachment?.type === 'hook_additional_context' && e.attachment.hookEvent === 'Stop' && JSON.stringify(e.attachment.content ?? '').includes('(another agent, not the person)')) k.agent = true;
   // What the person sent while it worked is an attachment, not a prompt.
-  if (e.type === 'attachment' && e.attachment?.type === 'queued_command' && theirs(textOf(e.attachment.prompt))) k.ask = null;
+  if (e.type === 'attachment' && e.attachment?.type === 'queued_command') {
+    const text = textOf(e.attachment.prompt).trim();
+    if (text) k.agent = !!startedBy(text) || FROM_AGENT.test(text);
+    if (theirs(text)) k.ask = null;
+  }
   if (e.type === 'user' && !e.isMeta && e.message?.role === 'user') {
     const text = textOf(content).trim();
     // What it says to another agent that wrote to it isn't for the person.

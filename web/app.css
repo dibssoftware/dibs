@@ -1096,7 +1096,10 @@ button.home-fold[aria-expanded="true"]::after, .more-views[aria-expanded="true"]
 .home-asks .home-need + .home-need { margin-top: 16px; }
 .home-asks .home-then { font-size: 15.5px; margin-top: 3px; }
 .home .need .say { margin-top: 16px; }
-.home .need-acts { margin-top: 14px; }
+.home .need-acts { margin-top: 16px; }
+.home .need-acts + .say { margin-top: 12px; }
+.home-hide { border: 0; background: none; padding: 6px 2px; margin-left: auto; font: inherit; font-size: 14px; color: var(--ink-2); }
+.home-hide:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
 .views-more { display: flex; flex-direction: column; gap: 1px; }
 .views-more[hidden], .agents[hidden], .rail-foot[hidden] { display: none; }
 .more-views .chev { justify-self: end; margin-right: 3px; color: var(--ink-3); }
@@ -1110,4 +1113,5 @@ button.home-fold[aria-expanded="true"]::after, .more-views[aria-expanded="true"]
   /* Fingers: the names and the folded lines get room around them. */
   button.home-name { padding: 6px 0; margin: -6px 0; }
   button.home-fold { min-height: 40px; margin: 3px 0 -8px; }
+  .home-hide { min-height: 40px; padding: 6px 4px; }
 }

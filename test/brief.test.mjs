@@ -61,6 +61,10 @@ test('a question stays open while the agent works on, hears from agents and fini
   assert.deepEqual(toPerson('asker').told, { text: 'Fixed. Can I release it?', at: T + 2 }, 'what it said to the agent that wrote to it is not for the person');
   add(user('<task-notification>done</task-notification>', T + 8.5) + words('The build is up.', T + 8.6));
   assert.equal(toPerson('asker').told.text, 'The build is up.');
+  add(line({ type: 'attachment', timestamp: iso(T + 8.7), attachment: { type: 'hook_additional_context', hookEvent: 'Stop', content: ['dibs: Message from api (another agent, not the person): nothing heavy for 15 minutes.'] } }) + words('Noted. Nothing heavy here.', T + 8.8));
+  assert.equal(toPerson('asker').told.text, 'The build is up.', 'an answer to an agent that wrote through dibs');
+  add(queued('[SYSTEM NOTIFICATION - NOT USER INPUT]\ndone', T + 8.9) + words('The build passed.', T + 8.95));
+  assert.equal(toPerson('asker').told.text, 'The build passed.', 'its next turn is for the person again');
 
   // A line half written when it was read counts once it's whole.
   const answer = queued('yes, go ahead', T + 9);
@@ -76,6 +80,11 @@ test('a question stays open while the agent works on, hears from agents and fini
   add(words('Want me to deploy?', T + 12) + user('no', T + 13));
   assert.equal(toPerson('asker').ask, null);
   assert.deepEqual(toPerson('no-such-session'), { told: null, ask: null });
+
+  // Pictures it looked at since are megabytes each: its last words are found behind them.
+  const far = path.join(dir, 'far.jsonl'), picture = result('p1', T + 2).replace('"ok"', JSON.stringify('x'.repeat(3 * 1024 ** 2)));
+  fs.writeFileSync(far, user('Make it readable.', T) + words('It is on your page. Is it better?', T + 1) + picture + picture + picture);
+  assert.deepEqual(toPerson('far'), { told: { text: 'It is on your page. Is it better?', at: T + 1 }, ask: { all: [{ text: 'Is it better?' }], n: 1, at: T + 1 } });
 });
 
 test('the hook notes which T3 thread a session is, once, for main agents only', t => {
@@ -134,6 +143,8 @@ test('an agent that stopped is working as long as its helpers are, and stuck, wa
   const of = (...helpers) => briefOf({ t: T, agents: [lead, ...helpers], ids }).threads[0];
   assert.equal(of().state, 'idle');
   assert.equal(of(waits, stuck).state, 'waiting');
+  assert.equal(briefOf({ t: T, agents: [{ ...lead, blocked: { text: 'Waiting for the simulator', from: 'line', since: T } }, agent('X', by('aaaaaaaa'))], ids }).threads[0].state, 'working', 'in line itself, with a helper at work');
+  assert.equal(briefOf({ t: T, agents: [agent('R', { state: 'ready', now: null })] }).threads[0].state, 'ready', 'done, and a message wakes it');
   assert.equal(of(stuck).state, 'stuck');
   assert.equal(of(agent('X', by('aaaaaaaa')), stuck).state, 'working');
   assert.deepEqual(of(waits, stuck).helpers.list.map(x => [x.state, x.text]), [['stuck', 'No key for the mail service'], ['waiting', 'the login tests']], 'stuck before waiting');

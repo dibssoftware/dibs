@@ -31,17 +31,18 @@ const MAIN = 'main';
 const nameOf = a => (/\s/.test(a.to) ? a.to : a.for.text);
 const upper = s => (s ? s[0].toUpperCase() + s.slice(1) : s);
 
-// One agent: { state, text, now, at }. state: working, waiting (for its turn), stuck, or idle. text:
+// One agent: { state, text, now, at }. state: working, waiting (for its turn), stuck, ready (done with
+// its turn, and a message wakes it) or idle (done, and one wouldn't). text:
 // what it last told the person as it ended a turn, which agents write to be read; what it does in
 // between is notes to itself. now: true when the text is instead what it's doing this minute,
 // because it hasn't told them anything lately. at: when it said or did that.
 const TOLD_FOR = 2 * HOUR;
 function going(a, told, t) {
   const stuck = a.blocked && (a.blocked.from === 'progress' || a.blocked.from === 'wrapup');
-  const state = stuck ? 'stuck' : a.state === 'working' || a._busy ? 'working' : a.blocked ? 'waiting' : 'idle';
+  const state = stuck ? 'stuck' : a.state === 'working' || a._busy ? 'working' : a.blocked ? 'waiting' : a.state === 'ready' ? 'ready' : 'idle';
   if (stuck) return { state, text: a.blocked.text, at: a.blocked.since };
   const step = a.details?.lastStep;
-  const doing = state === 'idle' ? null : (a.now && a.now.from !== 'said' ? a.now : null) || (state === 'waiting' && a.blocked.purpose ? { text: a.blocked.purpose, at: a.blocked.since } : null)
+  const doing = state === 'idle' || state === 'ready' ? null : (a.now && a.now.from !== 'said' ? a.now : null) || (state === 'waiting' && a.blocked.purpose ? { text: a.blocked.purpose, at: a.blocked.since } : null)
     || (step && !EMPTY_STEP.test(step.text) ? step : null);
   if (told && (!doing || t - told.at < TOLD_FOR)) return { state, text: told.text, at: told.at };
   if (doing) return { state, text: doing.text, now: true, at: doing.at || a.last };
@@ -84,15 +85,15 @@ export function briefOf({ t, since = null, agents, ids = new Map(), pending = []
     const mine = agents.filter((_, k) => k !== i && roots[k] === i && agents[k].state !== 'ended').map(helper);
     const g = going(a, words[i].told, t);
     const count = s => mine.filter(h => h.state === s).length;
-    const helpers = { total: mine.length, working: count('working'), waiting: count('waiting'), stuck: count('stuck'), idle: count('idle'),
+    const helpers = { total: mine.length, working: count('working'), waiting: count('waiting'), stuck: count('stuck'), idle: count('idle') + count('ready'),
       list: mine.sort((x, y) => ORDER[x.state] - ORDER[y.state] || y.at - x.at) };
     const last = Math.max(a.last || 0, ...agents.filter((_, k) => roots[k] === i && agents[k].state !== 'ended').map(x => x.last || 0));
     const ask = a.needs.length || a._heard > words[i].ask?.at ? null : words[i].ask;
     const live = a.state !== 'ended' && t - last < THREAD_FOR;
     const open = ask && t - ask.at < ASK_FOR;
     if (!live && !open) return;
-    // Its helpers at work are its work: it's only idle when they all are.
-    const state = g.state !== 'idle' ? g.state : helpers.working ? 'working' : helpers.waiting ? 'waiting' : helpers.stuck ? 'stuck' : 'idle';
+    // Its helpers at work are its work: it's only done when they all are.
+    const state = g.state === 'stuck' || g.state === 'working' ? g.state : helpers.working ? 'working' : g.state === 'waiting' || helpers.waiting ? 'waiting' : helpers.stuck ? 'stuck' : g.state;
     threads.push({ to: a.to, name: nameOf(a), state, text: g.text, ...(g.now && { now: true }), at: g.at, last, helpers, ...(open && { ask }),
       // It gets a message now: it's at work or listening. Otherwise not before it works again.
       hears: a.state === 'working' || a.state === 'ready' });
@@ -116,7 +117,7 @@ export function briefOf({ t, since = null, agents, ids = new Map(), pending = []
   const finished = done.filter(d => theirs.has(d.who) && (!since || d.at > since)).sort((a, b) => b.at - a.at).slice(0, FINISHED).map(d => ({ who: d.who, text: upper(d.text || d.task), at: d.at }));
   return { now: t, since, needs, threads: threads.sort((a, b) => b.at - a.at), strays, finished };
 }
-const ORDER = { stuck: 1, working: 0, waiting: 2, idle: 3 };
+const ORDER = { stuck: 1, working: 0, waiting: 2, ready: 3, idle: 3 };
 
 // What GET /api/brief answers, from the board and the recap dibs web already has (src/web.mjs).
 // since: when this device last looked, or null.
