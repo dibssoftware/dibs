@@ -134,16 +134,22 @@ dibs service install web     # or: dibs web    (http://127.0.0.1:7421)
 dibs pair                    # a one-time code, e.g. K7QM-4XNA: one use, 10 minutes
 ```
 
-Open http://127.0.0.1:7421 and type the code. The rail on the left switches between views:
+Open http://127.0.0.1:7421 and type the code. It opens on **Home**, for when you have ten agents and no time to read ten threads:
 
-- **Now**: alerts first: anything wrong, why, and the one fix, until it resolves (then when it did). Then every agent's running and waiting jobs on a timeline that spans only the time something is in, file locks, tasks with their ETAs, and every `dibs progress` post, live. Click a job to make it go first, give it back its normal place, let others go first, pause, resume or stop it (stop asks twice). Pick an agent to hold all its jobs back (`dibs cap`).
+- **What needs you**: only what nobody else can do. Questions agents asked with `dibs question`, a question an agent ended its turn on in Claude Code and you haven't answered, a disk that's nearly full, a hold you set, or dibs itself being broken. A failed test isn't here: its agent fixes it.
+- **Your agents**: the ones you started, one line each. Agents they started sit folded under them. In T3 Code that works across threads: the guard hook notes each session's thread id (`~/.dibs/t3threads.json`), and a thread another agent opened names that agent's in its first prompt.
+- **Finished**: the last few things agents marked done, since you last looked.
+
+The page reads it from `/api/brief`. Everything else is under **Details**, and **Messages** is beside it:
+
+- **Jobs**: alerts first: anything wrong, why, and the one fix. Failed runs an agent still has to fix, and what's settled, are folded. Then every agent's running and waiting jobs on a timeline that spans only the time something is in, file locks, tasks with their ETAs, and every `dibs progress` post, live. Click a job to make it go first, give it back its normal place, let others go first, pause, resume or stop it (stop asks twice). Pick an agent to hold all its jobs back (`dibs cap`).
 - **Questions**: what agents asked you at one-way doors. Answer with an option or your own words, or say not now.
 - **Messages**: one thread per agent. What you send reaches the agent with its next tool call. Images an agent sent show in the thread; PDFs, CSVs (as a table), reports (rendered markdown) and live folders open in a viewer, and polls take a tap.
-- **Handoffs** (on Now): work agents handed each other, and work a session left unfinished when it ended, with what dibs knows of it. Give it to an agent or drop it.
+- **Handoffs** (on Jobs): work agents handed each other, and work a session left unfinished when it ended, with what dibs knows of it. Give it to an agent or drop it.
 - **Stats**: run and wait time by agent and by resource, how often jobs waited longer than they ran, failures by exit code, what held jobs back, top commands, ETAs met, a daily trend, a day-by-hour heatmap, and the machine's load, memory and disk over time. Agents get the same numbers from `dibs stats --me`.
 - **Scheduled**: `dibs later` runs coming up and ended this week; cancel one.
 - **Work**: every work item and handoff in flight: who has it, what's blocked and why, what nobody has claimed, and what closed lately as `done, proved by: suite passed 12:04, commit 1a2b3c4` or `done, no proof` (in red). Proof is only what dibs checked itself: the agent's last passing `dibs run` since it claimed the item, and a commit git has. A URL or build number the agent names is shown as its word. `/api/work` has every item with its log and proof.
-- **While you were away**: back after 15 minutes or more, the page starts with what agents finished, what they're stuck on, what missed a deadline and what they decided without you. `dibs recap` says the same in a terminal, and your phone gets a notification when an agent finishes a task or says it's stuck, or when dibs sees one merge into main, tag a version, publish a release or upload a build.
+- **While you were away**: back after 15 minutes or more, Jobs starts with what agents finished, what they're stuck on, what missed a deadline and what they decided without you. `dibs recap` says the same in a terminal, and your phone gets a notification when an agent finishes a task or says it's stuck, or when dibs sees one merge into main, tag a version, publish a release or upload a build.
 - **Seen by dibs**: each agent's commits, merges, tags, releases, pull requests, uploads to App Store Connect, test suites and deploys, kept by dibs whether or not the agent posts progress, on the Progress view and in the agent's thread. The guard hook notes each attempt before it runs; dibs shows it only once the repo's reflog or the agent's transcript says it happened, and suites and deploys come from `dibs run`'s own record (with the `-m` you gave). It's always labelled as dibs's record, never as the agent's words. `"guard": { "trail": false }` in `~/.dibs/config.json` turns the noting off.
 - **History**: `dibs history` for the past day, week or 30 days, and every override with who made it.
 - **Settings**: the speed (`dibs pace`), your hours, the phone's notification cap (`dibs attention`), your standing rules (to see and remove), and the Claude Code hook.

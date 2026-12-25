@@ -594,6 +594,8 @@ export async function decide(input) {
     if (AGENT_EVENT(input)) out = (await import('./agents.mjs')).agentHook(input, conf());
     else if (!STOP_EVENT(input) && !START_EVENT(input)) out = (await secretGuard(input)) || respond(input, gcfg(), dibsCommand());
   } catch (e) { logError(e, input); }
+  // Which T3 Code thread this session is, noted once, so the page can say who started whom (src/starter.mjs).
+  try { if (process.env.T3CODE_THREAD_ID && !input?.agent_id) (await import('./starter.mjs')).noteThread(input?.session_id); } catch (e) { logError(e, input); }
   const cmd = input?.tool_name === 'Bash' ? input.tool_input?.command || '' : '';
   const denied = () => out?.hookSpecificOutput?.permissionDecision === 'deny';
   // A merge into main, or a push to it, with no approving review, where the project asks for one, is turned away

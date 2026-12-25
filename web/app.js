@@ -9,8 +9,8 @@
   const FRESH = 15 * 6e4;                        // a post this recent means the agent is at it
   const FEED_STEP = 80;
   // The Mac app's sidebar, in its order (scratchpad ia.md): the same names on both.
-  const VIEWS = ['now', 'questions', 'messages', 'progress', 'queues', 'schedule', 'machines', 'later', 'envs', 'stats', 'history', 'settings'];
-  const TITLES = { now: 'Now', questions: 'Questions', messages: 'Messages', progress: 'Progress', queues: 'Queues', schedule: 'Schedule', machines: 'Machines', later: 'Later', envs: 'Environments', stats: 'Stats', history: 'History', settings: 'Settings' };
+  const VIEWS = ['home', 'now', 'questions', 'messages', 'progress', 'queues', 'schedule', 'machines', 'later', 'envs', 'stats', 'history', 'settings'];
+  const TITLES = { home: 'Home', now: 'Jobs', questions: 'Questions', messages: 'Messages', progress: 'Progress', queues: 'Queues', schedule: 'Schedule', machines: 'Machines', later: 'Later', envs: 'Environments', stats: 'Stats', history: 'History', settings: 'Settings' };
   // Views drawn from the board on every poll, as Now is.
   const LIVE = ['now', 'progress', 'queues', 'schedule'];
   // A phone, or a screen with nothing to hover with, is tapped, not clicked. Read each time: a window can narrow.
@@ -42,15 +42,18 @@
   // Through the relay the Mac refuses messages, answers, the hook and the hours, and a
   // look-only pairing refuses every change (src/web.mjs remoteAccess): those controls give
   // way to a line saying where to do it. A Mac from before the board said so: guessed.
-  const remote = () => T.remote || data?.remote === true;
-  const canAct = () => data?.canAct !== false;
+  // The first screen (Home) reads a small summary of its own, /api/brief; the rest read the board.
+  const said = () => (view === 'home' ? brief || data : data || brief);
+  const nowAt = () => said()?.now ?? Date.now();
+  const remote = () => T.remote || said()?.remote === true;
+  const canAct = () => said()?.canAct !== false;
   // Messages and answers: the Mac's own page, or a phone paired with --allow-talk, which asks for
   // Face ID on every send (web/transport.js talkProof). Every other paired browser sees where to do it.
-  const canTalk = () => !remote() || data?.canTalk === true;
+  const canTalk = () => !remote() || said()?.canTalk === true;
   const LOOK_ONLY = 'This browser can only look. To change things from it, pair it again with dibs pair --remote --allow-actions.';
   // A 401: this browser's sign-in (or, through the relay, its pairing) is gone.
   function unauthorized() { if (!T.remote) token.set(null); signin(true); }
-  let data = null, shown = FEED_STEP, timer = 0, boardLoading = false;
+  let data = null, brief = null, shown = FEED_STEP, timer = 0, boardLoading = false;
   // Through the relay the board takes a second or so to come (the encrypted session to the Mac,
   // then the Mac's answer): until it does, the app shows and says what it's waiting on (note).
   // Nothing from the board is kept in the browser: it stays end to end.
@@ -165,7 +168,7 @@
 
   function parseHash() {
     const [v, ...rest] = decodeURIComponent(location.hash.slice(1)).split('/');
-    return VIEWS.includes(v) ? [v, rest.join('/')] : ['now', v && !VIEWS.includes(v) ? [v, ...rest].join('/') : ''];
+    return VIEWS.includes(v) ? [v, rest.join('/')] : v ? ['now', [v, ...rest].join('/')] : ['home', ''];
   }
 
   function el(tag, cls, text) {
@@ -270,6 +273,7 @@
     boardLoading = true;
     try {
       if (!signedIn()) return signin(true);
+      if (view === 'home' && await loadHome()) return;
       // The posts come apart from the board (src/web.mjs), for the Progress view alone; a Mac from
       // before that ignores ?posts=0 and sends them in the board, as it always did.
       data = await get('/api/board?posts=0');
@@ -284,8 +288,9 @@
       if (e.message !== 'signed out') say(`Can't reach dibs web (${e.message}). Retrying.`, true);
     } finally {
       boardLoading = false;
+      clearTimeout(timer);
+      if (!document.hidden && signedIn()) timer = setTimeout(load, POLL);
     }
-    if (!document.hidden) timer = setTimeout(load, POLL);
   }
 
   // The line above the title: what the page waits on while it does, else the day, time and Mac.
@@ -296,10 +301,11 @@
   function drawHead() {
     const e = $('eyebrow');
     const text = note ? note.text
-      : data ? `${new Date(data.now).toLocaleDateString([], { weekday: 'long' })}, ${clock(data.now)}  ·  ${data.computer || data.name || 'this Mac'}` : '';
+      : said() ? `${new Date(nowAt()).toLocaleDateString([], { weekday: 'long' })}, ${clock(nowAt())}  ·  ${said().computer || said().name || 'this Mac'}` : '';
     e.textContent = text;
     e.classList.toggle('busy', !!note?.wait);
     // Nothing to draw yet: the jobs list says it's coming.
+    if (view === 'home') { if (!brief && !$('v-home').childElementCount) $('v-home').append(loading('Waiting for your computer')); return; }
     if (!data && note?.wait && !$('timeline').childElementCount) $('timeline').append(loading('Waiting for the board from your Mac'));
   }
 
@@ -348,6 +354,8 @@
 
   function go(v, who = chosen) {
     const changed = v !== view || who !== chosen;
+    // Home and the rest poll different things: the one just opened doesn't wait for the next poll.
+    const other = (v === 'home') !== (view === 'home');
     view = v;
     chosen = who;
     history.replaceState(null, '', `#${encodeURIComponent(view)}${chosen ? `/${encodeURIComponent(chosen)}` : ''}`);
@@ -355,12 +363,15 @@
     if (v !== 'messages') seen = { to: null, at: 0 };
     if (changed) document.querySelector('.panel')?.scrollTo?.(0, 0);
     // Drawn now from what's kept; fresh data follows.
+    drawMore();
     render();
+    if (other) load();
     refresh();
   }
 
   function render() {
-    if (!data) return;
+    if (view === 'home') return home();
+    if (!data) return coming();
     const now = data.now;
     const agents = data.agents;
     if (chosen && view === 'now' && !agents.some(a => a.who === chosen) && !side.stats?.agents?.some(a => a.who === chosen)) chosen = '';
@@ -372,7 +383,7 @@
     const asks = side.questions ? side.questions.open : data.questions;
     setCount('c-now', jobs.length);
     setCount('c-questions', asks, true);
-    setCount('c-messages', side.threads ? side.threads.threads.reduce((n, t) => n + t.unread, 0) : data.notes || 0, true);
+    setCount('c-messages', side.threads ? side.threads.threads.reduce((n, t) => n + t.unread, 0) : data.notes || 0);
     setCount('c-queues', jobs.filter(j => j.state === 'waiting' && !isLock(j)).length);
     setCount('c-later', (side.later || data.later).filter(j => j.state === 'scheduled').length);
     $('agent-count').textContent = agents.length ? String(agents.length) : '';
@@ -416,6 +427,17 @@
     renderView();
   }
 
+  // Opened from Home, which doesn't read the board: the view's name and that it's on its way.
+  function coming() {
+    for (const b of document.querySelectorAll('.view[data-view]')) b.setAttribute('aria-current', String(b.dataset.view === view));
+    for (const v of VIEWS) $(`v-${v}`).hidden = v !== view;
+    $('title').textContent = TITLES[view];
+    $('title').classList.remove('hot');
+    $('summary').replaceChildren();
+    const box = view === 'now' ? $('timeline') : $(`v-${view}`);
+    if (!box.childElementCount) box.append(loading(`Loading ${TITLES[view].toLowerCase()}`));
+  }
+
   // A count on the rail: a red pill when it waits on the person, a quiet one otherwise.
   function setCount(id, n, loud = false) {
     const e = $(id);
@@ -427,6 +449,7 @@
   // not on every poll of the board.
   let drawn = null;
   function renderView() {
+    if (view === 'home') return home();
     if (!data) return;
     for (const v of VIEWS) $(`v-${v}`).hidden = v !== view;
     // A run sheet (runSheet) has no job to redraw.
@@ -477,6 +500,178 @@
     if (log2 && up != null) requestAnimationFrame(() => { log2.scrollTop = up; });
   }
 
+  // ---- Home ----------------------------------------------------------------
+  // For someone with ten agents and no time for ten threads (src/brief.mjs): what only they can do,
+  // then the threads they started, one line each, with the agents those started folded under them,
+  // then what got finished. Everything else is under Details.
+
+  // Closed unless the person opened it, or a view inside it is the one on screen.
+  const MORE = 'dibs:details';
+  const FRONT = ['home', 'messages'];
+  let moreOpen = (() => { try { return localStorage.getItem(MORE) === '1'; } catch { return false; } })();
+  function drawMore() {
+    const open = moreOpen || !FRONT.includes(view);
+    for (const id of ['views-more', 'rail-agents', 'rail-foot']) $(id).hidden = !open || (id !== 'views-more' && view === 'home');
+    $('more').setAttribute('aria-expanded', String(open));
+    edges();
+  }
+
+  // True once Home has what it shows. A dibs from before /api/brief has no Home: the page opens on
+  // Jobs, as it did.
+  async function loadHome() {
+    const r = await T.fetchApi('GET', `/api/brief${away ? `?since=${away}` : ''}`);
+    if (r.status === 401) { unauthorized(); throw new Error('signed out'); }
+    if (r.status === 404) {
+      homeless = true;
+      document.querySelector('[data-view="home"]').hidden = true;
+      if (view === 'home') { view = 'now'; drawMore(); }
+      return false;
+    }
+    if (r.status !== 200) throw new Error(r.json?.error || `the server answered ${r.status}`);
+    brief = r.json;
+    note = null;
+    signin(false);
+    if (view === 'home') home();
+    return view === 'home';
+  }
+
+  const STATE = { working: 'Working', waiting: 'Waiting its turn', stuck: 'Stuck' };
+  const HOME_DOT = { working: 'busy', waiting: 'waiting', stuck: 'blocked', idle: 'idle' };
+  const unfolded = new Set();
+  let homeSig = '', homeless = false;
+  function home() {
+    for (const b of document.querySelectorAll('.view[data-view]')) b.setAttribute('aria-current', String(b.dataset.view === 'home'));
+    for (const v of VIEWS) $(`v-${v}`).hidden = v !== 'home';
+    for (const id of ['asks', 'hold']) $(id).hidden = true;
+    $('mach-line').replaceChildren();
+    drawHead();
+    if (!brief) { $('title').textContent = 'Home'; $('title').classList.remove('hot'); $('summary').replaceChildren(); return; }
+    const needs = brief.needs.filter(n => !gotIt.has(n.id));
+    setCount('c-home', needs.length, true);
+    document.title = needs.length ? `dibs (${needs.length})` : 'dibs';
+    // Drawn again only when something on it changed, so nothing moves under a finger or a cursor.
+    const sig = JSON.stringify([{ ...brief, now: Math.floor(brief.now / 6e4) }, [...unfolded], [...busy], needs.length]);
+    if (sig === homeSig) return;
+    homeSig = sig;
+    $('title').textContent = needs.length ? `${plural(needs.length, 'thing')} need${needs.length === 1 ? 's' : ''} you` : 'Nothing needs you';
+    $('title').classList.toggle('hot', needs.length > 0);
+    $('summary').textContent = homeLine();
+    const at = document.activeElement?.dataset?.k;
+    keep($('v-home'), () => $('v-home').replaceChildren(...homeParts(needs)));
+    if (at) $('v-home').querySelector(`[data-k="${CSS.escape(at)}"]`)?.focus({ preventScroll: true });
+  }
+
+  function homeLine() {
+    const { threads, strays } = brief, on = threads.filter(x => x.state === 'working' || x.state === 'waiting').length;
+    if (!threads.length && !strays.length) return 'No agents are working. They show up here once they run something through dibs.';
+    if (!threads.length) return '';
+    if (!on) return threads.length === 1 ? 'Your agent has stopped working.' : `All ${threads.length} of your agents have stopped working.`;
+    if (on === threads.length) return on === 1 ? 'Your agent is working.' : `All ${on} of your agents are working.`;
+    return `${on} of your ${threads.length} agents ${on === 1 ? 'is' : 'are'} working.`;
+  }
+
+  function homeParts(needs) {
+    const out = [];
+    const part = (title, ...body) => { const s = el('section'); if (title) s.append(el('h2', 'home-h', title)); s.append(...body); out.push(s); };
+    if (needs.length) part('', ...needs.map(needCard));
+    if (brief.threads.length) part('Your agents', threadRows(brief.threads));
+    if (brief.strays.length) part(brief.threads.length ? 'Other agents' : 'Agents', strayRow(brief.strays));
+    if (brief.finished.length) {
+      const l = el('ul', 'home-list');
+      for (const f of brief.finished) {
+        const li = el('li', 'home-done');
+        li.append(el('p', 'home-text', f.text), el('p', 'home-small', `${f.who}, ${ago(brief.now - f.at)}`));
+        l.append(li);
+      }
+      part(brief.since ? 'Finished while you were away' : 'Finished today', l);
+    }
+    return out;
+  }
+
+  // One thing only the person can do, said once, with the way to do it.
+  function needCard(n) {
+    if (n.kind === 'question') {
+      const w = el('div', 'ticket-wrap ask-wrap');
+      w.append(askCard({ ...n, id: n.questionId, asked: n.at }));
+      return w;
+    }
+    const card = el('article', 'need card');
+    const line = (title, detail) => { card.append(el('h3', 'home-need', title)); if (detail) card.append(el('p', 'need-text', detail)); };
+    const acts = el('div', 'need-acts');
+    const open = label => acts.append(button('btn primary', label, () => { thread = n.who; go('messages', n.who); }));
+    const clear = () => acts.append(button('btn', 'Got it', () => clearNeed(n.id)));
+    if (n.kind === 'ask') {
+      card.append(el('p', 'home-small', `${n.who} asked ${ago(brief.now - n.at)}`));
+      line(n.text, n.more ? `And ${plural(n.more, 'more question')} in its thread.` : '');
+      if (canTalk()) open('Reply');
+      clear();
+    } else if (n.kind === 'halt') {
+      line(n.text, `${n.until ? `Until ${clock(n.until)}. ` : ''}Agents wait to start anything until you lift it.`);
+      if (canTalk()) { const b = button('btn primary', 'Lift it', () => post('/api/halt/off', {}, 'halt')); b.disabled = busy.has('halt'); acts.append(b); }
+    } else if (n.kind === 'disk') {
+      line(`${brief.computer || 'This computer'} is almost full${n.free != null ? `: ${gb(n.free)} left` : ''}`, "When it runs low, your agents' bigger jobs have to wait.");
+      clear();
+    } else if (n.kind === 'dibs') {
+      line(n.text, n.fix);
+      clear();
+    } else {
+      card.append(el('p', 'home-small', `${n.who}, ${ago(brief.now - n.at)}`));
+      line(n.text, '');
+      open(n.kind === 'poll' ? 'Vote' : 'Open');
+      if (n.kind !== 'poll') clear();
+    }
+    if (acts.childElementCount) card.append(acts);
+    return card;
+  }
+
+  const upperOf = s => (s ? s[0].toUpperCase() + s.slice(1) : '');
+  const helpersText = h => {
+    const bits = [h.working && `${h.working} working`, h.waiting && `${h.waiting} waiting`, h.stuck && `${h.stuck} stuck`].filter(Boolean);
+    return `${plural(h.total, 'helper')}${bits.length ? `: ${bits.join(', ')}` : ', none working'}`;
+  };
+  function threadRows(list) {
+    const ul = el('ul', 'home-list');
+    for (const x of list) {
+      const li = el('li', 'home-row');
+      const top = el('div', 'home-top');
+      const name = button('home-name', x.name, () => { thread = x.to; go('messages', x.to); });
+      name.dataset.k = `t-${x.to}`;
+      top.append(el('span', `dot ${HOME_DOT[x.state]}`), name, el('span', `home-state${x.ask ? ' hot' : ''}`, x.ask ? 'Asked you something' : STATE[x.state] || `Stopped ${ago(brief.now - x.at)}`));
+      li.append(top);
+      if (x.text) li.append(el('p', 'home-text', upperOf(x.text)));
+      if (x.helpers.total) li.append(...folding(`h-${x.to}`, helpersText(x.helpers), x.helpers.list));
+      ul.append(li);
+    }
+    return ul;
+  }
+  function strayRow(list) {
+    const ul = el('ul', 'home-list'), li = el('li', 'home-row');
+    const n = s => list.filter(x => x.state === s).length;
+    li.append(...folding('strays', helpersText({ total: list.length, working: n('working'), waiting: n('waiting'), stuck: n('stuck') }).replace('helper', 'agent'), list));
+    ul.append(li);
+    return ul;
+  }
+  // A line that opens into the agents behind it.
+  function folding(key, text, list) {
+    const open = unfolded.has(key);
+    const b = button('home-fold', text, () => { if (!unfolded.delete(key)) unfolded.add(key); home(); });
+    b.setAttribute('aria-expanded', String(open));
+    b.dataset.k = key;
+    if (!open) return [b];
+    const ul = el('ul', 'home-helpers');
+    for (const h of list) {
+      const li = el('li');
+      const name = button('home-name small', h.name, () => { thread = h.to; go('messages', h.to); });
+      name.dataset.k = `${key}-${h.to}`;
+      const top = el('div', 'home-top');
+      top.append(el('span', `dot ${HOME_DOT[h.state]}`), name, el('span', 'home-state', STATE[h.state] || `Stopped ${ago(brief.now - h.at)}`));
+      li.append(top);
+      if (h.text) li.append(el('p', 'home-text', upperOf(h.text)));
+      ul.append(li);
+    }
+    return [b, ul];
+  }
+
   // ---- Now ---------------------------------------------------------------
 
   function now() {
@@ -491,12 +686,14 @@
     const alerted = new Set(open.map(a => a.job).filter(x => x != null));
     const needs = needsOf(data.jobs, t).filter(n => !gotIt.has(n.id) && (!chosen || n.who === chosen) && !(n.job && alerted.has(n.job.id)));
     const asks = side.questions ? side.questions.open : data.questions;
-    const unread = side.threads ? side.threads.threads.reduce((k, th) => k + th.unread, 0) : data.notes || 0;
-    // The Mac app's headline: does anything need the person. An agent picked: its name.
-    const n = needs.length + open.filter(a => a.level !== 'note').length + (chosen ? 0 : asks + unread);
-    $('title').textContent = chosen || (n ? `${n} thing${n === 1 ? '' : 's'} need${n === 1 ? 's' : ''} you` : 'Nothing needs you');
+    // The Mac app's headline: does anything need the person. An agent picked: its name. A failed
+    // run is its agent's to fix and most notes are for information, so neither counts (2026-12-25:
+    // "over 100 things need you", 95 of them test runs their agents were already on).
+    const n = needs.length + open.filter(a => a.level === 'urgent').length + (chosen ? 0 : asks);
+    // Home says it for a dibs that has one (/api/brief), and here the title is the view's name.
+    $('title').textContent = chosen || (!homeless ? TITLES.now : n ? `${n} thing${n === 1 ? '' : 's'} need${n === 1 ? 's' : ''} you` : 'Nothing needs you');
     // Red when something waits on the person, as the Mac app's headline.
-    $('title').classList.toggle('hot', !chosen && n > 0);
+    $('title').classList.toggle('hot', homeless && !chosen && n > 0);
     summary(jobs, running, waiting, working, data.agents.length);
     firstRun();
     capRow();
@@ -840,12 +1037,15 @@
   // Red for what holds a person up or breaks dibs, yellow for what's slow, grey for a
   // job that failed; green once it's resolved.
   const ALERT_DOT = { urgent: 'running', warn: 'waiting', note: 'idle' };
+  const alertsShown = new Set();
   function alertsSection(alerts, now) {
     $('alerts-sec').hidden = !alerts.length;
     if (!alerts.length) return;
     const open = alerts.filter(a => !a.resolvedAt);
-    $('alerts-note').textContent = open.length ? `${open.length} open` : 'All resolved';
-    $('alerts').replaceChildren(...alerts.map(a => {
+    // Failed runs go under one line, since their agents are the ones to fix them, and so does what's settled.
+    const theirs = open.filter(a => a.level !== 'urgent' && a.who), rest = open.filter(a => !theirs.includes(a)), over = alerts.filter(a => a.resolvedAt);
+    $('alerts-note').textContent = rest.length ? `${rest.length} open` : '';
+    const cards = list => list.map(a => {
       const card = el('article', `need card${a.resolvedAt ? ' done' : ''}`);
       const head = el('div', 'need-head');
       const title = el('h3', 'need-title');
@@ -866,7 +1066,15 @@
       if (a.job != null) acts.append(button('link', 'See the queue', () => go('queues', '')));
       card.append(acts);
       return card;
-    }));
+    });
+    const fold = (key, list, what) => {
+      if (!list.length) return [];
+      const shown = alertsShown.has(key);
+      const b = button('home-fold', what, () => { if (!alertsShown.delete(key)) alertsShown.add(key); renderView(); });
+      b.setAttribute('aria-expanded', String(shown));
+      return [b, ...(shown ? cards(list) : [])];
+    };
+    $('alerts').replaceChildren(...cards(rest), ...fold('theirs', theirs, `${plural(theirs.length, 'failed job')} for agents to fix`), ...fold('over', over, `${over.length} settled`));
   }
   // What happened while the person was away, from the Mac's recap (src/recap.mjs): what's stuck
   // and what missed its deadline first, then what finished, then what was decided without them.
@@ -1655,7 +1863,7 @@
     const head = el('div', 'ask-head');
     // Agents that asked the same thing since were folded into this one: one answer reaches them all.
     const also = x.askers?.length ? `, and ${x.askers.map(a => a.agent || a.who).join(', ')} asked the same` : '';
-    head.append(el('b', null, x.agent || x.who), el('span', 'ask-meta', `asked ${ago(data.now - x.asked)}${also}${x.prio && x.prio !== 'normal' ? `, ${x.prio}` : ''}${x.waiting ? ', waiting on you now' : ''}`));
+    head.append(el('b', null, x.agent || x.who), el('span', 'ask-meta', `asked ${ago(nowAt() - x.asked)}${also}${x.prio && x.prio !== 'normal' ? `, ${x.prio}` : ''}${x.waiting ? ', waiting on you now' : ''}`));
     if (x.held) head.append(el('span', 'pill done', 'held for your hours'));
     // The question is the card: never options under nothing.
     card.append(head, el('p', 'ask-text', x.text || 'The agent sent no question with this.'));
@@ -3368,12 +3576,12 @@
   }
 
   // ---- Keys and the command palette -----------------------------------------
-  // 1 to 9 and 0 open the views in the rail's order, comma opens Settings, / or
+  // H opens Home, 1 to 9 and 0 the views after it in the rail's order, comma opens Settings, / or
   // Cmd-K (Ctrl-K) opens the palette: every view, agent, job and question, and
   // the speed, found by typing a few letters of it.
-  const KEYS = Object.fromEntries([...VIEWS.slice(0, 10).map((v, i) => [String((i + 1) % 10), v]), [',', 'settings']]);
+  const KEYS = Object.fromEntries([['h', 'home'], ...VIEWS.slice(1, 11).map((v, i) => [String((i + 1) % 10), v]), [',', 'settings']]);
   const keyOf = v => Object.keys(KEYS).find(k => KEYS[k] === v);
-  for (const b of document.querySelectorAll('.view')) { const k = keyOf(b.dataset.view); if (k) b.title = `${TITLES[b.dataset.view]} (${k})`; }
+  for (const b of document.querySelectorAll('.view[data-view]')) { const k = keyOf(b.dataset.view); if (k) b.title = `${TITLES[b.dataset.view]} (${k})`; }
 
   function commands() {
     const out = VIEWS.map(v => ({ group: 'Go to', label: TITLES[v], hint: keyOf(v) || '', run: () => go(v) }));
@@ -3458,6 +3666,7 @@
   // ---- Wiring ----------------------------------------------------------------
 
   document.querySelector('.rail').addEventListener('click', e => {
+    if (e.target.closest('#more')) { moreOpen = !moreOpen; try { localStorage.setItem(MORE, moreOpen ? '1' : ''); } catch {} return drawMore(); }
     const v = e.target.closest('.view');
     if (v) return go(v.dataset.view);
     const row = e.target.closest('.rail-row');
@@ -3512,7 +3721,7 @@
     if (innerWidth === lastW) return;
     lastW = innerWidth;
     cancelAnimationFrame(resized);
-    resized = requestAnimationFrame(() => data && render());
+    resized = requestAnimationFrame(() => said() && render());
   });
   addEventListener('hashchange', () => { const [v, who] = parseHash(); if (v !== view || who !== chosen) go(v, who); });
   document.addEventListener('visibilitychange', () => {
@@ -3527,6 +3736,7 @@
     v.classList.toggle('more-right', v.scrollLeft + v.clientWidth < v.scrollWidth - 4);
     v.classList.toggle('more-left', v.scrollLeft > 4);
   }
+  drawMore();
   $('views').addEventListener('scroll', edges, { passive: true });
   addEventListener('resize', edges);
   // A view's data comes in while the pointer is still on its way to the click.

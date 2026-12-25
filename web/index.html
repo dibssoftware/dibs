@@ -38,9 +38,12 @@
 <div id="app" class="shell" hidden>
   <nav class="rail" aria-label="dibs">
     <div class="views" id="views">
-      <button class="rail-row view" data-view="now"><span class="rail-name">Now</span><span class="rail-meta" id="c-now"></span></button>
-      <button class="rail-row view" data-view="questions"><span class="rail-name">Questions</span><span class="rail-meta" id="c-questions"></span></button>
+      <button class="rail-row view" data-view="home"><span class="rail-name">Home</span><span class="rail-meta" id="c-home"></span></button>
       <button class="rail-row view" data-view="messages"><span class="rail-name">Messages</span><span class="rail-meta" id="c-messages"></span></button>
+      <button class="rail-row view more-views" id="more" type="button" aria-expanded="false" aria-controls="views-more"><span class="rail-name">Details</span><span class="chev" aria-hidden="true"></span></button>
+      <div id="views-more" class="views-more" hidden>
+      <button class="rail-row view" data-view="now"><span class="rail-name">Jobs</span><span class="rail-meta" id="c-now"></span></button>
+      <button class="rail-row view" data-view="questions"><span class="rail-name">Questions</span><span class="rail-meta" id="c-questions"></span></button>
       <button class="rail-row view" data-view="progress"><span class="rail-name">Progress</span><span class="rail-meta"></span></button>
       <button class="rail-row view" data-view="queues"><span class="rail-name">Queues</span><span class="rail-meta" id="c-queues"></span></button>
       <button class="rail-row view" data-view="schedule"><span class="rail-name">Schedule</span><span class="rail-meta"></span></button>
@@ -50,8 +53,9 @@
       <button class="rail-row view" data-view="stats"><span class="rail-name">Stats</span><span class="rail-meta"></span></button>
       <button class="rail-row view" data-view="history"><span class="rail-name">History</span><span class="rail-meta"></span></button>
       <button class="rail-row view" data-view="settings"><span class="rail-name">Settings</span><span class="rail-meta"></span></button>
+      </div>
     </div>
-    <div class="agents">
+    <div class="agents" id="rail-agents" hidden>
       <div class="rail-head">
         <span class="rail-title">Agents</span>
         <span id="agent-count" class="count"></span>
@@ -61,7 +65,7 @@
       </button>
       <div id="agent-list"></div>
     </div>
-    <div class="rail-foot">
+    <div class="rail-foot" id="rail-foot" hidden>
       <div class="mach-head"><span class="rail-title" id="mach-name">This Mac</span></div>
       <div id="meters" class="meters"></div>
     </div>
@@ -77,7 +81,9 @@
       <p id="hold" class="hold" hidden></p>
     </header>
 
-    <div id="v-now" class="view-body">
+    <div id="v-home" class="view-body home"></div>
+
+    <div id="v-now" class="view-body" hidden>
       <div id="first" class="hookrow first" hidden></div>
       <div id="cap" class="cap" hidden></div>
       <section id="recap-sec" aria-labelledby="t-recap" hidden>

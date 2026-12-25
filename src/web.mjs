@@ -49,6 +49,7 @@ import { recapNow, sinceOf } from './recap.mjs';
 import { decisionsJson } from './decisions.mjs';
 import { trailNow } from './trail.mjs';
 import { agentsJson, runJson } from './picture.mjs';
+import { briefNow } from './brief.mjs';
 import { workJson } from './work.mjs';
 import { secretsJson } from './vault.mjs';
 import { spendJson } from './spend.mjs';
@@ -479,6 +480,8 @@ function scrub(x) {
 
 // The event log, read at most this often: it's up to 20 MB and every tab polls.
 const EVENTS_FRESH = 15000;
+// What /api/brief calls finished lately, for a page that hasn't looked before.
+const BRIEF_FOR = 12 * 36e5;
 let evCache = null;
 function events(t = now()) {
   if (!evCache || t - evCache.at > EVENTS_FRESH) evCache = { at: t, events: readEvents(t) };
@@ -581,7 +584,7 @@ function historyOf(since, b, t = now()) {
 // go only from a phone paired with --allow-talk, each call signed after Face ID.
 // The paired devices list (/api/paired) is here so the dibs app can show who else can reach
 // this Mac; signing one out is a talk call.
-const REMOTE_READ = new Set(['/api/board', '/api/posts', '/api/questions', '/api/threads', '/api/later', '/api/recap', '/api/decisions', '/api/work', '/api/agents', '/api/secrets', '/api/spend', '/api/reviews', '/api/history', '/api/stats', '/api/settings', '/api/machines', '/api/paired', '/api/rules', '/api/envs', '/api/pending']);
+const REMOTE_READ = new Set(['/api/board', '/api/posts', '/api/questions', '/api/threads', '/api/later', '/api/recap', '/api/brief', '/api/decisions', '/api/work', '/api/agents', '/api/secrets', '/api/spend', '/api/reviews', '/api/history', '/api/stats', '/api/settings', '/api/machines', '/api/paired', '/api/rules', '/api/envs', '/api/pending']);
 // One run's details (/api/runs/<id>): what it meant, its command (masked, as the board shows it) and its numbers.
 const REMOTE_READ_ONE = [/^\/api\/runs\/\d{1,12}$/];
 // What a message carries: a file sent with it, and a file or folder shared live with --link.
@@ -701,6 +704,15 @@ export async function api({ method = 'GET', path: where = '/', body = null, sess
       if (route === '/api/reviews') return ok(scrub({ reviews: reviewsNow() }));
       // Each agent in plain words (src/picture.mjs): for, needs you, blocked, now, plan, results, latest.
       if (route === '/api/agents') return ok(scrub(fresh('agents', () => agentsJson())));
+      // The page's first screen (src/brief.mjs): what needs the person, their own threads, what finished.
+      if (route === '/api/brief') {
+        sweepSoon();
+        const b = await board(), t = now(), since = Number(q.get('since')) || null;
+        const caller = { remote, canAct: !remote || session.act === true, canTalk: !remote || session.talk === true };
+        const done = fresh(`brief done ${me}`, () => recapNow(t - BRIEF_FOR, t, me).done, EVENTS_FRESH);
+        const brief = fresh(`brief ${since}`, () => briefNow({ t, since, alerts: b.alerts, done, halt: b.halt, disk: b.machine?.diskFree ?? null }));
+        return ok({ ...scrub(brief), computer: await computerName(), ...caller });
+      }
       const run = route.match(/^\/api\/runs\/([^/]+)$/);
       if (run) { const r = runJson(idOf(run[1])); return r ? ok(scrub(r)) : { status: 404, json: { error: `dibs has no record of run #${run[1]}. Runs are kept 30 days.` } }; }
       if (route === '/api/history') {

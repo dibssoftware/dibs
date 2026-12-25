@@ -237,7 +237,7 @@ function picture(th, ctx, t) {
     unread: th.unread || 0, last,
     details: { folder: ab.project || null, branch: ab.branch || null, model: ab.model || null, asked: ab.asked || null, started: ab.started || th.started || null,
       lastStep: ab.now ? { text: ab.now.text, at: ab.now.at } : null, jobs: [...leases, ...waits].map(x => x.id), ...(codex && { app: 'codex' }) },
-    _session: th.session, _agentId: th.agentId,
+    _session: th.session, _agentId: th.agentId, _said: work?.said ? { text: line(work.said.text), at: work.said.at } : null, _busy: !!(running || busy),
   };
 }
 
@@ -254,6 +254,13 @@ function quietSessions(list) {
 
 // { now, agents: [...] }: every agent, main sessions and their helpers, needs-you first, then by last activity.
 export function agentsJson(t = now()) {
+  const j = agentsNow(t);
+  for (const a of j.agents) for (const k of Object.keys(a)) if (k.startsWith('_')) delete a[k];
+  return j;
+}
+
+// The same with each one's session and newest words still on it, for src/brief.mjs.
+export function agentsNow(t = now()) {
   const cfg = loadConfig();
   const s = peek();
   const posts = readPosts({ since: t - DAY });
@@ -275,7 +282,6 @@ export function agentsJson(t = now()) {
     a.parent = lead.to;
     if (a.state !== 'ended') { lead.helpers.push(a.to); lead.unread += a.unread; }
   }
-  for (const a of out) { delete a._session; delete a._agentId; }
   const urgent = a => (a.needs.length ? 1 : 0);
   return { now: t, agents: out.sort((a, b) => urgent(b) - urgent(a) || b.last - a.last) };
 }

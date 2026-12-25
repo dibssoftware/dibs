@@ -38,7 +38,7 @@ With `dibs guard install`, an agent that forgets gets turned away with the exact
 ## What you get
 
 - **The board.** Plain `dibs` says who has what and who's next, in sentences.
-- **A page for you.** Every agent's jobs, progress posts, questions and alerts, live, at `http://127.0.0.1:7421` (`dibs web`). You can move a job up, pause, resume or stop it from there.
+- **A page for you.** What needs you, how your agents are doing and what got finished, at `http://127.0.0.1:7421` (`dibs web`). Under Details you can see every job, and move one up, pause it or stop it.
 - **On your phone.** `dibs connect` opens the same page on a phone or any browser, end to end encrypted. A dibs account shows you every Mac you add to it.
 - **Messages.** One thread per agent. You write to an agent and it reads it on its next step; agents write to each other the same way. `dibs listen` wakes an idle agent the moment a message arrives.
 - **Questions only when it can't be undone.** An agent asks with its recommendation and keeps working. You answer from the page, the Mac app or the terminal.
