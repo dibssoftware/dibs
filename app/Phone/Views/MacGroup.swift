@@ -23,7 +23,7 @@ struct MacGroup: View {
                     }
                 } else {
                     Text("This Mac works alone.").font(Typeface.callout).foregroundStyle(Palette.ink)
-                    DoOnMac(command: "dibs service install serve")
+                    DoOnMac(command: "dibs connect --machine")
                 }
             }
         }

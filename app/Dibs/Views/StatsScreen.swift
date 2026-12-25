@@ -213,7 +213,7 @@ struct StatsScreen: View {
     @ViewBuilder
     private func machineChart(_ m: Stats.MachineStats, since: Double, until: Double) -> some View {
         if m.series.isEmpty {
-            Text("No machine samples in this window. The throttle watcher takes them (dibs service install throttle).").foregroundStyle(Palette.ink3)
+            Text("Nothing measured in this window.").foregroundStyle(Palette.ink3)
         } else {
             let cores = Double(store.board?.machine.cores ?? 0)
             VStack(alignment: .leading, spacing: Space.l) {

@@ -50,7 +50,7 @@ struct MachinesScreen: View {
             if let pool = store.pool, !pool.room.isEmpty {
                 PageSection("Private simulators", note: "sim-own: one each, booted for the job and shut down after") { simulators(pool) }
             }
-            PageSection("Services", note: "dibs service install <name> keeps one running") { services }
+            PageSection("Parts of dibs", note: "dibs on starts any that stopped") { services }
         }
         .page()
         .navigationTitle("Machines")

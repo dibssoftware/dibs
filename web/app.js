@@ -2996,7 +2996,7 @@
     box.replaceChildren(...out);
     dayBars(trend, s.days);
     heat(heatBox, s.grid, heatKind);
-    if (m.series.length) machineChart(mBox, m.series, s.since, s.until, data.machine.cores); else mBox.replaceChildren(el('p', 'empty', 'No machine samples in this window. The throttle watcher takes them (dibs service install throttle).'));
+    if (m.series.length) machineChart(mBox, m.series, s.since, s.until, data.machine.cores); else mBox.replaceChildren(el('p', 'empty', 'Nothing measured in this window.'));
   }
 
   // The few sentences on top: only what the numbers carry.
@@ -3172,7 +3172,7 @@
 
     if (m.group) {
       if (m.group.error) out.push(section('Other machines', m.group.coordinator, quiet("Can't reach the coordinator.", `${m.group.error}. This Mac keeps its own queue meanwhile.`)));
-      else if (!others.length) out.push(section('Other machines', m.group.coordinator, quiet('No other machine has joined yet.', 'Pair one: on the coordinator, Pair a machine (or dibs pair --machine), then dibs join <code> on that machine.')));
+      else if (!others.length) out.push(section('Other machines', m.group.coordinator, quiet('No other computer has joined yet.', 'Run dibs connect here and pick Another computer. It shows a code for the other one.')));
       else {
         out.push(section('Other machines', `Coordinator ${m.group.coordinator}`, table([
           { label: 'Machine', get: x => { const f = el('span', 'who-cell'); f.append(el('span', `dot ${machineState(x).dot}`), x.name); return f; } },
@@ -3184,7 +3184,7 @@
         ], others.sort((a, b) => a.name.localeCompare(b.name)))));
       }
     } else {
-      out.push(section('Other machines', null, quiet('This Mac works alone.', 'To share work with another machine: dibs service install serve here, then Pair a machine above.')));
+      out.push(section('Other machines', null, quiet('This Mac works alone.', 'To let it share work with another computer, run dibs connect here and pick Another computer.')));
     }
 
     if (m.quotas?.length) {
@@ -3224,7 +3224,7 @@
       row.append(main, el('span', 'l-side', x.state));
       svc.append(row);
     }
-    out.push(section('Services', 'dibs service install <name> keeps one running', svc));
+    out.push(section('Parts of dibs', 'dibs on starts any that stopped', svc));
     box.replaceChildren(...out);
   }
 
@@ -3238,9 +3238,9 @@
     if (p.none) {
       const where = m.group && !/^http:\/\/(127\.0\.0\.1|localhost)(:|$)/.test(m.group.coordinator) ? `the coordinator, ${m.group.coordinator}` : null;
       return [section('Pair a machine', null, quiet(where ? `Machines join on ${where}.` : 'This Mac runs no coordinator.',
-        where ? 'Open its dibs page, or run dibs pair --machine there.' : 'To share work with other machines, start one here: dibs service install serve. Then pair each machine from this page.'))];
+        where ? 'Open its dibs page, or run dibs pair --machine there.' : 'To share work with another computer, run dibs connect here and pick Another computer.'))];
     }
-    if (p.error) return [section('Pair a machine', null, quiet("Can't reach this Mac's coordinator.", `${p.error}. dibs service status serve says whether it's running.`))];
+    if (p.error) return [section('Pair a machine', null, quiet("Can't reach this Mac's coordinator.", `${p.error}. Run dibs on here to start it again.`))];
     const out = [];
     const form = el('form', 'hours');
     const name = el('input');
@@ -3258,13 +3258,13 @@
       const r = await post('/api/machines/pair', { name: name.value.trim() || null }, 'pair-machine');
       if (r?.code) { machineCode = { ...r, at: Date.now() }; drawn = null; renderView(); }
     });
-    const lead = el('p', 'prose', 'A one-time code. On the new machine, dibs join <code> finds this coordinator on the same network or through Tailscale and joins. Whoever joins can run commands on every machine in the group.');
+    const lead = el('p', 'prose', 'A one-time code. On the other computer, dibs connect <code> finds this one on the same network or through Tailscale and joins. Whoever joins can run commands on every machine in the group.');
     out.push(lead, form);
     if (machineCode && machineCode.exp > Date.now()) {
       const wrap = el('div', 'ticket-wrap code-wrap');
       const t = el('div', 'ticket code-ticket');
       const how = el('span', 'code-note');
-      how.append(`On ${machineCode.name || 'the new machine'}: `, el('code', null, `dibs join ${machineCode.code}`), `, then `, el('code', null, 'dibs service install worker'),
+      how.append(`On ${machineCode.name || 'the new machine'}: `, el('code', null, `dibs connect ${machineCode.code}`),
         `. Good until ${clock(machineCode.exp)}.${machineCode.urls?.length ? '' : " This coordinator listens only on this Mac for now: bring Tailscale up here, or add --at <this Mac's address>."}`);
       t.append(el('span', 'code-big', machineCode.code), el('i', 'perf'), how);
       wrap.append(t);
