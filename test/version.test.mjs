@@ -60,9 +60,14 @@ test('what people download runs: the page and its files, from exactly what relea
   const top = read('release.sh').match(/"\$TAG" ([\w. -]+?) \| gzip/)[1].split(' ');
   const npm = JSON.parse(read('package.json')).files.filter(f => !f.startsWith('!')).map(f => f.replace(/\/$/, ''));
   assert.deepEqual([...npm].sort(), [...top].sort(), 'npm and the install script ship the same things');
+  // From a clone or a git host the installers copy the folders one by one: the same ones.
+  const copied = [...read('install.sh').matchAll(/for f in ([\w. -]+); do/g)].map(m => m[1].split(' '));
+  copied.push([...read('install.ps1').match(/foreach \(\$f in ([^)]+)\)/)[1].matchAll(/'([^']+)'/g)].map(m => m[1]));
+  assert.equal(copied.length, 3);
+  for (const list of copied) assert.deepEqual(list, top);
   const dir = tmp(t, 'shipped'), home = tmp(t, 'shipped-home'), p = await port();
   for (const f of top) fs.cpSync(path.join(ROOT, f), path.join(dir, f), { recursive: true });
-  const web = bg(t, home, ['web', '--port', String(p)], { bin: path.join(dir, 'bin', 'dibs.mjs') });
+  const web = bg(t, home, ['web', '--port', String(p)], { bin: path.join(dir, 'bin', 'dibs.mjs'), env: { DIBS_FAKE_SIMCTL: undefined } });
   await until(() => { assert.equal(web.exitCode, null, web.err); return answers(p); });
   const page = await (await fetch(`http://127.0.0.1:${p}/`)).text();
   const files = [...page.matchAll(/(?:src|href)="(\/web\/[^"]+)"/g)].map(m => m[1]);

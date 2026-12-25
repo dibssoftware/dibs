@@ -84,7 +84,7 @@ else
   if [ -n "${DIBS_SOURCE:-}" ]; then
     [ -f "$DIBS_SOURCE/bin/dibs.mjs" ] || fail "$DIBS_SOURCE doesn't look like dibs (no bin/dibs.mjs)"
     say "copying dibs from $DIBS_SOURCE"
-    for f in bin src docs skills LICENSE README.md CHANGELOG.md; do
+    for f in bin src web docs skills LICENSE README.md CHANGELOG.md; do
       [ -e "$DIBS_SOURCE/$f" ] && cp -R "$DIBS_SOURCE/$f" "$stage/"
     done
   elif [ -z "$REPO" ] || [ -n "${DIBS_SHA256:-}" ] || ! command -v git >/dev/null 2>&1; then
@@ -120,7 +120,7 @@ else
       GIT_TERMINAL_PROMPT=0 git ls-remote "$REPO" >/dev/null 2>&1 || fail "couldn't reach $REPO: it doesn't exist or you're offline. Check DIBS_REPO and your connection. Nothing was installed."
       fail "$REPO has no release $VERSION. Check DIBS_VERSION. Nothing was installed."
     fi
-    for f in bin src docs skills LICENSE README.md CHANGELOG.md; do
+    for f in bin src web docs skills LICENSE README.md CHANGELOG.md; do
       [ -e "$stage/src.git/$f" ] && cp -R "$stage/src.git/$f" "$stage/"
     done
     rm -rf "$stage/src.git"

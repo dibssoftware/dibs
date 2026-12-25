@@ -81,7 +81,7 @@ function Install-Dibs {
       if ($env:DIBS_SOURCE) {
         if (-not (Test-Path (Join-Path $env:DIBS_SOURCE 'bin\dibs.mjs'))) { throw "$($env:DIBS_SOURCE) doesn't look like dibs (no bin\dibs.mjs)" }
         Write-Output "copying dibs from $($env:DIBS_SOURCE)"
-        foreach ($f in 'bin', 'src', 'docs', 'skills', 'LICENSE', 'README.md', 'CHANGELOG.md') {
+        foreach ($f in 'bin', 'src', 'web', 'docs', 'skills', 'LICENSE', 'README.md', 'CHANGELOG.md') {
           $from = Join-Path $env:DIBS_SOURCE $f
           if (Test-Path $from) { Copy-Item -Recurse -Path $from -Destination $stage }
         }
