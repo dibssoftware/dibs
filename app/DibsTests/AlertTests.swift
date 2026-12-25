@@ -162,4 +162,22 @@ struct TileTests {
         #expect(Format.monogram("api-refactor / tests") == "AR")
         #expect(Format.monogram("onboarding") == "ON")
     }
+
+    // dibs decides what needs the person (dibs brief); the app's cards, count and notifications are that list.
+    @Test("with the brief, the cards are its items, less the questions the chat shows")
+    func fromTheBrief() throws {
+        let brief = try JSONDecoder().decode(Brief.self, from: Data("""
+        {"now": 5, "needs": [
+          {"kind": "question", "id": "q21", "who": "api", "text": "Drop the table?", "at": 1, "questionId": 21},
+          {"kind": "ask", "id": "a0123456789", "who": "web", "at": 2, "all": [{"text": "Can I release it?", "then": "I'd say yes."}], "more": 1, "hears": true},
+          {"kind": "note", "id": "m40", "who": "ios", "text": "Plug the phone in", "at": 3},
+          {"kind": "disk", "id": "disk-2026-12-25", "who": null, "text": "This computer is almost full", "detail": "4.0 GB left. Free up about 6 GB.", "free": 4, "at": 4}],
+         "threads": [], "strays": [], "finished": []}
+        """.utf8))
+        let items = Needs.items(brief, now: Date(timeIntervalSince1970: 1), name: { $0 == "web" ? "Login page" : $0 })
+        #expect(items.map(\.id) == ["a0123456789", "m40", "disk-2026-12-25"])
+        #expect(items.map(\.title) == ["Login page asked you something", "ios needs you", "This computer is almost full"])
+        #expect(items.map(\.kind) == [.note, .note, .disk] && items[0].thread == "web")
+        #expect(items[0].detail.hasPrefix("Can I release it? I'd say yes."))
+    }
 }

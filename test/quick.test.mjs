@@ -29,6 +29,9 @@ test('who gets the quick pass: --quick or an --est under 15 s the first time, th
   const c = cfg();
   assert.equal(quickPass(waiter({ quick: true }), [], c), true, '--quick is trusted the first time');
   assert.equal(quickPass(waiter({ est: 10e3 }), [], c), true, '--est 10s is as good as --quick');
+  assert.equal(quickPass(waiter({ est: 10e3, declared: true, mem: 300 * 1024 ** 2 }), [], c), true, 'saying it needs a little memory too costs it nothing');
+  assert.equal(quickPass(waiter({ est: 10e3, declared: true, mem: 2 * 1024 ** 3 }), [], c), false, 'a big job, however short, waits its turn');
+  assert.equal(quickPass(waiter({ est: 10e3, declared: true, mem: 2 * 1024 ** 3, asked: 200 * 1024 ** 2 }), [], c), true, 'what it asked for, not what dibs books');
   assert.equal(quickPass(waiter(), [], c), false, 'nothing to go on');
   assert.equal(quickPass(waiter(), runs('deploy|bump.sh', 6, 5, 7), c), true, 'learned: runs of 5 to 7 s');
   assert.equal(quickPass(waiter({ quick: true }), runs('deploy|bump.sh', 6, 5, 40), c), false, 'the last run went over: the pass is gone, --quick or not');

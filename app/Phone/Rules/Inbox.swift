@@ -150,6 +150,8 @@ enum Inbox {
         var to: String
         var text: String
         var options: [String]
+        // A message from here reaches it now (Brief): at work, or listening.
+        var hears = false
         var id: String { "\(to)|\(text)" }
     }
 
@@ -213,10 +215,25 @@ enum Inbox {
     }
 
     static func needs(_ list: QuestionList?, threads: [AgentThread], seen: [String: Double], board: PageBoard?, work: WorkList? = nil,
-                      pending waiting: PendingList? = nil, now: Date = .now) -> Needs {
+                      pending waiting: PendingList? = nil, brief: Brief? = nil, now: Date = .now) -> Needs {
+        if let brief { return needs(brief, list, threads: threads, seen: seen, pending: waiting, now: now) }
         let qs = questions(list)
         return Needs(questions: qs.filter(\.waiting) + qs.filter { !$0.waiting }, asks: asks(work), pending: pending(waiting, threads: threads),
                      alerts: urgentAlerts(board), handoffs: unclaimed(board, work: work),
+                     decisions: decisions(threads, questions: list?.questions ?? [], seen: seen, now: now))
+    }
+
+    // The same from a dibs that decides it itself (GET /api/brief): only its items, each with the
+    // fuller record the rows already read. Work agents hand each other is theirs to settle.
+    static func needs(_ brief: Brief, _ list: QuestionList?, threads: [AgentThread], seen: [String: Double], pending waiting: PendingList?, now: Date) -> Needs {
+        let asked = Set(brief.needs.compactMap(\.questionId)), ids = Set(brief.needs.map(\.id))
+        let qs = (list?.questions ?? []).filter { asked.contains($0.id) }
+        let alerts = brief.needs.filter { ["disk", "halt", "dibs"].contains($0.kind) }.map { n in
+            DibsAlert(id: n.id, cause: n.kind == "disk" ? "disk" : "dibs", level: "urgent", title: n.text ?? "", fix: n.detail ?? "", since: n.at ?? now.timeIntervalSince1970 * 1000)
+        }
+        return Needs(questions: qs.filter(\.waiting) + qs.filter { !$0.waiting },
+                     asks: brief.needs.filter { $0.kind == "ask" }.map { Ask(to: $0.who ?? "", text: $0.asked, options: [], hears: $0.hears == true) },
+                     pending: pending(waiting, threads: threads).filter { ids.contains($0.id) }, alerts: alerts,
                      decisions: decisions(threads, questions: list?.questions ?? [], seen: seen, now: now))
     }
 

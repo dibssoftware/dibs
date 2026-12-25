@@ -6,8 +6,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 // helpers first: it points DIBS_HOME at a temp folder before any src module loads.
-import { tmp, sync, bg, port, answers, until, posixOnly } from './helpers.mjs';
+import { tmp, sync, bg, port, answers, until, posixOnly, env as envOf } from './helpers.mjs';
 
 async function server(t) {
   const home = tmp(t, 'mcptools');
@@ -39,7 +41,7 @@ async function connect(w, { act = false, cmd = false, name = 'test client' } = {
   return { ...t, client: reg.client_id, rpc, call };
 }
 
-const READS = ['agent', 'agents', 'board', 'history', 'machines', 'messages', 'progress', 'questions', 'resource', 'stats', 'work'];
+const READS = ['agent', 'agents', 'board', 'brief', 'history', 'machines', 'messages', 'progress', 'questions', 'resource', 'stats', 'work'];
 const WRITES = ['answer_question', 'boost_job', 'hold', 'pause_job', 'post_progress', 'release', 'resume_job', 'say_to_person', 'stop_job', 'tell_agent'];
 const names = async c => (await c.rpc('tools/list')).result.tools.map(x => x.name).sort();
 
@@ -168,4 +170,47 @@ test('queue_run: only for a code from dibs pair --allow-commands, it queues a co
   assert.equal(job.cwd, fs.realpathSync(folder));
   // Nothing left waiting after the test.
   assert.equal(sync(w.home, ['later', 'cancel', job.id]).code, 0);
+});
+
+// On 2026-12-25 the terminal, the Mac app, notifications, the iPhone app and the page said 0, 10, 12,
+// 15 and 132 things needed the owner at one moment. One did. Now src/brief.mjs decides, and this fails
+// if any of them starts deciding for itself again.
+test('what needs the person is the same list everywhere: dibs brief, dibs pending, the page, notifications and Claude', async t => {
+  const w = await server(t), person = { agent: '' };
+  const none = JSON.parse(sync(w.home, ['brief', '--json'], person).out);
+  assert.deepEqual(none.needs, []);
+  assert.match(sync(w.home, ['pending'], person).out, /^Nothing needs you\.$/m);
+
+  // Three things only the person can do, among what isn't: a failed run, a note for information, progress.
+  const as = agent => ({ agent });
+  assert.equal(sync(w.home, ['question', 'Drop the old orders table?', '--options', 'yes,no', '--recommend', 'no', '-m', 'the new one is live', '--one-way', 'deleting the table loses its rows'], as('api')).code, 0);
+  assert.equal(sync(w.home, ['question', 'Sign in to GitHub?', '--needs-you', 'sign in to GitHub in the browser', '--options', 'done,cant', '--recommend', 'done', '-m', 'the push needs it'], as('web')).code, 0);
+  assert.equal(sync(w.home, ['say', 'Plug the test phone back in.', '--kind', 'needs-you'], as('ios')).code, 0);
+  sync(w.home, ['say', 'Halfway through the login tests.'], as('web'));
+  sync(w.home, ['progress', 'login tests written', '--task', 'login'], as('web'));
+  assert.equal(sync(w.home, ['run', 'test', '-m', 'the login tests after the change', '--', 'sh', '-c', 'exit 3'], as('web')).code, 3);
+
+  const brief = JSON.parse(sync(w.home, ['brief', '--json'], person).out).needs;
+  const ids = brief.map(n => n.id).sort(), words = brief.map(n => n.text).sort();
+  assert.deepEqual(words, ['Drop the old orders table?', 'Plug the test phone back in.', 'Sign in to GitHub?']);
+
+  const pending = sync(w.home, ['pending'], person).out;
+  assert.match(pending, /^3 things need you\.$/m);
+  for (const x of words) assert.ok(pending.includes(x), x);
+  assert.doesNotMatch(pending, /Halfway|exit 3/);
+
+  const code = sync(w.home, ['pair'], person).out.split('\n')[0].trim();
+  const { token } = await (await w.json('/api/login', { code })).json();
+  // dibs web keeps an answer a few seconds, so tabs share it.
+  let page;
+  await until(async () => { page = await (await fetch(`${w.base}/api/brief`, { headers: { Authorization: `Bearer ${token}` } })).json(); return page.needs.length === 3; });
+  assert.deepEqual(page.needs.map(n => n.id).sort(), ids);
+
+  const c = await connect(w), said = await c.call('brief');
+  assert.deepEqual(said.structuredContent.result.needs.map(n => n.id).sort(), ids);
+  assert.match(said.content[0].text, /^3 things need you/);
+
+  const push = spawnSync(process.execPath, ['--input-type=module', '-e', "const { gather } = await import('./src/push.mjs'); console.log(JSON.stringify(gather().filter(x => x.kind === 'needs' || x.kind === 'question').map(x => x.key)));"],
+    { cwd: path.join(import.meta.dirname, '..'), env: envOf(w.home, person), encoding: 'utf8' });
+  assert.deepEqual(JSON.parse(push.stdout).sort(), ids, push.stderr);
 });

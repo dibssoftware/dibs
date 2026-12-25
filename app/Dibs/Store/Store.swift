@@ -69,6 +69,10 @@ final class Store {
     // dibs threads (0.0.80). Without it, conversations are built from the questions.
     private(set) var threadList: ThreadList?
     private(set) var threadsSupported = true
+    // What needs the person, as dibs decides it for every screen (dibs brief). Without it, the app
+    // works it out from the board.
+    private(set) var brief: Brief?
+    private(set) var briefSupported = true
     // Who the chat's box writes to, by the name `dibs tell` takes: an agent
     // the person tapped, or nil for the desk, which answers anything else.
     var replyTo: String?
@@ -246,7 +250,8 @@ final class Store {
     // What needs the person on this Mac: a stuck job, a full disk, an agent's
     // note not read yet. Questions are the chat's (asks).
     var needs: [Need] {
-        Needs.items(counters: counters, questions: [], threads: threads, now: .now, name: displayName)
+        if let brief { return Needs.items(brief, now: .now, name: displayName).filter { !gotIt.contains($0.id) } }
+        return Needs.items(counters: counters, questions: [], threads: threads, now: .now, name: displayName)
             .map { need in
                 // A subagent's job reads as "session / subagent" in its card.
                 guard let row = need.row, row.subagent != nil, need.title.hasPrefix(displayName(row.who)) else { return need }
@@ -261,6 +266,9 @@ final class Store {
     // dibs's alerts (src/alerts.mjs): open ones worst first, then the ones resolved lately.
     var dibsAlerts: [DibsAlert] { board?.alerts ?? [] }
     var openAlerts: [DibsAlert] { dibsAlerts.filter(\.open) }
+    // Alerts for the person's eyes: with the brief, one that needs them is already in needs, and a
+    // failed job is its agent's to fix, so none of the rest calls for attention.
+    var loudAlerts: [DibsAlert] { brief != nil ? [] : openAlerts.filter { $0.level != "note" } }
     private var alertedJobs: Set<Int> { Set(openAlerts.compactMap(\.job)) }
     // Waits the person said they'd seen ("Got It"); each one stays cleared until that wait ends.
     var gotIt: Set<String> = Set(UserDefaults.standard.stringArray(forKey: "gotIt") ?? []) {
@@ -292,7 +300,7 @@ final class Store {
     // The one-way questions waiting on the person: the badge, the menu bar.
     var asks: [ChatItem] { Chat.waiting(chat) }
     // A failed job is on the list, but not something that "needs you" right now.
-    var status: Status { Status.of(counters: counters, needs: needs.count + asks.count + openAlerts.filter { $0.level != "note" }.count) }
+    var status: Status { Status.of(counters: counters, needs: needs.count + asks.count + loudAlerts.count) }
     var waitingCount: Int { board?.waiting.count ?? 0 }
     var openQuestions: [Question] { (questions?.open ?? []).filter { !settled.contains($0.id) } }
 
@@ -438,7 +446,7 @@ final class Store {
             updated = .now
             recordLoad()
             // A cleared wait is forgotten once it ends, so the list stays small.
-            let live = Set(Needs.items(counters: counters, questions: [], now: .now).map(\.id))
+            let live = Set(Needs.items(counters: counters, questions: [], now: .now).map(\.id)).union((brief?.needs ?? []).map(\.id))
             if !gotIt.isSubset(of: live) { gotIt.formIntersection(live) }
         } catch let e as CLIError {
             boardError = e
@@ -471,6 +479,11 @@ final class Store {
                 threadsError = e
             } catch {}
         }
+        if briefSupported {
+            do { brief = try await cli.json(["brief", "--json"], as: Brief.self) }
+            catch let e as CLIError where e.kind == .unsupported { briefSupported = false; brief = nil }
+            catch {}
+        }
         // The sidebar's agents need the posts on every screen; Progress and Now read them every poll.
         let onPosts = looking && (section == .progress || section == .now)
         if onPosts || progressRead.map({ Date.now.timeIntervalSince($0) > 15 }) ?? true { await loadProgress() }
@@ -485,12 +498,13 @@ final class Store {
         notificationsOff = notifier.allowed == false
         let enabled = Set(Alert.Kind.allCases).subtracting(muted)
         // A dibs that sends alerts says waits, stuck jobs and a full disk itself, with their fixes.
-        let covered: Set<Need.Kind> = board?.alerts == nil ? [] : [.stuck, .idle, .disk]
+        // With the brief, what needs the person is only what it says.
+        let covered: Set<Need.Kind> = brief != nil || board?.alerts == nil ? [] : [.stuck, .idle, .disk]
         notifier.post(Alerts.candidates(needs.filter { !covered.contains($0.kind) }) + (accountList?.alerts ?? []), enabled: enabled)
-        notifier.post(alerts: dibsAlerts, enabled: enabled)
+        if brief == nil { notifier.post(alerts: dibsAlerts, enabled: enabled) }
         let asks = asks
         notifier.ask(asks.map { (item: $0, name: chatName($0)) }, enabled: enabled.contains(.question))
-        let unread = asks.count + needs.filter { $0.kind == .note }.count
+        let unread = asks.count + (brief != nil ? needs.count : needs.filter { $0.kind == .note }.count)
         NSApp?.dockTile.badgeLabel = unread == 0 ? nil : "\(unread)"
     }
 
@@ -518,6 +532,7 @@ final class Store {
             version = v
             questionsSupported = true
             threadsSupported = true
+            briefSupported = true
             historySupported = true
             hoursSupported = true
         }
@@ -945,6 +960,13 @@ final class Store {
     }
 
     // Closes an alert for a day; if its cause is still there after that, it opens again.
+    // Puts away something the brief says needs them, here and on their other screens.
+    func hide(_ need: Need) async {
+        gotIt.insert(need.id)
+        guard brief != nil else { return }
+        await report(act(need.kind == .broken ? ["alerts", "dismiss", need.id] : ["pending", "clear", need.id], key: "need-\(need.id)", done: "Hidden."))
+    }
+
     func dismiss(_ alert: DibsAlert) async {
         await report(act(["alerts", "dismiss", alert.id], key: "alert-\(alert.id)", done: "Dismissed for a day: \(alert.title)."))
     }

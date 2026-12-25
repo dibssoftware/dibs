@@ -609,20 +609,20 @@
     const line = (title, detail) => { card.append(el('h3', 'home-need', title)); if (detail) card.append(el('p', 'home-text', detail)); };
     // Beside the buttons, or beside the title when there's nothing to press.
     const hide = () => {
-      const b = button('home-hide', 'Hide', () => clearNeed(n.id));
+      const b = button('home-hide', 'Hide', () => hideNeed(n));
       if (acts.childElementCount) return acts.append(b);
       const top = el('div', 'home-by'), title = card.querySelector('h3');
       title.replaceWith(top);
       top.append(title, b);
     };
     if (n.kind === 'halt') {
-      line(n.text, `${n.until ? `Until ${clock(n.until)}. ` : ''}Agents can't start anything until you lift it.`);
+      line(n.text, n.detail);
       if (canTalk()) { const b = button('btn primary', 'Lift it', () => post('/api/halt/off', {}, 'halt')); b.disabled = busy.has('halt'); acts.append(b); }
     } else if (n.kind === 'disk') {
-      line(`${brief.computer || 'This computer'} is almost full`, `${n.free != null ? `${gb(n.free)} left. ` : ''}Free up ${n.short > 0 ? `about ${Math.ceil(n.short / 1024 ** 3)} GB` : 'some space'} so your agents' big jobs don't have to wait.`);
+      line(`${brief.computer || 'This computer'} is almost full`, n.detail);
       hide();
     } else if (n.kind === 'dibs') {
-      line(n.text, n.fix);
+      line(n.text, n.detail);
       hide();
     } else {
       card.append(askedBy(n.who, n.at));
@@ -632,6 +632,12 @@
     }
     if (acts.childElementCount) card.append(acts);
     return card;
+  }
+  // Gone here at once, and from the person's other screens when this one may say so (dibs pending clear).
+  function hideNeed(n) {
+    clearNeed(n.id);
+    const machine = n.kind === 'dibs' || n.kind === 'disk';
+    if (machine ? canAct() : canTalk()) post(machine ? '/api/alerts/dismiss' : '/api/pending/clear', { id: n.id });
   }
   function askedBy(who, at) {
     const p = el('p', 'home-by');
@@ -652,7 +658,7 @@
     else { const l = el('ol', 'home-asks'); l.append(...n.all.map(x => q('li', x))); card.append(l); }
     if (n.more) card.append(el('p', 'home-text', `And ${plural(n.more, 'more question')} in its thread.`));
     const acts = el('div', 'need-acts');
-    const hide = button('home-hide', 'Hide', () => clearNeed(n.id));
+    const hide = button('home-hide', 'Hide', () => hideNeed(n));
     if (!n.hears || !canTalk()) {
       card.append(el('p', 'home-text', n.hears ? 'Answer this on your computer.' : 'Open its own thread to answer. It isn\'t running, so it wouldn\'t see a reply from here.'));
       acts.append(hide);

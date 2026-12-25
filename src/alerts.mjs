@@ -542,6 +542,9 @@ export function shown(st, t = now(), all = false) {
   return [...open, ...gone];
 }
 
+// The alerts as last scanned, for a reader that has no state to scan with (src/brief.mjs).
+export const known = (t = now()) => shown(load(), t);
+
 // Close one alert, or all, for a day; a cause that comes back after that opens it again.
 export function dismiss(which, t = now()) {
   return locked(() => {

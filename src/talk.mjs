@@ -1704,6 +1704,13 @@ export async function pending(args) {
     list = list.filter(x => x.who === me.name);
   }
   if (json) return console.log(JSON.stringify({ pending: list, count: list.length }, null, 1));
+  // The person's own list is the brief's (src/brief.mjs), the same as on their phone and the page.
+  if (!mineOnly && !actor().agent) {
+    const { briefNow, needWords, headline } = await import('./brief.mjs');
+    const b = briefNow(), out = [bold(`${headline(b.needs.length)}.`)];
+    for (const n of b.needs) { const w = needWords(n, b.now); out.push('', bold(w.title), ...w.lines.map(l => `  ${l}`), ...(w.fix ? [dim(`  ${w.fix}`)] : [])); }
+    return console.log(out.join('\n'));
+  }
   if (!list.length) return console.log(mineOnly ? 'Nothing of yours is waiting on the person.' : 'Nothing is waiting on you.');
   const t = now();
   const out = [bold(`${plural(list.length, 'thing')} waiting on ${mineOnly ? 'the person' : 'you'}, most pressing first.`)];
@@ -1719,6 +1726,8 @@ export async function pending(args) {
 async function clearPending(id) {
   if (/^q\d{1,9}$/.test(String(id))) return (await import('./questions.mjs')).questions(['dismiss', id.slice(1)]);
   if (/^p\d{1,9}$/.test(String(id))) return closePoll([id]);
+  const { hides, hide } = await import('./brief.mjs');
+  if (hides(id)) return console.log(hide(id) ? 'Hidden, here and on every other screen.' : 'That was hidden already.');
   if (!/^m\d{1,12}$/.test(String(id))) die('clear which? An id from dibs pending: q12, p3 or m40');
   const n = Number(id.slice(1));
   const ok = locked(s => {

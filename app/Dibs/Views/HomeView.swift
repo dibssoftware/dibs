@@ -87,7 +87,8 @@ struct HomeView: View {
                     }
                 }
             }
-            let alerts = store.dibsAlerts.filter { chosen == nil || $0.who == nil || $0.who == chosen }
+            // What needs the person comes first; with the brief, alerts are for reading only when they pick an agent.
+            let alerts = (store.brief != nil && chosen == nil ? [] : store.dibsAlerts).filter { chosen == nil || $0.who == nil || $0.who == chosen }
             if !alerts.isEmpty {
                 let open = alerts.filter(\.open).count
                 PageSection("Alerts", note: open == 0 ? "All resolved" : "\(open) open") {
@@ -433,13 +434,17 @@ struct NeedBody: View {
             HStack(spacing: Space.s) {
                 Button("Reply") { open(to) }
                     .buttonStyle(InkButton(prominent: true))
-                Button("Mark as read") {
-                    if let t = store.threads.first(where: { $0.to == to }) { Task { await store.markRead(t) } }
+                Button(store.brief != nil ? "Hide" : "Mark as read") {
+                    if store.brief != nil { Task { await store.hide(need) } }
+                    else if let t = store.threads.first(where: { $0.to == to }) { Task { await store.markRead(t) } }
                 }
                 .buttonStyle(InkButton())
             }
         } else if need.kind == .disk {
-            StorageButton()
+            HStack(spacing: Space.s) {
+                StorageButton()
+                if store.brief != nil { Button("Hide") { Task { await store.hide(need) } }.buttonStyle(InkButton()) }
+            }
         } else if need.kind == .idle, let row = need.row {
             HStack(spacing: Space.s) {
                 if store.ownerActions {
@@ -451,6 +456,8 @@ struct NeedBody: View {
                     .help("Clears this. \(store.rowName(row)) keeps its turn.")
                 if !compact { seeQueue }
             }
+        } else if need.row == nil, store.brief != nil {
+            Button("Hide") { Task { await store.hide(need) } }.buttonStyle(InkButton())
         } else if need.row == nil {
             Button("See the queue") { openQueue() }
                 .buttonStyle(InkButton(prominent: true))

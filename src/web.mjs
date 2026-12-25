@@ -49,7 +49,7 @@ import { recapNow, sinceOf } from './recap.mjs';
 import { decisionsJson } from './decisions.mjs';
 import { trailNow } from './trail.mjs';
 import { agentsJson, runJson } from './picture.mjs';
-import { briefNow } from './brief.mjs';
+import { briefNow, briefLines, hides } from './brief.mjs';
 import { workJson } from './work.mjs';
 import { secretsJson } from './vault.mjs';
 import { spendJson } from './spend.mjs';
@@ -711,7 +711,8 @@ export async function api({ method = 'GET', path: where = '/', body = null, sess
         const caller = { remote, canAct: !remote || session.act === true, canTalk: !remote || session.talk === true };
         const done = fresh(`brief done ${me}`, () => recapNow(t - BRIEF_FOR, t, me).done, EVENTS_FRESH);
         const brief = fresh(`brief ${since}`, () => briefNow({ t, since, alerts: b.alerts, done, halt: b.halt, disk: b.machine?.diskFree ?? null }));
-        return ok({ ...scrub(brief), computer: await computerName(), ...caller });
+        const { helpers, ...shown } = brief;
+        return ok({ ...scrub(shown), computer: await computerName(), ...caller });
       }
       const run = route.match(/^\/api\/runs\/([^/]+)$/);
       if (run) { const r = runJson(idOf(run[1])); return r ? ok(scrub(r)) : { status: 404, json: { error: `dibs has no record of run #${run[1]}. Runs are kept 30 days.` } }; }
@@ -771,6 +772,8 @@ export async function api({ method = 'GET', path: where = '/', body = null, sess
     // The CLI says so and exits 0 when nothing matched; the page shows that as not done.
     // Revoking a credential only ever takes access away, so a phone that may act can do it.
     if (route === '/api/secrets/revoke') return gone(await act(['secret', 'revoke', /^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(String(a.name)) ? String(a.name) : bad('revoke a secret by its name')]), /^no secret called/);
+    // A full disk is the brief's own item (src/brief.mjs), put away for the day on every screen.
+    if (route === '/api/alerts/dismiss' && hides(a.id)) return act(['pending', 'clear', String(a.id)]);
     if (route === '/api/alerts/dismiss') return gone(await act(['alerts', 'dismiss', /^[\w:#.-]{1,80}$/.test(String(a.id)) ? String(a.id) : bad('dismiss an alert by its id')]), /^No open alert matches/);
     const qa = route.match(/^\/api\/questions\/([^/]+)\/(answer|dismiss)$/);
     // asked: the question as the phone showed it, signed with the answer, so a question changed since
@@ -797,7 +800,7 @@ export async function api({ method = 'GET', path: where = '/', body = null, sess
       if (!list.length || list.length > 12 || !list.every(x => typeof x === 'string' && x.trim() && x.length <= 200)) bad('options is 1 to 12 of the poll\'s choices');
       return act(['poll', 'vote', id, ...list.map(x => words(x.trim()))]);
     }
-    if (route === '/api/pending/clear') return act(['pending', 'clear', /^[qpm]\d{1,12}$/.test(String(a.id)) ? String(a.id) : bad('clear an id from the pending list: q12, p3 or m40')]);
+    if (route === '/api/pending/clear') return act(['pending', 'clear', /^[qpm]\d{1,12}$/.test(String(a.id)) || hides(a.id) ? String(a.id) : bad('clear an id from the pending list: q12, p3 or m40')]);
     // answers: a reply typed under a question is that question's answer (dibs answer), so it reaches
     // the agent tied to the question, not as a bare line it has to guess about.
     if (route === '/api/tell' && a.answers != null && a.answers !== '') return act(['answer', qidOf(a.answers), words(textOf(a.text, MAX_MESSAGE, 'the answer'))]);
@@ -931,6 +934,7 @@ function sendRaw(res, status, raw) {
 
 // MCP tools. Each answers in plain text a model reads well, plus the same as data.
 const TOOLS = [
+  { name: 'brief', description: 'Start here for "what are my agents doing?" and "does anything need me?": what needs the person and only them, the last thing each of their agents told them and how it is going, and what got finished. The same as their phone, their page and plain dibs say.', inputSchema: { type: 'object', properties: {} } },
   { name: 'board', description: 'What every agent on this machine is doing right now through dibs: running, paused and waiting jobs with their resource, purpose, start time and expected end or start, plus scheduled runs and what is holding new jobs back.', inputSchema: { type: 'object', properties: {} } },
   { name: 'agents', description: 'One entry per agent: its jobs, its tasks with their latest progress and expected finish time (from dibs progress posts), when it last posted, and what dibs saw it do itself: commits, merges, releases, uploads, test suites and deploys.', inputSchema: { type: 'object', properties: {} } },
   { name: 'progress', description: 'Progress posts agents wrote with dibs progress, newest last. Filter by agent name and by how far back to look.', inputSchema: { type: 'object', properties: { agent: { type: 'string', description: 'session name, as on the board' }, since_minutes: { type: 'number', description: 'only posts newer than this many minutes (default 180)' }, limit: { type: 'number', description: 'at most this many posts (default 100, max 400)' } } } },
@@ -958,6 +962,10 @@ function taskText(k, t = now()) {
 async function callTool(name, a = {}) {
   const t = now();
   const b = await board();
+  if (name === 'brief') {
+    const { helpers, ...x } = briefNow({ t, alerts: b.alerts, halt: b.halt, disk: b.machine?.diskFree ?? null });
+    return { text: briefLines(x).join('\n'), data: scrub(x) };
+  }
   if (name === 'board') {
     const lines = [`Machine ${b.name || ''} at ${clock(t)}: ${b.machine.memFree ?? '?'}% memory free, load ${b.machine.load?.toFixed?.(1) ?? '?'} on ${b.machine.cores ?? '?'} cores.`];
     if (b.hold) lines.push(`Holding new jobs: ${b.hold}`);

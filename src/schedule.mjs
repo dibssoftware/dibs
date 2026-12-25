@@ -853,6 +853,7 @@ export const QUICK_MAX = 2;   // quick jobs at once, machine-wide: a lane, not a
 // What the board says about a job the quick lane let in, so others see why it went first.
 export const QUICK_LINE = 'quick: it runs in seconds, so it went first';
 const QUICK_FRONT = 24 * 36e5;
+const QUICK_MEM = 1024 ** 3;
 export function quickPass(q, hist, cfg) {
   if (q.kind === 'hold' || !q.key || cfg.quickUnder === null) return false;
   const under = ms(cfg.quickUnder ?? '15s');
@@ -860,8 +861,10 @@ export function quickPass(q, hist, cfg) {
   if (runs.length && runs.at(-1).dur >= under) return false;
   const d = typical(hist, q.key);
   if (d != null) return d < under;
-  // An --est that short counts as --quick, as for featherweight, unless the job asked for memory itself.
-  return !!q.quick || (q.est != null && q.est < under && !q.declared);
+  // An --est that short counts as --quick, as for featherweight, unless the job asked for a lot of
+  // memory itself. A small ask keeps the pass, and still waits for that memory: on 2026-12-25, 57 of
+  // the 93 commands agents had sized under 15 s in three days lost it for adding --mem 300M.
+  return !!q.quick || (q.est != null && q.est < under && !(q.declared && (q.asked ?? q.mem) > QUICK_MEM));
 }
 // Every job on r is another repo's, so a quick one may start beside them (quickAlongside).
 const otherRepos = (s, me, r) => !!me.repo && s.leases.filter(l => l.res.includes(r)).every(l => l.repo && l.repo !== me.repo);

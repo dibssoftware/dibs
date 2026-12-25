@@ -25,6 +25,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { briefNow } from './brief.mjs';
 import { HOME, paths, loadConfig } from './config.mjs';
 import { questionsJson, offHours, attention } from './questions.mjs';
 import { readRules, describeRule } from './rules.mjs';
@@ -144,8 +145,10 @@ export function openPush(key, mid, did, box) {
 // held: outside their hours, so it waits. Read without any lock, as the page reads them.
 // With two or more people, each item names the person it's for (for), the owner of the agent it's
 // about, and waits for that person's own hours; one with no for is everyone's.
-export function gather(cfg = loadConfig(), t = now(), p = readPeople()) {
+export function gather(cfg = loadConfig(), t = now(), p = readPeople(), b = briefFor(t)) {
   const out = [];
+  // What an agent posts for the agent that started it is that one's to read, not the person's.
+  const inner = new Set(b.helpers);
   const many = several(p);
   const off = offHours(cfg, t);
   const offFor = who => (many && who ? offHours(hoursCfg(cfg, who, p), t) : off);
@@ -160,8 +163,15 @@ export function gather(cfg = loadConfig(), t = now(), p = readPeople()) {
     out.push({ key: `q${q.id}`, kind: q.needsYou ? 'needs' : 'question', who, text: q.text, q: String(q.id), thread: who, options: q.options || null, held: q.held,
       ...(q.prio === 'urgent' && { urgent: true }), ...mine(q.for) });
   }
+  // The rest of what needs them, as the brief has it: a question an agent ended its turn on, a full
+  // disk (once a day, however often it fills), dibs itself broken.
+  for (const n of b.needs) {
+    if (n.kind === 'ask') out.push({ key: n.id, kind: 'needs', who: n.who, text: n.all.map(x => x.text).join(' '), thread: n.who, held: offFor(ownerOf.get(n.who)), ...mine(ownerOf.get(n.who)) });
+    else if (n.kind === 'disk') out.push({ key: n.id, kind: 'machine', who: n.text, text: n.detail, held: off });
+    else if (n.kind === 'dibs') out.push({ key: `alert:${n.id}`, kind: 'machine', who: n.text, text: n.detail || n.text, held: off });
+  }
   for (const x of th.threads) {
-    if (!x.unread) continue;
+    if (!x.unread || inner.has(x.to)) continue;
     const unread = x.messages.filter(m => m.from === 'agent' && m.kind !== 'delivered').slice(-x.unread);
     // A poll buzzes as a note does; a note marked needs-you (dibs say --kind needs-you) as a question that needs the person.
     for (const m of unread) if (m.kind === 'note' || m.kind === 'poll') out.push({ key: m.id, kind: m.badge === 'needs-you' ? 'needs' : 'note', who: x.desk ? 'dibs' : x.to,
@@ -172,18 +182,19 @@ export function gather(cfg = loadConfig(), t = now(), p = readPeople()) {
     // agent was offered it, else once that one gives it back or lets it sit. Not once it's given to someone.
     if (x.carry) {
       const c = x.carry;
+      if (inner.has(c.who)) continue;
       if (x.state === 'open' && !x.to && (!c.offered || c.returned || t - c.offeredAt >= HANDOFF_WAIT))
         out.push({ key: `carry:${x.id}:${c.stoppedAt}`, kind: 'carry', who: c.who, text: `${x.title}. Pick it up?`, thread: c.who, held: off });
       continue;
     }
     // A work item (dibs work add) waits to be claimed by design; only a handoff nobody took is news.
     // Keyed by its old h id, so a handoff pushed before ids became w isn't pushed again.
-    if (x.state === 'open' && !x.kind && x.from !== 'the person' && t - x.at >= HANDOFF_WAIT) out.push({ key: x.id.replace(/^w/, 'h'), kind: 'handoff', who: x.from, text: x.title, held: off });
+    if (x.state === 'open' && !x.kind && x.from !== 'the person' && !inner.has(x.from) && t - x.at >= HANDOFF_WAIT) out.push({ key: x.id.replace(/^w/, 'h'), kind: 'handoff', who: x.from, text: x.title, held: off });
   }
   // What agents finished, and what they say they're stuck on: the person shouldn't have to look.
   for (const k of tasks(readPosts({ since: t - TASK_NEWS - 864e5 }), t)) {
     const at = k.state === 'done' ? k.doneAt : k.state === 'blocked' ? k.last : 0;
-    if (!at || t - at > TASK_NEWS || k.closedBy) continue;
+    if (!at || t - at > TASK_NEWS || k.closedBy || inner.has(k.who)) continue;
     const kind = k.state === 'done' ? 'done' : 'stuck';
     const owner = k.owner || ownerOf.get(k.who);
     out.push({ key: `${kind}:${k.who}:${k.agentId || ''}:${k.task || k.project || ''}:${at}`, kind, who: k.who, text: k.task ? `${k.task}: ${k.text}` : k.text, thread: k.who, held: offFor(owner), ...mine(owner) });
@@ -206,7 +217,15 @@ export function gather(cfg = loadConfig(), t = now(), p = readPeople()) {
   return out;
 }
 
-const TITLES = { question: w => `${w} asks`, needs: w => `${w} needs you`, note: w => w, handoff: w => `Nobody took ${w}'s handoff`, carry: w => `${w} stopped mid-task`, done: w => `${w} finished`, stuck: w => `${w} is stuck`, shipped: w => `${w} shipped`, halt: w => `${w} put new jobs on hold`, rule: w => `${w} set a standing rule`,
+// The brief, at most this often: the connector looks every second, and the brief reads transcripts.
+const BRIEF_EVERY = 10e3;
+let briefly = null;
+function briefFor(t) {
+  if (!briefly || Math.abs(t - briefly.at) >= BRIEF_EVERY) briefly = { at: t, v: briefNow({ t, done: [] }) };
+  return briefly.v;
+}
+
+const TITLES = { machine: w => w, question: w => `${w} asks`, needs: w => `${w} needs you`, note: w => w, handoff: w => `Nobody took ${w}'s handoff`, carry: w => `${w} stopped mid-task`, done: w => `${w} finished`, stuck: w => `${w} is stuck`, shipped: w => `${w} shipped`, halt: w => `${w} put new jobs on hold`, rule: w => `${w} set a standing rule`,
   spend: (w, x) => (x.over ? `Spend on ${w} passed its cap` : `Spend on ${w} is near its cap`) };
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 

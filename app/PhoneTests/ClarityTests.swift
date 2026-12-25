@@ -61,6 +61,28 @@ struct ClarityTests {
         #expect(Inbox.pending(nil, threads: ts).map(\.id) == ["m40", "p2"], "without the engine: an uncleared note and a poll not voted on")
     }
 
+    // The Mac decides what needs the person (src/brief.mjs) and every screen shows that list: a failed
+    // job, a handoff between agents and a note for information are on the board, never in the Inbox.
+    @Test func withTheMacsBriefTheInboxIsExactlyItsList() {
+        let brief = try! JSONDecoder().decode(Brief.self, from: Data("""
+        {"now": 5, "needs": [
+          {"kind": "question", "id": "q21", "who": "api", "text": "Drop the table?", "at": 1, "questionId": 21},
+          {"kind": "ask", "id": "a0123456789", "who": "web", "at": 2, "all": [{"text": "Can I release it?", "then": "I'd say yes."}], "more": 1, "hears": true},
+          {"kind": "note", "id": "m40", "who": "ios", "text": "Plug the phone in", "at": 3},
+          {"kind": "disk", "id": "disk-2026-12-25", "who": null, "text": "This computer is almost full", "detail": "4.0 GB left. Free up about 6 GB.", "free": 4, "at": 4}],
+         "threads": [], "strays": [], "finished": []}
+        """.utf8))
+        let b = board(#"{"jobs": [], "handoffs": [{"id": "h8", "title": "Check checkout", "from": "web", "state": "open", "at": 5}], "alerts": [{"id": "wait:#1", "cause": "wait", "level": "urgent", "title": "t", "fix": "f", "since": 1}]}"#)
+        let qs = questions(#"{"questions": [{"id": 21, "agent": "api", "who": "api", "state": "open", "text": "Drop the table?", "oneWay": true, "asked": 1}, {"id": 22, "agent": "api", "who": "api", "state": "open", "text": "Later?", "oneWay": true, "asked": 1}]}"#)
+        let p = try! JSONDecoder().decode(PendingList.self, from: Data(#"{"pending": [{"type": "note", "id": "m40", "who": "ios", "at": 3, "text": "Plug the phone in"}, {"type": "note", "id": "m41", "who": "ios", "at": 3, "text": "Hidden"}], "count": 2}"#.utf8))
+        let n = Inbox.needs(qs, threads: [], seen: [:], board: b, pending: p, brief: brief, now: now)
+        #expect(n.count == brief.needs.count)
+        #expect(n.questions.map(\.id) == ["21"] && n.pending.map(\.id) == ["m40"] && n.handoffs.isEmpty)
+        #expect(n.asks.first?.text == "Can I release it? I'd say yes.\nAnd 1 more question in its thread." && n.asks.first?.hears == true)
+        #expect(n.alerts.map(\.id) == ["disk-2026-12-25"] && n.alerts[0].fix == "4.0 GB left. Free up about 6 GB.")
+        #expect(Inbox.needs(qs, threads: [], seen: [:], board: b, pending: p, now: now).count == 6, "a dibs without it: worked out here, as before")
+    }
+
     @Test func aDesktopWrapUpAskIsInTheInboxReadOnlyAndCounts() {
         let w = work("""
         {"agents": [{"to": "desk-1", "needs": [{"kind": "ask", "text": "Keep 20%?", "options": ["Keep", "Drop"], "from": "wrapup"},

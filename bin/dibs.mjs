@@ -53,10 +53,10 @@ const CONNECT_WORDS = new Set(['connect', 'phone', 'account', 'browser', 'qr']);
 const PERSON_HELP = `dibs: your coding agents take turns, so they don't collide or run this machine out of memory.
 
 See what's going on
-  dibs                         who's running what, and who's next
+  dibs                         what needs you, and the latest from your agents
+  dibs board                   every job: who's running what, and who's next
   dibs agents                  what each agent is doing
   dibs alerts                  what's wrong, and how to fix it
-  dibs questions               what your agents are asking you
   dibs disk                    what's filling the disk
 
 Step in (each job on the board has a number)
@@ -208,6 +208,9 @@ ask without joining the queue
   dibs trail [--since 2h|09:00] [--agent <name>] [--json]
                                            what agents did, as dibs saw it (not their words): commits, pushes, merges,
                                            tags, releases, pull requests, App Store Connect uploads, test suites, deploys
+  dibs brief [--json]                      what needs the person and only them, the last thing each of their agents told them,
+                                           and what got finished. Plain dibs prints it at the person's own terminal; the
+                                           page, the apps, notifications and Claude (MCP) say the same
   dibs agents [--json]                     each agent in plain words: what it's for, what it needs from you, what blocks it,
                                            what it's doing, its plan and what its runs meant ("Tests pass, 212 of 212")
   dibs stats [--json]                      waits against run times, today and the last 7 days: median and 90% by resource
@@ -653,7 +656,7 @@ const ALIASES = { done: 'release', renew: 'hold', news: 'changes', cool: 'thrott
 const VERBS = new Set(['run', 'hold', 'release', 'when', 'why', 'mine', 'who', 'yield', 'ask', 'requests', 'port', 'throttle', 'changes', 'status', 'help',
   'machines', 'serve', 'join', 'leave', 'worker', 'service', 'invite', 'kick', 'limit', 'guard', 'sims', 'pace', 'setup', 'history', 'stats',
   'jobs', 'question', 'questions', 'answer', 'hours', 'say', 'tell', 'threads', 'listen', 'boost', 'pause', 'resume', 'stop', 'cap', 'later',
-  'progress', 'web', 'pair', 'relay', 'connect', 'alerts', 'init', 'halt', 'handoff', 'council', 'recap', 'decide', 'decisions', 'trail', 'rules', 'attention', 'work', 'secret', 'people', 'project', 'spend', 'review', 'disk', 'env', 'agents', 'poll', 'pending', 'doctor', 'doors']);
+  'progress', 'web', 'pair', 'relay', 'connect', 'alerts', 'init', 'halt', 'handoff', 'council', 'recap', 'decide', 'decisions', 'trail', 'rules', 'attention', 'work', 'secret', 'people', 'project', 'spend', 'review', 'disk', 'env', 'agents', 'poll', 'pending', 'brief', 'doctor', 'doors']);
 
 // A job sent from another machine ends when the worker that started it does,
 // even if the worker was killed outright and couldn't say so.
@@ -740,6 +743,9 @@ async function main() {
     // Not a thin waiter getting in line: that start is kept lean, and the agent's other calls keep dibs.md.
     if (!thin) (await lazy('notes')).keep();
   }
+  // The person at a terminal wants to know what needs them, not every job: dibs board has those.
+  // Agents, scripts and pipes still get the board.
+  if (!verb && process.stdout.isTTY && !(await import('../src/owner.mjs')).actor().agent) return (await lazy('brief')).brief([]);
   // `dibs sim -- cmd` (no verb) means run; a bare `dibs` or `dibs --json` is the board.
   // `dibs -m why sim -- cmd` is a run too: anything with a command after -- is.
   if (!verb || (verb.startsWith('-') && verb !== '--' && !argv.includes('--'))) return status(parse(argv), cfg);
@@ -831,6 +837,7 @@ async function main() {
     case 'tell': return tell(rest);
     case 'poll': return poll(rest);
     case 'pending': return pending(rest);
+    case 'brief': return (await lazy('brief')).brief(rest);
     case 'halt': return (await lazy('halt')).halt(rest);
     case 'handoff': return (await lazy('handoffs')).handoff(rest);
     case 'work': return (await lazy('work')).work(rest);
@@ -865,6 +872,7 @@ async function readOne(argv) {
   if (verb === '--version' && !rest.length) return console.log(VERSION);
   if (verb === '--json' && !rest.length) return status(parse(argv), cfg);
   if (verb === 'jobs' && only('--json')) return jobs(parse(rest), cfg);
+  if (verb === 'brief' && only('--json')) return (await lazy('brief')).brief(rest);
   if (verb === 'questions' && only('--json')) return questions(rest, cfg);
   if (verb === 'threads' && only('--json')) return threads(rest);
   if (verb === 'progress' && (only('--json') || only('--json', '-n', COUNT))) return (await lazy('progress')).post(rest);

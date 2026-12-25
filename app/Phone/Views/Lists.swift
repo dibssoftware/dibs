@@ -445,7 +445,7 @@ private struct AskRow: View {
                     if !ask.options.isEmpty {
                         Text(ask.options.joined(separator: "  /  ")).font(Typeface.callout).foregroundStyle(Palette.ink2)
                     }
-                    Text("Answer this in Claude on the Mac.").font(Typeface.footnote).foregroundStyle(Palette.ink3)
+                    Text(ask.hears ? "Tap to answer." : "Answer this in Claude on the Mac.").font(Typeface.footnote).foregroundStyle(Palette.ink3)
                 }
                 Spacer(minLength: 0)
             }

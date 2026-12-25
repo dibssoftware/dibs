@@ -12,7 +12,7 @@ import { tmp, bg, port, answers, until, sync, AGENT, HOOK } from './helpers.mjs'
 const PROJECTS = tmp({ after: fn => process.on('exit', fn) }, 'brief-projects');
 process.env.DIBS_CLAUDE_PROJECTS = PROJECTS;
 const { askOf, updateOf, toPerson } = await import('../src/about.mjs');
-const { briefOf } = await import('../src/brief.mjs');
+const { briefOf, hides } = await import('../src/brief.mjs');
 const { startedBy, plainAsk } = await import('../src/starter.mjs');
 const { remoteAccess } = await import('../src/web.mjs');
 
@@ -180,6 +180,17 @@ test('only what nobody else can do needs the person: not a hundred failed runs, 
   assert.deepEqual(briefOf({ t: T, agents: [agent('web', { _heard: T - 10 * MIN })], said }).needs, []);
   assert.equal(briefOf({ t: T, agents: [agent('web', { _heard: T - 90 * MIN })], said }).needs.length, 1, 'a message from before it asked');
   assert.equal(briefOf({ t: T, agents: [agent('web', { state: 'idle' })], said }).needs[0].hears, false);
+  // Hidden on one screen, it's gone from all of them; the agent's next question isn't.
+  const id = briefOf({ t: T, agents: [agent('web')], said }).needs[0].id;
+  assert.ok(hides(id));
+  assert.deepEqual(briefOf({ t: T, agents: [agent('web')], said, hidden: [id] }).needs, []);
+  assert.equal(briefOf({ t: T, agents: [agent('web')], said: () => ({ ask: { ...ship, at: T - MIN } }), hidden: [id] }).needs.length, 1);
+  const full = briefOf({ t: T, agents: [], alerts: [disk], disk: 4 * GB }).needs[0];
+  assert.match(full.detail, /^4\.0 GB left\. Free up about 6 GB /);
+  assert.deepEqual(briefOf({ t: T, agents: [], alerts: [disk], disk: 4 * GB, hidden: [full.id] }).needs, []);
+  assert.equal(briefOf({ t: T + 24 * 60 * MIN, agents: [], alerts: [disk], disk: 4 * GB, hidden: [full.id] }).needs.length, 1, 'still full tomorrow');
+  const wrap = briefOf({ t: T, agents: [agent('deck', { state: 'idle', needs: [{ kind: 'ask', text: 'Keep the 20% slide?', options: ['Keep', 'Drop'], at: T }] })] }).needs[0];
+  assert.deepEqual([wrap.kind, wrap.all, wrap.hears], ['ask', [{ text: 'Keep the 20% slide?', then: 'Keep or Drop.' }], false], 'a Claude desktop wrap-up');
   // An agent's question to the agent that started it is that agent's to answer.
   assert.deepEqual(briefOf({ t: T, agents: [agent('lead'), agent('web', by('aaaaaaaa'))], ids: new Map([['s-lead', 'aaaaaaaa']]), said }).needs, []);
 });

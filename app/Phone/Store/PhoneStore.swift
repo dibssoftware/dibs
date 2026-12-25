@@ -26,6 +26,8 @@ final class PhoneStore {
     private(set) var work: WorkList?
     // Polls and needs-you notes waiting on the person (GET /api/pending); nil from a dibs without it.
     private(set) var pendingList: PendingList?
+    // What needs the person, as the Mac itself decides it (GET /api/brief); nil from a dibs without it.
+    private(set) var brief: Brief?
     private(set) var connection: Connection = .connecting
     private(set) var updated: Date?
     // When the person last opened each thread here, so notes they've seen stop counting.
@@ -65,7 +67,7 @@ final class PhoneStore {
     private var readThreads: [AgentThread] { (threads?.threads ?? []).map { $0.hidingRead(at: seen[$0.to]) } }
     // The Inbox: only what the person has to press a button on.
     var needs: Inbox.Needs {
-        var n = Inbox.needs(questions, threads: threads?.threads ?? [], seen: seen, board: board, work: work, pending: pendingList)
+        var n = Inbox.needs(questions, threads: threads?.threads ?? [], seen: seen, board: board, work: work, pending: pendingList, brief: brief)
         n.handoffs.removeAll { hidden.contains($0.id) }
         return n
     }
@@ -210,8 +212,10 @@ final class PhoneStore {
             async let pe = try? link.call("GET", "/api/pending")
             async let ag = try? link.call("GET", "/api/agents")
             async let wi = try? link.call("GET", "/api/work")
-            let (a, w, p) = await (ag, wi, pe)
+            async let bf = try? link.call("GET", "/api/brief")
+            let (a, w, p, f) = await (ag, wi, pe, bf)
             if mac.id == current?.id {
+                brief = f.flatMap { $0.status == 200 ? try? JSONDecoder().decode(Brief.self, from: $0.json) : nil }
                 pendingList = p.flatMap { $0.status == 200 ? try? JSONDecoder().decode(PendingList.self, from: $0.json) : nil }
                 var list = a.flatMap { $0.status == 200 ? try? JSONDecoder().decode(WorkList.self, from: $0.json) : nil } ?? WorkList()
                 if let w, w.status == 200, let items = try? JSONDecoder().decode(WorkList.self, from: w.json) { list.items = items.items }
@@ -639,6 +643,7 @@ final class PhoneStore {
         questions = nil
         board = nil
         work = nil
+        brief = nil
         connection = .connecting
         link = current.map { MacLink(mac: $0, session: session) }
         seen = current.flatMap { UserDefaults.standard.dictionary(forKey: "seen.\($0.id)") as? [String: Double] } ?? [:]

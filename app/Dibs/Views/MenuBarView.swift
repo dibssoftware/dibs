@@ -117,7 +117,7 @@ struct MenuBarView: View {
                         .padding(.vertical, Space.s)
                 }
                 // dibs's alerts that need the person, with their fix; failed jobs stay in the window.
-                ForEach(store.openAlerts.filter { $0.level != "note" }.prefix(3)) { alert in
+                ForEach(store.loudAlerts.prefix(3)) { alert in
                     Divider().overlay(Palette.hairline)
                     VStack(alignment: .leading, spacing: Space.xs) {
                         HStack(alignment: .firstTextBaseline, spacing: Space.s) {
