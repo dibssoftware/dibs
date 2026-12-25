@@ -175,7 +175,7 @@ export function sync(home, args, opts = {}) {
 
 // A background dibs. p.done resolves to the exit code, or the signal name if it was killed.
 export function bg(t, home, args, opts = {}) {
-  const p = spawn(process.execPath, [BIN, ...args], { env: env(home, opts), cwd: opts.cwd, stdio: ['ignore', 'pipe', 'pipe'] });
+  const p = spawn(process.execPath, [opts.bin || BIN, ...args], { env: env(home, opts), cwd: opts.cwd, stdio: ['ignore', 'pipe', 'pipe'] });
   p.out = ''; p.err = '';
   p.stdout.on('data', d => (p.out += d));
   p.stderr.on('data', d => (p.err += d));

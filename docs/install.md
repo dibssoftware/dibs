@@ -2,7 +2,7 @@
 
 **Other agent tools.** `dibs on` sets up Claude Code. For the rest: `dibs guard install --for codex,gemini,cursor,opencode`, with the ones you use.
 
-**Install.** `install.sh` downloads the release from dibs.cc and checks its sha256 before installing anything, puts dibs in `~/.dibs-cli` and links `~/.local/bin/dibs`. If anything fails, it says what and installs nothing. Each release is at `https://dibs.cc/releases/dibs-v<version>.tar.gz`, with its `.sha256` beside it. A pinned version from GitHub: `curl -fsSL https://raw.githubusercontent.com/dibssoftware/dibs/v0.0.197/install.sh | sh`. From a clone: `DIBS_SOURCE=<the clone> sh install.sh`.
+**Install.** `install.sh` downloads the release from dibs.cc and checks its sha256 before installing anything, puts dibs in `~/.dibs-cli` and links `~/.local/bin/dibs`. If anything fails, it says what and installs nothing. Each release is at `https://dibs.cc/releases/dibs-v<version>.tar.gz`, with its `.sha256` beside it. A pinned version from GitHub: `curl -fsSL https://raw.githubusercontent.com/dibssoftware/dibs/v0.0.198/install.sh | sh`. From a clone: `DIBS_SOURCE=<the clone> sh install.sh`.
 
 **If npm says EACCES.** npm's global folder on that computer belongs to another user, often root. Use the install line above instead: it only writes to your home folder. Don't use `sudo npm`.
 

@@ -6,7 +6,7 @@
 #   sh release.sh --mac           # also the DMG and latest.json app/release.sh built
 #
 # Uploads to the R2 bucket the dibs.cc Worker serves:
-#   releases/dibs-vX.tar.gz         bin, src, docs, skills and the docs at the root
+#   releases/dibs-vX.tar.gz         bin, src, web, docs, skills and the docs at the root
 #   releases/dibs-vX.tar.gz.sha256
 #   releases/install-vX.sh          install.sh for that version, its sum written in
 #   install.sh                      the same, for curl -fsSL https://dibs.cc/install.sh | sh
@@ -66,7 +66,7 @@ trap 'rm -rf "$out"' EXIT
 
 # git archive of the tag, gzip without a name or time: the same tag always gives the same bytes.
 tarball="dibs-$TAG.tar.gz"
-git archive --format=tar --prefix="dibs-$TAG/" "$TAG" bin src docs skills LICENSE README.md CHANGELOG.md | gzip -n -9 > "$out/$tarball"
+git archive --format=tar --prefix="dibs-$TAG/" "$TAG" bin src web docs skills LICENSE README.md CHANGELOG.md | gzip -n -9 > "$out/$tarball"
 sum=$(shasum -a 256 "$out/$tarball" | cut -d' ' -f1)
 printf '%s  %s\n' "$sum" "$tarball" > "$out/$tarball.sha256"
 sed "s/^DEFAULT_SHA256=\"\"$/DEFAULT_SHA256=\"$sum\"/" install.sh > "$out/install.sh"

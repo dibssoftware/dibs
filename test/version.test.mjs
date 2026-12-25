@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { tmp, bg, port, answers, until } from './helpers.mjs';
 import { VERSION } from '../src/version.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -51,4 +52,20 @@ test('the Xcode project has every Swift file: run xcodegen in app/ after adding 
   const swift = fs.readdirSync(path.join(ROOT, 'app'), { recursive: true }).map(String).filter(f => /^(Dibs|Phone|Widgets|Notify\w*|Shared)[\\/].*\.swift$/.test(f));
   assert.ok(swift.length > 20, String(swift.length));
   assert.deepEqual(swift.filter(f => !pbx.includes(` ${path.basename(f)} `)), []);
+});
+
+// The page's files were in neither the tarball nor the npm package until 0.0.198, so it failed for everyone
+// who installed dibs, and nobody saw: every check here ran from the checkout. This runs what ships.
+test('what people download runs: the page and its files, from exactly what release.sh and npm pack', { skip: process.platform === 'win32' && 'tar and a unix shell stand in for the installer' }, async t => {
+  const top = read('release.sh').match(/"\$TAG" ([\w. -]+?) \| gzip/)[1].split(' ');
+  const npm = JSON.parse(read('package.json')).files.filter(f => !f.startsWith('!')).map(f => f.replace(/\/$/, ''));
+  assert.deepEqual([...npm].sort(), [...top].sort(), 'npm and the install script ship the same things');
+  const dir = tmp(t, 'shipped'), home = tmp(t, 'shipped-home'), p = await port();
+  for (const f of top) fs.cpSync(path.join(ROOT, f), path.join(dir, f), { recursive: true });
+  const web = bg(t, home, ['web', '--port', String(p)], { bin: path.join(dir, 'bin', 'dibs.mjs') });
+  await until(() => { assert.equal(web.exitCode, null, web.err); return answers(p); });
+  const page = await (await fetch(`http://127.0.0.1:${p}/`)).text();
+  const files = [...page.matchAll(/(?:src|href)="(\/web\/[^"]+)"/g)].map(m => m[1]);
+  assert.ok(files.length > 4, page.slice(0, 200));
+  for (const f of files) assert.equal((await fetch(`http://127.0.0.1:${p}${f}`)).status, 200, f);
 });

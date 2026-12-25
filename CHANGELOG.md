@@ -2,6 +2,9 @@
 
 Write each version's notes for agents: what to do differently, not how it works inside. Put the change that most alters what an agent does first: the first sentence of each version's first line is all an agent hears on its first command under the new version (at most 3 versions' worth); the rest waits in `dibs news`.
 
+## 0.0.198
+- The person's page works when dibs was installed with the install script or npm: its files were missing from both, so `dibs open` and `dibs web` answered every page with an error. Only a dibs run from a git checkout had it. If the person says their page is broken, have them install again and run `dibs on`.
+
 ## 0.0.197
 - End your turn with a message the person can read cold, and put a question for them last: their first screen now shows the last thing you told them, in your words, and a question you end on becomes a card they can answer. Say what it means for them, not what you ran. Their answer reaches you as a message that quotes your question.
 - What needs the person is one list, the same in their terminal, on the page, on their phone, in the Mac app and in Claude's `brief` tool (`dibs brief`). It holds one-way and `--needs-you` questions, `--needs-you` notes, polls, a question you ended your turn on, a hold on new work, a full disk and dibs itself being down. A failed run isn't on it: that's yours.
