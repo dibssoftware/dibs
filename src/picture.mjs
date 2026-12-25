@@ -238,6 +238,8 @@ function picture(th, ctx, t) {
     details: { folder: ab.project || null, branch: ab.branch || null, model: ab.model || null, asked: ab.asked || null, started: ab.started || th.started || null,
       lastStep: ab.now ? { text: ab.now.text, at: ab.now.at } : null, jobs: [...leases, ...waits].map(x => x.id), ...(codex && { app: 'codex' }) },
     _session: th.session, _agentId: th.agentId, _said: work?.said ? { text: line(work.said.text), at: work.said.at } : null, _busy: !!(running || busy),
+    // The person's newest message to it through dibs: that answers what it asked too.
+    _heard: Math.max(0, ...th.messages.filter(m => m.from === 'person' && !m.by).map(m => m.at)),
   };
 }
 

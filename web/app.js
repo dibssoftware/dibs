@@ -535,12 +535,12 @@
     return view === 'home';
   }
 
-  const STATE = { working: 'Working', waiting: 'In line to start', stuck: 'Stuck' };
-  // What an agent's own words are, since they don't say: "Practice works on your phone." could be a
-  // plan, a result or an order.
-  const IS = { now: 'Now', next: 'Next', said: 'Last said', stuck: 'Stuck on' };
-  const stateText = x => (x.state === 'idle' ? `Stopped ${ago(brief.now - x.at)}` : x.quiet ? `Working, quiet for ${span(brief.now - x.quiet)}` : STATE[x.state]);
-  const wordsOf = x => { const p = el('p', 'home-text'); p.append(el('span', 'home-is', `${IS[x.is] || 'Now'}: `), upperOf(x.text)); return p; };
+  const STATE = { working: 'Working', waiting: 'Waiting for its turn', stuck: 'Stuck', idle: 'Stopped' };
+  // Minutes and hours in words: "5m" makes someone stop and read it as metres.
+  function agoWords(ms) {
+    const m = Math.round(ms / 6e4), h = Math.round(ms / 36e5);
+    return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : h < 24 ? `${h} hr ago` : ms < 2 * 864e5 ? 'yesterday' : `${Math.floor(ms / 864e5)} days ago`;
+  }
   const HOME_DOT = { working: 'busy', waiting: 'waiting', stuck: 'blocked', idle: 'idle' };
   const unfolded = new Set();
   let homeSig = '', homeless = false;
@@ -567,25 +567,29 @@
   }
 
   function homeLine() {
-    const { threads, strays } = brief, on = threads.filter(x => x.state !== 'idle').length;
-    if (!threads.length && !strays.length) return 'No agents are working. They show up here once they run something through dibs.';
-    if (!threads.length) return '';
-    if (!on) return threads.length === 1 ? 'Your agent has stopped.' : `All ${threads.length} of your agents have stopped.`;
-    if (on === threads.length) return on === 1 ? 'Your agent is still going.' : `All ${on} of your agents are still going.`;
-    return `${on} of your ${threads.length} agents ${on === 1 ? 'is' : 'are'} still going.`;
+    const n = brief.threads.length, on = brief.threads.filter(x => x.state !== 'idle').length;
+    if (!n && !brief.strays.length) return 'No agents are working. They show up here once they run something through dibs.';
+    if (!n) return '';
+    if (n === 1) return on ? 'Your agent is working.' : 'Your agent has stopped.';
+    return !on ? 'Your agents have all stopped.' : on === n ? `Your ${n} agents are working.` : `${on} of your ${n} agents ${on === 1 ? 'is' : 'are'} working.`;
   }
 
   function homeParts(needs) {
     const out = [];
     const part = (title, ...body) => { const s = el('section'); if (title) s.append(el('h2', 'home-h', title)); s.append(...body); out.push(s); };
     if (needs.length) part('', ...needs.map(needCard));
-    if (brief.threads.length) part('Your agents', threadRows(brief.threads));
-    if (brief.strays.length) part(brief.threads.length ? 'Other agents' : 'Agents', strayRow(brief.strays));
+    if (brief.threads.length || brief.strays.length) {
+      const l = el('ul', 'home-list');
+      l.append(...brief.threads.map(threadRow));
+      if (brief.strays.length) { const li = el('li', 'home-row'); li.append(...folding('strays', plural(brief.strays.length, `${brief.threads.length ? 'other ' : ''}agent`), brief.strays)); l.append(li); }
+      part('Latest from your agents', l);
+    }
     if (brief.finished.length) {
       const l = el('ul', 'home-list');
       for (const f of brief.finished) {
-        const li = el('li', 'home-done');
-        li.append(el('p', 'home-text', f.text), el('p', 'home-small', `${f.who}, ${ago(brief.now - f.at)}`));
+        const li = el('li', 'home-row'), top = el('div', 'home-top');
+        top.append(el('b', 'home-name', f.who), el('span', 'home-when', agoWords(brief.now - f.at)));
+        li.append(top, el('p', 'home-text', f.text));
         l.append(li);
       }
       part(brief.since ? 'Finished while you were away' : 'Finished today', l);
@@ -593,87 +597,114 @@
     return out;
   }
 
-  // One thing only the person can do, said once, with the way to do it.
+  // One thing only the person can do, said once, with the way to do it right there.
   function needCard(n) {
     if (n.kind === 'question') {
       const w = el('div', 'ticket-wrap ask-wrap');
       w.append(askCard({ ...n, id: n.questionId, asked: n.at }));
       return w;
     }
-    const card = el('article', 'need card');
-    const line = (title, detail) => { card.append(el('h3', 'home-need', title)); if (detail) card.append(el('p', 'need-text', detail)); };
-    const acts = el('div', 'need-acts');
+    if (n.kind === 'ask') return answerCard(n);
+    const card = el('article', 'need card'), acts = el('div', 'need-acts');
+    const line = (title, detail) => { card.append(el('h3', 'home-need', title)); if (detail) card.append(el('p', 'home-text', detail)); };
     const hide = () => acts.append(button('btn', 'Hide', () => clearNeed(n.id)));
-    const open = label => acts.append(button('btn primary', label, () => { thread = n.who; go('messages', n.who); }));
-    if (n.kind === 'ask') {
-      card.append(el('p', 'home-small', `${n.who} asked ${ago(brief.now - n.at)}`));
-      if (n.all.length === 1) line(n.all[0], '');
-      else { const l = el('ol', 'home-asks'); l.append(...n.all.map(q => el('li', null, q))); card.append(l); }
-      card.append(el('p', 'need-text', `${n.more ? `And ${plural(n.more, 'more question')} in its thread. ` : ''}${n.stopped ? "It has stopped until you answer." : "It's working on something else for now."}`));
-      if (canTalk()) open('Reply');
-      hide();
-    } else if (n.kind === 'halt') {
-      line(n.text, `${n.until ? `Until ${clock(n.until)}. ` : ''}Agents wait to start anything until you lift it.`);
+    if (n.kind === 'halt') {
+      line(n.text, `${n.until ? `Until ${clock(n.until)}. ` : ''}Agents can't start anything until you lift it.`);
       if (canTalk()) { const b = button('btn primary', 'Lift it', () => post('/api/halt/off', {}, 'halt')); b.disabled = busy.has('halt'); acts.append(b); }
     } else if (n.kind === 'disk') {
-      line(`${brief.computer || 'This computer'} is almost full${n.free != null ? `: ${gb(n.free)} left` : ''}`, `Free up ${n.short > 0 ? `about ${Math.ceil(n.short / 1024 ** 3)} GB` : 'some space'}, or your agents' bigger jobs keep having to wait.${n.ours ? ` The agents' own files take up ${gb(n.ours)}.` : ''}`);
+      line(`${brief.computer || 'This computer'} is almost full`, `${n.free != null ? `${gb(n.free)} left. ` : ''}Free up ${n.short > 0 ? `about ${Math.ceil(n.short / 1024 ** 3)} GB` : 'some space'} so your agents' big jobs don't have to wait.`);
       hide();
     } else if (n.kind === 'dibs') {
       line(n.text, n.fix);
       hide();
     } else {
-      card.append(el('p', 'home-small', `${n.who}, ${ago(brief.now - n.at)}`));
+      card.append(askedBy(n.who, n.at));
       line(n.text, '');
-      open(n.kind === 'poll' ? 'Vote' : 'Open');
+      acts.append(button('btn primary', n.kind === 'poll' ? 'Vote' : 'Open', () => { thread = n.who; go('messages', n.who); }));
       if (n.kind !== 'poll') hide();
     }
-    if (acts.childElementCount) card.append(acts);
+    card.append(acts);
+    return card;
+  }
+  function askedBy(who, at) {
+    const p = el('p', 'home-by');
+    p.append(el('b', null, who), el('span', 'home-when', agoWords(brief.now - at)));
+    return p;
+  }
+
+  // What an agent asked as it ended its turn, answered here: the answer goes to it as a message, with
+  // the question, since it may have done plenty since. One that isn't running or listening wouldn't
+  // see it, so then it says where to answer.
+  const YES_NO = /^(can|should|may|shall|is|are|do|does|did|will|would|want|ok|okay|ready)\b/i;
+  function answerCard(n) {
+    const card = el('article', 'need card'), key = `answer-${n.who}`;
+    card.append(askedBy(n.who, n.at));
+    const one = n.all.length === 1 && !n.more ? n.all[0] : null;
+    const q = (tag, x) => { const e = el(tag, 'home-need', x.text); if (x.then) e.append(el('span', 'home-then', x.then)); return e; };
+    if (one) card.append(q('h3', one));
+    else { const l = el('ol', 'home-asks'); l.append(...n.all.map(x => q('li', x))); card.append(l); }
+    if (n.more) card.append(el('p', 'home-text', `And ${plural(n.more, 'more question')} in its thread.`));
+    const acts = el('div', 'need-acts');
+    const hide = button('btn', 'Hide', () => clearNeed(n.id));
+    if (!n.hears || !canTalk()) {
+      card.append(el('p', 'home-text', n.hears ? 'Answer this on your computer.' : 'Answer in its own thread. It has stopped, so it would not see an answer from here.'));
+      acts.append(hide);
+      card.append(acts);
+      return card;
+    }
+    const send = async words => {
+      const about = one ? `You asked: "${one.text}" ` : `You asked ${n.all.length + n.more} things, starting with "${n.all[0].text}" `;
+      const r = await post('/api/tell', { to: n.who, text: `${about}My answer: ${words}` }, key);
+      if (r && !r.error) { forget(key); clearNeed(n.id); }
+    };
+    if (one && YES_NO.test(one.text) && !/ or /.test(one.text)) for (const w of ['Yes', 'No']) { const b = button(`btn${w === 'Yes' ? ' primary' : ''}`, w, () => send(w)); b.disabled = busy.has(key); acts.append(b); }
+    const form = el('form', 'say'), input = el('input'), go1 = el('button', 'btn', 'Send');
+    input.placeholder = acts.childElementCount ? 'Or write an answer' : 'Write an answer';
+    input.dataset.keep = key;
+    input.maxLength = 3000;
+    input.setAttribute('aria-label', `Answer ${n.who}`);
+    go1.type = 'submit';
+    go1.disabled = busy.has(key);
+    form.append(input, go1);
+    form.addEventListener('submit', e => { e.preventDefault(); if (input.value.trim()) send(input.value.trim()); });
+    acts.append(hide);
+    card.append(form, acts);
     return card;
   }
 
   const upperOf = s => (s ? s[0].toUpperCase() + s.slice(1) : '');
-  const helpersText = h => {
-    const bits = [h.working && `${h.working} working`, h.waiting && `${h.waiting} in line`, h.stuck && `${h.stuck} stuck`, h.idle && `${h.idle} stopped`].filter(Boolean);
-    return `${plural(h.total, 'helper')}: ${bits.join(', ')}`;
-  };
-  function threadRows(list) {
-    const ul = el('ul', 'home-list');
-    for (const x of list) {
-      const li = el('li', 'home-row');
-      const top = el('div', 'home-top');
-      const name = button('home-name', x.name, () => { thread = x.to; go('messages', x.to); });
-      name.dataset.k = `t-${x.to}`;
-      top.append(el('span', `dot ${x.ask ? 'blocked' : HOME_DOT[x.state]}`), name, el('span', `home-state${x.ask ? ' hot' : ''}`, x.ask ? 'Asked you something' : stateText(x)));
-      li.append(top);
-      if (x.text) li.append(wordsOf(x));
-      if (x.helpers.total) li.append(...folding(`h-${x.to}`, helpersText(x.helpers), x.helpers.list));
-      ul.append(li);
-    }
-    return ul;
+  // One agent: what it last told the person, in its words, then how it's doing.
+  function threadRow(x) {
+    const li = el('li', 'home-row'), h = x.helpers, on = h.working + h.waiting + h.stuck;
+    const text = [STATE[x.state], on && `with ${plural(on, 'helper')}`, h.stuck && x.state !== 'stuck' && `${h.stuck} stuck`].filter(Boolean).join(', ');
+    li.append(...agentLines(x, `t-${x.to}`));
+    const how = el('span', 'home-how');
+    how.append(el('span', `dot ${HOME_DOT[x.state]}`), text);
+    if (h.total) li.append(...folding(`h-${x.to}`, how, h.list));
+    else { const p = el('p', 'home-fold still'); p.append(how); li.append(p); }
+    return li;
   }
-  function strayRow(list) {
-    const ul = el('ul', 'home-list'), li = el('li', 'home-row');
-    const n = s => list.filter(x => x.state === s).length;
-    li.append(...folding('strays', helpersText({ total: list.length, working: n('working'), waiting: n('waiting'), stuck: n('stuck'), idle: n('idle') }).replace('helper', 'agent'), list));
-    ul.append(li);
-    return ul;
+  function agentLines(x, key, small = '') {
+    const top = el('div', 'home-top');
+    const name = button(`home-name${small}`, x.name, () => { thread = x.to; go('messages', x.to); });
+    name.dataset.k = key;
+    top.append(name, el('span', 'home-when', x.at ? agoWords(brief.now - x.at) : ''));
+    if (!x.text) return [top];
+    return [top, el('p', 'home-text', `${x.now ? 'Now: ' : ''}${upperOf(x.text)}`)];
   }
   // A line that opens into the agents behind it.
-  function folding(key, text, list) {
+  function folding(key, what, list) {
     const open = unfolded.has(key);
-    const b = button('home-fold', text, () => { if (!unfolded.delete(key)) unfolded.add(key); home(); });
+    const b = button('home-fold', '', () => { if (!unfolded.delete(key)) unfolded.add(key); home(); });
+    b.append(what);
     b.setAttribute('aria-expanded', String(open));
     b.dataset.k = key;
     if (!open) return [b];
     const ul = el('ul', 'home-helpers');
     for (const h of list) {
-      const li = el('li');
-      const name = button('home-name small', h.name, () => { thread = h.to; go('messages', h.to); });
-      name.dataset.k = `${key}-${h.to}`;
-      const top = el('div', 'home-top');
-      top.append(el('span', `dot ${HOME_DOT[h.state]}`), name, el('span', 'home-state', stateText(h)));
-      li.append(top);
-      if (h.text) li.append(wordsOf(h));
+      const li = el('li'), p = el('p', 'home-how');
+      p.append(el('span', `dot ${HOME_DOT[h.state]}`), STATE[h.state]);
+      li.append(...agentLines(h, `${key}-${h.to}`, ' small'), p);
       ul.append(li);
     }
     return [b, ul];

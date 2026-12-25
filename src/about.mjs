@@ -147,69 +147,99 @@ const resultText = c => (typeof c === 'string' ? c : Array.isArray(c) ? c.map(x 
 export const runIds = text => [...new Set([...String(text).matchAll(/^dibs: (?:#(\d+) \S+, waited |.*\. #(\d+)\s*$)/gm)].map(m => Number(m[1] || m[2])))];
 const textOf = c => (typeof c === 'string' ? c : Array.isArray(c) ? c.filter(x => x?.type === 'text').map(x => x.text).join('\n') : '');
 
+// An agent's message to the person as lines of plain sentences: no code, quotes, tables, headings or
+// markdown marks, and no address standing on its own.
+const plainLines = text => String(text || '').replace(/```[\s\S]*?```/g, '\n').split('\n').map(x => x.trim())
+  .filter(l => l && !/^(>|\||#|-{3,}$|!\[)/.test(l))
+  .map(l => ({ bold: /^\*\*[^*]+\*\*:?$/.test(l), text: l.replace(/^(?:[-*+]|\d+[.)])\s+/, '').replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/<?https?:\/\/\S+>?/g, '').replace(/[*`]+/g, '').replace(/\s+/g, ' ').trim() }))
+  .filter(l => l.text);
+const sentences = x => x.split(/(?<=[.!?])\s+(?=["'(]?[A-Z0-9])/).map(y => y.trim()).filter(Boolean);
+const clip = (x, n) => (x.length > n ? `${x.slice(0, n - 1).replace(/\s+\S*$/, '')}…` : x);
+
+// What it says, short enough to read at a glance: its first sentence, and the next one when the first is brief.
+const UPDATE = 200, BRIEF = 90;
+export function updateOf(text) {
+  const first = plainLines(text)[0];
+  if (!first) return null;
+  const all = sentences(first.text);
+  const two = all[1] && all[0].length < BRIEF && all[0].length + all[1].length < UPDATE ? `${all[0]} ${all[1]}` : all[0];
+  return clip(two, UPDATE);
+}
+
 // The questions an agent ends its turn on, for someone reading ten threads at once: the first few
-// in full and how many there are. Code, quotes, tables and headings ("What went wrong?") aren't asking.
-const ASK_SHOWN = 240, ASKS = 5;
+// in full, each with what it says right after ("I'd say yes."), and how many there are. A heading
+// ("What went wrong?") isn't asking.
+const ASK_SHOWN = 240, ASKS = 5, THEN = 180;
 export function askOf(text) {
   const out = [];
-  for (const raw of String(text || '').replace(/```[\s\S]*?```/g, '\n').split('\n')) {
-    const l = raw.trim();
-    if (!l || /^(>|\||#)/.test(l) || /^\*\*[^*]+\*\*$/.test(l)) continue;
-    const plain = l.replace(/^(?:[-*+]|\d+[.)])\s+/, '').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/[*`]+/g, '').replace(/\s+/g, ' ').trim();
-    for (const x of plain.split(/(?<=[.!?])\s+/)) {
-      if (!x.endsWith('?')) continue;
+  for (const l of plainLines(text)) {
+    if (l.bold && !/^(can|should|do|does|did|is|are|may|shall|want|would|will|which|who|when|where|what should|what do|how should|ok|okay)\b/i.test(l.text)) continue;
+    const all = sentences(l.text);
+    all.forEach((x, i) => {
+      if (!x.endsWith('?')) return;
       // "The first matters most: can I release it?" asks what follows the colon.
-      const after = /^[^?]*:\s+(.{12,})$/.exec(x)?.[1] || x;
-      if (after.length >= 8 && after.length <= ASK_SHOWN) out.push(after[0].toUpperCase() + after.slice(1));
-    }
+      const q = /^[^?]*:\s+(.{12,})$/.exec(x)?.[1] || x;
+      if (q.length < 8 || q.length > ASK_SHOWN) return;
+      const rest = all.slice(i + 1), next = rest.findIndex(y => y.endsWith('?'));
+      const then = clip((next < 0 ? rest : rest.slice(0, next)).join(' '), THEN);
+      out.push({ text: q[0].toUpperCase() + q.slice(1), ...(then && { then }) });
+    });
   }
   return out.length ? { all: out.slice(0, ASKS), n: out.length } : null;
 }
 
 // A prompt the person wrote. Not another agent's message through T3, a finished background task, or
 // the summary a session goes on from: none of those answers what the agent asked them.
-const NOT_THEIRS = /^(<|Caveat:|\[SYSTEM NOTIFICATION|\[Request interrupted|This session is being continued)/;
+const FROM_AGENT = /^Delegated task\b/;
+const NOT_THEIRS = /^(<|Delegated task\b|Caveat:|\[SYSTEM NOTIFICATION|\[Request interrupted|This session is being continued)/;
 const theirs = text => { const x = String(text || '').trim(); return !!x && !NOT_THEIRS.test(x) && !startedBy(x); };
 
-// What a session's agent asked the person and hasn't heard back on: { all, n, at }, or null. It may
-// have gone on working for hours since, so the first look reads ASK_TAIL back, and each one after
-// that only what the transcript grew by.
-const ASK_TAIL = 4 * 1024 ** 2;
-export function askedPerson(session) {
+// What a session's agent last told the person, as it ended a turn ({ text, at }), and what it asked
+// them and hasn't heard back on ({ all, n, at }). It may have gone on working for hours since, so the
+// first look reads TOLD_TAIL back, and each one after that only what the transcript grew by.
+const TOLD_TAIL = 4 * 1024 ** 2;
+const NOTHING = { told: null, ask: null };
+export function toPerson(session) {
   const file = transcriptOf(session);
-  if (!file) return null;
+  if (!file) return NOTHING;
   let st;
-  try { st = fs.statSync(file); } catch { return null; }
-  let k = kept.get(`ask:${file}`);
-  if (!k || k.read > st.size) k = { read: Math.max(0, st.size - ASK_TAIL), ask: null, box: null, first: st.size > ASK_TAIL };
+  try { st = fs.statSync(file); } catch { return NOTHING; }
+  let k = kept.get(`told:${file}`);
+  if (!k || k.read > st.size) k = { read: Math.max(0, st.size - TOLD_TAIL), ask: null, told: null, box: null, agent: false, first: st.size > TOLD_TAIL };
   if (k.read < st.size) {
     try {
       const text = slice(file, k.read, st.size - k.read);
       // The last line may be half written: it's read again next time.
       const whole = text.slice(0, text.lastIndexOf('\n') + 1);
-      for (const e of lines(whole, { dropFirst: k.first })) askStep(k, e);
+      for (const e of lines(whole, { dropFirst: k.first })) toldStep(k, e);
       k = { ...k, read: k.read + Buffer.byteLength(whole), first: whole ? false : k.first };
-    } catch { return null; }
-    kept.set(`ask:${file}`, k);
+    } catch { return NOTHING; }
+    kept.set(`told:${file}`, k);
   }
-  return k.ask;
+  return { told: k.told, ask: k.ask };
 }
-function askStep(k, e) {
+function toldStep(k, e) {
   const at = Date.parse(e.timestamp) || null, content = e.message?.content;
   // What the person sent while it worked is an attachment, not a prompt.
   if (e.type === 'attachment' && e.attachment?.type === 'queued_command' && theirs(textOf(e.attachment.prompt))) k.ask = null;
   if (e.type === 'user' && !e.isMeta && e.message?.role === 'user') {
-    if (theirs(textOf(content))) k.ask = null;
+    const text = textOf(content).trim();
+    // What it says to another agent that wrote to it isn't for the person.
+    if (text) k.agent = !!startedBy(text) || FROM_AGENT.test(text);
+    if (theirs(text)) k.ask = null;
     if (k.box && Array.isArray(content) && content.some(r => r?.type === 'tool_result' && r.tool_use_id === k.box)) k.ask = k.box = null;
   }
   if (e.type !== 'assistant' || e.isSidechain || !Array.isArray(content)) return;
   for (const c of content) {
     // Only the words it ended its turn on: a question on the way to its next step is to itself.
-    const ask = c?.type === 'text' && e.message.stop_reason === 'end_turn' ? askOf(c.text) : null;
-    if (ask) k.ask = { ...ask, at };
+    if (c?.type === 'text' && e.message.stop_reason === 'end_turn' && !k.agent) {
+      const ask = askOf(c.text), told = updateOf(c.text);
+      if (ask) k.ask = { ...ask, at };
+      if (told) k.told = { text: told, at };
+    }
     if (c?.type !== 'tool_use' || c.name !== 'AskUserQuestion' || !Array.isArray(c.input?.questions)) continue;
     const q = c.input.questions.map(x => String(x?.question || '').trim()).filter(Boolean);
-    if (q.length) { k.ask = { all: q.slice(0, ASKS).map(x => cut(x, ASK_SHOWN)), n: q.length, at }; k.box = c.id; }
+    if (q.length) { k.ask = { all: q.slice(0, ASKS).map(x => ({ text: cut(x, ASK_SHOWN) })), n: q.length, at }; k.box = c.id; }
   }
 }
 

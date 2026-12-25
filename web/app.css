@@ -1063,49 +1063,51 @@ button.prog { cursor: pointer; }
 /* A command in a sentence stays on one line. */
 #account p code { white-space: nowrap; }
 
-/* Home: one column to read, not a board to watch. Rows of text, no boxes, except what needs you. */
-.home { max-width: 680px; display: flex; flex-direction: column; gap: 38px; }
-.home > section { display: flex; flex-direction: column; gap: 10px; margin: 0; }
-.home-h { font-size: 15px; font-weight: 650; margin: 0 0 2px; color: var(--ink); }
+/* Home: one column to read, not a board to watch. Rows of text, no boxes, except what needs you.
+   Three sizes and two inks: the words first, how it's going under them. */
+.home { max-width: 640px; display: flex; flex-direction: column; gap: 40px; }
+.home > section { display: flex; flex-direction: column; gap: 12px; margin: 0; }
+.home-h { font-size: 15px; font-weight: 600; margin: 0; color: var(--ink-2); }
 .home-list, .home-helpers { list-style: none; margin: 0; padding: 0; }
-.home-row, .home-done { padding: 15px 0; box-shadow: inset 0 1px 0 var(--hairline); }
-.home-top { display: flex; align-items: baseline; gap: 10px; }
-.home-top .dot { flex: none; align-self: center; }
-.home-name { flex: 1; min-width: 0; border: 0; background: none; padding: 0; text-align: left; font: inherit; font-size: 16px; font-weight: 620; color: var(--ink); overflow-wrap: anywhere; }
-.home-name.small { font-size: 14px; font-weight: 560; }
-.home-name:hover { text-decoration: underline; text-decoration-color: var(--hairline); text-underline-offset: 3px; }
-.home-state { flex: none; font-size: 13px; color: var(--ink-2); white-space: nowrap; }
-.home-state.hot { color: var(--red-ink); font-weight: 600; }
-.home-text { margin: 4px 0 0 18px; font-size: 15px; line-height: 1.45; color: var(--ink-2); overflow-wrap: anywhere; }
-.home-done .home-text { margin-left: 0; color: var(--ink); }
-.home-small { margin: 3px 0 0; font-size: 13px; color: var(--ink-3); }
-.home-fold { margin: 7px 0 0 18px; padding: 3px 0; border: 0; background: none; font: inherit; font-size: 13.5px; color: var(--ink-2); display: inline-flex; align-items: center; gap: 7px; }
-.home-fold:hover { color: var(--ink); }
-.home-fold::after, .chev { content: ""; width: 6px; height: 6px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(45deg) translate(-1px, -1px); transition: transform 150ms ease; }
-.home-fold[aria-expanded="true"]::after, .more-views[aria-expanded="true"] .chev { transform: rotate(-135deg) translate(-2px, -2px); }
-.home-row > .home-fold:first-child { margin-left: 0; margin-top: 0; font-size: 15px; }
-.home-helpers { margin: 8px 0 0 18px; }
-.home-helpers > li { padding: 9px 0; box-shadow: inset 0 1px 0 var(--hairline); }
-.home-helpers .home-text { font-size: 13.5px; margin-top: 2px; }
-.home-need { margin: 0; font-size: 18px; font-weight: 640; line-height: 1.3; letter-spacing: -0.01em; }
-.home .need { padding: 18px 20px; }
-.home .need .home-small { margin: 0 0 4px; }
-.home .need-acts { margin-top: 12px; }
-.home .need-text { margin: 5px 0 0; }
+.home-row { padding: 20px 0 18px; box-shadow: inset 0 1px 0 var(--hairline); }
+.home-top, .home-by { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; }
+.home-name { min-width: 0; border: 0; background: none; padding: 0; text-align: left; font: inherit; font-size: 15px; font-weight: 650; color: var(--ink); overflow-wrap: anywhere; }
+button.home-name:hover { text-decoration: underline; text-decoration-color: var(--hairline); text-underline-offset: 3px; }
+.home-when { flex: none; font-size: 14px; font-weight: 400; color: var(--ink-2); white-space: nowrap; }
+.home-text { margin: 5px 0 0; font-size: 17px; line-height: 1.45; color: var(--ink); overflow-wrap: anywhere; text-wrap: pretty; }
+.home-how { display: inline-flex; align-items: center; gap: 9px; margin: 0; font-size: 14px; color: var(--ink-2); }
+.home-how .dot { flex: none; margin-left: 3px; }
+.home-fold { display: inline-flex; align-items: center; gap: 8px; margin: 9px 0 0; padding: 3px 0; border: 0; background: none; font: inherit; font-size: 14px; color: var(--ink-2); }
+button.home-fold:hover, button.home-fold:hover .home-how { color: var(--ink); }
+button.home-fold::after, .chev { content: ""; width: 6px; height: 6px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(45deg) translate(-1px, -1px); transition: transform 150ms ease; }
+button.home-fold[aria-expanded="true"]::after, .more-views[aria-expanded="true"] .chev { transform: rotate(-135deg) translate(-2px, -2px); }
+.home-row > .home-fold:first-child { margin-top: 0; font-size: 15px; }
+.home-helpers { margin: 14px 0 0; padding-left: 20px; }
+.home-helpers > li { padding: 14px 0 13px; box-shadow: inset 0 1px 0 var(--hairline); }
+.home-helpers .home-text { font-size: 15.5px; }
+.home-helpers .home-how { margin-top: 8px; }
+.home .need { padding: 20px 22px; }
+.home-by { margin: 0 0 8px; font-size: 15px; }
+.home-by b { font-weight: 650; }
+.home-need { margin: 0; font-size: 20px; font-weight: 640; line-height: 1.3; letter-spacing: -0.012em; text-wrap: pretty; }
+.home-then { display: block; margin-top: 6px; font-size: 16px; font-weight: 400; line-height: 1.45; letter-spacing: 0; color: var(--ink-2); }
+.home-asks { margin: 0; padding-left: 24px; }
+.home-asks .home-need { font-size: 17.5px; }
+.home-asks .home-need + .home-need { margin-top: 16px; }
+.home-asks .home-then { font-size: 15.5px; margin-top: 3px; }
+.home .need .say { margin-top: 16px; }
+.home .need-acts { margin-top: 14px; }
 .views-more { display: flex; flex-direction: column; gap: 1px; }
 .views-more[hidden], .agents[hidden], .rail-foot[hidden] { display: none; }
 .more-views .chev { justify-self: end; margin-right: 3px; color: var(--ink-3); }
-@media (max-width: 760px) {
-  .views-more { flex-direction: row; gap: 4px; }
-  .home { gap: 30px; }
-  /* Fingers: the names and the folded lines get room around them. */
-  .home-name { padding: 5px 0; margin: -5px 0; }
-  .home-fold { min-height: 40px; margin-top: 0; }
-  .home-state { font-size: 12.5px; }
-}
-#alerts > .home-fold { margin-left: 0; align-self: flex-start; }
-.home-is { color: var(--ink-3); }
-.home-asks { margin: 2px 0 0; padding-left: 22px; font-size: 16.5px; font-weight: 600; line-height: 1.35; }
-.home-asks li + li { margin-top: 7px; }
 /* Home alone in the rail: no rule under it with nothing below. */
 .views:has(+ .agents[hidden]) { box-shadow: none; }
+#alerts > .home-fold { align-self: flex-start; }
+@media (max-width: 760px) {
+  .views-more { flex-direction: row; gap: 4px; }
+  .home { gap: 32px; }
+  .home .need { padding: 18px; }
+  /* Fingers: the names and the folded lines get room around them. */
+  button.home-name { padding: 6px 0; margin: -6px 0; }
+  button.home-fold { min-height: 40px; margin: 3px 0 -8px; }
+}

@@ -136,9 +136,9 @@ dibs pair                    # a one-time code, e.g. K7QM-4XNA: one use, 10 minu
 
 Open http://127.0.0.1:7421 and type the code. It opens on **Home**, for when you have ten agents and no time to read ten threads:
 
-- **What needs you**: only what nobody else can do. Questions agents asked with `dibs question`, a question an agent ended its turn on in Claude Code and you haven't answered, a disk that's nearly full, a hold you set, or dibs itself being broken. A failed test isn't here: its agent fixes it.
-- **Your agents**: the ones you started, one line each. Agents they started sit folded under them. In T3 Code that works across threads: the guard hook notes each session's thread id (`~/.dibs/t3threads.json`), and a thread another agent opened names that agent's in its first prompt.
-- **Finished**: the last few things agents marked done, since you last looked.
+- **What needs you**: only what nobody else can do. Questions agents asked with `dibs question`, a question an agent ended its turn on in Claude Code and you haven't answered, a disk that's nearly full, a hold you set, or dibs itself being broken. You can answer on the card, and the agent gets it as a message. A failed test isn't here: its agent fixes it.
+- **Latest from your agents**: the ones you started, each with the last thing it told you when it ended a turn. Agents they started sit folded under them. In T3 Code that works across threads: the guard hook notes each session's thread id (`~/.dibs/t3threads.json`), and a thread another agent opened names that agent's in its first prompt.
+- **Finished**: the last few things your agents marked done, since you last looked.
 
 The page reads it from `/api/brief`. The other views are under **More**, with **Messages** beside it:
 
