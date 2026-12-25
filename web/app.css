@@ -1060,3 +1060,5 @@ button.prog { cursor: pointer; }
 .carry summary { cursor: pointer; font-size: 13px; }
 .carry-text { white-space: pre-wrap; font-size: 12px; line-height: 1.45; margin: 6px 0 0; max-height: 320px; overflow: auto; }
 .carry select { font: inherit; font-size: 13px; padding: 4px 6px; }
+/* A command in a sentence stays on one line. */
+#account p code { white-space: nowrap; }
