@@ -5,10 +5,9 @@
 // On 2026-12-25 each worked it out for itself, and at one moment they said 0, 10, 12, 15 and 132
 // things needed the owner. One did.
 //
-// It's for someone with ten agents and no time to read ten threads (the owner that day: "it's a
-// nightmare for anybody who doesn't have incredibly good tracking of what their agents are doing").
-// So needs is only what nobody but the person can do, and threads are the agents they started, each
-// with the helpers it started folded under it, however deep.
+// It's for someone with ten agents and no time to read ten threads, so needs is only what nobody but
+// the person can do, and threads are the agents they started, each with the helpers it started folded
+// under it, however deep.
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';

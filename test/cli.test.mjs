@@ -329,7 +329,7 @@ test('dibs help leads with the commands agents use, keeps every other one below,
   assert.match(bad.err, /no help topic frobnicate\. Topics: run, .*work.*\. Everything: dibs help all/);
 });
 
-// "Too many commands, and the help isn't easy enough" (the owner, 2026-12-25): 72 on the screen a person got.
+// 2026-12-25: a person got 72 commands on one screen, and none of the words said which were for them.
 test('a person gets a short dibs help of their own, and every command in it exists', t => {
   const help = dibs(tmp(t), ['help']).out;
   assert.ok(help.trim().split('\n').length <= 26, help);
