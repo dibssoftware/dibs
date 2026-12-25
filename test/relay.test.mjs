@@ -554,6 +554,23 @@ test('a Mac that signed this browser out doesn\'t take the others with it: the p
   assert.deepEqual(await t.others(), []);
   assert.equal((await store.all()).length, 2);
   t.close();
+  // Once it's showing a Mac, the page stays that Mac's: refused by it later, nothing goes to another.
+  const store2 = memStore(), how = { [rec.mid]: 'live', [gone.mid]: 'live' };
+  await store2.put(rec);
+  const two = relayOf(how), v = B.remote({ store: store2, WS: two.WS, base: { protocol: 'https:', host: 'app.dibs.cc' } });
+  await v.fetchApi('GET', '/api/brief');
+  await until(() => v.state.state === 'ready');
+  await store2.put(gone);   // paired since, in another tab
+  assert.equal((await v.here()).mid, rec.mid);
+  assert.deepEqual((await v.others()).map(x => x.mid), [gone.mid]);
+  how[rec.mid] = 'refused';
+  v.close();
+  await assert.rejects(v.fetchApi('POST', '/api/jobs/12/stop', {}), { code: 'unpaired' });
+  assert.deepEqual(two.opened, [rec.mid, rec.mid]);
+  await store2.remove(rec.mid);
+  await new Promise(r => setTimeout(r, 1100));
+  await assert.rejects(v.fetchApi('POST', '/api/jobs/12/stop', {}), { code: 'unpaired' });
+  assert.ok(!two.opened.includes(gone.mid));
   // Refused by every Mac, it asks to be paired.
   const none = relayOf({ [rec.mid]: 'refused', [gone.mid]: 'refused' });
   const u = B.remote({ store, WS: none.WS, base: { protocol: 'https:', host: 'app.dibs.cc' } });

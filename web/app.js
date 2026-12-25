@@ -542,12 +542,14 @@
     edges();
   }
 
+  const NO_BRIEF = [403, 404];
   // True once Home has what it shows. A dibs from before /api/brief has no Home: the page opens on
   // Jobs, as it did.
   async function loadHome() {
     const r = await T.fetchApi('GET', `/api/brief${away ? `?since=${away}` : ''}`);
     if (r.status === 401) { unauthorized(); throw new Error('signed out'); }
-    if (r.status === 404) {
+    // An older dibs doesn't know the call, and through the relay it refuses what it doesn't know.
+    if (NO_BRIEF.includes(r.status)) {
       homeless = true;
       document.querySelector('[data-view="home"]').hidden = true;
       if (view === 'home') { view = 'now'; drawMore(); }
@@ -579,7 +581,7 @@
       o.asking = true;
       // Each answers in its own time: one that's asleep never holds up the rest, and says so at once.
       o.t.fetchApi('GET', `/api/brief${away ? `?since=${away}` : ''}`)
-        .then(r => { if (r.status === 200) { o.brief = r.json; o.name = r.json.computer || o.name; } o.off = r.status === 200 ? null : r.status === 404 ? 'old' : 'away'; })
+        .then(r => { if (r.status === 200) { o.brief = r.json; o.name = r.json.computer || o.name; } o.off = r.status === 200 ? null : NO_BRIEF.includes(r.status) ? 'old' : 'away'; })
         .catch(() => { o.off = 'away'; })
         .finally(() => { o.asking = false; if (view === 'home') home(); });
     }
@@ -606,6 +608,8 @@
     return { now, since: all[0].brief.since, computers: all.map(named), off: others.size ? list.filter(o => o.off).map(o => ({ name: named(o), why: o.off })) : [],
       needs: every(b => b.needs), threads: every(b => b.threads).sort(latest), strays: every(b => b.strays), finished: every(b => b.finished).sort(latest).slice(0, 4) };
   }
+  // Each computer counts its own questions and notes, so q12 on one isn't q12 on another.
+  const gone = n => `${n.on || ''}${n.id}`;
   const talksTo = x => (x.on ? others.get(x.on)?.brief?.canTalk === true : canTalk());
   const actsOn = x => (x.on ? others.get(x.on)?.brief?.canAct === true : canAct());
   // An agent's conversation, on the computer it's on.
@@ -632,7 +636,7 @@
     drawHead();
     const all = everywhere();
     if (!all) { $('title').textContent = 'Home'; $('title').classList.remove('hot'); $('summary').replaceChildren(); return; }
-    const needs = all.needs.filter(n => !gotIt.has(n.id));
+    const needs = all.needs.filter(n => !gotIt.has(gone(n)));
     setCount('c-home', needs.length, true);
     document.title = needs.length ? `dibs (${needs.length})` : 'dibs';
     // Drawn again only when something on it changed, so nothing moves under a finger or a cursor.
@@ -715,7 +719,7 @@
   }
   // Gone here at once, and from the person's other screens when this one may say so (dibs pending clear).
   function hideNeed(n) {
-    clearNeed(n.id);
+    clearNeed(gone(n));
     const machine = n.kind === 'dibs' || n.kind === 'disk';
     if (machine ? actsOn(n) : talksTo(n)) post(machine ? '/api/alerts/dismiss' : '/api/pending/clear', { id: n.id }, null, n.on);
   }
@@ -748,7 +752,7 @@
     const send = async words => {
       const about = one ? `You asked: "${one.text}" ` : `You asked ${n.all.length + n.more} things, starting with "${n.all[0].text}" `;
       const r = await post('/api/tell', { to: n.who, text: `${about}My answer: ${words}` }, key, n.on);
-      if (r && !r.error) { forget(key); clearNeed(n.id); }
+      if (r && !r.error) { forget(key); clearNeed(gone(n)); }
     };
     if (one && YES_NO.test(one.text) && !/ or /.test(one.text)) for (const w of ['Yes', 'No']) { const b = button(`btn${w === 'Yes' ? ' primary' : ''}`, w, () => send(w)); b.disabled = busy.has(key); acts.append(b); }
     const form = sayForm(key, n.who, acts.childElementCount > 0, send);
@@ -769,9 +773,9 @@
     if (!talksTo(n)) { card.append(el('p', 'home-text', `Answer this on ${n.place || 'your computer'}.`)); return card; }
     const send = async words => {
       const r = await post(`${to}/answer`, { text: words, ...(n.text && { asked: n.text }) }, key, n.on);
-      if (r && !r.error) { forget(key); clearNeed(n.id); }
+      if (r && !r.error) { forget(key); clearNeed(gone(n)); }
     };
-    const acts = el('div', 'need-acts'), later = button('home-hide', 'Not now', async () => { const r = await post(`${to}/dismiss`, {}, key, n.on); if (r && !r.error) clearNeed(n.id); });
+    const acts = el('div', 'need-acts'), later = button('home-hide', 'Not now', async () => { const r = await post(`${to}/dismiss`, {}, key, n.on); if (r && !r.error) clearNeed(gone(n)); });
     for (const o of n.options || []) { const b = button(`btn${o === n.recommend ? ' primary' : ''}`, upperOf(o), () => send(o)); b.disabled = busy.has(key); acts.append(b); }
     const form = sayForm(key, n.who, !!n.options?.length, send);
     if (n.options?.length) { acts.append(later); card.append(acts, form); } else { form.append(later); card.append(form); }
@@ -1065,7 +1069,7 @@
   const SHIP_AFTER = 2 * 6e4, IMPORTANT_AFTER = 10 * 6e4, ANY_AFTER = 30 * 6e4, IDLE_AFTER = 20 * 6e4;
   // Cleared here with Got it or Leave it: the job keeps its turn, the card goes. Kept for
   // this tab's life (sessionStorage), so a reload doesn't bring every card back.
-  const GOT_IT = 'dibs-got-it';
+  const GOT_IT = `dibs-got-it${new URLSearchParams(location.search).get('m') || ''}`;
   const gotIt = new Set((() => { try { const x = JSON.parse(sessionStorage.getItem(GOT_IT)); return Array.isArray(x) ? x : []; } catch { return []; } })());
   function clearNeed(id) {
     gotIt.add(id);
@@ -3893,7 +3897,8 @@
     v.classList.toggle('more-right', v.scrollLeft + v.clientWidth < v.scrollWidth - 4);
     v.classList.toggle('more-left', v.scrollLeft > 4);
   }
-  if (fromOpen && !T.remote && !token.get()) {
+  // Used even when this browser has a sign-in kept: that one may have run out.
+  if (fromOpen && !T.remote) {
     try {
       const r = await T.fetchApi('POST', '/api/login', { code: fromOpen });
       if (r.status === 200) token.set(r.json.token);

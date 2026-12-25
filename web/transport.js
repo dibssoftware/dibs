@@ -416,10 +416,13 @@
     async function reachable() {
       const usable = (await store.all()).filter(r => unb64u(r.rt, 32));
       if (only) return usable.filter(r => r.mid === only);
-      const want = new URLSearchParams(base.search || '').get('m');
+      const want = about || new URLSearchParams(base.search || '').get('m');
       return usable.sort((a, b) => signedOut.has(a.mid) - signedOut.has(b.mid) || (b.mid === want) - (a.mid === want) || b.paired - a.paired);
     }
-    // Macs that turned this browser away since the page opened. Their keys stay (the relay could have
+    // The Mac this page is about, from its first try on. Once a session has opened, that never changes:
+    // what's on screen is that Mac's, and a click on it must never land on another.
+    let about = null, opened = false;
+    // Macs that turned this browser away before a session opened. Their keys stay (the relay could have
     // said it), but another Mac's page isn't held up by them.
     const signedOut = new Set();
     // The person's other Macs, each over a connection of its own with its own keys, so Home can show
@@ -439,7 +442,10 @@
 
     // One attempt: wait for the Mac, pair if there's a link, run the handshake.
     async function connect() {
-      const rec = link ? null : (await reachable())[0];
+      let rec = link ? null : (await reachable())[0];
+      // Its keys were taken out in another tab: the page doesn't turn into another Mac's.
+      if (rec && opened && rec.mid !== about) rec = null;
+      if (rec) about = rec.mid;
       if (!link && !rec) { set('unpaired'); throw fail('unpaired', 'this browser isn\'t paired with a Mac'); }
       if (link?.talk && link.talkKey === undefined) link.talkKey = await talkChoice();
       set(link ? 'pairing' : 'connecting');
@@ -454,14 +460,16 @@
         let r = rec;
         if (link) { r = await pair(chan, link, deviceName(), store, null, link.talkKey); link = null; }
         current = r;
+        about = r.mid;
         const s = session = await open(chan, r);
         // Calls can go now; the state says ready once the Mac confirms the keys.
-        s.confirmed.then(() => { clearTimeout(timer); wait = BACKOFF_MIN; if (session === s) set('ready'); },
+        s.confirmed.then(() => { clearTimeout(timer); wait = BACKOFF_MIN; if (session === s) { opened = true; set('ready'); } },
           e => { if (session === s) session = null; failed(e); });
         return s;
       } catch (e) {
-        if (rec && e.code === 'unpaired' && !only) {
+        if (rec && e.code === 'unpaired' && !only && !opened) {
           signedOut.add(rec.mid);
+          about = null;
           if ((await reachable()).some(r => !signedOut.has(r.mid))) { clearTimeout(timer); chan.close(e.message); return connect(); }
         }
         failed(e);
@@ -526,6 +534,8 @@
       // A link from a typed code (codeLink): pair with it now, as if the page had opened with it.
       pairWith(l) {
         link = l;
+        about = null;
+        opened = false;
         pairTries = 0;
         wait = BACKOFF_MIN;
         session?.close();
@@ -536,7 +546,7 @@
       others,
       here,
       close() { session?.close(); session = null; },
-      forget: async () => { for (const r of await store.all()) await store.remove(r.mid); for (const p of peers.values()) p.t.close(); peers.clear(); session?.close(); session = null; set('unpaired'); },
+      forget: async () => { for (const r of await store.all()) await store.remove(r.mid); for (const p of peers.values()) p.t.close(); peers.clear(); about = null; opened = false; session?.close(); session = null; set('unpaired'); },
     };
   }
 
