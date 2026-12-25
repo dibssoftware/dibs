@@ -147,9 +147,9 @@ const resultText = c => (typeof c === 'string' ? c : Array.isArray(c) ? c.map(x 
 export const runIds = text => [...new Set([...String(text).matchAll(/^dibs: (?:#(\d+) \S+, waited |.*\. #(\d+)\s*$)/gm)].map(m => Number(m[1] || m[2])))];
 const textOf = c => (typeof c === 'string' ? c : Array.isArray(c) ? c.filter(x => x?.type === 'text').map(x => x.text).join('\n') : '');
 
-// The questions an agent ends its turn on, for someone reading ten threads at once: the first in
-// full and how many there are. Code, quotes, tables and headings ("What went wrong?") aren't asking.
-const ASK_SHOWN = 240;
+// The questions an agent ends its turn on, for someone reading ten threads at once: the first few
+// in full and how many there are. Code, quotes, tables and headings ("What went wrong?") aren't asking.
+const ASK_SHOWN = 240, ASKS = 5;
 export function askOf(text) {
   const out = [];
   for (const raw of String(text || '').replace(/```[\s\S]*?```/g, '\n').split('\n')) {
@@ -163,7 +163,7 @@ export function askOf(text) {
       if (after.length >= 8 && after.length <= ASK_SHOWN) out.push(after[0].toUpperCase() + after.slice(1));
     }
   }
-  return out.length ? { text: out[0], n: out.length } : null;
+  return out.length ? { all: out.slice(0, ASKS), n: out.length } : null;
 }
 
 // A prompt the person wrote. Not another agent's message through T3, a finished background task, or
@@ -171,7 +171,7 @@ export function askOf(text) {
 const NOT_THEIRS = /^(<|Caveat:|\[SYSTEM NOTIFICATION|\[Request interrupted|This session is being continued)/;
 const theirs = text => { const x = String(text || '').trim(); return !!x && !NOT_THEIRS.test(x) && !startedBy(x); };
 
-// What a session's agent asked the person and hasn't heard back on: { text, n, at }, or null. It may
+// What a session's agent asked the person and hasn't heard back on: { all, n, at }, or null. It may
 // have gone on working for hours since, so the first look reads ASK_TAIL back, and each one after
 // that only what the transcript grew by.
 const ASK_TAIL = 4 * 1024 ** 2;
@@ -209,7 +209,7 @@ function askStep(k, e) {
     if (ask) k.ask = { ...ask, at };
     if (c?.type !== 'tool_use' || c.name !== 'AskUserQuestion' || !Array.isArray(c.input?.questions)) continue;
     const q = c.input.questions.map(x => String(x?.question || '').trim()).filter(Boolean);
-    if (q.length) { k.ask = { text: cut(q[0], ASK_SHOWN), n: q.length, at }; k.box = c.id; }
+    if (q.length) { k.ask = { all: q.slice(0, ASKS).map(x => cut(x, ASK_SHOWN)), n: q.length, at }; k.box = c.id; }
   }
 }
 

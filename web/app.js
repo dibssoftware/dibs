@@ -535,7 +535,12 @@
     return view === 'home';
   }
 
-  const STATE = { working: 'Working', waiting: 'Waiting its turn', stuck: 'Stuck' };
+  const STATE = { working: 'Working', waiting: 'In line to start', stuck: 'Stuck' };
+  // What an agent's own words are, since they don't say: "Practice works on your phone." could be a
+  // plan, a result or an order.
+  const IS = { now: 'Now', next: 'Next', said: 'Last said', stuck: 'Stuck on' };
+  const stateText = x => (x.state === 'idle' ? `Stopped ${ago(brief.now - x.at)}` : x.quiet ? `Working, quiet for ${span(brief.now - x.quiet)}` : STATE[x.state]);
+  const wordsOf = x => { const p = el('p', 'home-text'); p.append(el('span', 'home-is', `${IS[x.is] || 'Now'}: `), upperOf(x.text)); return p; };
   const HOME_DOT = { working: 'busy', waiting: 'waiting', stuck: 'blocked', idle: 'idle' };
   const unfolded = new Set();
   let homeSig = '', homeless = false;
@@ -562,12 +567,12 @@
   }
 
   function homeLine() {
-    const { threads, strays } = brief, on = threads.filter(x => x.state === 'working' || x.state === 'waiting').length;
+    const { threads, strays } = brief, on = threads.filter(x => x.state !== 'idle').length;
     if (!threads.length && !strays.length) return 'No agents are working. They show up here once they run something through dibs.';
     if (!threads.length) return '';
-    if (!on) return threads.length === 1 ? 'Your agent has stopped working.' : `All ${threads.length} of your agents have stopped working.`;
-    if (on === threads.length) return on === 1 ? 'Your agent is working.' : `All ${on} of your agents are working.`;
-    return `${on} of your ${threads.length} agents ${on === 1 ? 'is' : 'are'} working.`;
+    if (!on) return threads.length === 1 ? 'Your agent has stopped.' : `All ${threads.length} of your agents have stopped.`;
+    if (on === threads.length) return on === 1 ? 'Your agent is still going.' : `All ${on} of your agents are still going.`;
+    return `${on} of your ${threads.length} agents ${on === 1 ? 'is' : 'are'} still going.`;
   }
 
   function homeParts(needs) {
@@ -598,27 +603,29 @@
     const card = el('article', 'need card');
     const line = (title, detail) => { card.append(el('h3', 'home-need', title)); if (detail) card.append(el('p', 'need-text', detail)); };
     const acts = el('div', 'need-acts');
+    const hide = () => acts.append(button('btn', 'Hide', () => clearNeed(n.id)));
     const open = label => acts.append(button('btn primary', label, () => { thread = n.who; go('messages', n.who); }));
-    const clear = () => acts.append(button('btn', 'Got it', () => clearNeed(n.id)));
     if (n.kind === 'ask') {
       card.append(el('p', 'home-small', `${n.who} asked ${ago(brief.now - n.at)}`));
-      line(n.text, n.more ? `And ${plural(n.more, 'more question')} in its thread.` : '');
+      if (n.all.length === 1) line(n.all[0], '');
+      else { const l = el('ol', 'home-asks'); l.append(...n.all.map(q => el('li', null, q))); card.append(l); }
+      card.append(el('p', 'need-text', `${n.more ? `And ${plural(n.more, 'more question')} in its thread. ` : ''}${n.stopped ? "It has stopped until you answer." : "It's working on something else for now."}`));
       if (canTalk()) open('Reply');
-      clear();
+      hide();
     } else if (n.kind === 'halt') {
       line(n.text, `${n.until ? `Until ${clock(n.until)}. ` : ''}Agents wait to start anything until you lift it.`);
       if (canTalk()) { const b = button('btn primary', 'Lift it', () => post('/api/halt/off', {}, 'halt')); b.disabled = busy.has('halt'); acts.append(b); }
     } else if (n.kind === 'disk') {
-      line(`${brief.computer || 'This computer'} is almost full${n.free != null ? `: ${gb(n.free)} left` : ''}`, "When it runs low, your agents' bigger jobs have to wait.");
-      clear();
+      line(`${brief.computer || 'This computer'} is almost full${n.free != null ? `: ${gb(n.free)} left` : ''}`, `Free up ${n.short > 0 ? `about ${Math.ceil(n.short / 1024 ** 3)} GB` : 'some space'}, or your agents' bigger jobs keep having to wait.${n.ours ? ` The agents' own files take up ${gb(n.ours)}.` : ''}`);
+      hide();
     } else if (n.kind === 'dibs') {
       line(n.text, n.fix);
-      clear();
+      hide();
     } else {
       card.append(el('p', 'home-small', `${n.who}, ${ago(brief.now - n.at)}`));
       line(n.text, '');
       open(n.kind === 'poll' ? 'Vote' : 'Open');
-      if (n.kind !== 'poll') clear();
+      if (n.kind !== 'poll') hide();
     }
     if (acts.childElementCount) card.append(acts);
     return card;
@@ -626,8 +633,8 @@
 
   const upperOf = s => (s ? s[0].toUpperCase() + s.slice(1) : '');
   const helpersText = h => {
-    const bits = [h.working && `${h.working} working`, h.waiting && `${h.waiting} waiting`, h.stuck && `${h.stuck} stuck`].filter(Boolean);
-    return `${plural(h.total, 'helper')}${bits.length ? `: ${bits.join(', ')}` : ', none working'}`;
+    const bits = [h.working && `${h.working} working`, h.waiting && `${h.waiting} in line`, h.stuck && `${h.stuck} stuck`, h.idle && `${h.idle} stopped`].filter(Boolean);
+    return `${plural(h.total, 'helper')}: ${bits.join(', ')}`;
   };
   function threadRows(list) {
     const ul = el('ul', 'home-list');
@@ -636,9 +643,9 @@
       const top = el('div', 'home-top');
       const name = button('home-name', x.name, () => { thread = x.to; go('messages', x.to); });
       name.dataset.k = `t-${x.to}`;
-      top.append(el('span', `dot ${HOME_DOT[x.state]}`), name, el('span', `home-state${x.ask ? ' hot' : ''}`, x.ask ? 'Asked you something' : STATE[x.state] || `Stopped ${ago(brief.now - x.at)}`));
+      top.append(el('span', `dot ${x.ask ? 'blocked' : HOME_DOT[x.state]}`), name, el('span', `home-state${x.ask ? ' hot' : ''}`, x.ask ? 'Asked you something' : stateText(x)));
       li.append(top);
-      if (x.text) li.append(el('p', 'home-text', upperOf(x.text)));
+      if (x.text) li.append(wordsOf(x));
       if (x.helpers.total) li.append(...folding(`h-${x.to}`, helpersText(x.helpers), x.helpers.list));
       ul.append(li);
     }
@@ -647,7 +654,7 @@
   function strayRow(list) {
     const ul = el('ul', 'home-list'), li = el('li', 'home-row');
     const n = s => list.filter(x => x.state === s).length;
-    li.append(...folding('strays', helpersText({ total: list.length, working: n('working'), waiting: n('waiting'), stuck: n('stuck') }).replace('helper', 'agent'), list));
+    li.append(...folding('strays', helpersText({ total: list.length, working: n('working'), waiting: n('waiting'), stuck: n('stuck'), idle: n('idle') }).replace('helper', 'agent'), list));
     ul.append(li);
     return ul;
   }
@@ -664,9 +671,9 @@
       const name = button('home-name small', h.name, () => { thread = h.to; go('messages', h.to); });
       name.dataset.k = `${key}-${h.to}`;
       const top = el('div', 'home-top');
-      top.append(el('span', `dot ${HOME_DOT[h.state]}`), name, el('span', 'home-state', STATE[h.state] || `Stopped ${ago(brief.now - h.at)}`));
+      top.append(el('span', `dot ${HOME_DOT[h.state]}`), name, el('span', 'home-state', stateText(h)));
       li.append(top);
-      if (h.text) li.append(el('p', 'home-text', upperOf(h.text)));
+      if (h.text) li.append(wordsOf(h));
       ul.append(li);
     }
     return [b, ul];

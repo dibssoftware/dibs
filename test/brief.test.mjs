@@ -21,9 +21,9 @@ const iso = at => new Date(at).toISOString();
 const T3 = id => `[T3 Code: the agent in T3 thread "${id}" on linked environment "e52dbc3d" sent this message, not the user.]\n\n`;
 
 test('askOf finds the question an agent ends on, and not one in code, a quote, a table or a heading', () => {
-  assert.deepEqual(askOf("1. Can I release the fixes?\n2. Do you want **both** Macs?"), { text: 'Can I release the fixes?', n: 2 });
-  assert.deepEqual(askOf('It passes. The first matters most: can I release the fixes once it does?'), { text: 'Can I release the fixes once it does?', n: 1 });
-  assert.equal(askOf('Want me to push [the branch](https://x.test/?a=1)?').text, 'Want me to push the branch?');
+  assert.deepEqual(askOf("1. Can I release the fixes?\n2. Do you want **both** Macs?"), { all: ['Can I release the fixes?', 'Do you want both Macs?'], n: 2 });
+  assert.deepEqual(askOf('It passes. The first matters most: can I release the fixes once it does?'), { all: ['Can I release the fixes once it does?'], n: 1 });
+  assert.equal(askOf('Want me to push [the branch](https://x.test/?a=1)?').all[0], 'Want me to push the branch?');
   for (const none of ['All 212 pass.', '## What went wrong?\nA flake.', '**What went wrong?**', '> should I?', '| Ship it? | yes |', '```\nready?\n```', '', null]) assert.equal(askOf(none), null, String(none));
 });
 
@@ -39,22 +39,22 @@ test('a question stays open while the agent works on, hears from agents and fini
   fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, 'asker.jsonl');
   fs.writeFileSync(file, user('Fix the login page.', T) + words('Is that the right file?', T + 1, 'tool_use') + words('Fixed. Can I release it?', T + 2));
-  assert.deepEqual(askedPerson('asker'), { text: 'Can I release it?', n: 1, at: T + 2 }, 'only what it ended its turn on, not a thought on the way');
+  assert.deepEqual(askedPerson('asker'), { all: ['Can I release it?'], n: 1, at: T + 2 }, 'only what it ended its turn on, not a thought on the way');
 
   const add = x => fs.appendFileSync(file, x);
   add(user('<task-notification>done</task-notification>', T + 3) + queued('[SYSTEM NOTIFICATION - NOT USER INPUT]\ndone', T + 4) + user(`${T3('5e1c8838-ff7d-43b5')}The disk is full.`, T + 5)
     + call('b1', 'Bash', { command: 'ls' }, T + 6) + result('b1', T + 7) + words('All tests pass.', T + 8));
-  assert.equal(askedPerson('asker')?.text, 'Can I release it?', 'nobody has answered it yet');
+  assert.equal(askedPerson('asker')?.all[0], 'Can I release it?', 'nobody has answered it yet');
 
   // A line half written when it was read counts once it's whole.
   const answer = queued('yes, go ahead', T + 9);
   add(answer.slice(0, 40));
-  assert.equal(askedPerson('asker')?.text, 'Can I release it?');
+  assert.equal(askedPerson('asker')?.all[0], 'Can I release it?');
   add(answer.slice(40));
   assert.equal(askedPerson('asker'), null, 'answered while it worked');
 
   add(call('q1', 'AskUserQuestion', { questions: [{ question: 'Blue or red?' }, { question: 'Which font?' }] }, T + 10));
-  assert.deepEqual(askedPerson('asker'), { text: 'Blue or red?', n: 2, at: T + 10 });
+  assert.deepEqual(askedPerson('asker'), { all: ['Blue or red?', 'Which font?'], n: 2, at: T + 10 });
   add(result('q1', T + 11));
   assert.equal(askedPerson('asker'), null);
   add(words('Want me to deploy?', T + 12) + user('no', T + 13));
@@ -96,11 +96,11 @@ test('each agent sits under the one the person started, however deep, and one st
   ];
   const ids = new Map([['s-Launch the site', 'aaaaaaaa'], ['s-Write the copy', 'bbbbbbbb']]);
   const b = briefOf({ t: T, agents, ids });
-  assert.deepEqual(b.threads.map(x => [x.to, x.name, x.state, x.text]), [
-    ['Launch the site', 'Launch the site', 'working', 'Doing Launch the site'],
-    ['web-app-2e', 'web-app-2e work', 'idle', 'Done with the login page.']], 'a folder\'s name gives way to what the agent is for; one nobody touched since yesterday is gone');
+  assert.deepEqual(b.threads.map(x => [x.to, x.name, x.state, x.is, x.text]), [
+    ['Launch the site', 'Launch the site', 'working', 'now', 'Doing Launch the site'],
+    ['web-app-2e', 'web-app-2e work', 'idle', 'said', 'Done with the login page.']], 'a folder\'s name gives way to what the agent is for; one nobody touched since yesterday is gone');
   const h = b.threads[0].helpers;
-  assert.deepEqual([h.total, h.working, h.waiting, h.stuck], [3, 2, 0, 0]);
+  assert.deepEqual([h.total, h.working, h.waiting, h.stuck, h.idle], [3, 2, 0, 0, 1], 'every helper is counted somewhere');
   assert.deepEqual(h.list.map(x => x.to).sort(), ['Check the copy', 'Launch the site/general-purpose', 'Write the copy']);
   assert.deepEqual(b.strays.map(x => x.to), ['From the laptop']);
   assert.deepEqual(b.needs, []);
@@ -120,7 +120,9 @@ test('an agent that stopped is working as long as its helpers are, and stuck, wa
   assert.equal(of(waits, stuck).state, 'waiting');
   assert.equal(of(stuck).state, 'stuck');
   assert.equal(of(agent('X', by('aaaaaaaa')), stuck).state, 'working');
-  assert.deepEqual(of(waits, stuck).helpers.list.map(x => [x.state, x.text]), [['stuck', 'No key for the mail service'], ['waiting', 'the login tests']], 'stuck before waiting');
+  assert.deepEqual(of(waits, stuck).helpers.list.map(x => [x.state, x.is, x.text]), [['stuck', 'stuck', 'No key for the mail service'], ['waiting', 'next', 'the login tests']], 'stuck before waiting');
+  const quiet = agent('Q', { now: null, quiet: { since: T - 40 * MIN }, _said: { text: 'Building.', at: T - 40 * MIN } });
+  assert.equal(briefOf({ t: T, agents: [quiet] }).threads[0].quiet, T - 40 * MIN, 'at work, with nothing new said for 40 minutes');
   const step = text => briefOf({ t: T, agents: [agent('Y', { now: null, details: { asked: 'x', lastStep: { text, at: T } }, _said: { text: 'Reading it now.', at: T } })] }).threads[0].text;
   assert.equal(step('Editing login.ts'), 'Editing login.ts');
   assert.equal(step('Running a command'), 'Reading it now.', 'a step that says nothing gives way to the agent\'s words');
@@ -134,14 +136,15 @@ test('only what nobody else can do needs the person: not a hundred failed runs, 
   assert.deepEqual(kinds({ alerts: [...failed, held] }), []);
   assert.deepEqual(kinds({ alerts: [...failed, disk], disk: 4.9 * GB }), ['disk']);
   assert.deepEqual(kinds({ alerts: [{ ...disk, resolvedAt: T - 5 * MIN }], disk: 5.6 * GB }), ['disk'], 'just over the floor is still full');
+  assert.equal(briefOf({ t: T, agents: [], alerts: [disk], disk: 6 * GB, ours: 7 * GB }).needs[0].short, 4 * GB, 'how much to free');
   assert.deepEqual(kinds({ alerts: [{ ...disk, resolvedAt: T - 5 * MIN }], disk: 40 * GB }), [], 'room again');
   assert.deepEqual(kinds({ alerts: [{ ...disk, resolvedAt: T - 90 * MIN }], disk: 7 * GB }), []);
   assert.deepEqual(kinds({ alerts: [{ id: 'service:web', cause: 'dibs', level: 'urgent', title: 'dibs web keeps stopping', since: T, resolvedAt: null }], halt: { by: 'you', until: T + MIN } }), ['halt', 'dibs']);
 
   const pending = [{ type: 'question', id: 'q4', questionId: 4, who: 'web', at: T, text: 'Delete the old table?', options: ['Yes', 'No'], recommend: 'No' }];
-  const asked = a => (a.to === 'web' ? { text: 'Can I ship?', n: 3, at: T - 60 * MIN } : a.to === 'api' ? { text: 'Still want this?', n: 1, at: T - 72 * 60 * MIN } : null);
+  const asked = a => (a.to === 'web' ? { all: ['Can I ship?', 'Today?'], n: 3, at: T - 60 * MIN } : a.to === 'api' ? { all: ['Still want this?'], n: 1, at: T - 72 * 60 * MIN } : null);
   const b = briefOf({ t: T, agents: [agent('web'), agent('api')], pending, asked });
-  assert.deepEqual(b.needs.map(n => [n.kind, n.who, n.text, n.more]), [['question', 'web', 'Delete the old table?', undefined], ['ask', 'web', 'Can I ship?', 2]], 'a question from three days ago has been overtaken');
+  assert.deepEqual(b.needs.map(n => [n.kind, n.who, n.text || n.all, n.more, n.stopped]), [['question', 'web', 'Delete the old table?', undefined, undefined], ['ask', 'web', ['Can I ship?', 'Today?'], 1, false]], 'a question from three days ago has been overtaken');
   assert.equal(b.needs[0].questionId, 4);
   // An agent's question to the agent that started it is that agent's to answer.
   assert.deepEqual(briefOf({ t: T, agents: [agent('lead'), agent('web', by('aaaaaaaa'))], ids: new Map([['s-lead', 'aaaaaaaa']]), asked }).needs, []);

@@ -140,7 +140,7 @@ Open http://127.0.0.1:7421 and type the code. It opens on **Home**, for when you
 - **Your agents**: the ones you started, one line each. Agents they started sit folded under them. In T3 Code that works across threads: the guard hook notes each session's thread id (`~/.dibs/t3threads.json`), and a thread another agent opened names that agent's in its first prompt.
 - **Finished**: the last few things agents marked done, since you last looked.
 
-The page reads it from `/api/brief`. Everything else is under **Details**, and **Messages** is beside it:
+The page reads it from `/api/brief`. The other views are under **Everything else**, with **Messages** beside it:
 
 - **Jobs**: alerts first: anything wrong, why, and the one fix. Failed runs an agent still has to fix, and what's settled, are folded. Then every agent's running and waiting jobs on a timeline that spans only the time something is in, file locks, tasks with their ETAs, and every `dibs progress` post, live. Click a job to make it go first, give it back its normal place, let others go first, pause, resume or stop it (stop asks twice). Pick an agent to hold all its jobs back (`dibs cap`).
 - **Questions**: what agents asked you at one-way doors. Answer with an option or your own words, or say not now.
