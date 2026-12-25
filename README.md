@@ -37,7 +37,7 @@ With `dibs guard install`, an agent that forgets gets turned away with the exact
 
 ## What you get
 
-- **The board.** Plain `dibs` says who has what and who's next, in sentences.
+- **One answer.** Plain `dibs` says what needs you and what your agents last told you. Your phone, the apps and the page say the same. `dibs board` says who has what and who's next.
 - **A page for you.** What needs you, how your agents are doing and what got finished, at `http://127.0.0.1:7421` (`dibs web`). Every job is one level down, where you can move it up, pause it or stop it.
 - **On your phone.** `dibs connect` opens the same page on a phone or any browser, end to end encrypted. A dibs account shows you every Mac you add to it.
 - **Messages.** One thread per agent. You write to an agent and it reads it on its next step; agents write to each other the same way. `dibs listen` wakes an idle agent the moment a message arrives.
