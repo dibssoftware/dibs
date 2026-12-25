@@ -53,9 +53,10 @@ test('a rule steps aside when its words, its unless words or its hours say it do
   const why = sync(h, ['rules', 'test', 'Deploy the api to production now?', '--about', 'deploy'], { agent: 'viewer' });
   assert.equal(why.code, 1);
   assert.match(why.out, /no rule would answer it.*\n.*r2 .* steps aside: it's .*, outside/);
+  // Hours that end or start at midnight read "after 22:00" or "before 02:00".
   const inside = sync(h, ['rules', 'test', 'Deploy the api to production now?', '--about', 'deploy', '--at', at(3)], { agent: 'viewer' });
   assert.equal(inside.code, 0, inside.out);
-  assert.match(inside.out, /^r2 would answer no: about deploy, if it says "production", between/);
+  assert.match(inside.out, /^r2 would answer no: about deploy, if it says "production", (between|after|before)/);
   const staging = sync(h, ['rules', 'test', 'Deploy the api to staging now?', '--about', 'deploy', '--at', at(3)], { agent: 'viewer' });
   assert.equal(staging.code, 1);
   assert.match(staging.out, /steps aside: the question doesn't say "production"/);
