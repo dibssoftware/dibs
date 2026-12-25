@@ -9,7 +9,7 @@ import { spawnSync, execFileSync } from 'node:child_process';
 // helpers first: it points DIBS_HOME at a temp folder before any src module loads.
 import { tmp, sync, HOOK, posixOnly } from './helpers.mjs';
 import { milestone } from '../src/trailnote.mjs';
-import { runItem, story } from '../src/trail.mjs';
+import { runItem, story, settle } from '../src/trail.mjs';
 import { recapOf } from '../src/recap.mjs';
 
 const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd, encoding: 'utf8' }).trim();
@@ -97,6 +97,17 @@ test('a push shows once the transcript says it worked; a tag shows if it was mad
     ['push', 'pushed fix-login to origin', false],
     ['tag', 'tagged v1.4.0', true],
   ], 'the failed push, the one still running and the tag that was already there are left out');
+});
+
+test('a result is found however much the agent did before it came, and wherever a read happens to end', t => {
+  const f = path.join(tmp(t), 'long.jsonl'), at = Date.now() - 6e4;
+  const line = JSON.stringify({ type: 'user', timestamp: new Date(at + 5000).toISOString(), message: { content: [{ type: 'tool_result', tool_use_id: 'pr1', is_error: false, content: 'ok' }] } });
+  // Right after it, a megabyte on, and cut in half by where the first read stops.
+  for (const before of [0, 1024 ** 2, 256 * 1024 - 60]) {
+    fs.writeFileSync(f, `${before ? `${'x'.repeat(before - 1)}\n` : ''}${line}\n`);
+    const r = settle({ kind: 'pr', at, sid: 's', tool: 'pr1', tx: f, txAt: 0, branch: 'login', who: 'web' });
+    assert.equal(r.items[0]?.text, 'opened a pull request from login', String(before));
+  }
 });
 
 test('a release, a pull request and an App Store Connect upload are on the trail by what the transcript says', { skip: posixOnly('the hook test runs git through sh') }, t => {

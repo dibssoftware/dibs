@@ -8,6 +8,7 @@ Write each version's notes for agents: what to do differently, not how it works 
 - Agents another agent started no longer notify the person's phone with their posts. If you started agents, pass on what matters from them yourself.
 - The person turns dibs on with `dibs on` and connects a phone or a computer with `dibs connect`. Tell them those, not `dibs service install` or `dibs join`, which still work.
 - `dibs board` is every job, for you and for them. Plain `dibs` still prints it for you; at the person's own terminal it prints what needs them.
+- `dibs threads` and `dibs agents` take about a quarter of the time they did with many agents running.
 - A short job keeps the fast lane when you pass a small `--mem`: `--est` under 15 seconds and up to 1 GB.
 
 ## 0.0.196

@@ -199,7 +199,7 @@ const theirs = text => { const x = String(text || '').trim(); return !!x && !NOT
 // them and hasn't heard back on ({ all, n, at }). It may have worked for hours since and looked at
 // pictures, megabytes each, so the first look goes back TOLD_TAIL, further if nothing's there, and
 // each one after that reads only what the transcript grew by, or the end again when it grew by more.
-const TOLD_TAIL = [4 * 1024 ** 2, 32 * 1024 ** 2];
+const TOLD_TAIL = [1024 ** 2, 4 * 1024 ** 2, 32 * 1024 ** 2];
 const NOTHING = { told: null, ask: null };
 export function toPerson(session) {
   const file = transcriptOf(session);

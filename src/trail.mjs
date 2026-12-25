@@ -18,8 +18,10 @@ import { bold, dim, red } from './style.mjs';
 // How long after an attempt its result may land in the reflog or the transcript: a commit's own
 // hooks can run a test suite first. Past this, an attempt with no evidence is taken as failed.
 const WINDOW = 15 * 6e4;
-// Of a transcript, only what came after the attempt is read, and at most this much of it.
-const TX_READ = 8 * 1024 ** 2;
+// Of a transcript, only what came after the attempt is read, and at most this much of it. A command's
+// result nearly always comes right after it, so a little is read first: a day of attempts at 8 MB each
+// was most of what the page and the apps waited on (4 of 7 s on a busy Mac, 2026-12-25).
+const TX_READ = [256 * 1024, 8 * 1024 ** 2];
 // Of a reflog, only the end: a year of commits is a few hundred KB, and the trail looks at a day.
 const REFLOG_TAIL = 256 * 1024;
 // Of the event log, the end: runs that ended in the last day on a busy Mac fit in a few MB.
@@ -71,16 +73,21 @@ function reflog(file) {
 // Claude Code writes a tool_result with is_error when a Bash command exits non-zero.
 function transcript(n) {
   if (!n.tx || !n.tool) return null;
-  let text = '';
   try {
     const fd = fs.openSync(n.tx, 'r');
     try {
       const size = fs.fstatSync(fd).size, from = Math.min(n.txAt || 0, size);
-      const buf = Buffer.alloc(Math.min(size - from, TX_READ));
-      fs.readSync(fd, buf, 0, buf.length, from);
-      text = buf.toString('utf8');
+      for (const most of TX_READ) {
+        const buf = Buffer.alloc(Math.min(size - from, most));
+        fs.readSync(fd, buf, 0, buf.length, from);
+        const r = resultIn(buf.toString('utf8'), n);
+        if (r || size - from <= most) return r;
+      }
     } finally { fs.closeSync(fd); }
-  } catch { return null; }
+  } catch {}
+  return null;
+}
+function resultIn(text, n) {
   const key = `"tool_use_id":"${n.tool}"`;
   for (let i = text.indexOf(key); i >= 0; i = text.indexOf(key, i + 1)) {
     const line = text.slice(text.lastIndexOf('\n', i) + 1, (text.indexOf('\n', i) + 1 || text.length + 1) - 1);
