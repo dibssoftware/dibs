@@ -776,3 +776,31 @@ test('a full disk while thin waiters wait: the broker tells them and keeps waiti
   assert.equal(await p.done, 0, p.err);
   assert.match(p.out, /ran/);
 });
+
+// 2026-12-25: the broker met a new waiter only inside a save, so one that got in line as the disk
+// filled heard nothing until there was space (and failed the test above one run in a few).
+test('a disk that fills just as a waiter gets in line: it hears so too, then runs when space returns', async t => {
+  const home = tmp(t);
+  stopBroker(t, home);
+  block(home);
+  const fake = path.join(home, 'full');
+  const opts = { env: { DIBS_FAKE_ENOSPC: fake, CLAUDE_CODE_CHILD_SESSION: '1' } };
+  const run = word => thin(t, home, ['run', '-m', 'check how dibs handles this', 'deploy', '--', 'echo', word], opts);
+  const first = run('one');
+  await inLine(home, first);
+  await settled(first);
+  const b = state(home).broker.pid;
+  // Stopped, the broker can't see the second one before the disk is full.
+  process.kill(b, 'SIGSTOP');
+  let second;
+  try {
+    second = run('two');
+    await inLine(home, second);
+    fs.writeFileSync(fake, 'lock');
+  } finally { process.kill(b, 'SIGCONT'); }
+  await until(() => /disk is too full for dibs to save your place/.test(flat(second.err)), 20e3);
+  fs.rmSync(fake);
+  unblock(home);
+  assert.deepEqual([await first.done, await second.done], [0, 0], first.err + second.err);
+  assert.match(second.out, /two/);
+});

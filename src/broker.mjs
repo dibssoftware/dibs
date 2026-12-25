@@ -299,6 +299,18 @@ export function broker() {
     if (gone) exit();
   };
 
+  // The wait the broker keeps for a waiter, opened the first time it sees it.
+  const known = q => {
+    let w = waits.get(q.id);
+    if (!w) {
+      w = waiter(q.wake, cfg, hist, sink(q));
+      w.me = { ...q };
+      waits.set(q.id, w);
+      w.out.open();
+    }
+    return w;
+  };
+
   const tick = () => {
     const kicked = forced;
     pending = forced = false;
@@ -335,19 +347,16 @@ export function broker() {
         const thin = thinWaiters(s).sort(byRank(hist, undefined, fairShare(s, cfg)));
         for (const [id, w] of waits) if (!thin.some(q => q.id === id)) { w.out.close(); waits.delete(id); }
         return thin.map(q => {
-          let w = waits.get(q.id);
-          if (!w) {
-            w = waiter(q.wake, cfg, hist, sink(q));
-            w.me = { ...q };
-            waits.set(q.id, w);
-            w.out.open();
-          }
+          const w = known(q);
           Object.assign(w, { cfg, hist });
           return [w, decide(s, w)];
         });
       });
     } catch (e) {
       if (!noSpace(e)) throw e;
+      // One that got in line since the last look isn't known yet, and heard nothing for as long as
+      // the disk stayed full (2026-12-25): meet it from the state as read above, without the lock.
+      try { for (const q of thinWaiters(JSON.parse(text))) if (running(q.pid)) known(q); } catch {}
       for (const w of waits.values()) full(w);
       return done();
     }
