@@ -6,7 +6,7 @@ You run several AI coding agents at once (Claude Code, Codex, Cursor, Gemini CLI
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/dibs-page-dark.png">
-  <img alt="The dibs page: every agent's running and waiting jobs, their progress posts, and what needs you" src="https://raw.githubusercontent.com/dibssoftware/dibs/main/docs/images/dibs-page.png">
+  <img alt="The dibs page, with sample agents: one question that needs an answer, then the latest message from each agent on two Macs" src="https://raw.githubusercontent.com/dibssoftware/dibs/main/docs/images/dibs-page.png">
 </picture>
 
 ## Start
