@@ -44,3 +44,11 @@ test('package.json has no dependencies and no scripts, and ships the folders ins
   assert.equal(pkg.bin.dibs, 'bin/dibs.mjs');
   for (const f of ['bin/', 'src/', 'LICENSE']) assert.ok(pkg.files.includes(f), `package.json files lacks ${f}`);
 });
+
+// 0.0.197's shared list was in a file the generated project didn't know, so the app wouldn't have built.
+test('the Xcode project has every Swift file: run xcodegen in app/ after adding one', () => {
+  const pbx = read('app/Dibs.xcodeproj/project.pbxproj');
+  const swift = fs.readdirSync(path.join(ROOT, 'app'), { recursive: true }).map(String).filter(f => /^(Dibs|Phone|Widgets|Notify\w*|Shared)[\\/].*\.swift$/.test(f));
+  assert.ok(swift.length > 20, String(swift.length));
+  assert.deepEqual(swift.filter(f => !pbx.includes(` ${path.basename(f)} `)), []);
+});
