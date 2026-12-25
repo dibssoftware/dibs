@@ -607,7 +607,14 @@
     if (n.kind === 'ask') return answerCard(n);
     const card = el('article', 'need card'), acts = el('div', 'need-acts');
     const line = (title, detail) => { card.append(el('h3', 'home-need', title)); if (detail) card.append(el('p', 'home-text', detail)); };
-    const hide = () => acts.append(button('home-hide', 'Hide', () => clearNeed(n.id)));
+    // Beside the buttons, or beside the title when there's nothing to press.
+    const hide = () => {
+      const b = button('home-hide', 'Hide', () => clearNeed(n.id));
+      if (acts.childElementCount) return acts.append(b);
+      const top = el('div', 'home-by'), title = card.querySelector('h3');
+      title.replaceWith(top);
+      top.append(title, b);
+    };
     if (n.kind === 'halt') {
       line(n.text, `${n.until ? `Until ${clock(n.until)}. ` : ''}Agents can't start anything until you lift it.`);
       if (canTalk()) { const b = button('btn primary', 'Lift it', () => post('/api/halt/off', {}, 'halt')); b.disabled = busy.has('halt'); acts.append(b); }
@@ -623,7 +630,7 @@
       acts.append(button('btn primary', n.kind === 'poll' ? 'Vote' : 'Open', () => { thread = n.who; go('messages', n.who); }));
       if (n.kind !== 'poll') hide();
     }
-    card.append(acts);
+    if (acts.childElementCount) card.append(acts);
     return card;
   }
   function askedBy(who, at) {

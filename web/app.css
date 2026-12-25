@@ -1099,6 +1099,8 @@ button.home-fold[aria-expanded="true"]::after, .more-views[aria-expanded="true"]
 .home .need-acts { margin-top: 16px; }
 .home .need-acts + .say { margin-top: 12px; }
 .home-hide { border: 0; background: none; padding: 6px 2px; margin-left: auto; font: inherit; font-size: 14px; color: var(--ink-2); }
+.home-by .home-hide { flex: none; padding: 0 2px; }
+.home-by:has(.home-hide) { margin: 0; }
 .home-hide:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
 .views-more { display: flex; flex-direction: column; gap: 1px; }
 .views-more[hidden], .agents[hidden], .rail-foot[hidden] { display: none; }
