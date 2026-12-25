@@ -24,7 +24,9 @@ Do this on **each** Mac you want to see. A Mac you haven't done it on isn't on t
 
 The link works once, for 10 minutes. If you open it before signing in, the page keeps it while you sign in.
 
-Browsers on the account can only look, unless you ran `dibs connect --account --allow-actions`.
+**What opening the link changes.** The Mac adds the account as one more thing that may look at it, and gets a copy of the account's key, so it can let your other browsers in. From then on, any browser that's signed in and holds the account's key sees that Mac's board, its messages between you and your agents, their questions, its history and the files agents sent. It sees secrets' names, never their values. It can't change anything, message agents or run commands, unless you ran `dibs connect --account --allow-actions`. Your other Macs and paired phones aren't touched.
+
+To undo it: `dibs connect --accounts` on that Mac shows the account's id, and `dibs connect --remove <id>` takes the Mac off.
 
 ## See a Mac from your phone
 
@@ -33,12 +35,22 @@ Browsers on the account can only look, unless you ran `dibs connect --account --
 | You ran | The phone can |
 |---|---|
 | `dibs connect --phone` | look, and nothing else |
-| `... --allow-actions` | also pause, resume, stop and reorder jobs, cancel scheduled runs, and change settings such as your hours. **It isn't asked to confirm** |
-| `... --allow-talk` | **all of `--allow-actions`**, and message your agents, answer their questions, tell everyone to stop, and sign other devices out, with Face ID each time |
+| `... --allow-actions` | also change things, **with no Face ID**: the list below |
+| `... --allow-talk` | **everything `--allow-actions` allows, still with no Face ID**, and message your agents, answer their questions, hold all new jobs, add standing rules and sign other devices out, with Face ID each time |
+| `... --allow-talk --no-actions` | look, and do the Face ID things |
 
-Your agents act on a message from you, so a phone that can talk is a remote control for that Mac. `dibs connect --list` says which of the three each phone has. To give it less, remove it with `dibs connect --remove <id>` and pair it again without the flag.
+What "act" lets a phone or browser change:
 
-A phone is paired with one Mac at a time. Pairing it with a second Mac doesn't connect the two Macs.
+- **Jobs:** pause, resume, stop and reorder any job, limit an agent, cancel a scheduled run, drop a handoff or a work item.
+- **Settings:** the machine's speed, your hours, how many notifications you get.
+- **What you've allowed:** remove a standing rule, revoke a decision, or revoke a secret's permission. It can take these away, never add one.
+- **Small things:** dismiss an alert, mark a thread read, show a file in Finder on the Mac.
+
+It can't run a command of its own, message an agent, answer a question, read a secret, pair anything, or change the guard.
+
+Your agents act on a message from you, so a phone that can talk is a remote control for that Mac. `dibs connect --list` says which of the three each phone has. To stop a phone from acting and keep the rest, run `dibs connect --no-actions <id>`: no pairing again. To give it nothing, `dibs connect --remove <id>`.
+
+The dibs iPhone app can hold several Macs: pair it once with each, then switch between them from its Mac menu (Pair another Mac). That lets you see them all on the phone. It doesn't connect the Macs to each other.
 
 ## Run jobs on another Mac: a machine group
 

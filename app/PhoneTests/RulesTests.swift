@@ -80,6 +80,10 @@ struct RulesTests {
         // The Mac says it may talk, but the phone made no talking key at pairing: it can only act.
         #expect(Level.of(canAct: true, canTalk: true, hasKey: false) == .act)
         #expect(Level.of(canAct: true, canTalk: true, hasKey: true) == .talk)
+        // It may answer and message, and the Mac refuses it jobs: no buttons that would only be turned down.
+        #expect(Level.of(canAct: false, canTalk: true, hasKey: true) == .reply)
+        #expect(Level.reply.canTalk && !Level.reply.canAct && !Level.reply.marksRead && Level.reply.limit == nil)
+        #expect(Level.talk.title.contains("change jobs"), "acting is said, not implied")
         // Marking a thread read needs actions, never Face ID: a look-only phone keeps it to itself.
         #expect(!Level.look.marksRead)
         #expect(Level.act.marksRead && Level.talk.marksRead)

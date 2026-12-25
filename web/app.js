@@ -3301,7 +3301,7 @@
       const far = el('div', 'hookrow');
       far.append(el('p', 'prose', 'A phone or a browser away from this Mac pairs through the encrypted relay at app.dibs.cc. Each code works once, for ten minutes, and can only look unless you let it act.'));
       const acts = el('div', 'btn-row');
-      for (const [act, talk, label] of [[false, false, 'Pair a phone to look'], [true, false, 'Pair a phone that can act'], [true, true, 'Pair a phone that can message agents']]) {
+      for (const [act, talk, label] of [[false, false, 'Pair a phone to look'], [true, false, 'Pair a phone that can change jobs'], [false, true, 'Pair a phone that can message agents'], [true, true, 'Pair a phone that can do both']]) {
         const b2 = button(`btn${act ? '' : ' primary'}`, label, async () => {
           const r = await post('/api/pair/remote', { act, talk }, 'pair-remote');
           if (r?.link) { remotePair = { ...r, at: Date.now() }; drawn = null; renderView(); }
@@ -3321,7 +3321,7 @@
         const words = el('div', 'qr-text');
         // A dibs from before typed codes prints none: then the QR code and the link alone.
         if (remotePair.code) words.append(el('span', 'code-big', remotePair.code), el('span', 'code-note', 'Scan it with your phone, or type the code at app.dibs.cc.'));
-        words.append(el('span', 'code-note', `${remotePair.talk ? 'It can message agents and answer them, with Face ID every time, and act on jobs.' : remotePair.act ? 'It can act: boost, pause, resume and stop jobs, cap agents, set the speed, cancel runs for later.' : 'It can only look.'} Good until ${clock(remotePair.at + 10 * 6e4)}.`), link);
+        words.append(el('span', 'code-note', `${remotePair.talk && remotePair.act ? 'It can message agents and answer them, with Face ID every time. It can also stop, pause and reorder jobs and change settings, with no Face ID.' : remotePair.talk ? 'It can message agents and answer them, with Face ID every time. It can\'t change jobs or settings.' : remotePair.act ? 'It can act: boost, pause, resume and stop jobs, cap agents, set the speed, cancel runs for later.' : 'It can only look.'} Good until ${clock(remotePair.at + 10 * 6e4)}.`), link);
         t.append(qrSvg(remotePair.qr), el('i', 'perf'), words);
         wrap.append(t);
         out.push(wrap);

@@ -6,7 +6,7 @@ import { die } from './util.mjs';
 
 const CHOICES = [
   ['browser', 'this browser', 'see this Mac at http://127.0.0.1:7421', 'dibs connect --browser'],
-  ['phone', 'a phone or another browser', 'see this Mac from it, anywhere', 'dibs connect --phone [--allow-actions | --allow-talk] [--for <person>]'],
+  ['phone', 'a phone or another browser', 'see this Mac from it, anywhere', 'dibs connect --phone [--allow-actions | --allow-talk [--no-actions]] [--for <person>]'],
   ['account', 'your dibs account', 'see all your Macs in any browser you sign in with. Run it once on each Mac', 'dibs connect --account [--allow-actions]'],
   ['mcp', 'another Claude account', 'ask that Claude what your agents are doing', 'dibs connect --mcp [--allow-actions]'],
   ['machine', 'another machine', 'share work: agents on either one can run jobs on the other', 'dibs connect --machine [--name <name>]'],
@@ -14,15 +14,17 @@ const CHOICES = [
 // What each flag lets the other end do, said wherever a person picks one.
 const ALLOWS = `What it can do from there:
   no flag           look, and nothing else
-  --allow-actions   also pause, resume, stop and reorder jobs, and change settings such as your hours. It isn't asked to confirm
-  --allow-talk      all of that, and message your agents or answer their questions as you, with Face ID each time (phones only)`;
+  --allow-actions   also pause, resume, stop and reorder jobs, and change settings such as your hours. No Face ID
+  --allow-talk      all of that, and message your agents or answer their questions as you, with Face ID each time (phones only)
+  --allow-talk --no-actions   message and answer with Face ID, and nothing else`;
 
-function menu() {
+export function menu() {
   console.log('Connect something to dibs on this Mac:\n');
   CHOICES.forEach(([, what, why, cmd], i) => console.log(`  ${i + 1}  ${what.padEnd(27)} ${why}\n     ${cmd}\n`));
   console.log(`${ALLOWS}\n`);
   console.log('A dibs account shows you each Mac. It doesn\'t join them together: for that, pick 5.\n');
   console.log('dibs connect --list shows everything connected, dibs connect --remove <id> disconnects one,');
+  console.log('dibs connect --no-actions <id> stops one from changing jobs and settings, without pairing it again,');
   console.log('and dibs connect --approve <code> lets a new browser of your account in.');
 }
 
@@ -79,6 +81,13 @@ export async function connect(args) {
     if (n) console.log(`Took this Mac off ${n === 1 ? 'that dibs account' : `${n} dibs accounts`}: its browsers no longer reach it, and it can't approve new ones.`);
     return (await web()).pair(['--revoke', which]);
   }
+  if (first === '--no-actions') {
+    const r = (await relay()).dropActions(rest[0] || die('which? dibs connect --list shows them: dibs connect --no-actions <id>'));
+    if (r.n !== 1) die(r.n ? `${r.n} devices start with ${rest[0]}. Give more of the id (dibs connect --list).` : `No paired phone or browser has the id ${rest[0]} (at least 4 characters). dibs connect --list shows them.`, 1);
+    if (!r.had) return console.log(`${r.name} already ${r.level === 'look only' ? 'can only look' : r.level}. Nothing changed.`);
+    (await import('./owner.mjs')).logChange('connect no actions', { device: r.id });
+    return console.log(`${r.name} can't change jobs or settings any more. Now: ${r.level}. To let it again, pair it again.`);
+  }
   if (first === '--accounts') {
     const { accounts, waiting } = await accountsJson();
     if (rest.includes('--json')) return console.log(JSON.stringify({ accounts, waiting }));
@@ -111,5 +120,5 @@ export async function connect(args) {
     console.log(`Approved ${hit.label}. Now type this code into that browser:\n\n    ${hit.confirm.replace(/(\d{3})(\d{3})/, '$1 $2')}\n`);
     return console.log('It opens your account\'s key only with this code, so a key that didn\'t come from this Mac is never used.');
   }
-  die(`unknown ${first}. dibs connect, or: ${CHOICES.map(c => `--${c[0]}`).join(', ')}, --list, --remove <id>, --accounts, --approve <code>, --refuse <id>`);
+  die(`unknown ${first}. dibs connect, or: ${CHOICES.map(c => `--${c[0]}`).join(', ')}, --list, --remove <id>, --no-actions <id>, --accounts, --approve <code>, --refuse <id>`);
 }

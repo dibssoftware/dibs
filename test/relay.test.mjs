@@ -934,6 +934,95 @@ test('the body is signed in one exact form, the same in the page and on the Mac'
   assert.equal(doc.toString('hex'), fs.readFileSync(path.join(ROOT, 'docs', 'relay.md'), 'utf8').match(/digest \(hex\): `([0-9a-f]{64})`/)[1]);
 });
 
+// Every call an acting device may make, one real path for each rule in src/web.mjs REMOTE_ACT.
+const ACTS = ['/api/jobs/12/boost', '/api/jobs/12/pause', '/api/jobs/12/resume', '/api/jobs/12/stop', '/api/cap', '/api/pace', '/api/later/7/cancel', '/api/read', '/api/seen', '/api/reveal', '/api/alerts/dismiss',
+  '/api/hours', '/api/attention', '/api/decisions/3/revoke', '/api/rules/2/remove', '/api/secrets/revoke', '/api/handoffs/h1/drop', '/api/work/w1/drop'];
+const TALKS = ['/api/tell', '/api/tell/all', '/api/halt', '/api/halt/off', '/api/vote', '/api/rules', '/api/pending/clear', '/api/questions/3/answer', '/api/questions/3/dismiss', '/api/handoffs/h1/give', '/api/pair/revoke'];
+const words = { text: 'hello' };
+const signedCall = (s, key, did, p, by = key) => s.request('POST', p, { ...words, uv: rawUv(by, did, 'POST', p, words) });
+// Looks, is refused every action, and still talks with a signature and only with one.
+async function talksOnly(s, key, did, when) {
+  for (const p of ACTS) {
+    assert.equal((await s.request('POST', p, {})).status, 403, `${when}: ${p}`);
+    assert.equal((await signedCall(s, key, did, p)).status, 403, `${when}: ${p}, signed`);
+  }
+  for (const p of TALKS) {
+    assert.equal((await s.request('POST', p, words)).status, 403, `${when}: ${p} with no signature`);
+    assert.equal((await signedCall(s, key, did, p, talkKey())).status, 403, `${when}: ${p} signed by another key`);
+    assert.equal((await signedCall(s, key, did, p)).status, 200, `${when}: ${p}`);
+  }
+  assert.equal((await s.request('GET', '/api/board')).status, 200, when);
+}
+const onDisk = () => JSON.parse(fs.readFileSync(path.join(HOME, 'relay.json'), 'utf8')).devices;
+
+test('the list of actions these tests refuse is every action there is', () => {
+  for (const r of web.REMOTE_ACT) assert.ok(ACTS.some(p => r.test(p)), `no path here for ${r}: add one, so a talk-only phone is checked against it`);
+  for (const p of ACTS) assert.equal(web.remoteAccess('POST', p, true), null, p);
+  for (const p of TALKS) assert.ok(web.talkRoute('POST', p), p);
+});
+
+test('a phone paired with --allow-talk --no-actions talks after Face ID and is refused every action, then again after it reconnects', async () => {
+  const { key, rec } = await talker({ link: { talk: true, noAct: true } });
+  assert.equal(relay.level(relay.devices().find(d => d.id === rec.did)), 'can talk (Face ID each time), can\'t act');
+  for (const when of ['first session', 'reconnected']) { const w = wire(); await talksOnly(await B.open(w.chan, rec), key, rec.did, when); w.chan.close('done'); }
+  // The Mac's second lock, past the relay's: the real API says the same, and tells the app what to show.
+  const s = await B.open(wire({ call: r => web.api(r) }).chan, rec), b = (await s.request('GET', '/api/board?posts=0')).json;
+  assert.deepEqual([b.canAct, b.canTalk], [false, true]);
+  for (const p of ACTS) assert.equal((await web.api({ method: 'POST', path: p, body: {}, session: { kind: 'remote', act: false, talk: true, uv: true } })).status, 403, p);
+});
+
+test('dibs connect --no-actions takes every action from a paired phone, in the session it has open and after it reconnects, and signed talk goes on', async () => {
+  const { key, rec } = await talker(), id = rec.did.slice(0, 8), before = onDisk();
+  const s = await B.open(wire().chan, rec);
+  for (const p of ACTS) assert.equal((await s.request('POST', p, {})).status, 200, `before: ${p}, with no Face ID`);
+  const r = sync(HOME, ['connect', '--no-actions', id]);
+  assert.equal(r.code, 0, r.err);
+  assert.match(r.out, /can't change jobs or settings any more\. Now: can talk \(Face ID each time\), can't act\./);
+  await talksOnly(s, key, rec.did, 'the session already open');
+  await talksOnly(await B.open(wire().chan, rec), key, rec.did, 'reconnected');
+  // One field gone from one device, and nothing else anywhere.
+  const after = onDisk(), { act, ...rest } = before[rec.did];
+  assert.equal(act, true);
+  assert.deepEqual(after, { ...before, [rec.did]: { ...rest, ...(after[rec.did].seen != null && { seen: after[rec.did].seen }), ...(after[rec.did].tlast != null && { tlast: after[rec.did].tlast }) } });
+  assert.match(sync(HOME, ['connect', '--no-actions', id]).out, /Nothing changed/);
+  assert.equal(readEvents().filter(e => e.act === 'connect no actions' && e.device === id).length, 1, 'on the record, once');
+});
+
+test('taking actions from one phone changes no other device, and never gives any device more than it had', async () => {
+  const look = (await paired(memStore())).rec, acts = (await paired(memStore(), { act: true })).rec, both = await talker(), target = await talker();
+  const others = async when => {
+    const [l, a, t] = [await B.open(wire().chan, look), await B.open(wire().chan, acts), await B.open(wire().chan, both.rec)];
+    for (const p of ACTS) assert.deepEqual([(await l.request('POST', p, {})).status, (await a.request('POST', p, {})).status, (await t.request('POST', p, {})).status], [403, 200, 200], `${when}: ${p}`);
+    for (const p of TALKS) {
+      assert.deepEqual([(await signedCall(l, both.key, look.did, p)).status, (await signedCall(a, both.key, acts.did, p)).status], [403, 403], `${when}: ${p}`);
+      assert.equal((await signedCall(t, both.key, both.rec.did, p)).status, 200, `${when}: ${p}`);
+    }
+  };
+  await others('before');
+  assert.equal(sync(HOME, ['connect', '--no-actions', target.rec.did]).code, 0);
+  await others('after');
+  // Asked of a phone that only looks: still only looks. Wrong, short or shared ids: nothing at all.
+  const was = JSON.stringify(onDisk());
+  assert.match(sync(HOME, ['connect', '--no-actions', look.did]).out, /already can only look\. Nothing changed/);
+  for (const bad of ['all', '', look.did.slice(0, 3), 'zzzzzzzz', '--all']) assert.notEqual(sync(HOME, ['connect', '--no-actions', bad]).code, 0, bad || 'no id');
+  assert.equal(JSON.stringify(onDisk()), was);
+  // No order of flags pairs a device with more than was asked.
+  for (const flags of [['--allow-actions', '--no-actions'], ['--no-actions'], ['--allow-talk', '--allow-actions', '--no-actions']]) assert.equal(sync(HOME, ['connect', '--phone', ...flags]).code, 2, flags.join(' '));
+  for (const o of [{ talk: true, noAct: true }, { act: true, talk: true, noAct: true }]) assert.equal(relay.newPairing(o).act, false, JSON.stringify(o));
+  assert.deepEqual([relay.newPairing({}).act, relay.newPairing({ act: true }).act, relay.newPairing({ talk: true }).act], [false, true, true], 'the other pairings are as they were');
+});
+
+test('pairing says what the device can do before its code, and that changing jobs asks for no Face ID', () => {
+  const both = sync(HOME, ['pair', '--remote', '--allow-talk']).out;
+  assert.ok(both.indexOf('with NO Face ID: stop, pause') > 0 && both.indexOf('with NO Face ID') < both.indexOf('Code: '), 'before the code');
+  assert.match(both, /To leave out changing jobs and settings: dibs connect --phone --allow-talk --no-actions/);
+  const talk = sync(HOME, ['connect', '--phone', '--allow-talk', '--no-actions']).out;
+  assert.match(talk, /with Face ID \(or the passcode\) every time/);
+  assert.doesNotMatch(talk, /NO Face ID/);
+  assert.doesNotMatch(sync(HOME, ['pair', '--remote']).out, /Face ID/);
+  assert.equal(sync(HOME, ['pair', '--remote', '--no-actions']).code, 2, 'nothing to leave out');
+});
+
 test('dibs pair --remote --allow-talk makes a .t link, is on the record, and --list says the phone can talk; an account can\'t', async () => {
   const r = sync(HOME, ['pair', '--remote', '--allow-talk']);
   assert.equal(r.code, 0, r.err);

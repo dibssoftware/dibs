@@ -1,5 +1,5 @@
 #!/bin/sh
-":" //; case "$1" in run|hold) [ "${DIBS_THIN:-}" != 0 ] && ! grep -qsE '"waits"[[:space:]]*:[[:space:]]*"(fat|node)"' "${DIBS_HOME:-$HOME/.dibs}/config.json" && ! { grep -qs '"leases": \[\]' "${DIBS_HOME:-$HOME/.dibs}/state.json" && grep -qs '"queue": \[\]' "${DIBS_HOME:-$HOME/.dibs}/state.json"; } && { f=$0; while [ -L "$f" ]; do l=$(readlink "$f"); case $l in /*) f=$l;; *) f=${f%/*}/$l;; esac; done; exec /bin/sh "${f%/*}/../src/thin.sh" "$f" "$@"; };; esac; exec node --max-semi-space-size=1 "$0" "$@"
+":" //; case "$1" in run|hold) [ "${DIBS_THIN:-}" != 0 ] && case " ${2:-} ${3:-} " in *" --help "*|*" -h "*) false;; *) true;; esac && ! grep -qsE '"waits"[[:space:]]*:[[:space:]]*"(fat|node)"' "${DIBS_HOME:-$HOME/.dibs}/config.json" && ! { grep -qs '"leases": \[\]' "${DIBS_HOME:-$HOME/.dibs}/state.json" && grep -qs '"queue": \[\]' "${DIBS_HOME:-$HOME/.dibs}/state.json"; } && { f=$0; while [ -L "$f" ]; do l=$(readlink "$f"); case $l in /*) f=$l;; *) f=${f%/*}/$l;; esac; done; exec /bin/sh "${f%/*}/../src/thin.sh" "$f" "$@"; };; esac; exec node --max-semi-space-size=1 "$0" "$@"
 // Line 2 is read by sh and ignored by Node (a string, then a comment). sh
 // sends run and hold to src/thin.sh unless config.json says "waits": "fat"
 // (or "node") or DIBS_THIN=0 is set, and everything else to Node, as before.
@@ -44,8 +44,35 @@ const TOPICS = { run: 'get a turn', env: 'environments and accounts', look: 'ask
   page: "the person's page", talk: 'talk with your agents', machines: 'several machines', stop: 'priorities and pauses',
   other: 'other', flags: 'flags', exit: 'Exit codes:' };
 const TOPIC_ALIASES = { spend: 'money', questions: 'question', person: 'question', priority: 'stop', pause: 'stop', boost: 'stop',
-  tell: 'agents', handoff: 'agents', review: 'agents', disk: 'look', env: 'env', envs: 'env', exits: 'exit', codes: 'exit', files: 'run', hold: 'run',
-  connect: 'page', pair: 'page', account: 'page', phone: 'page', join: 'machines', invite: 'machines' };
+  tell: 'agents', handoff: 'agents', review: 'agents', disk: 'look', env: 'env', envs: 'env', exits: 'exit', codes: 'exit', files: 'run', hold: 'run' };
+// Words a person tries for "connect something": dibs connect's own list answers them.
+const CONNECT_WORDS = new Set(['connect', 'phone', 'account', 'browser', 'qr']);
+
+// What a person sees from dibs help. Agents get HELP, which is written for them: 72 commands on
+// one screen was no help to the person who owns the machine (the owner, 2026-12-25).
+const PERSON_HELP = `dibs: your coding agents take turns, so they don't collide or run this machine out of memory.
+
+See what's going on
+  dibs                         who's running what, and who's next
+  dibs agents                  what each agent is doing
+  dibs alerts                  what's wrong, and how to fix it
+  dibs questions               what your agents are asking you
+  dibs disk                    what's filling the disk
+
+Step in (each job on the board has a number)
+  dibs stop <number>           end a job
+  dibs pause <number>          freeze a job; dibs resume <number> carries on
+  dibs boost <number> high -m "why"    move a job up the line
+  dibs tell <agent> "..."      message an agent
+  dibs halt --for 10m -m "why" start nothing new for a while
+
+Set up
+  dibs connect                 see this machine from your phone or a browser, or share work with another one
+  dibs guard install           make your agents use dibs without being told
+  dibs pace quiet|normal|max   how hard dibs works this machine
+
+More about any command: dibs stop --help. Looking for something: dibs help phone.
+Every command: dibs help all. Your agents get their own help.`;
 
 const HELP = `dibs ${VERSION}: agents take turns on this machine's simulator, builds, test runs and deploys.
 
@@ -335,6 +362,8 @@ the person's page and MCP server
   dibs connect --account [--allow-actions]   see all your Macs in any browser you sign in with: run it once on each Mac. It
                                            doesn't join the Macs together; dibs connect --machine does
   dibs connect --list | --remove <id>      everything connected to this Mac; disconnect one
+  dibs connect --no-actions <id>           that phone or browser can't change jobs or settings any more; looking, and talking with
+                                           Face ID, stay as they were. No pairing again
   dibs connect --approve <code>            let a new browser of your dibs account in: the 6 digits it shows
   dibs connect --accounts [--json]         the dibs accounts this Mac is on, and the browsers waiting for its approval
   dibs connect --refuse <id>               turn down a waiting browser (its id from dibs connect --accounts)
@@ -349,9 +378,11 @@ the person's page and MCP server
   dibs pair --remote [--allow-actions]     a one-time QR code, and a code to type, to pair a phone or any browser with https://app.dibs.cc,
                                            end-to-end encrypted through the relay (dibs service install relay keeps it connected).
                                            It can only look unless --allow-actions: then it can also pause, resume, stop and
-                                           reorder jobs and change settings such as your hours. The hook never changes remotely
+                                           reorder jobs and change settings such as your hours, with no Face ID. The hook never
+                                           changes remotely
   dibs pair --remote --allow-talk          for a phone: everything --allow-actions lets it do, and it may also message agents and
                                            answer their questions, asking for Face ID every time; agents read it as the person
+  dibs pair --remote --allow-talk --no-actions   for a phone: message agents and answer them with Face ID, and nothing else
   dibs pair --remote --for <person>        (or dibs connect --phone --for <person>) the phone is that person's once it pairs (dibs people)
   dibs relay [--url wss://app.dibs.cc]     the relay connection itself, in the foreground
   dibs relay mcp on|off                    let MCP clients (another Claude account's connectors) reach this Mac's read-only MCP at
@@ -503,6 +534,31 @@ function helpTopic(name) {
   return HELP_ALL.split('\n\n').find(b => b.startsWith(head)) || null;
 }
 
+// dibs help all as entries: each command's line with the lines under it.
+const entries = () => {
+  const out = [];
+  for (const l of HELP_ALL.split('\n')) {
+    if (/^  dibs\b/.test(l)) out.push([l]);
+    else if (/^ {3,}\S/.test(l) && out.length && out.at(-1).open !== false) out.at(-1).push(l);
+    else if (out.length) out.at(-1).open = false;
+  }
+  return out.map(e => e.join('\n'));
+};
+// One command's own part of dibs help all, or null.
+const commandHelp = name => entries().filter(e => new RegExp(`\\bdibs ${name}\\b`).test(e.split('\n')[0])).join('\n') || null;
+const HELP_FOUND = 8;   // entries shown for a word that's no command and no topic
+async function help(name) {
+  if (CONNECT_WORDS.has(name)) return (await import('../src/connect.mjs')).menu();
+  const known = ALIASES[name] || name;
+  const text = helpTopic(name) || (VERBS.has(known) && commandHelp(known));
+  if (text) return console.log(text);
+  const near = nearest(name, [...VERBS]);
+  if (near) die(`no help for ${name}. Did you mean dibs help ${near}?`);
+  const found = entries().filter(e => e.toLowerCase().includes(name.toLowerCase()));
+  if (!found.length) die(`no help topic ${name}. Topics: ${Object.keys(TOPICS).join(', ')}. Everything: dibs help all`);
+  console.log(`Commands that mention "${name}":\n\n${found.slice(0, HELP_FOUND).join('\n')}${found.length > HELP_FOUND ? `\n\n${found.length - HELP_FOUND} more in dibs help all` : ''}`);
+}
+
 function parse(argv) {
   const o = { res: [], cmd: null, ports: [], bring: [] };
   const dd = argv.indexOf('--');
@@ -639,12 +695,14 @@ async function main() {
   // dibs help json: the documented --json layout, as docs/json.md has it.
   if (verb === 'help' && argv[1] === 'json') return console.log(fs.readFileSync(path.join(ROOT, 'docs', 'json.md'), 'utf8').trimEnd());
   if (verb === 'help') {
-    if (!argv[1]) return console.log(HELP);
+    if (!argv[1]) return console.log((await import('../src/owner.mjs')).actor().agent ? HELP : PERSON_HELP);
     if (argv[1] === 'all') return console.log(HELP_ALL);
-    const text = helpTopic(argv[1]);
-    if (!text) die(`no help topic ${argv[1]}. Topics: ${Object.keys(TOPICS).join(', ')}. Everything: dibs help all`);
-    return console.log(text);
+    return help(argv[1]);
   }
+  // dibs <command> --help: that command's part. Not past a --, which is the wrapped command's own.
+  const own = argv.includes('--') ? argv.slice(0, argv.indexOf('--')) : argv;
+  if (VERBS.has(verb) && verb !== 'later' && own.slice(1).some(a => a === '--help' || a === '-h'))
+    return CONNECT_WORDS.has(verb) ? help(verb) : console.log(commandHelp(verb) || HELP_ALL);
   if (verb === 'changes') return console.log(changelog().slice(0, 3).map(c => `${c.version}\n${c.body}`).join('\n\n'));
   // The hook runs on every Bash call: no config file writes, no what's-new notice.
   if (verb === 'guard') {

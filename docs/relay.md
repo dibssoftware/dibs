@@ -103,7 +103,7 @@ A 25 MB file is 13 answers. On the Mac's own page (`http://127.0.0.1:7421`) the 
 
 ## Talking from a phone
 
-`dibs pair --remote --allow-talk` (or `dibs connect --phone --allow-talk`) pairs a phone that may also message agents and answer their questions. It implies `--allow-actions`. Those calls reach agents as "Message from the person", and agents act on them, so a phone that can talk is remote control of the Mac. Each such phone holds a second key, its **talking key**, that signs only after Face ID (or the device passcode), and every talk call carries a fresh signature from it. The device key alone (the one in every handshake) can't talk.
+`dibs pair --remote --allow-talk` (or `dibs connect --phone --allow-talk`) pairs a phone that may also message agents and answer their questions. It implies `--allow-actions`, whose calls carry no signature and ask for no Face ID, unless `--no-actions` is given too. `dibs connect --no-actions <id>` takes acting from a device already paired. (The dibs app through 0.0.196 still shows the buttons to a phone that may talk but not act; the Mac refuses them.) Those calls reach agents as "Message from the person", and agents act on them, so a phone that can talk is remote control of the Mac. Each such phone holds a second key, its **talking key**, that signs only after Face ID (or the device passcode), and every talk call carries a fresh signature from it. The device key alone (the one in every handshake) can't talk.
 
 `dibs connect --account --allow-talk` is refused: an account's browsers all share one device key, and a talking key belongs to one phone.
 

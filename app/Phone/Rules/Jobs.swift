@@ -258,23 +258,25 @@ enum Jobs {
 // message agents. The Mac decides (the board's canAct and canTalk); talking also needs the
 // talking key this phone made when it paired.
 enum Level: Equatable {
-    case look, act, talk
+    // reply: it may answer and message, but not change jobs (dibs pair --allow-talk --no-actions).
+    case look, act, reply, talk
 
     static func of(canAct: Bool, canTalk: Bool, hasKey: Bool) -> Level {
-        if canTalk && hasKey { return .talk }
-        return canAct || canTalk ? .act : .look
+        if canTalk && hasKey { return canAct ? .talk : .reply }
+        return canAct ? .act : .look
     }
 
-    var canAct: Bool { self != .look }
-    var canTalk: Bool { self == .talk }
+    var canAct: Bool { self == .act || self == .talk }
+    var canTalk: Bool { self == .reply || self == .talk }
     // Opening a thread clears its unread count on the Mac too, without Face ID, when the phone may act.
     var marksRead: Bool { canAct }
 
     var title: String {
         switch self {
         case .look: "Look only"
-        case .act: "Can act on jobs"
-        case .talk: "Can answer and message"
+        case .act: "Can change jobs"
+        case .reply: "Can answer and message"
+        case .talk: "Can answer, message and change jobs"
         }
     }
 
@@ -282,13 +284,13 @@ enum Level: Equatable {
     // offered to copy (limitCommand), never written into the sentence.
     var limit: String? {
         switch self {
-        case .talk: nil
+        case .reply, .talk: nil
         case .act, .look: "This phone can read but not reply."
         }
     }
 
     // What to run on the Mac to let this phone answer and message, then pair again.
-    var limitCommand: String? { self == .talk ? nil : "dibs pair --remote --allow-talk" }
+    var limitCommand: String? { canTalk ? nil : "dibs pair --remote --allow-talk" }
 }
 
 // The fix an alert offers as a button the phone performs, read from the command it carries for

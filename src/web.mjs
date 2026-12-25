@@ -231,8 +231,10 @@ export async function pair(args) {
       person = find(p, name) || die(`nobody called ${name} here. ${Object.keys(p).length ? `People: ${Object.keys(p).join(', ')}.` : 'Add them first: dibs people add ' + name}`);
       rest.splice(f, 2);
     }
-    if (rest.some(x => x !== '--allow-actions' && x !== '--allow-talk')) die('dibs pair --remote [--allow-actions | --allow-talk] [--for <person>]: --allow-actions lets that browser change things, not only look; --allow-talk also lets it message agents and answer them, with Face ID each time');
-    return (await import('./relay.mjs')).pairRemote({ act: rest.includes('--allow-actions'), talk: rest.includes('--allow-talk'), person });
+    const noAct = rest.includes('--no-actions');
+    if (rest.some(x => !['--allow-actions', '--allow-talk', '--no-actions'].includes(x)) || (noAct && (rest.includes('--allow-actions') || !rest.includes('--allow-talk'))))
+      die('dibs pair --remote [--allow-actions | --allow-talk [--no-actions]] [--for <person>]: --allow-actions lets that browser change things, not only look, without asking for Face ID; --allow-talk also lets it message agents and answer them, with Face ID each time; --allow-talk --no-actions lets it do that and nothing else');
+    return (await import('./relay.mjs')).pairRemote({ act: rest.includes('--allow-actions'), talk: rest.includes('--allow-talk'), noAct, person });
   }
   if (args[0] === '--list' || args[0] === 'list') {
     const w = load();
@@ -592,7 +594,7 @@ const REMOTE_READ_AT = [/^\/api\/file\/[^/]+$/, /^\/api\/link\/[^/]+$/];
 // shown and when, and tell no agent anything. Nor does revoking a decision: the next agent to ask
 // is just asked. Removing a standing rule only sends that kind of question back to the person.
 // Dropping a handoff tells no agent anything new: the one that took it hears it was cancelled, as with stopping its job.
-const REMOTE_ACT = [/^\/api\/jobs\/[^/]+\/(boost|pause|resume|stop)$/, /^\/api\/cap$/, /^\/api\/pace$/, /^\/api\/later\/[^/]+\/cancel$/, /^\/api\/read$/, /^\/api\/seen$/, /^\/api\/reveal$/,
+export const REMOTE_ACT = [/^\/api\/jobs\/[^/]+\/(boost|pause|resume|stop)$/, /^\/api\/cap$/, /^\/api\/pace$/, /^\/api\/later\/[^/]+\/cancel$/, /^\/api\/read$/, /^\/api\/seen$/, /^\/api\/reveal$/,
   /^\/api\/alerts\/dismiss$/, /^\/api\/hours$/, /^\/api\/attention$/, /^\/api\/decisions\/[^/]+\/revoke$/, /^\/api\/rules\/[^/]+\/remove$/, /^\/api\/secrets\/revoke$/, /^\/api\/handoffs\/[^/]+\/drop$/, /^\/api\/work\/[^/]+\/drop$/];
 // Any paired device, about itself only: the dibs app signing up for notifications (src/relay.mjs
 // registerPush, which handles it before api(), on the session's own device record).
@@ -835,11 +837,11 @@ export async function api({ method = 'GET', path: where = '/', body = null, sess
     }
     // A phone or another browser: the link dibs pair --remote prints, and its QR code as a grid the page draws.
     if (route === '/api/pair/remote') {
-      const r = await act(['pair', '--remote', ...(a.talk === true ? ['--allow-talk'] : a.act === true ? ['--allow-actions'] : [])]);
+      const r = await act(['pair', '--remote', ...(a.talk === true ? ['--allow-talk', ...(a.act === true ? [] : ['--no-actions'])] : a.act === true ? ['--allow-actions'] : [])]);
       const link = r.status === 200 ? r.json.said.split('\n').find(l => /^https:\/\//.test(l.trim()))?.trim() : null;
       if (!link) return r.status === 200 ? { status: 502, json: { error: 'dibs pair --remote printed no link' } } : r;
       const code = /^Code: ([0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4})$/m.exec(r.json.said)?.[1] || null;
-      return ok({ link, code, qr: qr(link).map(row => row.map(Boolean)), act: a.act === true || a.talk === true, talk: a.talk === true });
+      return ok({ link, code, qr: qr(link).map(row => row.map(Boolean)), act: a.act === true, talk: a.talk === true });
     }
     // A machine joins the group with this code: dibs pair --machine. Local only, never through the relay:
     // whoever joins can run commands on every machine in the group.

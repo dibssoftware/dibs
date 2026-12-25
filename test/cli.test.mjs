@@ -310,7 +310,7 @@ test('dibs news is the whole of what changed lately', t => {
 
 // "57 top-level commands, 340 lines of help all": agents read the first screen and stopped.
 test('dibs help leads with the commands agents use, keeps every other one below, and dibs help <topic> prints one part', t => {
-  const help = dibs(tmp(t), ['help']).out;
+  const help = dibs(tmp(t), ['help'], { env: { AI_AGENT: '1' } }).out;
   const first = help.split('\n').slice(0, 18).join('\n');
   for (const c of ['run', 'hold', 'listen', 'say', 'tell', 'question', 'progress', 'why', 'stop', 'disk', 'help'])
     assert.match(first, new RegExp(`dibs ${c}\\b`), `${c} on the first screen`);
@@ -327,6 +327,31 @@ test('dibs help leads with the commands agents use, keeps every other one below,
   const bad = dibs(tmp(t), ['help', 'frobnicate']);
   assert.equal(bad.code, 2);
   assert.match(bad.err, /no help topic frobnicate\. Topics: run, .*work.*\. Everything: dibs help all/);
+});
+
+// "Too many commands, and the help isn't easy enough" (the owner, 2026-12-25): 72 on the screen a person got.
+test('a person gets a short dibs help of their own, and every command in it exists', t => {
+  const help = dibs(tmp(t), ['help']).out;
+  assert.ok(help.trim().split('\n').length <= 26, help);
+  assert.doesNotMatch(help, /Exit 75|run_in_background|--one-way/);
+  const all = dibs(tmp(t), ['help', 'all']).out;
+  for (const [, c] of help.matchAll(/^  dibs ([a-z]+)/gm)) assert.match(all, new RegExp(`dibs ${c}\\b`), c);
+});
+
+test('--help after any command prints that command, and dibs help finds commands by a word', t => {
+  const h = tmp(t);
+  const stop = dibs(h, ['stop', '--help']);
+  assert.equal(stop.code, 0, stop.err);
+  assert.match(stop.out, /^  dibs stop /);
+  assert.doesNotMatch(stop.out, /dibs boost/);
+  assert.match(dibs(h, ['pair', '--help']).out, /--allow-talk .*with|--allow-talk/);
+  assert.match(dibs(h, ['run', '--help']).out, /^  dibs run <res>/);
+  assert.match(dibs(h, ['run', 'test', '-h']).out, /^  dibs run <res>/);
+  for (const w of [['connect', '--help'], ['help', 'phone'], ['help', 'account']]) assert.match(dibs(h, w).out, /--allow-talk\s+all of that[\s\S]*with Face ID each time/, w.join(' '));
+  assert.match(dibs(h, ['help', 'simulator']).out, /^Commands that mention "simulator":/);
+  assert.match(dibs(h, ['help', 'conect']).err, /Did you mean dibs help connect\?/);
+  // The wrapped command's own --help is its own.
+  assert.match(dibs(h, ['run', 'test', '-m', 'print the help of echo itself', '--', 'echo', '--help']).out, /--help/);
 });
 
 // 2026-11-02: dibs web 0.0.169 read the CLI's --json output, and one read just after an update

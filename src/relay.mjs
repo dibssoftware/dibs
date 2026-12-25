@@ -288,10 +288,12 @@ function locked(fn) {
 // talk: it may also message agents and answer them, with Face ID each time (it implies act). The
 // link ends in .t so the phone knows to make its talking key before it pairs.
 // person: whose phone it is (dibs people), given the device as it pairs.
-export function newPairing({ act = false, account = false, talk = false, person = null } = {}) {
+// noAct: a phone that may talk and not act. Talking brings acting with it otherwise, and acting asks
+// for no Face ID, which nobody who picked --allow-talk was told (the owner, 2026-12-25).
+export function newPairing({ act = false, account = false, talk = false, noAct = false, person = null } = {}) {
   const k = keys();
   const secret = crypto.randomBytes(32);
-  if (talk) act = true;
+  if (talk) act = !noAct;
   const frag = `${k.mid}.${b64u(secret)}.${k.fp}${talk ? '.t' : ''}`;
   // A browser link gets a code to type as well. The account link opens on /account, which has
   // its own sign-in, so it has none.
@@ -381,6 +383,19 @@ export function revoke(which) {
     for (const id of Object.keys(w.devices)) if (which === 'all' || id.startsWith(which)) { delete w.devices[id]; n++; }
     if (which === 'all') w.pairs = [];
     return n;
+  });
+}
+
+// Takes acting away from paired devices and leaves the rest (looking, and talking with Face ID).
+// Only ever less: nothing here gives it back, which takes pairing again. A session already open
+// feels it at its next request, since each one reads the device's record.
+export function dropActions(which) {
+  return locked(w => {
+    const hit = Object.entries(w.devices).filter(([id]) => which.length >= 4 && id.startsWith(which));
+    if (hit.length !== 1) return { n: hit.length };
+    const [id, d] = hit[0], had = d.act === true;
+    delete d.act;
+    return { n: 1, id: id.slice(0, 8), name: d.name, had, level: level(d) };
   });
 }
 
@@ -950,8 +965,19 @@ export function connectOnce(base, k, call) {
 const ago = t => (t ? `${dur(now() - t)} ago` : 'never');
 
 // The remote half of `dibs pair`: --remote [--allow-actions], and its rows in --list and --revoke.
-export async function pairRemote({ act = false, talk = false, person = null } = {}) {
-  const p = newPairing({ act, talk, person });
+// What the device will be able to do, said before its code: --allow-talk used to mention acting in one
+// sentence under the QR code, not that it asks for no Face ID (the owner, 2026-12-25).
+export function grants({ act, talk }) {
+  const out = ['The device you pair with this can:', '  look at your agents, their jobs and messages, and this machine'];
+  if (act) out.push('  change jobs and settings, with NO Face ID: stop, pause, resume and reorder jobs, your hours, this machine\'s speed');
+  if (talk) out.push('  message your agents and answer their questions as you, with Face ID (or the passcode) every time');
+  if (act && talk) out.push('To leave out changing jobs and settings: dibs connect --phone --allow-talk --no-actions');
+  if (!act && !talk) out.push('To let it do more: dibs help phone');
+  return out.join('\n');
+}
+export async function pairRemote({ act = false, talk = false, noAct = false, person = null } = {}) {
+  const p = newPairing({ act, talk, noAct, person });
+  console.log(`${grants(p)}\n`);
   logChange('pair remote', { actions: p.act, ...(talk && { talk: true }), ...(person && { person }) });
   // The code is shown only once the relay has taken it, so the one printed works. Another Mac
   // holding the same drop name gets a fresh code for the same link; no answer from the relay
@@ -974,9 +1000,7 @@ export async function pairRemote({ act = false, talk = false, person = null } = 
   }
   console.log(`It works once, until ${clockOf(p.exp)} (${p.life / MIN} minutes). That browser checks it reached this Mac by its fingerprint ${p.fp.slice(0, 16)}...`);
   console.log(`The QR code as a link:\n${p.link}\n`);
-  console.log(talk ? 'It can talk: message agents and answer their questions, asking for Face ID (or the passcode) on that phone every time. Agents read those as from you, via that phone. It can also act: boost, pause, resume and stop jobs, cap an agent, set the pace, cancel scheduled runs. Never change the hook or your hours. Revoke it at once if the phone is lost.'
-    : act ? 'It can act: boost, pause, resume and stop jobs, cap an agent, set the pace, cancel scheduled runs. Never message agents, answer their questions, or change the hook or your hours. Revoke it if the device is lost.'
-    : 'It can only look. To let a browser change things too: dibs pair --remote --allow-actions');
+  if (act || talk) console.log('If the phone is lost, take it off at once: dibs connect --remove <id> (dibs connect --list shows it).');
   if (person) console.log(`\nIt's ${person}'s phone: it hears about ${person}'s agents and what's everyone's (dibs people).`);
   if (!s || s.startsWith('not running')) console.log(`\nThis Mac isn't connected to the relay yet. Turn it on: dibs service install relay`);
 }
@@ -997,7 +1021,7 @@ export function pairAccount({ act = false } = {}) {
 }
 const clockOf = t => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 
-export const level = d => (d.talk === true && d.tk ? 'can talk (Face ID each time) and act' : d.act === true ? 'can act' : 'look only');
+export const level = d => (d.talk === true && d.tk ? (d.act === true ? 'can act (no Face ID) and talk (Face ID each time)' : 'can talk (Face ID each time), can\'t act') : d.act === true ? 'can act' : 'look only');
 export function listRemote() {
   const ds = devices();
   if (load().mcp) console.log(`(${mcpLine()})`);
