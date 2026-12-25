@@ -77,7 +77,7 @@ note "Running dibs's live two-machine tests ($OWNER) since $(date +%H:%M)"
 $BOAT resume "$ID" --json >/dev/null || { bad "resume $ID"; exit 1; }
 $BOAT exec --timeout 120 "$ID" -- sh -c "rm -rf $VM_APP $VM_HOME_DIBS; mkdir -p $VM_HOME_DIBS" >/dev/null
 $BOAT push "$ID" "$ROOT" --to $VM_APP >/dev/null || { bad "push dibs to the VM"; exit 1; }
-[ "$(vm "cat /home/user/.dibs-node/.pinned")" = v22.23.3 ] || { bad "the VM has the pinned Node (an on-demand wake installs it)"; exit 1; }
+[ "$(vm "cat /home/user/.dibs-node/.pinned")" = v22.24.0 ] || { bad "the VM has the pinned Node (an on-demand wake installs it)"; exit 1; }
 # The same port on both ends, so the join line the VM prints works here unchanged.
 PORT=$(free_port)
 # Short timeouts, so a worker that dies is noticed in seconds.

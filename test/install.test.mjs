@@ -13,6 +13,7 @@ import { tmp, posixFile } from './helpers.mjs';
 
 const test = posixFile(nodeTest, 'install.sh is for macOS, Linux and WSL; native Windows installs with install.ps1 (test/installps.test.mjs)');
 import { VERSION } from '../src/version.mjs';
+import { unpatched } from '../src/nodecheck.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const TAG = `v${VERSION}`;
@@ -80,6 +81,20 @@ test('install.sh: no sum to check against installs nothing', async t => {
   assert.equal(r.code, 1, r.out);
   assert.match(r.out, /couldn't get the checksum/);
   assert.equal(fs.existsSync(path.join(r.home, '.dibs-cli')), false);
+});
+
+test('install.sh turns away exactly the Node versions dibs turns away', async t => {
+  const dir = tmp(t, 'install');
+  // A node that says it's another version, ahead of the real one on PATH.
+  const fake = path.join(dir, 'fake');
+  fs.mkdirSync(fake);
+  fs.writeFileSync(path.join(fake, 'as.cjs'), "Object.defineProperty(process, 'versions', { value: { ...process.versions, node: process.env.AS_NODE } });");
+  fs.writeFileSync(path.join(fake, 'node'), `#!/bin/sh\nexec "${process.execPath}" -r "${path.join(fake, 'as.cjs')}" "$@"\n`, { mode: 0o755 });
+  for (const v of ['22.23.4', '22.24.0', '24.22.1', '24.24.0', '25.9.0', '26.12.1', '26.15.0', '26.15.1', '27.0.0']) {
+    const r = await install(dir, { PATH: `${fake}:${process.env.PATH}`, AS_NODE: v, DIBS_BASE: 'http://127.0.0.1:9' });
+    assert.equal(r.code, 1, r.out);
+    assert.equal(/known security holes/.test(r.out), unpatched(v) !== null, `${v}: ${r.out}`);
+  }
 });
 
 test('install.sh cut off mid-download, as curl | sh would run it, does nothing', async t => {

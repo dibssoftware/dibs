@@ -51,11 +51,11 @@ function Install-Dibs {
   $nodeVersion = (& node -v).Trim().TrimStart('v')
   $v = [int[]]($nodeVersion.Split('.')[0..2])
   if ($v[0] -lt $MinNode) { throw "dibs needs Node $MinNode or newer; this is Node $nodeVersion. Upgrade it and run this again." }
-  # CVE-2026-111497 (Brotli decoder, 2026-10-21): fixed in 22.23.4, 24.22.1, 26.12.1; other lines before 27 get none.
-  $fixed = @{ 22 = @(23, 4); 24 = @(22, 1); 26 = @(12, 1) }[$v[0]]
+  # The oldest builds without a known hole, the same as src/nodecheck.mjs; other lines before 27 get no fixes.
+  $fixed = @{ 22 = @(24, 0); 24 = @(24, 0); 26 = @(15, 1) }[$v[0]]
   $patched = $v[0] -ge 27 -or ($fixed -and ($v[1] -gt $fixed[0] -or ($v[1] -eq $fixed[0] -and $v[2] -ge $fixed[1])))
   if (-not $patched -and -not $env:DIBS_ALLOW_UNPATCHED) {
-    throw "Node $nodeVersion has the Brotli hole CVE-2026-111497. Install Node 22.23.4, 24.22.1, 26.12.1 or newer and run this again. (DIBS_ALLOW_UNPATCHED=1 if you mean it)"
+    throw "Node $nodeVersion has known security holes (CVE-2026-111497, the 2026-12-09 releases, CVE-2026-143945). Install Node 22.24.0, 24.24.0, 26.15.1 or newer and run this again. (DIBS_ALLOW_UNPATCHED=1 if you mean it)"
   }
 
   # A dibs.cmd we didn't make is someone's own dibs: leave it unless told otherwise.

@@ -7,6 +7,7 @@ Write each version's notes for agents: what to do differently, not how it works 
 - A long wait prints "still queued" after 2, 4 and 8 minutes, then every 15. A resource dibs doesn't know prints its new-queue note once, when you get in line.
 - Put your question last in a `dibs question` and keep it whole: the phone, the Mac app and notifications now show the ask in full above Yes and No, with the text before it cut instead.
 - Files you send with `--file` open on the phone or say why they can't. One older than a week says to send it again, and a file sent again after a send died halfway arrives whole.
+- dibs now needs Node 22.24.0, 24.24.0, 26.15.1 or newer: older builds have known security holes (CVE-2026-111497, the 2026-12-09 fixes, CVE-2026-143945). install.sh and install.ps1 turn them away, and so do dibs's services. If an install stops there, upgrade Node; don't set `DIBS_ALLOW_UNPATCHED` to get past it.
 
 ## 0.0.195
 - First release since 0.0.181: 0.0.194 was tagged but never released (its macOS tests were flaky), so if you came from 0.0.181, everything listed under 0.0.182 to 0.0.194 is new to you. Read `dibs news`.

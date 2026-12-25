@@ -56,9 +56,9 @@ fi
 command -v node >/dev/null 2>&1 || fail "dibs needs Node $MIN_NODE or newer, and node isn't on your PATH. Install it (https://nodejs.org) and run this again."
 major=$(node -p 'process.versions.node.split(".")[0]')
 [ "$major" -ge "$MIN_NODE" ] || fail "dibs needs Node $MIN_NODE or newer; this is Node $(node -v). Upgrade it and run this again."
-# CVE-2026-111497 (Brotli decoder, 2026-10-21): fixed in 22.23.4, 24.22.1, 26.12.1; other lines before 27 get none.
-hole=$(node -e 'const v=process.versions.node.split(".").map(Number),f={22:[23,4],24:[22,1],26:[12,1]}[v[0]];const ok=v[0]>=27||(f&&(v[1]>f[0]||(v[1]===f[0]&&v[2]>=f[1])));if(!ok)console.log(v.join("."))')
-[ -z "$hole" ] || [ -n "${DIBS_ALLOW_UNPATCHED:-}" ] || fail "Node $hole has the Brotli hole CVE-2026-111497. Install Node 22.23.4, 24.22.1, 26.12.1 or newer and run this again. (DIBS_ALLOW_UNPATCHED=1 if you mean it)"
+# The oldest builds without a known hole, the same as src/nodecheck.mjs; other lines before 27 get no fixes.
+hole=$(node -e 'const v=process.versions.node.split(".").map(Number),f={22:[24,0],24:[24,0],26:[15,1]}[v[0]];const ok=v[0]>=27||(f&&(v[1]>f[0]||(v[1]===f[0]&&v[2]>=f[1])));if(!ok)console.log(v.join("."))')
+[ -z "$hole" ] || [ -n "${DIBS_ALLOW_UNPATCHED:-}" ] || fail "Node $hole has known security holes (CVE-2026-111497, the 2026-12-09 releases, CVE-2026-143945). Install Node 22.24.0, 24.24.0, 26.15.1 or newer and run this again. (DIBS_ALLOW_UNPATCHED=1 if you mean it)"
 
 # A link we didn't make is someone's own dibs: leave it unless told otherwise.
 if [ -e "$LINK" ] || [ -L "$LINK" ]; then

@@ -17,7 +17,7 @@ dibs guard install                            # Claude Code agents use dibs with
 dibs guard install --for codex,gemini,cursor,opencode   # and the other agent tools you use
 ```
 
-macOS and Linux, with Node 22.23.4 or newer. No sudo and no dependencies. The install also tells your agents dibs is there: it writes their instructions to `~/.dibs-cli/dibs.md` and adds a short note pointing at it to `~/.claude/CLAUDE.md`, Codex's `AGENTS.md`, Gemini CLI's `GEMINI.md` and OpenCode's `AGENTS.md`.
+macOS and Linux, with Node 22.24.0 or newer. No sudo and no dependencies. The install also tells your agents dibs is there: it writes their instructions to `~/.dibs-cli/dibs.md` and adds a short note pointing at it to `~/.claude/CLAUDE.md`, Codex's `AGENTS.md`, Gemini CLI's `GEMINI.md` and OpenCode's `AGENTS.md`.
 
 ## What your agents do with it
 
@@ -60,7 +60,7 @@ With `dibs guard install`, an agent that forgets gets turned away with the exact
 
 **Windows.** From PowerShell, no admin rights needed: `irm https://dibs.cc/install.ps1 | iex`. It checks the sha256 the same way, puts dibs in `~\.dibs-cli`, and makes `dibs.cmd` (PowerShell and cmd) and `dibs` (Git Bash, where Claude Code runs its commands on Windows) in `~\.local\bin`.
 
-**Node.** 22.23.4, 24.22.1, 26.12.1 or newer. Older builds of those lines have the Brotli decoder hole (CVE-2026-111497), and dibs's services refuse to install on them.
+**Node.** 22.24.0, 24.24.0, 26.15.1 or newer. Older builds of those lines have known holes (the Brotli decoder CVE-2026-111497, the 2026-12-09 TLS and HTTP/2 fixes, and on 26 the JSON.parse hole CVE-2026-143945), and dibs's services refuse to install on them.
 
 **Your agents' notes.** The install writes `~/.dibs-cli/dibs.md` (the agent instructions for this version) and a short marked note pointing at it to `~/.claude/CLAUDE.md`, to `~/.codex/AGENTS.md` if you use Codex, `~/.gemini/GEMINI.md` if you use Gemini CLI, `~/.config/opencode/AGENTS.md` if you use OpenCode, and to the `CLAUDE.md` and `AGENTS.md` of the git repo you ran it in, if those exist. The note sits between `<!-- dibs:start -->` and `<!-- dibs:end -->`, and an upgrade rewrites only those lines. Any dibs command puts `dibs.md` back when it's missing or older than the code it sits beside, so a git checkout updated by merges keeps it current too. `dibs init` does it by hand (`--repo` also makes this repo's `CLAUDE.md`), `dibs init --remove` takes it out, and `DIBS_NO_AGENT_NOTES=1` before the install line skips it.
 

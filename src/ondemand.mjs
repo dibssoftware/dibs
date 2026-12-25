@@ -39,10 +39,10 @@ const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const VM_HOME = '/home/user';
 const APP = `${VM_HOME}/dibs-app`;
 const NODE_DIR = `${VM_HOME}/.dibs-node`;
-// Node for the VM, pinned with its checksum from nodejs.org/dist/v22.23.4/SHASUMS256.txt.
-// 22.23.4 fixes the Brotli hole CVE-2026-111497 (see nodecheck.mjs). A VM on another
+// Node for the VM, pinned with its checksum from nodejs.org/dist/v22.24.0/SHASUMS256.txt.
+// The oldest 22 without a known hole (see nodecheck.mjs). A VM on another
 // version reinstalls at its next wake.
-export const NODE = { version: 'v22.23.4', file: 'node-v22.23.4-linux-x64.tar.xz', sha256: '1805bcd35e6815559bd2eb97db438d3fdb0eb3a5e6a977b7c1badca76337e9ce' };
+export const NODE = { version: 'v22.24.0', file: 'node-v22.24.0-linux-x64.tar.xz', sha256: 'd97f6cf3dcda8aac8401ffc168b0e6b6debb387a10816752e40e4bc88de33fa2' };
 // A guess at waking until one has been measured; the measured one replaces it.
 const RESUME_GUESS = 45e3;
 // Sending a working copy up, a rough figure for the wake decision.
