@@ -345,10 +345,10 @@ test('a passkey\'s PRF output opens the wrapped account key; another one doesn\'
 
 test('dibs connect explains every way to connect, and dibs connect --remove takes the Mac off an account', async () => {
   const menu = sync(HOME, ['connect']).out;
-  for (const w of ['this browser', 'a phone', 'your dibs account', 'another Claude account', 'another machine', 'dibs connect --list']) assert.ok(menu.includes(w), w);
-  // Seeing Macs and joining them are told apart, and each flag says what it lets a phone do.
-  assert.match(menu, /see all your Macs in any browser/);
-  assert.match(menu, /doesn't join them together/);
+  for (const w of ['a phone', 'another computer', 'another Claude account', 'dibs connect --list']) assert.ok(menu.includes(w), w);
+  // Seeing computers and joining them are told apart, and each flag says what it lets a phone do.
+  assert.match(menu, /--account .*see all your computers in any browser/);
+  assert.match(menu, /--machine .*another computer that shares work with this one/);
   assert.match(menu, /--allow-talk\s+all of that/);
   const { s } = await joined();
   const r = sync(HOME, ['connect', '--remove', s.aid.slice(0, 8)]);

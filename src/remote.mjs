@@ -516,8 +516,14 @@ async function joinWithCode(o, code) {
   saveRemote(rc);
   logChange('join', { url: found.url, code: true });   // never the code or the token
   console.log(`joined ${found.name || 'the coordinator'} at ${found.url} as ${r.name} (coordinator dibs ${r.version})`);
-  console.log(`  take jobs on this machine: dibs service install worker   (or run dibs worker in a terminal)`);
+  await takeJobs();
   console.log(`  send a job: dibs run test --anywhere -m "run the unit tests" -- npm test`);
+}
+
+// A machine in a group runs the group's jobs, so joining starts that part too.
+async function takeJobs() {
+  const up = await (await import('./on.mjs')).start(['web', 'guard', 'worker']);
+  console.log(up ? '  this computer now takes jobs from the others, and starts doing so by itself when you log in' : '  to let it take jobs from the others: dibs on   (or dibs worker, in a terminal)');
 }
 
 // dibs join <url> <token>, or dibs join <code>: connect this machine to a coordinator.
@@ -536,7 +542,7 @@ export async function join(o) {
   catch (e) { die(e.status === 401 ? `the coordinator rejected that token: ${e.message}` : `can't reach ${rc.url}: ${e.message}`, e.status ? 2 : LOST); }
   saveRemote(rc);
   console.log(`joined ${rc.url} as ${rc.name} (coordinator dibs ${hello.version}, ${hello.machines.length} machine${hello.machines.length === 1 ? '' : 's'} online${hello.machines.length ? `: ${hello.machines.join(', ')}` : ''})`);
-  console.log(`  take jobs on this machine: dibs service install worker   (or run dibs worker in a terminal)`);
+  await takeJobs();
   console.log(`  send a job: dibs run test --anywhere -m "run the unit tests" -- npm test`);
 }
 
@@ -558,7 +564,7 @@ export async function machines(o) {
   const here = copyKey(rc.name, rootHash(rc.name, projectRoot()));
   const live = r.machines.filter(m => !m.lost);
   const moving = r.jobs.filter(j => j.state !== 'done');
-  console.log(bold(!r.machines.length ? 'No machines are taking jobs yet. On each one: dibs service install worker'
+  console.log(bold(!r.machines.length ? 'No machines are taking jobs yet. On each one: dibs on'
     : `${live.length} machine${live.length === 1 ? '' : 's'} taking jobs${live.length < r.machines.length ? `, ${r.machines.length - live.length} not reporting` : ''}`
       + `${moving.length ? `, ${moving.length} job${moving.length === 1 ? '' : 's'} moving between them` : ''}.`));
   const rows = r.machines.map(m => {

@@ -1,5 +1,5 @@
-// dibs service: keep the coordinator, the worker and the throttle watcher
-// running across logins and reboots. launchd on macOS, systemd --user on
+// The processes under dibs on (src/on.mjs), kept running across logins and reboots. A person never needs
+// their names: dibs on, connect and open start what's needed. dibs service is for looking under the hood. launchd on macOS, systemd --user on
 // Linux, Task Scheduler on Windows.
 import fs from 'node:fs';
 import os from 'node:os';
@@ -85,7 +85,17 @@ function bootstrap(k) {
   }
 }
 
-function install(k) {
+// A dibs with a home of its own (a test's, a second copy) must not put itself in the person's login items.
+export const canInstall = () => !process.env.DIBS_HOME || !!process.env.DIBS_LAUNCH_AGENTS;
+export const installedKinds = () => Object.keys(KINDS).filter(k => state(k) !== 'not installed');
+// Installs or starts again those that aren't running, and says which it had to.
+export function ensureServices(kinds) {
+  const down = kinds.filter(k => !/^(running|active|Running)/.test(state(k)));
+  for (const k of down) install(k, { quiet: true });
+  return down;
+}
+
+function install(k, { quiet = false } = {}) {
   const argv = [stableNode(), BIN, ...KINDS[k].args];
   fs.mkdirSync(HOME, { recursive: true });
   // Out of launchd first, so the pidfile's process (if any is left) was started by hand.
@@ -139,10 +149,10 @@ WantedBy=default.target
     execFileSync('schtasks', ['/Create', '/F', '/SC', 'ONLOGON', '/TN', `dibs ${k}`, '/TR', cmd], { stdio: 'inherit' });
     execFileSync('schtasks', ['/Run', '/TN', `dibs ${k}`], { stdio: 'inherit' });
   }
-  console.log(`installed dibs ${k}: ${KINDS[k].what}. Log: ${logFile(k)}`);
+  if (!quiet) console.log(`installed dibs ${k}: ${KINDS[k].what}. Log: ${logFile(k)}`);
 }
 
-function remove(k) {
+function remove(k, { quiet = false } = {}) {
   let had = false;
   if (OS === 'macos') {
     sh(LAUNCHCTL, ['bootout', `gui/${uid()}/${label(k)}`]);
@@ -154,14 +164,14 @@ function remove(k) {
     sh('schtasks', ['/End', '/TN', `dibs ${k}`]);
     had = sh('schtasks', ['/Delete', '/F', '/TN', `dibs ${k}`]).length > 0;
   }
-  console.log(had ? `removed dibs ${k}` : `dibs ${k} wasn't installed`);
+  if (!quiet) console.log(had ? `removed dibs ${k}` : `dibs ${k} wasn't installed`);
 }
 
 // Out of launchd or systemd, and one started by hand stopped too (dibs leave). One that
 // isn't installed is left alone: nothing to take out, and nothing touched that dibs didn't put there.
-export function removeService(k) {
+export function removeService(k, o) {
   if (PIDFILES[k]) stopManual(k);
-  if (state(k) !== 'not installed') remove(k);
+  if (state(k) !== 'not installed') remove(k, o);
 }
 
 // Each installed service for the alerts (src/alerts.mjs): whether it runs, how
@@ -220,7 +230,7 @@ export async function service(args) {
   const hole = action === 'install' && !process.env.DIBS_ALLOW_UNPATCHED && unpatched();
   if (hole) die(`${hole}. The service would run on that Node (${process.execPath}): put a fixed one first on your PATH and run this again.`);
   if (action === 'install' || action === 'remove') logChange(`service ${action}`, { services: kinds });
-  if (action === 'install') kinds.forEach(install);
-  else if (action === 'remove') kinds.forEach(remove);
+  if (action === 'install') kinds.forEach(k => install(k));
+  else if (action === 'remove') kinds.forEach(k => remove(k));
   else die('dibs service install|remove|status [serve] [worker] [throttle] [web] [relay]');
 }

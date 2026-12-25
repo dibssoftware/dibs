@@ -160,16 +160,10 @@ case ":$PATH:" in
      say "  export PATH=\"$BIN_DIR:\$PATH\""
      say "" ;;
 esac
-say "Next:"
-say "  dibs                                      the board (empty until an agent runs something)"
-say "  dibs run sim -m \"check the login screen\" -- ./your-ui-test.sh  take a turn on the simulator"
+say "Turn it on. From this terminal, not from inside an agent:"
+say "  dibs on"
 say ""
-say "So agents can't skip the line, add the guard hook. From this terminal (not from inside an agent):"
-say "  dibs guard install"
-say "or as a Claude Code plugin, in a session:"
-say "  /plugin marketplace add dibssoftware/dibs"
-say "  /plugin install dibs@dibs"
-say "To paste the rules your agents read into another instructions file: https://github.com/dibssoftware/dibs/blob/main/docs/reference.md"
+say "Then: dibs (what needs you), dibs open (your page), dibs connect (your phone or another computer)."
 }
 
 main "$@"

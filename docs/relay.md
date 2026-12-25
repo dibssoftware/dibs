@@ -263,7 +263,7 @@ The relay's own copy of `web/authorize.html`, with SRI and the same strict CSP a
 
 ## Accounts (app.dibs.cc/account)
 
-Setting one up, and what each message on the page means: [connect.md](connect.md). An account lets browsers look at your Macs. It doesn't let Macs reach each other: that's a machine group ([machines.md](machines.md)), whose traffic never goes through this relay.
+Setting one up, and what each message on the page means: [the guide](guide.md). An account lets browsers look at your Macs. It doesn't let Macs reach each other: that's a machine group ([machines.md](machines.md)), whose traffic never goes through this relay.
 
 An account remembers your Macs, so any browser you sign in with opens all of them, still end to end. `dibs connect --account` adds a Mac; `dibs connect --approve <code>` lets a new browser have the account's key; `dibs connect --list` and `--remove <id>` show and undo it.
 

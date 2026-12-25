@@ -1,6 +1,6 @@
 # Several machines
 
-This is about machines sharing work. To see several Macs from one browser instead, you want a dibs account: [connect.md](connect.md) has both, side by side.
+This is about machines sharing work. To see several Macs from one browser instead, you want a dibs account: [the guide](guide.md#on-more-than-one-computer) has both, side by side.
 
 One machine runs the coordinator. Every machine that takes jobs runs a worker. Any machine in the group can send work to the others, and plain `dibs` shows every machine's board.
 

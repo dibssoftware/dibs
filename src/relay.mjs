@@ -1002,7 +1002,7 @@ export async function pairRemote({ act = false, talk = false, noAct = false, per
   console.log(`The QR code as a link:\n${p.link}\n`);
   if (act || talk) console.log('If the phone is lost, take it off at once: dibs connect --remove <id> (dibs connect --list shows it).');
   if (person) console.log(`\nIt's ${person}'s phone: it hears about ${person}'s agents and what's everyone's (dibs people).`);
-  if (!s || s.startsWith('not running')) console.log(`\nThis Mac isn't connected to the relay yet. Turn it on: dibs service install relay`);
+  if (!s || s.startsWith('not running')) console.log('\nThis computer can\'t be reached from outside yet, so the code won\'t work until it can. Turn dibs on: dibs on');
 }
 // dibs connect --account: a link a browser signed in to a dibs account opens, to add this Mac to
 // the account. Every browser of the account then reaches this Mac, and this Mac can hand the
@@ -1017,7 +1017,7 @@ export function pairAccount({ act = false } = {}) {
     : 'Those browsers can only look. To let them change things: dibs connect --account --allow-actions');
   console.log('This doesn\'t join your Macs together. To run jobs on another one: dibs connect --machine');
   const s = statusLine();
-  if (!s || s.startsWith('not running')) console.log(`\nThis Mac isn't connected to the relay yet. Turn it on: dibs service install relay`);
+  if (!s || s.startsWith('not running')) console.log('\nThis computer can\'t be reached from outside yet, so the code won\'t work until it can. Turn dibs on: dibs on');
 }
 const clockOf = t => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 

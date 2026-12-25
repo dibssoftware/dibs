@@ -5,7 +5,7 @@
 #   1. the guard turns a bare xcodebuild down, and the resent dibs run still needs approval;
 #   2. the words in the tool call's description are what the approval box shows;
 #   3. "don't ask again" saves Bash(dibs run *), which lets a different wrapped command through,
-#      and plain "Yes" saves nothing and asks again (docs/approvals.md says so).
+#      and plain "Yes" saves nothing and asks again (docs/guide.md says so).
 # The commands it approves make an empty file and a folder in its own temp folder. It never reads
 # or writes your settings. Not in the suite: it needs Claude Code installed.
 #

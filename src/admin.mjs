@@ -12,7 +12,7 @@ import { die, dur, now } from './util.mjs';
 // port (another program, an older dibs) is said plainly, not printed as "undefined".
 async function admin(route, body, ok) {
   const rc = remoteConf();
-  if (!rc) die('this machine runs no coordinator. Run this on the machine that does (dibs service install serve)');
+  if (!rc) die('this machine runs no coordinator. Run this on the machine that does (dibs connect --machine)');
   let r;
   try { r = await call(rc, 'POST', route, body, { timeout: 8000 }); }
   catch (e) { die(e.status ? e.message : `can't reach the coordinator at ${rc.url} (${e.message}). Is it running? dibs service status`, e.status ? 2 : LOST); }
@@ -27,7 +27,7 @@ export async function invite(o) {
   const r = await admin('/admin/invite', { name }, r => typeof r.token === 'string' && r.token.length > 0);
   logChange('invite', { machine: name });
   if (r.replaced) console.log(`${name} had a token already. That one stopped working now${r.lost ? `, and ${r.lost} job${r.lost > 1 ? 's' : ''} running there ${r.lost > 1 ? 'were' : 'was'} stopped` : ''}.`);
-  console.log(`On ${name}, run:\n\n  dibs join ${r.url || remoteConf().url} ${r.token} --name ${name}\n  dibs service install worker\n`);
+  console.log(`On ${name}, run:\n\n  dibs join ${r.url || remoteConf().url} ${r.token} --name ${name}\n`);
   if (!r.url) console.log(`This coordinator has no Tailscale address yet, so swap ${remoteConf().url} for an address ${name} can reach.`);
   console.log(`Anyone with that line can run commands on your machines as you. Send it only to ${name}. dibs kick ${name} takes it back.`);
 }
@@ -77,7 +77,7 @@ export async function pairMachine(args) {
   const r = await admin('/admin/pair', { name }, r => typeof r.code === 'string' && Array.isArray(r.urls));
   logChange('pair machine', { code: r.id, ...(name && { machine: name }) });   // never the code itself
   if (json) return console.log(JSON.stringify(r));
-  const out = [r.code, '', `On the new machine${name ? ` (it joins as ${name})` : ''}:`, '', `  dibs join ${r.code}`, '  dibs service install worker', '',
+  const out = [r.code, '', `On the other computer${name ? ` (it joins as ${name})` : ''}:`, '', `  dibs connect ${r.code}`, '',
     `One use, good for ${Math.round((r.exp - now()) / 6e4)} minutes.${r.urls.length ? ` ${reach(r.urls)}` : ''}`];
   if (!r.urls.length) out.push('This coordinator listens only on this machine for now, so no other machine can reach it. Bring Tailscale up here (it starts listening on it within 30 seconds),'
     + ' or run the coordinator on this machine\'s network address: dibs serve --bind <address>.');

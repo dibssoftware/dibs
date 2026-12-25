@@ -1,5 +1,5 @@
 'use strict';
-(() => {
+(async () => {
   const $ = id => document.getElementById(id);
   const POLL = 4000;
   // How old a view's own data may get before the next poll asks again: the live
@@ -53,6 +53,9 @@
   const LOOK_ONLY = 'This browser can only look. To change things from it, pair it again with dibs pair --remote --allow-actions.';
   // A 401: this browser's sign-in (or, through the relay, its pairing) is gone.
   function unauthorized() { if (!T.remote) token.set(null); signin(true); }
+  // dibs open puts a one-time code in the address, after the #: used at once and wiped from it.
+  const fromOpen = /^#code=([A-Z0-9-]{4,30})$/i.exec(location.hash)?.[1];
+  if (fromOpen) history.replaceState(null, '', location.pathname);
   let data = null, brief = null, shown = FEED_STEP, timer = 0, boardLoading = false;
   // Through the relay the board takes a second or so to come (the encrypted session to the Mac,
   // then the Mac's answer): until it does, the app shows and says what it's waiting on (note).
@@ -3787,6 +3790,12 @@
     const v = $('views');
     v.classList.toggle('more-right', v.scrollLeft + v.clientWidth < v.scrollWidth - 4);
     v.classList.toggle('more-left', v.scrollLeft > 4);
+  }
+  if (fromOpen && !T.remote && !token.get()) {
+    try {
+      const r = await T.fetchApi('POST', '/api/login', { code: fromOpen });
+      if (r.status === 200) token.set(r.json.token);
+    } catch {}
   }
   drawMore();
   $('views').addEventListener('scroll', edges, { passive: true });

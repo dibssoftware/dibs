@@ -145,7 +145,7 @@ test('disk under the floor and a service that is down are urgent, each with what
   assert.equal(svc.level, 'urgent');
   assert.match(svc.title, /throttle service isn't running \(it last exited with code 78\)/);
   assert.equal(svc.fix, 'Start it again. Why it stopped is in ~/.dibs/throttle.log.');
-  assert.equal(svc.run, 'dibs service install throttle');
+  assert.equal(svc.run, 'dibs on');
 });
 
 test("only failures the person cares about are loud: a deploy, a job they wait on, 3 in a row, a lost job; a pass closes them", t => {

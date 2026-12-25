@@ -1,32 +1,38 @@
-// dibs connect: one front door for everything that connects to dibs on this Mac. With no
-// arguments it explains the choices (and on a terminal, asks which); each choice runs the flow
-// that already exists for it. dibs pair stays as it was, an alias for the code flows.
+// dibs connect: the one way to connect anything to dibs on this computer. At a terminal it asks what,
+// and what that may do; each answer has a flag for scripts and for the apps. It starts whatever part of
+// dibs the connection needs (src/on.mjs), so nobody has to know what a relay, a coordinator or a worker
+// is. dibs connect <code> is the other computer's half.
 import readline from 'node:readline';
 import { die } from './util.mjs';
+import { start } from './on.mjs';
+import { isCode } from './trust.mjs';
 
-const CHOICES = [
-  ['browser', 'this browser', 'see this Mac at http://127.0.0.1:7421', 'dibs connect --browser'],
-  ['phone', 'a phone or another browser', 'see this Mac from it, anywhere', 'dibs connect --phone [--allow-actions | --allow-talk [--no-actions]] [--for <person>]'],
-  ['account', 'your dibs account', 'see all your Macs in any browser you sign in with. Run it once on each Mac', 'dibs connect --account [--allow-actions]'],
-  ['mcp', 'another Claude account', 'ask that Claude what your agents are doing', 'dibs connect --mcp [--allow-actions]'],
-  ['machine', 'another machine', 'share work: agents on either one can run jobs on the other', 'dibs connect --machine [--name <name>]'],
+// [what they'd say, what it does, the flag that does it, the parts it needs]
+const PHONE = [
+  ['Answer and message your agents', 'Face ID each time. It can\'t touch jobs or settings', ['--phone', '--allow-talk', '--no-actions']],
+  ['That, and stop, pause or reorder jobs', 'no Face ID for those, so anyone holding it unlocked can', ['--phone', '--allow-talk']],
+  ['Only look', '', ['--phone']],
 ];
-// What each flag lets the other end do, said wherever a person picks one.
-const ALLOWS = `What it can do from there:
+const COMPUTER = [
+  ['See both in one place', 'sign in to dibs in your browser, and every computer you add shows up there', ['--account']],
+  ['Run each other\'s jobs', 'agents on one can use the other. Only for computers you own', ['--machine']],
+];
+const CHOICES = [
+  ['A phone', 'see and answer your agents from anywhere', PHONE],
+  ['Another computer', 'see them all in one place, or let them share work', COMPUTER],
+  ['Another Claude account', 'ask that Claude what your agents are doing', ['--mcp']],
+];
+// Said by the menu when nobody's there to answer it, for agents and scripts.
+const FLAGS = `dibs connect --phone [--allow-talk [--no-actions] | --allow-actions] [--for <person>]   a phone, or any browser
   no flag           look, and nothing else
   --allow-actions   also pause, resume, stop and reorder jobs, and change settings such as your hours. No Face ID
   --allow-talk      all of that, and message your agents or answer their questions as you, with Face ID each time (phones only)
-  --allow-talk --no-actions   message and answer with Face ID, and nothing else`;
-
-export function menu() {
-  console.log('Connect something to dibs on this Mac:\n');
-  CHOICES.forEach(([, what, why, cmd], i) => console.log(`  ${i + 1}  ${what.padEnd(27)} ${why}\n     ${cmd}\n`));
-  console.log(`${ALLOWS}\n`);
-  console.log('A dibs account shows you each Mac. It doesn\'t join them together: for that, pick 5.\n');
-  console.log('dibs connect --list shows everything connected, dibs connect --remove <id> disconnects one,');
-  console.log('dibs connect --no-actions <id> stops one from changing jobs and settings, without pairing it again,');
-  console.log('and dibs connect --approve <code> lets a new browser of your account in.');
-}
+  --allow-talk --no-actions   message and answer with Face ID, and nothing else
+dibs connect --account [--allow-actions]   see all your computers in any browser you sign in with. Run it on each one
+dibs connect --machine [--name <name>]     another computer that shares work with this one. On that one: dibs connect <code>
+dibs connect --mcp [--allow-actions]       another Claude account
+dibs connect --list                        what's connected. --remove <id> disconnects it, --no-actions <id> stops it changing jobs`;
+export const menu = () => console.log(FLAGS);
 
 const clockOf = t => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 
@@ -45,35 +51,51 @@ export async function accountsJson() {
   };
 }
 
+// The first computer of a group keeps its list: that part up, and answering, before it's asked for a code.
+async function group() {
+  const { remoteConf } = await import('./remote.mjs');
+  if (remoteConf(() => null) || !await start(['web', 'guard', 'serve', 'worker'])) return;
+  for (let i = 0; i < 40 && !remoteConf(() => null); i++) await new Promise(r => setTimeout(r, 250));
+}
+
 export async function connect(args) {
   const [first, ...rest] = args;
   const web = () => import('./web.mjs');
   const relay = () => import('./relay.mjs');
   const flags = rest.filter(a => a.startsWith('--'));
   if (!first) {
-    menu();
-    if (!process.stdin.isTTY || !process.stdout.isTTY) return;
-    const a = await ask('\nWhich one? (1-5, or Enter to stop) ');
-    const pick = CHOICES[Number(a) - 1];
-    if (!pick) return;
-    console.log('');
-    return connect([`--${pick[0]}`]);
+    if (!process.stdin.isTTY || !process.stdout.isTTY) return menu();
+    let list = CHOICES, said = 'What do you want to connect?';
+    for (;;) {
+      console.log(`${said}\n`);
+      list.forEach(([what, why], i) => console.log(`  ${i + 1}  ${what}${why ? `\n     ${why}` : ''}`));
+      const pick = list[Number(await ask('\nType a number, or press Enter to stop: ')) - 1];
+      if (!pick) return;
+      console.log('');
+      if (typeof pick[2][0] === 'string') return connect(pick[2]);
+      list = pick[2];
+      said = list === PHONE ? 'What may the phone do?' : 'What for?';
+    }
   }
+  // The other computer's half: the code dibs connect showed there.
+  if (isCode(first)) return (await import('./remote.mjs')).join({ res: [first], name: rest[rest.indexOf('--name') + 1] && rest.includes('--name') ? rest[rest.indexOf('--name') + 1] : undefined, at: rest.includes('--at') ? rest[rest.indexOf('--at') + 1] : undefined });
   if (first === '--browser') return (await web()).pair([]);
-  if (first === '--phone') return (await web()).pair(['--remote', ...rest]);
+  if (first === '--phone') { await start(['web', 'guard', 'relay']); return (await web()).pair(['--remote', ...rest]); }
   if (first === '--account') {
     // An account's browsers all share one device key, and a talking key belongs to one phone.
     if (rest.includes('--allow-talk')) die('an account can\'t talk: its browsers share one key, and talking needs a Face ID key on one phone. Pair that phone with dibs connect --phone --allow-talk');
     if (rest.some(a => a !== '--allow-actions')) die('dibs connect --account [--allow-actions]');
+    await start(['web', 'guard', 'relay']);
     return (await relay()).pairAccount({ act: rest.includes('--allow-actions') });
   }
   if (first === '--mcp') {
     const r = await relay();
     if (!r.load().mcp) await r.relay(['mcp', 'on']);
+    await start(['web', 'guard', 'relay']);
     console.log('');
     return (await web()).pair(flags);
   }
-  if (first === '--machine') return (await web()).pair(['--machine', ...rest]);
+  if (first === '--machine') { await group(); return (await web()).pair(['--machine', ...rest]); }
   if (first === '--list') return (await web()).pair(['--list']);
   if (first === '--remove') {
     const which = rest[0] || die('remove which? dibs connect --list shows them, or --remove all');
@@ -120,5 +142,5 @@ export async function connect(args) {
     console.log(`Approved ${hit.label}. Now type this code into that browser:\n\n    ${hit.confirm.replace(/(\d{3})(\d{3})/, '$1 $2')}\n`);
     return console.log('It opens your account\'s key only with this code, so a key that didn\'t come from this Mac is never used.');
   }
-  die(`unknown ${first}. dibs connect, or: ${CHOICES.map(c => `--${c[0]}`).join(', ')}, --list, --remove <id>, --no-actions <id>, --accounts, --approve <code>, --refuse <id>`);
+  die(`unknown ${first}. dibs connect asks what you want to connect, or: --phone, --account, --machine, --mcp, --list, --remove <id>, --no-actions <id>, --accounts, --approve <code>, --refuse <id>. A code from another computer goes as it is: dibs connect ABCD-EFGH`);
 }

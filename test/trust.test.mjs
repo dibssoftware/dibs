@@ -111,7 +111,7 @@ describe('a group where each machine joined with its own token', () => {
   before(async () => { g = await group(s, { invite: true, files: PROJECT }); });
 
   test('a machine invited but not joined shows as such; a bad name is refused', () => {
-    assert.match(sync(g.h0, ['invite', 'delta'], PERSON).out, /dibs service install worker/);
+    assert.match(sync(g.h0, ['invite', 'delta'], PERSON).out, /dibs join \S+ \S+ --name delta/);
     assert.match(sync(g.h0, ['machines']).out, /delta\s+invited \d+s ago, hasn't joined yet/);
     const bad = sync(g.h0, ['invite', 'bad name!'], PERSON);
     assert.equal(bad.code, 2);

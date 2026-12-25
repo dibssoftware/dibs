@@ -69,7 +69,7 @@
     unpaired: 'The Mac says this browser isn\'t paired (or was signed out). Run dibs pair --remote for a new link.',
     impostor: 'Something between this browser and your Mac failed a security check, so the connection was dropped. Nothing was sent.',
     tampered: 'Something between this browser and your Mac failed a security check, so the connection was dropped.',
-    offline: 'Your Mac isn\'t connected to the relay. Is dibs relay running? (dibs service status)',
+    offline: 'Your Mac is asleep, offline, or dibs is off on it. To turn it on there: dibs on',
     timeout: 'Your Mac took too long to answer. Trying again.',
   };
   const shown = e => SHOWN[e?.code] || 'Connecting to your Mac.';
@@ -423,7 +423,7 @@
       set(link ? 'pairing' : 'connecting');
       const chan = socketChan(wsUrl(link ? link.mid : rec.mid), WS, upNow => {
         macUp = upNow;
-        if (!upNow) set('offline', 'your Mac isn\'t connected to the relay. Is dibs relay running? (dibs service status)');
+        if (!upNow) set('offline', 'your Mac is asleep, offline, or dibs is off on it. To turn it on there: dibs on');
       }, link ? { t: 'pair', ticket: await pairTicket(link) } : { t: 'hello', rt: rec.rt });
       const timer = setTimeout(() => chan.close('the Mac took too long to answer'), HANDSHAKE_TIME);
       try {
@@ -452,7 +452,7 @@
         else if (e.code === 'impostor') set('error', 'something between this browser and your Mac failed a security check, so the connection was dropped. Nothing was sent.');
         // A bad frame from the Mac's side comes after the first call went out, sealed for that Mac alone.
         else if (e.code === 'tampered') set('error', 'something between this browser and your Mac failed a security check, so the connection was dropped.');
-        else if (macUp === false) set('offline', 'your Mac isn\'t connected to the relay. Is dibs relay running? (dibs service status)');
+        else if (macUp === false) set('offline', 'your Mac is asleep, offline, or dibs is off on it. To turn it on there: dibs on');
         else set('connecting', shown(e));
       }
     }

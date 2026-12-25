@@ -29,7 +29,7 @@ test('a code from dibs pair --machine joins a new machine in one step; it takes 
   const c = await coordinator(t);
   const made = sync(c.h0, ['pair', '--machine']);
   assert.match(made.out, /^[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}\n/);
-  assert.match(made.out, /dibs join [0-9A-Z]{4}-[0-9A-Z]{4}\n/);
+  assert.match(made.out, /dibs connect [0-9A-Z]{4}-[0-9A-Z]{4}\n/);
   const { code } = c.code();
   const hn = tmp(t, 'newbox');
   const j = sync(hn, ['join', code.toLowerCase(), '--at', `127.0.0.1:${c.p}`, '--name', 'newbox']);

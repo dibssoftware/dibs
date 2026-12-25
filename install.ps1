@@ -150,16 +150,10 @@ function Install-Dibs {
     Write-Output "  [Environment]::SetEnvironmentVariable('Path', `"$binDir;`" + [Environment]::GetEnvironmentVariable('Path', 'User'), 'User')"
     Write-Output ''
   }
-  Write-Output 'Next:'
-  Write-Output '  dibs                                      the board (empty until an agent runs something)'
-  Write-Output '  dibs run test -m "login tests after the fix" -- npm test   take a turn on the test runner'
+  Write-Output 'Turn it on. From this terminal, not from inside an agent:'
+  Write-Output '  dibs on'
   Write-Output ''
-  Write-Output 'So agents can''t skip the line, add the guard hook. From this terminal (not from inside an agent):'
-  Write-Output '  dibs guard install'
-  Write-Output 'or as a Claude Code plugin, in a session:'
-  Write-Output '  /plugin marketplace add dibssoftware/dibs'
-  Write-Output '  /plugin install dibs@dibs'
-  Write-Output 'Then tell your agents about dibs (see the README''s "Tell your agents" section).'
+  Write-Output 'Then: dibs (what needs you), dibs open (your page), dibs connect (your phone or another computer).'
 }
 
 try { Install-Dibs } catch {

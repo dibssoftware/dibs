@@ -218,6 +218,14 @@ function check(t, kind, remote = false) {
 }
 
 // dibs pair [--remote | --machine | --list | --revoke <id|machine|all>]
+// A one-time code that signs the page or an MCP client in, as the person reads it ("ABCD-EFGH").
+export function newCode({ long = false, act = false, cmd = false } = {}) {
+  let code = '';
+  for (let i = 0; i < (long ? LONG_CODE_LEN : CODE_LEN); i++) code += CODE_CHARS[crypto.randomInt(CODE_CHARS.length)];
+  locked(w => { w.codes.push({ hash: sha(code), exp: now() + CODE_LIFE, ...(long && { long: true, ih: indexHash(code) }), ...(act && { act: true }), ...(cmd && { cmd: true }) }); });
+  return code.match(/.{4}/g).join('-');
+}
+
 export async function pair(args) {
   if (args[0] === '--machine' || args[0] === 'machine') return (await import('./admin.mjs')).pairMachine(args.slice(1));
   if (args[0] === '--remote' || args[0] === 'remote') {
@@ -278,11 +286,8 @@ export async function pair(args) {
   const cmd = args.includes('--allow-commands');
   const act = cmd || args.includes('--allow-actions');
   const long = (await import('./relay.mjs')).load().mcp;
-  let code = '';
-  for (let i = 0; i < (long ? LONG_CODE_LEN : CODE_LEN); i++) code += CODE_CHARS[crypto.randomInt(CODE_CHARS.length)];
-  locked(w => { w.codes.push({ hash: sha(code), exp: now() + CODE_LIFE, ...(long && { long: true, ih: indexHash(code) }), ...(act && { act: true }), ...(cmd && { cmd: true }) }); });
+  const shown = newCode({ long, act, cmd });
   if (act) logChange('pair', { actions: true, ...(cmd && { commands: true }) });
-  const shown = code.match(/.{4}/g).join('-');
   console.log(`${shown}\n\nOne use, good for ${CODE_LIFE / MIN} minutes. Type it on the dibs page (dibs web prints where), or where an MCP client asks for it${long ? ', here or at https://mcp.dibs.cc' : ''}.`);
   if (cmd) console.log('An MCP client signed in with it here, at http://127.0.0.1:7421/mcp, can also queue commands to run on this Mac (queue_run), as dibs later would. Through mcp.dibs.cc it never can.');
   console.log(act ? 'An MCP client signed in with it can act: post progress, answer questions, message agents, hold and release, boost, pause, resume and stop jobs, each under its own name. Revoke it with dibs pair --revoke if you stop trusting it.'

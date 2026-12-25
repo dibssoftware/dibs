@@ -382,7 +382,7 @@ export function detect({ s, cfg, hist, m, t, st, users }) {
     if (!h.running)
       out.push({ id: `service:${k}`, cause: 'dibs', level: 'urgent',
         title: `dibs's ${k} service isn't running${h.exit ? ` (it last exited with code ${h.exit})` : ''}: ${h.what}`,
-        fix: `Start it again. Why it stopped is in ~/.dibs/${logName(k)}.`, run: `dibs service install ${k}` });
+        fix: `Start it again. Why it stopped is in ~/.dibs/${logName(k)}.`, run: 'dibs on' });
   for (const k of new Set((st.restarts || []).map(r => r.k))) {
     const rs = st.restarts.filter(r => r.k === k);
     const last = rs[rs.length - 1];

@@ -67,8 +67,9 @@ Step in (each job on the board has a number)
   dibs halt --for 10m -m "why" start nothing new for a while
 
 Set up
-  dibs connect                 see this machine from your phone or a browser, or share work with another one
-  dibs guard install           make your agents use dibs without being told
+  dibs on                      turn dibs on; dibs off turns it off
+  dibs open                    your page, in your browser
+  dibs connect                 connect a phone or another computer
   dibs pace quiet|normal|max   how hard dibs works this machine
 
 More about any command: dibs stop --help. Looking for something: dibs help phone.
@@ -133,7 +134,8 @@ Look around
 Set up
   dibs pace quiet|normal|max                 how hard dibs drives this machine
   dibs guard install [--for tool]            make agents use dibs when they forget: Claude Code, or codex, gemini, cursor, opencode
-  dibs connect                               see this machine from a phone or browser, or share work with another one: it asks which
+  dibs on | off | open                       turn it on (it starts at login), turn it off, see your page
+  dibs connect                               a phone or another computer: it asks which, and what it may do
   dibs init                                  point your agents' instruction files at dibs.md (install does it)
   dibs machines                              other machines in the group`;
 
@@ -360,8 +362,12 @@ progress (post as often as you commit)
 the person's page and MCP server
   dibs web [--port 7421] [--bind <address>] every agent's jobs, tasks and posts at http://127.0.0.1:7421, and the same as
                                            MCP tools at /mcp (read-only unless signed in with --allow-actions). dibs service install web keeps it up
-  dibs connect                             connect a browser, a phone, your dibs account, another Claude's MCP or another
-                                           machine: it explains each, and on a terminal asks which
+  dibs on | dibs off                       turn dibs on: it starts what it needs, now and at login, and your agents take
+                                           turns without being told. off stops all of it and keeps what it knew
+  dibs open                                your page in your browser, signed in: what needs you, and how your agents are doing
+  dibs connect                             connect a phone, another computer or another Claude account. At a terminal it asks
+                                           which, and what that may do, and starts whatever the connection needs
+  dibs connect <code>                      on the other computer: the code dibs connect showed on the first
   dibs connect --account [--allow-actions]   see all your Macs in any browser you sign in with: run it once on each Mac. It
                                            doesn't join the Macs together; dibs connect --machine does
   dibs connect --list | --remove <id>      everything connected to this Mac; disconnect one
@@ -656,7 +662,7 @@ const ALIASES = { done: 'release', renew: 'hold', news: 'changes', cool: 'thrott
 const VERBS = new Set(['run', 'hold', 'release', 'when', 'why', 'mine', 'who', 'yield', 'ask', 'requests', 'port', 'throttle', 'changes', 'status', 'help',
   'machines', 'serve', 'join', 'leave', 'worker', 'service', 'invite', 'kick', 'limit', 'guard', 'sims', 'pace', 'setup', 'history', 'stats',
   'jobs', 'question', 'questions', 'answer', 'hours', 'say', 'tell', 'threads', 'listen', 'boost', 'pause', 'resume', 'stop', 'cap', 'later',
-  'progress', 'web', 'pair', 'relay', 'connect', 'alerts', 'init', 'halt', 'handoff', 'council', 'recap', 'decide', 'decisions', 'trail', 'rules', 'attention', 'work', 'secret', 'people', 'project', 'spend', 'review', 'disk', 'env', 'agents', 'poll', 'pending', 'brief', 'doctor', 'doors']);
+  'progress', 'web', 'pair', 'relay', 'connect', 'alerts', 'init', 'halt', 'handoff', 'council', 'recap', 'decide', 'decisions', 'trail', 'rules', 'attention', 'work', 'secret', 'people', 'project', 'spend', 'review', 'disk', 'env', 'agents', 'poll', 'pending', 'brief', 'on', 'off', 'open', 'doctor', 'doors']);
 
 // A job sent from another machine ends when the worker that started it does,
 // even if the worker was killed outright and couldn't say so.
@@ -837,6 +843,9 @@ async function main() {
     case 'tell': return tell(rest);
     case 'poll': return poll(rest);
     case 'pending': return pending(rest);
+    case 'on': return (await lazy('on')).on(rest);
+    case 'off': return (await lazy('on')).off(rest);
+    case 'open': return (await lazy('on')).open(rest);
     case 'brief': return (await lazy('brief')).brief(rest);
     case 'halt': return (await lazy('halt')).halt(rest);
     case 'handoff': return (await lazy('handoffs')).handoff(rest);
