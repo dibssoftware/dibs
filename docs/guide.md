@@ -37,7 +37,7 @@ Changed your mind? `dibs connect --list` shows what's connected. `dibs connect -
 
 Install dibs and run `dibs on` on each. Then run `dibs connect`, pick **Another computer**, and say what for:
 
-**See both in one place.** Sign in at [app.dibs.cc/account](https://app.dibs.cc/account), then open the link `dibs connect` shows in that same browser. Do this on every computer you want to see. It only lets you look.
+**See both in one place.** Sign in at [app.dibs.cc/account](https://app.dibs.cc/account), then open the link `dibs connect` shows in that same browser. Do this on every computer you want to see. The first screen then has the agents from all of them in one list, and says which computer each is on. It only lets you look.
 
 **Run each other's jobs.** dibs shows a code. On the other computer, run `dibs connect <code>`. Agents on either one can then use both. Only do this with computers you own, because each can run commands on the other. They have to reach each other over [Tailscale](https://tailscale.com); the same Wi-Fi isn't enough.
 

@@ -492,6 +492,75 @@ test('words the relay could write never reach the page: forged error codes and c
   for (const x of states) assert.doesNotMatch(`${x.detail}`, /evil|expired/i);
 });
 
+// A browser paired with several Macs: `macs` says how each answers at the relay. "live" is this
+// test's own Mac, "asleep" isn't connected, "refused" is one the relay says it isn't paired with.
+function relayOf(macs) {
+  const opened = [];
+  class WS {
+    constructor(url) {
+      this.mid = url.split('/').pop();
+      this.readyState = 1;
+      opened.push(this.mid);
+      setTimeout(() => this.start(macs[this.mid]), 2);
+    }
+    start(how) {
+      this.onopen?.();
+      const say = m => this.onmessage?.({ data: JSON.stringify(m) });
+      if (how === 'refused') { say({ t: 'refused', why: 'unpaired' }); return this.onclose?.({}); }
+      say({ t: 'mac', up: how === 'live' });
+      if (how !== 'live') return;
+      this.w = wire();
+      (async () => { try { for (;;) { const b = await this.w.chan.recv(); this.onmessage?.({ data: b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) }); } } catch {} })();
+    }
+    send(b) { if (typeof b !== 'string') this.w?.chan.send(b); }
+    close() { this.w?.chan.close('closed'); this.onclose?.({}); }
+  }
+  return { WS, opened };
+}
+const otherMac = (rec, o) => ({ ...rec, mid: crypto.randomBytes(16).toString('base64url'), ...o });
+
+test('a browser signed in to two Macs reaches both, each over its own connection, and one asleep holds up nothing', async () => {
+  const { rec, store } = await paired();
+  const laptop = otherMac(rec, { name: 'Laptop', account: true, paired: rec.paired + 1000 });
+  await store.put(laptop);
+  const { WS, opened } = relayOf({ [rec.mid]: 'live', [laptop.mid]: 'asleep' });
+  const t = B.remote({ store, WS, base: { protocol: 'https:', host: 'app.dibs.cc', search: `?m=${rec.mid}` } });
+  assert.equal((await t.here()).mid, rec.mid);
+  const [other, ...more] = await t.others();
+  assert.deepEqual([other.mid, other.name, more.length], [laptop.mid, 'Laptop', 0]);
+  const asked = other.t.fetchApi('GET', '/api/brief').catch(e => e);
+  assert.equal((await t.fetchApi('GET', '/api/brief')).json.echo, '/api/brief');
+  await until(() => other.t.state.state === 'offline');
+  assert.deepEqual([...opened].sort(), [rec.mid, laptop.mid].sort());
+  // Asked again, it's the same connection: a page that polls opens no more of them.
+  assert.equal((await t.others())[0].t, other.t);
+  // Signing this browser out lets go of both.
+  await t.forget();
+  assert.deepEqual(await t.others(), []);
+  assert.equal(await t.here(), null);
+  t.close();
+  void asked;
+});
+
+test('a Mac that signed this browser out doesn\'t take the others with it: the page opens on the next one, and keeps the keys', async () => {
+  const { rec, store } = await paired();
+  const gone = otherMac(rec, { paired: rec.paired + 1000 });
+  await store.put(gone);
+  const { WS, opened } = relayOf({ [rec.mid]: 'live', [gone.mid]: 'refused' });
+  const t = B.remote({ store, WS, base: { protocol: 'https:', host: 'app.dibs.cc' } });
+  assert.equal((await t.fetchApi('GET', '/api/brief')).status, 200);
+  assert.deepEqual(opened, [gone.mid, rec.mid]);
+  assert.equal((await t.here()).mid, rec.mid);
+  assert.deepEqual(await t.others(), []);
+  assert.equal((await store.all()).length, 2);
+  t.close();
+  // Refused by every Mac, it asks to be paired.
+  const none = relayOf({ [rec.mid]: 'refused', [gone.mid]: 'refused' });
+  const u = B.remote({ store, WS: none.WS, base: { protocol: 'https:', host: 'app.dibs.cc' } });
+  await assert.rejects(u.fetchApi('GET', '/api/brief'), { code: 'unpaired' });
+  assert.equal(u.state.state, 'unpaired');
+});
+
 test('a revoked device that could act is refused, open session and new one alike', async () => {
   const { rec } = await paired(memStore(), { act: true });
   const w = wire();

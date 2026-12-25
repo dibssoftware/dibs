@@ -398,8 +398,8 @@
 
   // The remote transport: pairs if the page opened with a link, then keeps one
   // session up, reconnecting with backoff and fresh keys each time.
-  // creds: navigator.credentials, for the talking key.
-  function remote({ store = idbStore(), WS = root.WebSocket, base = root.location, link = null, creds = root.navigator?.credentials } = {}) {
+  // creds: navigator.credentials, for the talking key. only: the one Mac this connection is for (others()).
+  function remote({ store = idbStore(), WS = root.WebSocket, base = root.location, link = null, creds = root.navigator?.credentials, only = null } = {}) {
     const listeners = new Set();
     // 'starting' until the pairing records are read: then 'unpaired', or 'connecting' to a Mac.
     let state = { state: 'starting', detail: '' };
@@ -411,13 +411,35 @@
     const talkChoice = () => new Promise(resolve => { talkAnswer = resolve; set('talk-setup'); });
     const wsUrl = mid => `${base.protocol === 'https:' ? 'wss' : 'ws'}://${base.host}/ws/b/${mid}`;
 
+    // Every Mac this browser can reach, the one the page is about first: ?m=<machine id> picks it,
+    // else the one paired last. A record from before relay tokens can't get in: it pairs again.
+    async function reachable() {
+      const usable = (await store.all()).filter(r => unb64u(r.rt, 32));
+      if (only) return usable.filter(r => r.mid === only);
+      const want = new URLSearchParams(base.search || '').get('m');
+      return usable.sort((a, b) => signedOut.has(a.mid) - signedOut.has(b.mid) || (b.mid === want) - (a.mid === want) || b.paired - a.paired);
+    }
+    // Macs that turned this browser away since the page opened. Their keys stay (the relay could have
+    // said it), but another Mac's page isn't held up by them.
+    const signedOut = new Set();
+    // The person's other Macs, each over a connection of its own with its own keys, so Home can show
+    // them all at once and an answer goes to the Mac that asked.
+    const peers = new Map();
+    async function others() {
+      const [, ...rest] = (await reachable()).filter(r => !signedOut.has(r.mid));
+      for (const mid of [...peers.keys()]) if (!rest.some(r => r.mid === mid)) { peers.get(mid).t.close(); peers.delete(mid); }
+      for (const r of rest) if (!peers.has(r.mid)) peers.set(r.mid, { mid: r.mid, name: r.account ? r.name : null, t: remote({ store, WS, base, creds, only: r.mid }) });
+      return [...peers.values()].filter(p => p.t.state.state !== 'unpaired');
+    }
+    // The Mac the page is about: its id, and the name the account knows it by.
+    async function here() {
+      const [r] = await reachable();
+      return r ? { mid: r.mid, name: r.account ? r.name : null } : null;
+    }
+
     // One attempt: wait for the Mac, pair if there's a link, run the handshake.
     async function connect() {
-      // A record from before relay tokens can't get in: it pairs again.
-      // ?m=<machine id> picks one Mac when this browser reaches several (a dibs account's).
-      const want = new URLSearchParams(base.search || '').get('m');
-      const usable = (await store.all()).filter(r => unb64u(r.rt, 32));
-      const rec = link ? null : (usable.find(r => r.mid === want) || usable.sort((a, b) => b.paired - a.paired)[0]);
+      const rec = link ? null : (await reachable())[0];
       if (!link && !rec) { set('unpaired'); throw fail('unpaired', 'this browser isn\'t paired with a Mac'); }
       if (link?.talk && link.talkKey === undefined) link.talkKey = await talkChoice();
       set(link ? 'pairing' : 'connecting');
@@ -438,6 +460,10 @@
           e => { if (session === s) session = null; failed(e); });
         return s;
       } catch (e) {
+        if (rec && e.code === 'unpaired' && !only) {
+          signedOut.add(rec.mid);
+          if ((await reachable()).some(r => !signedOut.has(r.mid))) { clearTimeout(timer); chan.close(e.message); return connect(); }
+        }
         failed(e);
         throw e;
       }
@@ -507,7 +533,10 @@
         connecting = null;
         return ensure();
       },
-      forget: async () => { for (const r of await store.all()) await store.remove(r.mid); session?.close(); session = null; set('unpaired'); },
+      others,
+      here,
+      close() { session?.close(); session = null; },
+      forget: async () => { for (const r of await store.all()) await store.remove(r.mid); for (const p of peers.values()) p.t.close(); peers.clear(); session?.close(); session = null; set('unpaired'); },
     };
   }
 

@@ -348,6 +348,7 @@ test('--help after any command prints that command, and dibs help finds commands
   assert.match(dibs(h, ['run', '--help']).out, /^  dibs run <res>/);
   assert.match(dibs(h, ['run', 'test', '-h']).out, /^  dibs run <res>/);
   for (const w of [['connect', '--help'], ['help', 'phone'], ['help', 'account']]) assert.match(dibs(h, w).out, /--allow-talk\s+all of that[\s\S]*with Face ID each time/, w.join(' '));
+  assert.match(dibs(h, ['help', 'board']).out, /^  dibs board /);
   assert.match(dibs(h, ['help', 'simulator']).out, /^Commands that mention "simulator":/);
   assert.match(dibs(h, ['help', 'conect']).err, /Did you mean dibs help connect\?/);
   // The wrapped command's own --help is its own.

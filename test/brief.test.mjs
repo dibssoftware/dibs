@@ -170,11 +170,11 @@ test('only what nobody else can do needs the person: not a hundred failed runs, 
   assert.deepEqual(kinds({ alerts: [{ ...disk, resolvedAt: T - 90 * MIN }], disk: 7 * GB }), []);
   assert.deepEqual(kinds({ alerts: [{ id: 'service:web', cause: 'dibs', level: 'urgent', title: 'dibs web keeps stopping', since: T, resolvedAt: null }], halt: { by: 'you', until: T + MIN } }), ['halt', 'dibs']);
 
-  const pending = [{ type: 'question', id: 'q4', questionId: 4, who: 'web', at: T, text: 'Delete the old table?', options: ['Yes', 'No'], recommend: 'No' }];
+  const pending = [{ type: 'question', id: 'q4', questionId: 4, who: 'web', at: T, text: 'Delete the old table?', options: ['Yes', 'No'], recommend: 'No', oneWay: true }, { type: 'question', id: 'q5', questionId: 5, who: 'web', at: T, text: 'Tabs or spaces?', options: ['Tabs', 'Spaces'], recommend: 'Tabs', oneWay: false }];
   const ship = { all: [{ text: 'Can I ship?' }, { text: 'Today?' }], n: 3, at: T - 60 * MIN };
   const said = a => (a.to === 'web' ? { ask: ship } : a.to === 'api' ? { ask: { all: [{ text: 'Still want this?' }], n: 1, at: T - 72 * 60 * MIN } } : {});
   const b = briefOf({ t: T, agents: [agent('web'), agent('api')], pending, said });
-  assert.deepEqual(b.needs.map(n => [n.kind, n.who, n.text || n.all, n.more, n.hears]), [['question', 'web', 'Delete the old table?', undefined, undefined], ['ask', 'web', ship.all, 1, true]], 'a question from three days ago has been overtaken');
+  assert.deepEqual(b.needs.map(n => [n.kind, n.who, n.text || n.all, n.more, n.hears]), [['question', 'web', 'Delete the old table?', undefined, undefined], ['ask', 'web', ship.all, 1, true]], 'a question from three days ago has been overtaken, and one an agent can take back is its own to settle');
   assert.equal(b.needs[0].questionId, 4);
   // Answered from the page, which sends it a message, or gone quiet where a message wouldn't reach it.
   assert.deepEqual(briefOf({ t: T, agents: [agent('web', { _heard: T - 10 * MIN })], said }).needs, []);

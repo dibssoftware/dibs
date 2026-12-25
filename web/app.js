@@ -236,11 +236,12 @@
     return r.json;
   }
   // Every change goes through here: the server runs the CLI as you, and says what it did.
-  async function post(path, body, key) {
+  // on: the other computer it's for, on a Home that shows several.
+  async function post(path, body, key, on = null) {
     if (key) { busy.add(key); renderView(); }
     try {
-      const r = await T.fetchApi('POST', path, body || {});
-      if (r.status === 401) { unauthorized(); return null; }
+      const r = await (on ? others.get(on).t : T).fetchApi('POST', path, body || {});
+      if (r.status === 401 && !on) { unauthorized(); return null; }
       const j = r.json || {};
       if (r.status !== 200) { toast(j.error || `That didn't work (${r.status}).`, true); return { error: j.error || '', status: r.status }; }
       if (j.said) toast(j.said.split('\n').filter(Boolean).slice(-1)[0]);
@@ -276,6 +277,7 @@
     boardLoading = true;
     try {
       if (!signedIn()) return signin(true);
+      if (view === 'home') loadOthers();
       if (view === 'home' && await loadHome()) return;
       // The posts come apart from the board (src/web.mjs), for the Progress view alone; a Mac from
       // before that ignores ?posts=0 and sends them in the board, as it always did.
@@ -303,10 +305,31 @@
   }
   function drawHead() {
     const e = $('eyebrow');
-    const text = note ? note.text
-      : said() ? `${new Date(nowAt()).toLocaleDateString([], { weekday: 'long' })}, ${clock(nowAt())}  ·  ${said().computer || said().name || 'this Mac'}` : '';
-    e.textContent = text;
-    e.classList.toggle('busy', !!note?.wait);
+    const all = view === 'home' && others.size ? everywhere() : null;
+    const at = t => `${new Date(t).toLocaleDateString([], { weekday: 'long' })}, ${clock(t)}  ·  `;
+    // Home shows every computer that answers, and says in the list which one doesn't.
+    const text = all ? `${at(all.now)}${all.computers.join(' and ')}` : note ? note.text
+      : said() ? `${at(nowAt())}${others.size ? '' : said().computer || said().name || 'this Mac'}` : '';
+    // Set only when it changes: the list of computers beside it stays open under a finger.
+    if (e.firstChild?.nodeType !== Node.TEXT_NODE) e.prepend('');
+    if (e.firstChild.data !== text) e.firstChild.data = text;
+    e.classList.toggle('busy', !all && !!note?.wait);
+    // Every other view is one computer's: with several, its name there switches to another's.
+    const names = view === 'home' || !others.size || !here ? []
+      : [[here.mid, said()?.computer || said()?.name || here.name || 'This one'], ...[...others.values()].map(o => [o.mid, o.name || 'Another computer'])];
+    const sig = JSON.stringify([view, names]), was = $('where');
+    if ((was?.dataset.sig ?? '') !== (names.length ? sig : '')) {
+      was?.remove();
+      if (names.length) {
+        const s = el('select', 'where');
+        s.id = 'where';
+        s.dataset.sig = sig;
+        s.setAttribute('aria-label', 'Computer');
+        for (const [mid, name] of names) s.append(new Option(name, mid));
+        s.addEventListener('change', () => location.assign(`/?m=${encodeURIComponent(s.value)}#${view}`));
+        e.append(s);
+      }
+    }
     // Nothing to draw yet: the jobs list says it's coming.
     if (view === 'home') { if (!brief && !$('v-home').childElementCount) $('v-home').append(loading('Waiting for your computer')); return; }
     if (!data && note?.wait && !$('timeline').childElementCount) $('timeline').append(loading('Waiting for the board from your Mac'));
@@ -538,6 +561,60 @@
     return view === 'home';
   }
 
+  // ---- The person's other computers, on the same Home ----
+  // app.dibs.cc reaches every Mac on the account, each over its own encrypted connection
+  // (web/transport.js others()). One list, so nobody has to remember which Mac an agent is on.
+  const others = new Map();
+  let here = null, othersTimer = 0;
+  async function loadOthers() {
+    clearTimeout(othersTimer);
+    if (!T.others) return;
+    const list = await T.others().catch(() => []);
+    here = await T.here().catch(() => null);
+    for (const mid of [...others.keys()]) if (!list.some(x => x.mid === mid)) others.delete(mid);
+    for (const x of list) {
+      let o = others.get(x.mid);
+      if (!o) others.set(x.mid, o = { mid: x.mid, t: x.t, name: x.name, brief: null, off: null, asking: false });
+      if (o.asking) continue;
+      o.asking = true;
+      // Each answers in its own time: one that's asleep never holds up the rest, and says so at once.
+      o.t.fetchApi('GET', `/api/brief${away ? `?since=${away}` : ''}`)
+        .then(r => { if (r.status === 200) { o.brief = r.json; o.name = r.json.computer || o.name; } o.off = r.status === 200 ? null : r.status === 404 ? 'old' : 'away'; })
+        .catch(() => { o.off = 'away'; })
+        .finally(() => { o.asking = false; if (view === 'home') home(); });
+    }
+    if (list.length && !document.hidden) othersTimer = setTimeout(() => { if (view === 'home') loadOthers(); }, POLL);
+    if (view !== 'home') drawHead();
+  }
+  // What Home shows: this computer's list, and the others' put into it. on: which other computer a
+  // thing is on (none: this one). place: its name, only once there's more than one to tell apart.
+  function everywhere() {
+    // "Sam's Mac mini" is "Mac mini" to Sam, unless there are two of those.
+    const short = x => x.replace(/^\S+['\u2019]s (?=\S)/, '');
+    const full = [brief?.computer || here?.name, ...[...others.values()].map(o => o.name)].filter(Boolean);
+    const named = o => (!o.name ? 'One of your computers' : full.filter(x => short(x) === short(o.name)).length > 1 ? o.name : short(o.name));
+    const mine = { brief, name: brief?.computer || here?.name, off: T.state?.state === 'offline' ? 'away' : null };
+    const list = [mine, ...others.values()];
+    const all = list.filter(o => o.brief && (!o.off || !others.size));
+    if (!all.length) return null;
+    // Each computer's clock is its own, so its times are moved onto the first one's.
+    const now = all[0].brief.now;
+    const from = (o, xs) => xs.map(x => ({ ...x, ...(o.mid && { on: o.mid }), ...(others.size && { place: named(o) }),
+      ...(x.at && { at: x.at + now - o.brief.now }), ...(x.asked && { asked: x.asked + now - o.brief.now }) }));
+    const every = pick => all.flatMap(o => from(o, pick(o.brief)));
+    const latest = (x, y) => y.at - x.at;
+    return { now, since: all[0].brief.since, computers: all.map(named), off: others.size ? list.filter(o => o.off).map(o => ({ name: named(o), why: o.off })) : [],
+      needs: every(b => b.needs), threads: every(b => b.threads).sort(latest), strays: every(b => b.strays), finished: every(b => b.finished).sort(latest).slice(0, 4) };
+  }
+  const talksTo = x => (x.on ? others.get(x.on)?.brief?.canTalk === true : canTalk());
+  const actsOn = x => (x.on ? others.get(x.on)?.brief?.canAct === true : canAct());
+  // An agent's conversation, on the computer it's on.
+  function openThread(x, who) {
+    if (x.on) return location.assign(`/?m=${encodeURIComponent(x.on)}#messages/${encodeURIComponent(who)}`);
+    thread = who;
+    go('messages', who);
+  }
+
   const STATE = { working: 'Working', waiting: 'Waiting for its turn', stuck: 'Stuck', ready: 'Standing by', idle: 'Done for now' };
   // Minutes and hours in words: "5m" makes someone stop and read it as metres.
   function agoWords(ms) {
@@ -553,60 +630,60 @@
     for (const id of ['asks', 'hold']) $(id).hidden = true;
     $('mach-line').replaceChildren();
     drawHead();
-    if (!brief) { $('title').textContent = 'Home'; $('title').classList.remove('hot'); $('summary').replaceChildren(); return; }
-    const needs = brief.needs.filter(n => !gotIt.has(n.id));
+    const all = everywhere();
+    if (!all) { $('title').textContent = 'Home'; $('title').classList.remove('hot'); $('summary').replaceChildren(); return; }
+    const needs = all.needs.filter(n => !gotIt.has(n.id));
     setCount('c-home', needs.length, true);
     document.title = needs.length ? `dibs (${needs.length})` : 'dibs';
     // Drawn again only when something on it changed, so nothing moves under a finger or a cursor.
-    const sig = JSON.stringify([{ ...brief, now: Math.floor(brief.now / 6e4) }, [...unfolded], [...busy], needs.length]);
+    const sig = JSON.stringify([{ ...all, now: Math.floor(all.now / 6e4) }, [...unfolded], [...busy], needs.length]);
     if (sig === homeSig) return;
     homeSig = sig;
     $('title').textContent = needs.length ? `${plural(needs.length, 'thing')} need${needs.length === 1 ? 's' : ''} you` : 'Nothing needs you';
     $('title').classList.toggle('hot', needs.length > 0);
-    $('summary').textContent = homeLine();
+    $('summary').textContent = homeLine(all);
     const at = document.activeElement?.dataset?.k;
-    keep($('v-home'), () => $('v-home').replaceChildren(...homeParts(needs)));
+    keep($('v-home'), () => $('v-home').replaceChildren(...homeParts(all, needs)));
     if (at) $('v-home').querySelector(`[data-k="${CSS.escape(at)}"]`)?.focus({ preventScroll: true });
   }
 
-  function homeLine() {
-    const n = brief.threads.length, on = brief.threads.filter(x => x.state !== 'idle' && x.state !== 'ready').length;
-    if (!n && !brief.strays.length) return 'No agents are working. They show up here once they run something through dibs.';
+  function homeLine(all) {
+    const n = all.threads.length, on = all.threads.filter(x => x.state !== 'idle' && x.state !== 'ready').length;
+    if (!n && !all.strays.length) return 'No agents are working. They show up here once they run something through dibs.';
     if (!n) return '';
     if (n === 1) return on ? 'Your agent is working.' : 'Your agent is done for now.';
     return !on ? 'Your agents are all done for now.' : on === n ? `Your ${n} agents are working.` : `${on} of your ${n} agents ${on === 1 ? 'is' : 'are'} working.`;
   }
 
-  function homeParts(needs) {
+  function homeParts(all, needs) {
     const out = [];
     const part = (title, ...body) => { const s = el('section'); if (title) s.append(el('h2', 'home-h', title)); s.append(...body); out.push(s); };
     if (needs.length) part('', ...needs.map(needCard));
-    if (brief.threads.length || brief.strays.length) {
+    if (all.threads.length || all.strays.length || all.off.length) {
       const l = el('ul', 'home-list');
-      l.append(...brief.threads.map(threadRow));
-      if (brief.strays.length) { const li = el('li', 'home-row'); li.append(...folding('strays', plural(brief.strays.length, `${brief.threads.length ? 'other ' : ''}agent`), brief.strays)); l.append(li); }
+      l.append(...all.threads.map(x => threadRow(x, all.now)));
+      if (all.strays.length) { const li = el('li', 'home-row'); li.append(...folding('strays', plural(all.strays.length, `${all.threads.length ? 'other ' : ''}agent`), all.strays, all.now)); l.append(li); }
+      for (const o of all.off) l.append(el('li', 'home-row home-off', o.why === 'old' ? `${o.name} has an older dibs, so its agents aren't here. Update dibs on it.` : `${o.name} is asleep or offline, so its agents aren't here.`));
       part('Latest from your agents', l);
     }
-    if (brief.finished.length) {
+    if (all.finished.length) {
       const l = el('ul', 'home-list');
-      for (const f of brief.finished) {
+      for (const f of all.finished) {
         const li = el('li', 'home-row'), top = el('div', 'home-top');
-        top.append(el('b', 'home-name', f.who), el('span', 'home-when', agoWords(brief.now - f.at)));
+        top.append(el('b', 'home-name', f.who), when(f, all.now));
         li.append(top, el('p', 'home-text', f.text));
         l.append(li);
       }
-      part(brief.since ? 'Finished while you were away' : 'Finished today', l);
+      part(all.since ? 'Finished while you were away' : 'Finished today', l);
     }
     return out;
   }
+  // When, and on which computer when there are several.
+  const when = (x, now) => el('span', 'home-when', [x.place, x.at && agoWords(now - x.at)].filter(Boolean).join(', '));
 
   // One thing only the person can do, said once, with the way to do it right there.
   function needCard(n) {
-    if (n.kind === 'question') {
-      const w = el('div', 'ticket-wrap ask-wrap');
-      w.append(askCard({ ...n, id: n.questionId, asked: n.at }));
-      return w;
-    }
+    if (n.kind === 'question') return questionCard(n);
     if (n.kind === 'ask') return answerCard(n);
     const card = el('article', 'need card'), acts = el('div', 'need-acts');
     const line = (title, detail) => { card.append(el('h3', 'home-need', title)); if (detail) card.append(el('p', 'home-text', detail)); };
@@ -619,18 +696,18 @@
       top.append(title, b);
     };
     if (n.kind === 'halt') {
-      line(n.text, n.detail);
-      if (canTalk()) { const b = button('btn primary', 'Lift it', () => post('/api/halt/off', {}, 'halt')); b.disabled = busy.has('halt'); acts.append(b); }
+      line(n.place ? `${n.text} on ${n.place}` : n.text, n.detail);
+      if (talksTo(n)) { const b = button('btn primary', 'Lift it', () => post('/api/halt/off', {}, 'halt', n.on)); b.disabled = busy.has('halt'); acts.append(b); }
     } else if (n.kind === 'disk') {
-      line(`${brief.computer || 'This computer'} is almost full`, n.detail);
+      line(`${n.place || brief?.computer || 'This computer'} is almost full`, n.detail);
       hide();
     } else if (n.kind === 'dibs') {
       line(n.text, n.detail);
       hide();
     } else {
-      card.append(askedBy(n.who, n.at));
+      card.append(askedBy(n));
       line(n.text, '');
-      acts.append(button('btn primary', n.kind === 'poll' ? 'Vote' : 'Open', () => { thread = n.who; go('messages', n.who); }));
+      acts.append(button('btn primary', n.kind === 'poll' ? 'Vote' : 'Open', () => openThread(n, n.who)));
       if (n.kind !== 'poll') hide();
     }
     if (acts.childElementCount) card.append(acts);
@@ -640,11 +717,11 @@
   function hideNeed(n) {
     clearNeed(n.id);
     const machine = n.kind === 'dibs' || n.kind === 'disk';
-    if (machine ? canAct() : canTalk()) post(machine ? '/api/alerts/dismiss' : '/api/pending/clear', { id: n.id });
+    if (machine ? actsOn(n) : talksTo(n)) post(machine ? '/api/alerts/dismiss' : '/api/pending/clear', { id: n.id }, null, n.on);
   }
-  function askedBy(who, at) {
+  function askedBy(n) {
     const p = el('p', 'home-by');
-    p.append(el('b', null, who), el('span', 'home-when', agoWords(brief.now - at)));
+    p.append(el('b', null, n.who), when(n, everywhere().now));
     return p;
   }
 
@@ -653,8 +730,8 @@
   // see it, so then it says where to answer.
   const YES_NO = /^(can|should|may|shall|is|are|do|does|did|will|would|want|ok|okay|ready)\b/i;
   function answerCard(n) {
-    const card = el('article', 'need card'), key = `answer-${n.who}`;
-    card.append(askedBy(n.who, n.at));
+    const card = el('article', 'need card'), key = `answer-${n.on || ''}${n.who}`;
+    card.append(askedBy(n));
     const one = n.all.length === 1 && !n.more ? n.all[0] : null;
     const q = (tag, x) => { const e = el(tag, 'home-need', x.text); if (x.then) e.append(el('span', 'home-then', x.then)); return e; };
     if (one) card.append(q('h3', one));
@@ -662,55 +739,80 @@
     if (n.more) card.append(el('p', 'home-text', `And ${plural(n.more, 'more question')} in its thread.`));
     const acts = el('div', 'need-acts');
     const hide = button('home-hide', 'Hide', () => hideNeed(n));
-    if (!n.hears || !canTalk()) {
-      card.append(el('p', 'home-text', n.hears ? 'Answer this on your computer.' : 'Open its own thread to answer. It isn\'t running, so it wouldn\'t see a reply from here.'));
+    if (!n.hears || !talksTo(n)) {
+      card.append(el('p', 'home-text', n.hears ? `Answer this on ${n.place || 'your computer'}.` : 'Open its own thread to answer. It isn\'t running, so it wouldn\'t see a reply from here.'));
       acts.append(hide);
       card.append(acts);
       return card;
     }
     const send = async words => {
       const about = one ? `You asked: "${one.text}" ` : `You asked ${n.all.length + n.more} things, starting with "${n.all[0].text}" `;
-      const r = await post('/api/tell', { to: n.who, text: `${about}My answer: ${words}` }, key);
+      const r = await post('/api/tell', { to: n.who, text: `${about}My answer: ${words}` }, key, n.on);
       if (r && !r.error) { forget(key); clearNeed(n.id); }
     };
     if (one && YES_NO.test(one.text) && !/ or /.test(one.text)) for (const w of ['Yes', 'No']) { const b = button(`btn${w === 'Yes' ? ' primary' : ''}`, w, () => send(w)); b.disabled = busy.has(key); acts.append(b); }
-    const form = el('form', 'say'), input = el('input'), go1 = el('button', 'btn', 'Send');
-    input.placeholder = acts.childElementCount ? 'Or write an answer' : 'Write an answer';
-    input.dataset.keep = key;
-    input.maxLength = 3000;
-    input.setAttribute('aria-label', `Answer ${n.who}`);
-    go1.type = 'submit';
-    go1.disabled = busy.has(key);
-    form.append(input, go1);
-    form.addEventListener('submit', e => { e.preventDefault(); if (input.value.trim()) send(input.value.trim()); });
+    const form = sayForm(key, n.who, acts.childElementCount > 0, send);
     // The quick answers first, then words. Hide keeps away from both.
     if (acts.childElementCount) { acts.append(hide); card.append(acts, form); }
     else { form.append(hide); card.append(form); }
     return card;
   }
 
+  // A question asked through dibs: the same card, with the agent's own choices on it.
+  function questionCard(n) {
+    const card = el('article', 'need card'), key = `answer-${n.on || ''}#${n.questionId}`, to = `/api/questions/${n.questionId}`;
+    const h = el('h3', 'home-need', n.text || 'The agent sent no question with this.');
+    const then = [n.why, n.recommend && `It would pick ${n.recommend}.`].filter(Boolean).join(' ');
+    if (then) h.append(el('span', 'home-then', then));
+    card.append(askedBy(n), h);
+    if (n.cantUndo) card.append(el('p', 'home-text home-undo', `Can't be undone: ${n.cantUndo}`));
+    if (!talksTo(n)) { card.append(el('p', 'home-text', `Answer this on ${n.place || 'your computer'}.`)); return card; }
+    const send = async words => {
+      const r = await post(`${to}/answer`, { text: words, ...(n.text && { asked: n.text }) }, key, n.on);
+      if (r && !r.error) { forget(key); clearNeed(n.id); }
+    };
+    const acts = el('div', 'need-acts'), later = button('home-hide', 'Not now', async () => { const r = await post(`${to}/dismiss`, {}, key, n.on); if (r && !r.error) clearNeed(n.id); });
+    for (const o of n.options || []) { const b = button(`btn${o === n.recommend ? ' primary' : ''}`, upperOf(o), () => send(o)); b.disabled = busy.has(key); acts.append(b); }
+    const form = sayForm(key, n.who, !!n.options?.length, send);
+    if (n.options?.length) { acts.append(later); card.append(acts, form); } else { form.append(later); card.append(form); }
+    return card;
+  }
+  function sayForm(key, who, more, send) {
+    const form = el('form', 'say'), input = el('input'), go1 = el('button', 'btn', 'Send');
+    input.placeholder = more ? 'Or write an answer' : 'Write an answer';
+    input.dataset.keep = key;
+    input.maxLength = 3000;
+    input.setAttribute('aria-label', `Answer ${who}`);
+    go1.type = 'submit';
+    go1.disabled = busy.has(key);
+    form.append(input, go1);
+    form.addEventListener('submit', e => { e.preventDefault(); if (input.value.trim()) send(input.value.trim()); });
+    return form;
+  }
+
   const upperOf = s => (s ? s[0].toUpperCase() + s.slice(1) : '');
   // One agent: what it last told the person, in its words, then how it's doing.
-  function threadRow(x) {
+  function threadRow(x, now) {
     const li = el('li', 'home-row'), h = x.helpers, on = h.working + h.waiting + h.stuck;
     const text = [STATE[x.state], on && `with ${plural(on, 'helper')}`, h.stuck && x.state !== 'stuck' && `${h.stuck} stuck`].filter(Boolean).join(', ');
-    li.append(...agentLines(x, `t-${x.to}`));
+    const id = `${x.on || ''}${x.to}`;
+    li.append(...agentLines(x, `t-${id}`, now));
     const how = el('span', 'home-how');
     how.append(el('span', `dot ${HOME_DOT[x.state]}`), text);
-    if (h.total) li.append(...folding(`h-${x.to}`, how, h.list));
+    if (h.total) li.append(...folding(`h-${id}`, how, h.list.map(y => ({ ...y, on: x.on })), now));
     else { const p = el('p', 'home-fold still'); p.append(how); li.append(p); }
     return li;
   }
-  function agentLines(x, key, small = '') {
+  function agentLines(x, key, now, small = '') {
     const top = el('div', 'home-top');
-    const name = button(`home-name${small}`, x.name, () => { thread = x.to; go('messages', x.to); });
+    const name = button(`home-name${small}`, x.name, () => openThread(x, x.to));
     name.dataset.k = key;
-    top.append(name, el('span', 'home-when', x.at ? agoWords(brief.now - x.at) : ''));
+    top.append(name, when(x, now));
     if (!x.text) return [top];
     return [top, el('p', 'home-text', `${x.now ? 'Now: ' : ''}${upperOf(x.text)}`)];
   }
   // A line that opens into the agents behind it.
-  function folding(key, what, list) {
+  function folding(key, what, list, now) {
     const open = unfolded.has(key);
     const b = button('home-fold', '', () => { if (!unfolded.delete(key)) unfolded.add(key); home(); });
     b.append(what);
@@ -721,7 +823,7 @@
     for (const h of list) {
       const li = el('li'), p = el('p', 'home-how');
       p.append(el('span', `dot ${HOME_DOT[h.state]}`), STATE[h.state]);
-      li.append(...agentLines(h, `${key}-${h.to}`, ' small'), p);
+      li.append(...agentLines(h, `${key}-${h.on || ''}${h.to}`, now, ' small'), p);
       ul.append(li);
     }
     return [b, ul];

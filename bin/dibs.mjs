@@ -176,7 +176,8 @@ environments and accounts (env:staging, env:prod, account:asc: one holder per pr
                                            lease first asks the person (needs -m "why"); their no exits 78, and nothing ran
 
 ask without joining the queue
-  dibs [--detail]                          the board: what each resource is doing and who's next (--detail: ids and numbers)
+  dibs board [--detail]                    every job: what each resource is doing and who's next (--detail: ids and numbers).
+                                           Plain dibs prints it too, except at the person's own terminal
   dibs who <res>                           who holds it, until when, who's next
   dibs when <res>[,<res>]                  when you'd get it if you asked now
   dibs why [--detail] [--json]             why you're waiting, in sentences (--detail: how your place was worked out)
@@ -559,7 +560,7 @@ const HELP_FOUND = 8;   // entries shown for a word that's no command and no top
 async function help(name) {
   if (CONNECT_WORDS.has(name)) return (await import('../src/connect.mjs')).menu();
   const known = ALIASES[name] || name;
-  const text = helpTopic(name) || (VERBS.has(known) && commandHelp(known));
+  const text = helpTopic(name) || (VERBS.has(known) && (commandHelp(name) || commandHelp(known)));
   if (text) return console.log(text);
   const near = nearest(name, [...VERBS]);
   if (near) die(`no help for ${name}. Did you mean dibs help ${near}?`);

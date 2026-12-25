@@ -270,7 +270,7 @@ test('dibs pending lists every open ask (questions, polls, needs-you notes) for 
   assert.equal((await fetch(`${base}/api/vote`, { method: 'POST', headers: auth, body: JSON.stringify({ poll: 'p1', options: 'queue' }) })).status, 200);
   assert.equal(sync(home, ['pending', 'clear', 'q1']).code, 0);
   assert.deepEqual(JSON.parse(sync(home, ['pending', '--json']).out).pending, []);
-  assert.match(sync(home, ['pending']).out, /^Nothing is waiting on you\./);
+  assert.match(sync(home, ['pending']).out, /^Nothing needs you\./);
 });
 
 test('the page reads and clears what is pending, /api/seen marks a thread seen, /api/reveal shows a file in Finder, and a tell that answers a question answers it', { skip: posixOnly('the stand-in for Finder is a sh script') }, async t => {
