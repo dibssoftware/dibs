@@ -62,13 +62,20 @@ function setup(t) {
   };
   // A look with no wait for the transcript to be still (DIBS_CARRY_GRACE): the handoffs open and taken.
   const look = () => JSON.parse(dibs(['handoff', 'list', '--all', '--json'], opts({ agent: 'viewer', env: { DIBS_CARRY_GRACE: '0' } })).out).handoffs;
+  // Looks until the ended session's work is handed on. One look can miss it on Windows, which may
+  // have given the session's pid to a new process, so it still reads as running (CI, 2026-12-25).
+  const handedOn = async () => {
+    let all;
+    await until(() => (all = look()).some(x => x.carry && x.state === 'open'));
+    return all;
+  };
   const hook = (sid, input = {}) => {
     const r = spawnSync(process.execPath, [HOOK], { input: JSON.stringify({ session_id: sid, cwd: proj, hook_event_name: 'PreToolUse', tool_name: 'Bash', permission_mode: 'default', tool_input: { command: 'ls' }, ...input }),
       env: env(home, opts()), encoding: 'utf8', timeout: 15000 });
     assert.equal(r.status, 0, r.stderr);
     return r.stdout.trim() ? JSON.parse(r.stdout).hookSpecificOutput?.additionalContext || '' : '';
   };
-  return { home, proj, wt, opts, as, dibs, ends, look, hook, session };
+  return { home, proj, wt, opts, as, dibs, ends, look, handedOn, hook, session };
 }
 
 test('a session that ends mid-task leaves a handoff of its work, offered first to an agent listening in the same repo, as a message from dibs', async t => {
@@ -85,7 +92,7 @@ test('a session that ends mid-task leaves a handoff of its work, offered first t
   await w.ends();
   assert.deepEqual(JSON.parse(w.dibs(['handoff', 'list', '--json']).out).handoffs, [], 'not while its transcript may still move (a resume)');
 
-  const [h] = w.look();
+  const [h] = await w.handedOn();
   assert.equal(h.id, 'w1');
   assert.equal(h.state, 'open');
   assert.equal(h.from, 'web-app');
@@ -119,7 +126,7 @@ test('with nobody listening there, the person sees it and the phone says so; the
   w.dibs(['handoff', 'list']);
   assert.equal(w.dibs(['progress', 'half the form is wired', '--task', 'login page'], w.as('web-app', 'sess-a', w.wt)).code, 0);
   await w.ends();
-  const [h] = w.look();
+  const [h] = await w.handedOn();
   assert.deepEqual([h.id, h.title, h.carry.offered], ['w1', 'login page', null]);
   assert.match(board(w.home, w.opts()).handoffs.map(x => x.id).join(), /w1/, 'on the board');
   const recap = JSON.parse(w.dibs(['recap', '--since', '1h', '--json']).out);
@@ -158,7 +165,7 @@ test('a session that closed its task, or is still running, leaves nothing; one t
 
   assert.equal(w.dibs(['progress', 'one more thing: the redirect', '--task', 'redirect'], w.as('web-app', 'sess-a', w.wt)).code, 0);
   await w.ends();
-  assert.deepEqual(w.look().map(x => [x.title, x.state]), [['redirect', 'open']]);
+  assert.deepEqual((await w.handedOn()).map(x => [x.title, x.state]), [['redirect', 'open']]);
   // Resumed: its process runs again.
   w.session('a', { pid: process.pid, sessionId: 'sess-a', name: 'web-app', cwd: w.wt });
   const all = w.look();
@@ -172,7 +179,7 @@ test('a handoff the session had taken is what gets handed on, with the package, 
   const take = w.dibs(['handoff', 'take', 'w1'], w.as('web-app', 'sess-a', w.wt));
   assert.equal(take.code, 0, take.err);
   await w.ends();
-  const all = w.look();
+  const all = await w.handedOn();
   assert.equal(all.length, 1);
   const [h] = all;
   assert.deepEqual([h.id, h.title, h.state, h.from, h.carry.who], ['w1', 'update the API docs', 'open', 'lead', 'web-app']);
