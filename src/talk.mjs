@@ -1727,7 +1727,12 @@ async function clearPending(id) {
   if (/^q\d{1,9}$/.test(String(id))) return (await import('./questions.mjs')).questions(['dismiss', id.slice(1)]);
   if (/^p\d{1,9}$/.test(String(id))) return closePoll([id]);
   const { hides, hide } = await import('./brief.mjs');
-  if (hides(id)) return console.log(hide(id) ? 'Hidden, here and on every other screen.' : 'That was hidden already.');
+  if (hides(id)) {
+    if (actor().agent) die("that's the person's to put away: it's on their list because only they can settle it");
+    if (!hide(id)) return console.log('That was hidden already.');
+    logChange('pending-clear', { id });
+    return console.log('Hidden, here and on every other screen.');
+  }
   if (!/^m\d{1,12}$/.test(String(id))) die('clear which? An id from dibs pending: q12, p3 or m40');
   const n = Number(id.slice(1));
   const ok = locked(s => {

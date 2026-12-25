@@ -111,6 +111,18 @@ test('a phone signs up for notifications only for itself: never for another devi
   assert.equal(device(a.rec.did).push, undefined);
 });
 
+test('a disk that fills twice in a day and an ask that comes back are told once', async () => {
+  const p = await signedUp(), w = notifier(), file = path.join(HOME, 'push.json');
+  w.settle();
+  const x = JSON.parse(fs.readFileSync(file, 'utf8'));
+  fs.writeFileSync(file, JSON.stringify({ ...x, seen: [...x.seen, 'disk-2026-12-25', 'a0123456789', 'q99999'] }));
+  w.at(100); w.at(61e3);
+  const seen = JSON.parse(fs.readFileSync(file, 'utf8')).seen;
+  assert.ok(seen.includes('disk-2026-12-25') && seen.includes('a0123456789'));
+  assert.ok(!seen.includes('q99999'), 'a settled question never comes back');
+  relay.revoke(p.rec.did);
+});
+
 test('what reaches the person goes out once per phone, however much came at once, sealed so the relay reads none of it', async () => {
   fresh();
   setHours('off');

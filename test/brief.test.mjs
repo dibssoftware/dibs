@@ -85,6 +85,20 @@ test('a question stays open while the agent works on, hears from agents and fini
   const far = path.join(dir, 'far.jsonl'), picture = result('p1', T + 2).replace('"ok"', JSON.stringify('x'.repeat(3 * 1024 ** 2)));
   fs.writeFileSync(far, user('Make it readable.', T) + words('It is on your page. Is it better?', T + 1) + picture + picture + picture);
   assert.deepEqual(toPerson('far'), { told: { text: 'It is on your page. Is it better?', at: T + 1 }, ask: { all: [{ text: 'Is it better?' }], n: 1, at: T + 1 } });
+  // More than it will read at once since the last look: the end is read again, and what it said stands.
+  for (let i = 0; i < 12; i++) fs.appendFileSync(far, picture);
+  assert.equal(toPerson('far').told.text, 'It is on your page. Is it better?');
+  fs.appendFileSync(far, words('Shipped.', T + 5));
+  assert.equal(toPerson('far').told.text, 'Shipped.');
+
+  // A look that starts in the middle of a character still knows where the next line begins.
+  for (const odd of ['', 'x']) {
+    const f = path.join(dir, `accents${odd}.jsonl`);
+    fs.writeFileSync(f, result('p1', T).replace('"ok"', JSON.stringify(odd + 'é'.repeat(2.5 * 1024 ** 2))) + words('Can I ship?', T + 1));
+    assert.equal(toPerson(`accents${odd}`).ask?.n, 1);
+    fs.appendFileSync(f, queued('yes', T + 2));
+    assert.equal(toPerson(`accents${odd}`).ask, null, 'the answer right after it is read');
+  }
 });
 
 test('the hook notes which T3 thread a session is, once, for main agents only', t => {
@@ -180,6 +194,8 @@ test('only what nobody else can do needs the person: not a hundred failed runs, 
   assert.deepEqual(briefOf({ t: T, agents: [agent('web', { _heard: T - 10 * MIN })], said }).needs, []);
   assert.equal(briefOf({ t: T, agents: [agent('web', { _heard: T - 90 * MIN })], said }).needs.length, 1, 'a message from before it asked');
   assert.equal(briefOf({ t: T, agents: [agent('web', { state: 'idle' })], said }).needs[0].hears, false);
+  // Only what's on the list today can be put away.
+  assert.ok(hides('disk-2027-01-15', T) && !hides('disk-2027-01-16', T) && !hides('disk-2027-01-14', T));
   // Hidden on one screen, it's gone from all of them; the agent's next question isn't.
   const id = briefOf({ t: T, agents: [agent('web')], said }).needs[0].id;
   assert.ok(hides(id));

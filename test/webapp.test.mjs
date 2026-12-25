@@ -221,6 +221,9 @@ test('dismissing an alert that is already gone, or signing out an id the list no
   const d = await w.post('/api/alerts/dismiss', { id: 'disk' });
   assert.equal(d.status, 404, JSON.stringify(d.json));
   assert.match(d.json.error, /No open alert matches disk/);
+  // Putting away what an agent asked is a talk call, never this one; nor is a full disk on another day.
+  for (const id of ['a0123456789', 'disk-2020-01-01']) assert.equal((await w.post('/api/alerts/dismiss', { id })).status, 404, id);
+  assert.equal((await w.post('/api/alerts/dismiss', { id: `disk-${new Date().toLocaleDateString('en-CA')}` })).status, 200);
   const r = await w.post('/api/pair/revoke', { id: 'deadbeef' });
   assert.equal(r.status, 404, JSON.stringify(r.json));
   assert.match(r.json.error, /Nothing matched deadbeef/);

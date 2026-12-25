@@ -80,7 +80,7 @@ function starters(agents, ids) {
 const HIDDEN = path.join(HOME, 'hidden.json'), HIDDEN_KEPT = 300;
 const askId = (to, at) => `a${crypto.createHash('sha256').update(`${to}\0${at}`).digest('hex').slice(0, 10)}`;
 const diskId = t => `disk-${new Date(t).toLocaleDateString('en-CA')}`;
-export const hides = id => /^(a[0-9a-f]{10}|disk-\d{4}-\d\d-\d\d)$/.test(String(id));
+export const hides = (id, t = now()) => /^a[0-9a-f]{10}$/.test(String(id)) || String(id) === diskId(t);
 const hiddenIds = () => { try { const x = JSON.parse(fs.readFileSync(HIDDEN, 'utf8')); return Array.isArray(x) ? x : []; } catch { return []; } };
 export function hide(id) {
   const was = hiddenIds();

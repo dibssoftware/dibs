@@ -267,6 +267,8 @@ function readPush() {
     return { seen: Array.isArray(j.seen) ? new Set(j.seen) : null, sent: Array.isArray(j.sent) ? j.sent.filter(Number.isFinite) : [] };
   } catch { return { seen: null, sent: [] }; }
 }
+// The brief's own ids (src/brief.mjs), told once however often they come and go.
+const RETURNS = /^(a[0-9a-f]{10}|disk-\d{4}-\d\d-\d\d)$/, RETURNS_KEPT = 100;
 const readSeen = () => readPush().seen;
 function writeSeen(seen, sent = readPush().sent) {
   const tmp = `${FILE}.${process.pid}`;
@@ -290,9 +292,11 @@ export function pusher({ mid, phones, send, forget, clock = now, cfg = loadConfi
     let seen = readSeen();
     // The first look, ever: what's already there was there before notifications.
     if (!seen) { writeSeen(new Set(all.map(x => x.key))); pending = new Map(); return; }
-    // Keys of things gone (read, answered, taken) are let go of; they never come back.
+    // Keys of things gone (read, answered, taken) are let go of; they never come back. Two do: a disk
+    // that's full again the same day, and what an agent asked while something else stood in front of it.
     const keys = new Set(all.map(x => x.key));
-    const kept = new Set([...seen].filter(k => keys.has(k)));
+    const back = [...seen].filter(k => !keys.has(k) && RETURNS.test(k)).slice(-RETURNS_KEPT);
+    const kept = new Set([...seen].filter(k => keys.has(k) || back.includes(k)));
     if (kept.size !== seen.size) writeSeen(seen = kept);
     const next = new Map(all.filter(x => !x.held && !seen.has(x.key)).map(x => [x.key, x]));
     if ([...next.keys()].some(k => !pending.has(k))) { grewAt = t; if (!pending.size) firstAt = t; }

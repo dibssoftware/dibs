@@ -715,7 +715,7 @@ export async function api({ method = 'GET', path: where = '/', body = null, sess
         const b = await board(), t = now(), since = Number(q.get('since')) || null;
         const caller = { remote, canAct: !remote || session.act === true, canTalk: !remote || session.talk === true };
         const done = fresh(`brief done ${me}`, () => recapNow(t - BRIEF_FOR, t, me).done, EVENTS_FRESH);
-        const brief = fresh(`brief ${since}`, () => briefNow({ t, since, alerts: b.alerts, done, halt: b.halt, disk: b.machine?.diskFree ?? null }));
+        const brief = fresh(`brief ${since} ${me}`, () => briefNow({ t, since, alerts: b.alerts, done, halt: b.halt, disk: b.machine?.diskFree ?? null }));
         const { helpers, ...shown } = brief;
         return ok({ ...scrub(shown), computer: await computerName(), ...caller });
       }
@@ -777,8 +777,9 @@ export async function api({ method = 'GET', path: where = '/', body = null, sess
     // The CLI says so and exits 0 when nothing matched; the page shows that as not done.
     // Revoking a credential only ever takes access away, so a phone that may act can do it.
     if (route === '/api/secrets/revoke') return gone(await act(['secret', 'revoke', /^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(String(a.name)) ? String(a.name) : bad('revoke a secret by its name')]), /^no secret called/);
-    // A full disk is the brief's own item (src/brief.mjs), put away for the day on every screen.
-    if (route === '/api/alerts/dismiss' && hides(a.id)) return act(['pending', 'clear', String(a.id)]);
+    // A full disk is the brief's own item (src/brief.mjs), put away for the day on every screen. What an
+    // agent asked isn't: putting that away is a talk call (/api/pending/clear), so it takes Face ID.
+    if (route === '/api/alerts/dismiss' && /^disk-/.test(String(a.id)) && hides(a.id)) return act(['pending', 'clear', String(a.id)]);
     if (route === '/api/alerts/dismiss') return gone(await act(['alerts', 'dismiss', /^[\w:#.-]{1,80}$/.test(String(a.id)) ? String(a.id) : bad('dismiss an alert by its id')]), /^No open alert matches/);
     const qa = route.match(/^\/api\/questions\/([^/]+)\/(answer|dismiss)$/);
     // asked: the question as the phone showed it, signed with the answer, so a question changed since

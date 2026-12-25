@@ -41,14 +41,15 @@ function transcriptOf(session) {
   return null;
 }
 
-function slice(file, from, length) {
+function bytes(file, from, length) {
   const fd = fs.openSync(file, 'r');
   try {
     const buf = Buffer.alloc(length);
     const n = fs.readSync(fd, buf, 0, length, from);
-    return buf.subarray(0, n).toString('utf8');
+    return buf.subarray(0, n);
   } finally { fs.closeSync(fd); }
 }
+const slice = (...a) => bytes(...a).toString('utf8');
 
 function lines(text, { dropFirst = false, dropLast = false } = {}) {
   const parts = text.split('\n');
@@ -197,7 +198,7 @@ const theirs = text => { const x = String(text || '').trim(); return !!x && !NOT
 // What a session's agent last told the person, as it ended a turn ({ text, at }), and what it asked
 // them and hasn't heard back on ({ all, n, at }). It may have worked for hours since and looked at
 // pictures, megabytes each, so the first look goes back TOLD_TAIL, further if nothing's there, and
-// each one after that reads only what the transcript grew by.
+// each one after that reads only what the transcript grew by, or the end again when it grew by more.
 const TOLD_TAIL = [4 * 1024 ** 2, 32 * 1024 ** 2];
 const NOTHING = { told: null, ask: null };
 export function toPerson(session) {
@@ -205,15 +206,18 @@ export function toPerson(session) {
   if (!file) return NOTHING;
   let st;
   try { st = fs.statSync(file); } catch { return NOTHING; }
-  let k = kept.get(`told:${file}`);
+  const was = kept.get(`told:${file}`);
+  let k = was;
   if (k && k.read === st.size) return { told: k.told, ask: k.ask };
   try {
-    if (k && k.read < st.size) k = toldFrom(file, k, st.size);
+    if (k && k.read < st.size && st.size - k.read <= TOLD_TAIL.at(-1)) k = toldFrom(file, k, st.size);
     else for (const back of TOLD_TAIL) {
       const from = Math.max(0, st.size - back);
       k = toldFrom(file, { read: from, ask: null, told: null, box: null, agent: false, first: from > 0 }, st.size);
       if (k.told || !from) break;
     }
+    // Nothing in all that: what it last said still stands.
+    k.told ||= was?.told || null;
   } catch { return NOTHING; }
   kept.set(`told:${file}`, k);
   return { told: k.told, ask: k.ask };
@@ -223,14 +227,15 @@ export function toPerson(session) {
 const matters = (l, k) => l.includes('"stop_reason":"end_turn"') || l.includes('"AskUserQuestion"') || l.includes('"queued_command"') || l.includes('"hook_additional_context"')
   || (l.includes('"type":"user"') && (!l.includes('"type":"tool_result"') || (k.box && l.includes(k.box))));
 function toldFrom(file, was, size) {
-  const k = { ...was }, text = slice(file, k.read, size - k.read);
-  // The last line may be half written: it's read again next time.
-  const whole = text.slice(0, text.lastIndexOf('\n') + 1);
-  if (!whole) return k;
-  const all = whole.split('\n');
+  const k = { ...was }, buf = bytes(file, k.read, size - k.read);
+  // The last line may be half written: it's read again next time. Counted in bytes, since a read that
+  // starts inside a character has more of them than its text.
+  const end = buf.lastIndexOf(10) + 1;
+  if (!end) return k;
+  const all = buf.subarray(0, end).toString('utf8').split('\n');
   if (k.first) all.shift();
   for (const l of all) if (l && matters(l, k)) { let e; try { e = JSON.parse(l); } catch { continue; } toldStep(k, e); }
-  return { ...k, read: k.read + Buffer.byteLength(whole), first: false };
+  return { ...k, read: k.read + end, first: false };
 }
 function toldStep(k, e) {
   const at = Date.parse(e.timestamp) || null, content = e.message?.content;

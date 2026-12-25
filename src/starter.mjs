@@ -26,7 +26,8 @@ export function noteThread(session, id = process.env.T3CODE_THREAD_ID) {
   all[session] = id;
   try {
     fs.mkdirSync(DIBS_HOME, { recursive: true });
-    const tmp = `${FILE}.${process.pid}`;
+    // The resident guard's workers share a pid, and two new sessions can come at once.
+    const tmp = `${FILE}.${process.pid}.${Math.random().toString(36).slice(2, 8)}`;
     fs.writeFileSync(tmp, JSON.stringify(Object.fromEntries(Object.entries(all).slice(-KEEP))), { mode: 0o600 });
     fs.renameSync(tmp, FILE);
   } catch {}
