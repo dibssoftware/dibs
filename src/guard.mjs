@@ -42,6 +42,7 @@ const PRINTS = path.join(DIBS_HOME, 'prints.json');
 // Who has heard the rest of the rules (src/primer.mjs firstUse): read on a dibs call, and
 // primer.mjs loaded only when this session and agent isn't in it yet.
 const FIRST_USE = path.join(DIBS_HOME, 'firstuse.json');
+const T3_THREADS = path.join(DIBS_HOME, 't3threads.json');
 // A Bash command that calls dibs, however it was named: dibs, ~/bin/dibs, dibs.mjs.
 const DIBS_CALL = /(^|[\s;&|(/'"])dibs(\.mjs)?['"]?(\s|$)/;
 const SETTINGS = process.env.DIBS_CLAUDE_SETTINGS || path.join(os.homedir(), '.claude', 'settings.json');
@@ -577,6 +578,14 @@ async function secretGuard(input) {
   return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: `dibs guard: ${why}` } };
 }
 
+// Which T3 Code thread a session is gets noted once, so the page can say who started whom
+// (src/starter.mjs, loaded only then). Subagents share their lead's session.
+function newThread(input) {
+  const id = process.env.T3CODE_THREAD_ID;
+  if (!id || input?.agent_id || typeof input?.session_id !== 'string') return false;
+  try { return JSON.parse(fs.readFileSync(T3_THREADS, 'utf8'))[input.session_id] !== id; } catch { return true; }
+}
+
 // What the hook answers for one event, or null to say nothing. The resident
 // guard (src/guardd.mjs) runs this too, in a fresh worker per call.
 export async function decide(input) {
@@ -594,8 +603,7 @@ export async function decide(input) {
     if (AGENT_EVENT(input)) out = (await import('./agents.mjs')).agentHook(input, conf());
     else if (!STOP_EVENT(input) && !START_EVENT(input)) out = (await secretGuard(input)) || respond(input, gcfg(), dibsCommand());
   } catch (e) { logError(e, input); }
-  // Which T3 Code thread this session is, noted once, so the page can say who started whom (src/starter.mjs).
-  try { if (process.env.T3CODE_THREAD_ID && !input?.agent_id) (await import('./starter.mjs')).noteThread(input?.session_id); } catch (e) { logError(e, input); }
+  try { if (newThread(input)) (await import('./starter.mjs')).noteThread(input.session_id); } catch (e) { logError(e, input); }
   const cmd = input?.tool_name === 'Bash' ? input.tool_input?.command || '' : '';
   const denied = () => out?.hookSpecificOutput?.permissionDecision === 'deny';
   // A merge into main, or a push to it, with no approving review, where the project asks for one, is turned away

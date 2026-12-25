@@ -428,8 +428,8 @@ test("the plugin's hooks.json hooks the same events and tools as dibs guard inst
 // to fd 2 reaches the pipe before resolve returns.
 const TRACE = `data:text/javascript,${encodeURIComponent(`import { register } from 'node:module';
 register('data:text/javascript,' + encodeURIComponent('import { writeSync } from "node:fs"; export async function resolve(s, c, next) { const r = await next(s, c); if (r.url.startsWith("file:")) writeSync(2, "LOADED " + r.url + "\\\\n"); return r; }'));`)}`;
-function loads(home, input) {
-  const r = spawnSync(process.execPath, ['--import', TRACE, HOOK], { input: JSON.stringify(input), encoding: 'utf8', env: { ...process.env, DIBS_HOME: home } });
+function loads(home, input, env = {}) {
+  const r = spawnSync(process.execPath, ['--import', TRACE, HOOK], { input: JSON.stringify(input), encoding: 'utf8', env: { ...process.env, DIBS_HOME: home, ...env } });
   return { out: r.stdout, mods: [...new Set([...r.stderr.matchAll(/^LOADED .*\/(src|bin)\/([\w-]+)\.mjs$/gm)].map(m => m[2]))].sort() };
 }
 
@@ -438,6 +438,10 @@ test('with nothing queued, the hook loads only the guard and file leases, plus t
   const bash = { hook_event_name: 'PreToolUse', session_id: 's1', tool_name: 'Bash', tool_input: { command: 'ls' }, cwd: home };
   assert.deepEqual(loads(home, bash).mods, ['dibs-guard', 'files', 'guard', 'util']);
   assert.deepEqual(loads(home, { hook_event_name: 'Stop', session_id: 's1' }).mods, ['dibs-guard', 'files', 'guard', 'util']);
+  // In T3 Code, one more small file the first time a session calls, and never again.
+  const t3 = { T3CODE_THREAD_ID: '28c518f2-6189-4000-8ccb-58c3977f6973' };
+  assert.deepEqual(loads(home, bash, t3).mods, ['dibs-guard', 'files', 'guard', 'starter', 'util']);
+  assert.deepEqual(loads(home, bash, t3).mods, ['dibs-guard', 'files', 'guard', 'util']);
   const stop = { hook_event_name: 'SubagentStop', session_id: 's1', agent_id: 'a1', agent_type: 'Explore' };
   const sub = loads(home, stop).mods;
   assert.ok(sub.includes('agents'));

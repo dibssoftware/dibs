@@ -89,7 +89,7 @@ process.env.DIBS_HOME = HOME;
 // And no dibs a test starts, with env() or without, rewrites the checkout's own dibs.md (see env()).
 process.env.DIBS_KEEP_MD = '0';
 process.env.DIBS_FAKE_MACHINE = JSON.stringify(MACHINE);
-for (const k of ['DIBS_LEASE', 'DIBS_REMOTE_JOB', 'DIBS_LATER_JOB', 'DIBS_REPO']) delete process.env[k];
+for (const k of ['DIBS_LEASE', 'DIBS_REMOTE_JOB', 'DIBS_LATER_JOB', 'DIBS_REPO', 'T3CODE_THREAD_ID']) delete process.env[k];
 // src/simctl.mjs picks the fake when it loads, so no test, in-process or spawned,
 // can reach the real CoreSimulator. simpool.test.mjs fills this file with devices.
 export const SIMCTL = path.join(HOME, 'simctl.json');
@@ -143,7 +143,7 @@ export function env(home, opts = {}) {
   // Nor does a test inherit the agent markers that name the caller an agent
   // (src/owner.mjs actor); a test that wants an agent's call passes AGENT.
   const e = { ...process.env, CLAUDECODE: undefined, CLAUDE_CODE_CHILD_SESSION: undefined, CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: undefined,
-    CLAUDE_CODE_SIMPLE: undefined, CLAUDE_CODE_SESSION_ID: undefined, CLAUDE_CODE_ENTRYPOINT: undefined, AI_AGENT: undefined,
+    CLAUDE_CODE_SIMPLE: undefined, CLAUDE_CODE_SESSION_ID: undefined, T3CODE_THREAD_ID: undefined, CLAUDE_CODE_ENTRYPOINT: undefined, AI_AGENT: undefined,
     CODEX_SANDBOX: undefined, CODEX_THREAD_ID: undefined, CURSOR_AGENT: undefined, GEMINI_CLI: undefined, OPENCODE: undefined,
     DIBS_MAX_WAIT: undefined, FORCE_COLOR: undefined, NO_COLOR: undefined, DIBS_PERSON: undefined,
     // Nor what a suite run as a dibs job carries: on another machine, DIBS_REMOTE_JOB made every

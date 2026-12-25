@@ -503,7 +503,7 @@
   // ---- Home ----------------------------------------------------------------
   // For someone with ten agents and no time for ten threads (src/brief.mjs): what only they can do,
   // then the threads they started, one line each, with the agents those started folded under them,
-  // then what got finished. Everything else is under Details.
+  // then what got finished. Everything else is under More.
 
   // Closed unless the person opened it, or a view inside it is the one on screen.
   const MORE = 'dibs:details';
