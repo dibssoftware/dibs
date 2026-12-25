@@ -61,7 +61,7 @@ private struct MacSpeedCard: View {
                 .accessibilityAddTraits(now == sp.pace ? .isSelected : [])
             }
             if now == nil { MacNote("Not set, so config.json decides and nothing limits the load.", color: Palette.ink3) }
-            if !store.level.canAct { MacNote("This phone can look but not change settings.", color: Palette.ink3) }
+            if !store.level.canAct { MacNote("This phone can't change settings.", color: Palette.ink3) }
         }
     }
 

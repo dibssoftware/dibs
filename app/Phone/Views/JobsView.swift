@@ -153,7 +153,7 @@ struct JobSheet: View {
                         lead(j)
                         why(j)
                         if store.level.canAct { actions(j) } else {
-                            DoOnMac(text: "This phone can look but not move, pause or stop jobs.", command: "dibs pair --remote --allow-actions")
+                            DoOnMac(text: "This phone can't move, pause or stop jobs.", command: store.level.actCommand)
                         }
                         facts(j)
                     }

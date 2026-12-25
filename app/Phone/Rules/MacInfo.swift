@@ -328,7 +328,12 @@ enum MacInfo {
 
         var level: String {
             guard remote == true else { return "Signed in on the Mac" }
-            return talk == true ? "Answers and messages" : act == true ? "Acts on jobs" : "Looks only"
+            switch (talk == true, act == true) {
+            case (true, true): return "Answers, messages and changes jobs"
+            case (true, false): return "Answers and messages"
+            case (false, true): return "Changes jobs"
+            case (false, false): return "Looks only"
+            }
         }
     }
 

@@ -291,6 +291,16 @@ enum Level: Equatable {
 
     // What to run on the Mac to let this phone answer and message, then pair again.
     var limitCommand: String? { canTalk ? nil : "dibs pair --remote --allow-talk" }
+
+    // What to run on the Mac to let this phone change jobs. Pairing again replaces what it had,
+    // so a phone that messages gets the command that keeps that.
+    var actCommand: String? {
+        switch self {
+        case .act, .talk: nil
+        case .reply: "dibs pair --remote --allow-talk"
+        case .look: "dibs pair --remote --allow-actions"
+        }
+    }
 }
 
 // The fix an alert offers as a button the phone performs, read from the command it carries for

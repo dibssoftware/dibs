@@ -106,9 +106,20 @@ struct MacInfoTests {
         let sorted = MacInfo.devices(list, did: did)
         #expect(sorted.map(\.id) == ["ab12cd34", "3fa81c02", "9c1d2e3f"])
         #expect(sorted.map(\.name) == ["dibs app on iPhone", "Safari on iPad", "This Mac's dibs page"])
-        #expect(sorted.map(\.level) == ["Answers and messages", "Acts on jobs", "Signed in on the Mac"])
+        #expect(sorted.map(\.level) == ["Answers, messages and changes jobs", "Changes jobs", "Signed in on the Mac"])
         #expect(MacInfo.isThisPhone(sorted[0], did: did))
         #expect(!MacInfo.isThisPhone(sorted[1], did: did))
         #expect(MacInfo.lastSeen(sorted[1], now: Date(ms: 900 + 120_000)) == "Seen 2m ago")
+    }
+
+    // The Mac's own words for each level (level in src/relay.mjs): the name ends at the last comma.
+    @Test func aDeviceKeepsItsNameWhateverTheMacSaysItMayDo() {
+        let list = Self.decode([MacInfo.Device].self, """
+        [{"id": "1", "what": "remote: Sam's iPhone, work, can talk (Face ID each time) but not act", "remote": true, "act": false, "talk": true},
+         {"id": "2", "what": "remote: Sam's iPhone, can act (no Face ID) and talk (Face ID each time)", "remote": true, "act": true, "talk": true},
+         {"id": "3", "what": "remote: Safari on iPad, look only", "remote": true, "act": false, "talk": false}]
+        """)
+        #expect(list.map(\.name) == ["Sam's iPhone, work", "Sam's iPhone", "Safari on iPad"])
+        #expect(list.map(\.level) == ["Answers and messages", "Answers, messages and changes jobs", "Looks only"])
     }
 }

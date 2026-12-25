@@ -83,6 +83,8 @@ struct RulesTests {
         // It may answer and message, and the Mac refuses it jobs: no buttons that would only be turned down.
         #expect(Level.of(canAct: false, canTalk: true, hasKey: true) == .reply)
         #expect(Level.reply.canTalk && !Level.reply.canAct && !Level.reply.marksRead && Level.reply.limit == nil)
+        #expect(Level.reply.actCommand == "dibs pair --remote --allow-talk", "pairing again for jobs keeps its messages")
+        #expect(Level.look.actCommand == "dibs pair --remote --allow-actions" && Level.act.actCommand == nil && Level.talk.actCommand == nil)
         #expect(Level.talk.title.contains("change jobs"), "acting is said, not implied")
         // Marking a thread read needs actions, never Face ID: a look-only phone keeps it to itself.
         #expect(!Level.look.marksRead)
