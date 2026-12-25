@@ -67,6 +67,6 @@ test('edits are noted but never nudged, and a writer quiet for 15 minutes no lon
 
 test("dibs help says -p low and idle slow a job's network on macOS, and to upload at -p normal", t => {
   const home = tmp(t);
-  assert.match(sync(home, ['help']).out, /low and idle run at background priority, which on macOS also slows disk and network: uploads and deploys at -p normal\./);
+  assert.match(sync(home, ['help'], { env: { AI_AGENT: '1' } }).out, /low and idle run at background priority, which on macOS also slows disk and network: uploads and deploys at -p normal\./);
   assert.match(sync(home, ['help', 'all']).out, /On macOS background priority slows a job's disk and its new network connections too, not just CPU:\s+an upload, download or deploy runs at -p normal/);
 });

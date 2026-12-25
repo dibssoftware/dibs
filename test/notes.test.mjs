@@ -25,6 +25,8 @@ function place(t, { codex = false, claude = '# my rules\nbe terse\n' } = {}) {
   // git names the repo by its real path (/private/var/... on macOS, the long name on Windows), and so does dibs.
   const repo = fs.realpathSync.native(gitProject(t, { 'CLAUDE.md': '# repo rules\n' }));
   // dibs.md goes beside the checkout these tests run from; each test takes it back out.
+  // One left by a dibs run from this checkout would have nothing to write.
+  fs.rmSync(MD, { force: true });
   t.after(() => fs.rmSync(MD, { force: true }));
   const init = (args = [], env = {}) => sync(home, ['init', ...args], { cwd: repo, env: { ...homeEnv(home), ...env } });
   return { home, repo, init, claude: path.join(home, '.claude', 'CLAUDE.md'), codex: path.join(home, '.codex', 'AGENTS.md') };
