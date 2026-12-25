@@ -73,6 +73,9 @@ final class Store {
     // works it out from the board.
     private(set) var brief: Brief?
     private(set) var briefSupported = true
+    // dibs has said nothing yet about what needs them. Until it does the app says it's checking: its own
+    // count is of everything open, which was 128 one afternoon when one thing needed the person.
+    var checking: Bool { brief == nil && briefSupported }
     // Who the chat's box writes to, by the name `dibs tell` takes: an agent
     // the person tapped, or nil for the desk, which answers anything else.
     var replyTo: String?
@@ -251,6 +254,7 @@ final class Store {
     // note not read yet. Questions are the chat's (asks).
     var needs: [Need] {
         if let brief { return Needs.items(brief, now: .now, name: displayName).filter { !gotIt.contains($0.id) } }
+        if checking { return [] }
         return Needs.items(counters: counters, questions: [], threads: threads, now: .now, name: displayName)
             .map { need in
                 // A subagent's job reads as "session / subagent" in its card.
@@ -268,7 +272,7 @@ final class Store {
     var openAlerts: [DibsAlert] { dibsAlerts.filter(\.open) }
     // Alerts for the person's eyes: with the brief, one that needs them is already in needs, and a
     // failed job is its agent's to fix, so none of the rest calls for attention.
-    var loudAlerts: [DibsAlert] { brief != nil ? [] : openAlerts.filter { $0.level != "note" } }
+    var loudAlerts: [DibsAlert] { briefSupported ? [] : openAlerts.filter { $0.level != "note" } }
     private var alertedJobs: Set<Int> { Set(openAlerts.compactMap(\.job)) }
     // Waits the person said they'd seen ("Got It"); each one stays cleared until that wait ends.
     var gotIt: Set<String> = Set(UserDefaults.standard.stringArray(forKey: "gotIt") ?? []) {
@@ -300,7 +304,7 @@ final class Store {
     // The one-way questions waiting on the person: the badge, the menu bar.
     var asks: [ChatItem] { Chat.waiting(chat) }
     // A failed job is on the list, but not something that "needs you" right now.
-    var status: Status { Status.of(counters: counters, needs: needs.count + asks.count + loudAlerts.count) }
+    var status: Status { Status.of(counters: counters, needs: checking && asks.isEmpty ? nil : needs.count + asks.count + loudAlerts.count) }
     var waitingCount: Int { board?.waiting.count ?? 0 }
     var openQuestions: [Question] { (questions?.open ?? []).filter { !settled.contains($0.id) } }
 
@@ -453,6 +457,12 @@ final class Store {
             if e.kind == .notInstalled { self.cli = nil }
         } catch {}
 
+        // First, since the headline is made of it. Slow or failed, what it said last stands.
+        if briefSupported {
+            do { brief = try await cli.json(["brief", "--json"], as: Brief.self, timeout: 30) }
+            catch let e as CLIError where e.kind == .unsupported { briefSupported = false; brief = nil }
+            catch {}
+        }
         if questionsSupported {
             do {
                 questions = try await cli.json(["questions", "--json"], as: QuestionList.self)
@@ -479,11 +489,6 @@ final class Store {
                 threadsError = e
             } catch {}
         }
-        if briefSupported {
-            do { brief = try await cli.json(["brief", "--json"], as: Brief.self) }
-            catch let e as CLIError where e.kind == .unsupported { briefSupported = false; brief = nil }
-            catch {}
-        }
         // The sidebar's agents need the posts on every screen; Progress and Now read them every poll.
         let onPosts = looking && (section == .progress || section == .now)
         if onPosts || progressRead.map({ Date.now.timeIntervalSince($0) > 15 }) ?? true { await loadProgress() }
@@ -499,12 +504,12 @@ final class Store {
         let enabled = Set(Alert.Kind.allCases).subtracting(muted)
         // A dibs that sends alerts says waits, stuck jobs and a full disk itself, with their fixes.
         // With the brief, what needs the person is only what it says.
-        let covered: Set<Need.Kind> = brief != nil || board?.alerts == nil ? [] : [.stuck, .idle, .disk]
+        let covered: Set<Need.Kind> = briefSupported || board?.alerts == nil ? [] : [.stuck, .idle, .disk]
         notifier.post(Alerts.candidates(needs.filter { !covered.contains($0.kind) }) + (accountList?.alerts ?? []), enabled: enabled)
-        if brief == nil { notifier.post(alerts: dibsAlerts, enabled: enabled) }
+        if !briefSupported { notifier.post(alerts: dibsAlerts, enabled: enabled) }
         let asks = asks
         notifier.ask(asks.map { (item: $0, name: chatName($0)) }, enabled: enabled.contains(.question))
-        let unread = asks.count + (brief != nil ? needs.count : needs.filter { $0.kind == .note }.count)
+        let unread = asks.count + (briefSupported ? needs.count : needs.filter { $0.kind == .note }.count)
         NSApp?.dockTile.badgeLabel = unread == 0 ? nil : "\(unread)"
     }
 

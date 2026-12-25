@@ -235,7 +235,9 @@ struct Status: Sendable, Equatable {
     var headline: String
     var detail: String
 
-    static func of(counters: [Counter], needs: Int, now: Date = .now) -> Status {
+    // needs nil: dibs hasn't said yet.
+    static func of(counters: [Counter], needs: Int?, now: Date = .now) -> Status {
+        guard let needs else { return Status(headline: "Checking what needs you", detail: of(counters: counters, needs: 0, now: now).detail) }
         let headline = needs == 0 ? "Nothing needs you" : needs == 1 ? "1 thing needs you" : "\(needs) things need you"
         let working = Set(counters.flatMap(\.serving).filter { $0.pausedText == nil }.map(\.who)).count
         var parts = [working == 0 ? "Nobody's working right now." : working == 1 ? "1 agent working." : "\(working) agents working."]

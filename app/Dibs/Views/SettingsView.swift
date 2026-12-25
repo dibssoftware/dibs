@@ -275,7 +275,7 @@ struct SettingsView: View {
             HStack {
                 Text("A one-time code signs in a browser or Claude.").foregroundStyle(Palette.ink)
                 Spacer()
-                Button("Pair a browser or Claude") { store.pairing = true }
+                Button("Connect a browser or Claude") { store.pairing = true }
                     .buttonStyle(InkButton(prominent: true))
             }
             .padding(.horizontal, Space.l)

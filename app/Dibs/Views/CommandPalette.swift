@@ -115,7 +115,7 @@ struct CommandPalette: View {
             out.append(Item(group: "Speed", label: s.pace == "off" ? "Off" : s.title, hint: store.board?.machine.pace == s.pace ? "now" : "",
                             run: { Task { await store.setPace(s.pace) } }))
         }
-        out.append(Item(group: "Pair", label: "Pair a browser or Claude", run: { store.pairing = true }))
+        out.append(Item(group: "Connect", label: "Connect a browser or Claude", run: { store.pairing = true }))
         out.append(Item(group: "Pair", label: "Pair a phone", run: { store.pairing = true }))
         return out
     }

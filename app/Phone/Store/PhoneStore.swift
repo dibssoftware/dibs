@@ -215,7 +215,8 @@ final class PhoneStore {
             async let bf = try? link.call("GET", "/api/brief")
             let (a, w, p, f) = await (ag, wi, pe, bf)
             if mac.id == current?.id {
-                brief = f.flatMap { $0.status == 200 ? try? JSONDecoder().decode(Brief.self, from: $0.json) : nil }
+                // No answer this time: what it said last stands. An older dibs refuses the call, and then there's none.
+                if let f { brief = f.status == 200 ? (try? JSONDecoder().decode(Brief.self, from: f.json)) ?? brief : nil }
                 pendingList = p.flatMap { $0.status == 200 ? try? JSONDecoder().decode(PendingList.self, from: $0.json) : nil }
                 var list = a.flatMap { $0.status == 200 ? try? JSONDecoder().decode(WorkList.self, from: $0.json) : nil } ?? WorkList()
                 if let w, w.status == 200, let items = try? JSONDecoder().decode(WorkList.self, from: w.json) { list.items = items.items }

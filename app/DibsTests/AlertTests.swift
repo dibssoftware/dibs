@@ -89,6 +89,7 @@ struct NeedsTests {
         #expect(s.headline == "Nothing needs you")
         #expect(s.detail == "2 agents working. 4 waiting, most for the simulator.")
         #expect(Status.of(counters: lines, needs: 3, now: now).headline == "3 things need you")
+        #expect(Status.of(counters: lines, needs: nil, now: now) == Status(headline: "Checking what needs you", detail: s.detail), "never a count of its own while dibs is still answering")
         #expect(Status.of(counters: [], needs: 1, now: now) == Status(headline: "1 thing needs you", detail: "Nobody's working right now."))
     }
 

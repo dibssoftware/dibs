@@ -153,13 +153,13 @@ struct MenuBarView: View {
                 Button("Queues") { open(.queues) }
                     .buttonStyle(InkButton())
                 if store.webSupported {
-                    Button("Pair\u{2026}") {
+                    Button("Connect\u{2026}") {
                         store.pairing = true
                         openWindow(id: "main")
                         NSApp.activate()
                     }
                     .buttonStyle(InkButton())
-                    .help("Pair a browser or Claude")
+                    .help("Connect a browser or Claude")
                 }
                 Spacer()
                 Button("Quit") { NSApp.terminate(nil) }

@@ -63,7 +63,7 @@ struct HomeView: View {
                 } else if let hold = store.board?.hold {
                     // The reason without dibs's numbers, which are on hover.
                     let short = hold.components(separatedBy: " (").first ?? hold
-                    Text("Nothing new starts right now: \(short.hasSuffix(".") ? String(short.dropLast()) : short). Jobs already running carry on.")
+                    Text("Nothing new starts until \(short.hasSuffix(".") ? String(short.dropLast()) : short). Jobs already running carry on.")
                         .font(Typeface.body)
                         .foregroundStyle(Palette.ink)
                         .fixedSize(horizontal: false, vertical: true)
@@ -75,20 +75,8 @@ struct HomeView: View {
                 }
                 if let who = chosen, store.ownerActions { CapRow(who: who) }
             }
-            let handoffs = (store.board?.handoffs ?? []).filter { chosen == nil || [$0.from, $0.to, $0.taker].contains(chosen) }
-            if !handoffs.isEmpty {
-                PageSection("Handoffs", note: "Work agents handed to each other") {
-                    VStack(alignment: .leading, spacing: Space.s) {
-                        ForEach(handoffs) { x in
-                            Text("\(x.title)").font(Typeface.body).foregroundStyle(Palette.ink)
-                                + Text("  from \(x.from), \(x.state == "taken" ? "taken by \(x.taker ?? "an agent")" : x.to.map { "for \($0), not taken yet" } ?? "for any agent, not taken yet")")
-                                .font(Typeface.small).foregroundStyle(Palette.ink3)
-                        }
-                    }
-                }
-            }
             // What needs the person comes first; with the brief, alerts are for reading only when they pick an agent.
-            let alerts = (store.brief != nil && chosen == nil ? [] : store.dibsAlerts).filter { chosen == nil || $0.who == nil || $0.who == chosen }
+            let alerts = (store.briefSupported && chosen == nil ? [] : store.dibsAlerts).filter { chosen == nil || $0.who == nil || $0.who == chosen }
             if !alerts.isEmpty {
                 let open = alerts.filter(\.open).count
                 PageSection("Alerts", note: open == 0 ? "All resolved" : "\(open) open") {
@@ -109,6 +97,18 @@ struct HomeView: View {
             }
             PageSection("Jobs", note: JobsTimeline.note(rows: rows, tasks: tasks, now: now)) {
                 JobsTimeline(rows: rows, tasks: tasks, now: now)
+            }
+            let handoffs = (store.board?.handoffs ?? []).filter { chosen == nil || [$0.from, $0.to, $0.taker].contains(chosen) }
+            if !handoffs.isEmpty {
+                PageSection("Handoffs", note: "Work agents handed to each other") {
+                    VStack(alignment: .leading, spacing: Space.s) {
+                        ForEach(handoffs) { x in
+                            Text("\(x.title)").font(Typeface.body).foregroundStyle(Palette.ink)
+                                + Text("  from \(x.from), \(x.state == "taken" ? "taken by \(x.taker ?? "an agent")" : x.to.map { "for \($0), not taken yet" } ?? "for any agent, not taken yet")")
+                                .font(Typeface.small).foregroundStyle(Palette.ink3)
+                        }
+                    }
+                }
             }
             if !files.isEmpty {
                 let held = FileLocks.unique(files.flatMap(\.serving)).count, waiting = FileLocks.unique(files.flatMap(\.waiting)).count

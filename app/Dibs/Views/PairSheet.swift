@@ -14,7 +14,7 @@ struct PairSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Space.xl) {
             VStack(alignment: .leading, spacing: Space.xs) {
-                Text("Pair a browser or Claude")
+                Text("Connect a browser or Claude")
                     .font(Typeface.display)
                     .foregroundStyle(Palette.ink)
                 Text("The code signs in one browser or one MCP client. A browser can do what this app does. Claude gets read-only tools.")

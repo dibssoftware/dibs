@@ -24,7 +24,7 @@ struct MachinesScreen: View {
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                         if let hold = board.hold {
-                            Text("Nothing new starts right now: \(hold)")
+                            Text("Nothing new starts until \(hold)")
                                 .padding(.horizontal, Space.l)
                                 .padding(.vertical, Space.m)
                                 .frame(maxWidth: .infinity, alignment: .leading)
