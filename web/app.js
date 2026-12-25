@@ -448,7 +448,7 @@
     if (h) {
       $('hold').append(el('span', 'asks-text', `No new dibs job starts ${h.until ? `until ${clock(h.until)}` : "until it's lifted"} (set by ${h.by || 'you'}${h.reason ? `: "${h.reason}"` : ''}). Jobs already running go on.`));
       if (canTalk()) $('hold').append(button('btn', 'Lift it now', () => post('/api/halt/off', {}, 'halt')));
-    } else if (data.hold) $('hold').textContent = `Nothing new starts right now: ${data.hold}`;
+    } else if (data.hold) $('hold').textContent = `Nothing new starts until ${data.hold}`;
     document.title = running ? `dibs (${running} running)` : 'dibs';
     renderView();
   }
@@ -3272,7 +3272,7 @@
     if (mm.load != null) mine.append(gauge('Load', `${mm.load.toFixed(1)} on ${mm.cores || m.cores || '?'} cores`, (mm.load) / (m.maxLoad || mm.cores || 1), m.maxLoad != null && mm.load > m.maxLoad, m.maxLoad != null ? `Past ${m.maxLoad}, normal and lower work waits` : ''));
     const facts = el('p', 'prose', `Before starting a job, dibs checks: ${m.limits || 'nothing yet'}.`);
     out.push(section('This Mac', `${NAMES[m.pace || 'off']} speed: ${m.cores} cores and ${m.budget} for jobs`, mine, facts));
-    if (m.hold) out.push(el('p', 'hold', `Nothing new starts right now: ${m.hold}`));
+    if (m.hold) out.push(el('p', 'hold', `Nothing new starts until ${m.hold}`));
 
     out.push(...pairMachines(m));
 
@@ -3659,7 +3659,7 @@
     if (!T.remote) {
       const row = el('div', 'hookrow');
       row.append(el('p', 'prose', 'A one-time code signs in a browser or Claude. It works once, for ten minutes.'));
-      const b = button('btn primary', pairCode ? 'New code' : 'Pair a browser or Claude', async () => {
+      const b = button('btn primary', pairCode ? 'New code' : 'Connect a browser or Claude', async () => {
         const r = await post('/api/pair', {}, 'pair');
         if (r?.code) { pairCode = { code: r.code, at: Date.now() }; drawn = null; renderView(); }
       });
@@ -3760,7 +3760,7 @@
         out.push({ group: 'Hold', label: `Hold every new job for ${label}`, hint: 'running ones go on', words: 'pause everyone stop halt', run: () => post('/api/halt', { for: span }, 'halt') });
       out.push({ group: 'Message', label: 'Everyone running', words: 'all agents', run: () => { thread = NEW; everyone = true; go('messages', ''); } });
     }
-    if (!T.remote) out.push({ group: 'Pair', label: 'Pair a browser or Claude', run: () => go('settings') }, { group: 'Pair', label: 'Pair a phone', run: () => go('settings') });
+    if (!T.remote) out.push({ group: 'Connect', label: 'Connect a browser or Claude', run: () => go('settings') }, { group: 'Connect', label: 'Connect a phone', run: () => go('settings') });
     return out;
   }
 
