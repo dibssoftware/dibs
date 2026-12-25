@@ -27,7 +27,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 26.12.1
+          node-version: 26.15.1
       - run: node -e "console.log(require('os').availableParallelism(), 'cores')"
       # node --test runs one fewer file at a time than there are cores; on a 2-core runner
       # that was one file at a time (12 min on Linux vs 3.5 on macOS). The tests mostly wait.
@@ -45,7 +45,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 26.12.1
+          node-version: 26.15.1
       - name: The tag matches src/version.mjs
         run: |
           v=$(node -e 'import("./src/version.mjs").then(m => console.log(m.VERSION))')
@@ -80,7 +80,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 26.12.1
+          node-version: 26.15.1
           registry-url: https://registry.npmjs.org
       - name: The tag matches package.json
         run: |
