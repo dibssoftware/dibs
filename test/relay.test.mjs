@@ -506,8 +506,8 @@ test('a revoked device that could act is refused, open session and new one alike
 test('dibs pair --remote --allow-actions is on the record, and --list says which devices can act', async () => {
   const r = sync(HOME, ['pair', '--remote', '--allow-actions']);
   assert.equal(r.code, 0, r.err);
-  assert.match(r.out, /It can act/);
-  assert.match(sync(HOME, ['pair', '--remote']).out, /It can only look/);
+  assert.match(r.out, /change jobs and settings, with NO Face ID/);
+  assert.doesNotMatch(sync(HOME, ['pair', '--remote']).out, /change jobs|message your agents/);
   assert.equal(sync(HOME, ['pair', '--remote', '--bogus']).code, 2);
   const events = fs.readFileSync(path.join(HOME, 'events.jsonl'), 'utf8').trim().split('\n').map(l => JSON.parse(l));
   assert.ok(events.some(e => e.kind === 'override' && e.act === 'pair remote' && e.actions === true));
@@ -963,7 +963,7 @@ test('the list of actions these tests refuse is every action there is', () => {
 
 test('a phone paired with --allow-talk --no-actions talks after Face ID and is refused every action, then again after it reconnects', async () => {
   const { key, rec } = await talker({ link: { talk: true, noAct: true } });
-  assert.equal(relay.level(relay.devices().find(d => d.id === rec.did)), 'can talk (Face ID each time), can\'t act');
+  assert.equal(relay.level(relay.devices().find(d => d.id === rec.did)), 'can talk (Face ID each time) but not act');
   for (const when of ['first session', 'reconnected']) { const w = wire(); await talksOnly(await B.open(w.chan, rec), key, rec.did, when); w.chan.close('done'); }
   // The Mac's second lock, past the relay's: the real API says the same, and tells the app what to show.
   const s = await B.open(wire({ call: r => web.api(r) }).chan, rec), b = (await s.request('GET', '/api/board?posts=0')).json;
@@ -977,7 +977,7 @@ test('dibs connect --no-actions takes every action from a paired phone, in the s
   for (const p of ACTS) assert.equal((await s.request('POST', p, {})).status, 200, `before: ${p}, with no Face ID`);
   const r = sync(HOME, ['connect', '--no-actions', id]);
   assert.equal(r.code, 0, r.err);
-  assert.match(r.out, /can't change jobs or settings any more\. Now: can talk \(Face ID each time\), can't act\./);
+  assert.match(r.out, /can't change jobs or settings any more\. Now: can talk \(Face ID each time\) but not act\./);
   await talksOnly(s, key, rec.did, 'the session already open');
   await talksOnly(await B.open(wire().chan, rec), key, rec.did, 'reconnected');
   // One field gone from one device, and nothing else anywhere.
@@ -1027,11 +1027,11 @@ test('dibs pair --remote --allow-talk makes a .t link, is on the record, and --l
   const r = sync(HOME, ['pair', '--remote', '--allow-talk']);
   assert.equal(r.code, 0, r.err);
   assert.match(r.out, /https:\/\/app\.dibs\.cc\/#p=[\w-]+\.[\w-]+\.[\w-]+\.t$/m);
-  assert.match(r.out, /It can talk: .*Face ID/);
+  assert.match(r.out, /message your agents and answer their questions as you, with Face ID/);
   assert.ok(B.parseLink(`#p=${r.out.match(/#p=(\S+)/)[1]}`).talk);
   assert.ok(readEvents().some(e => e.kind === 'override' && e.act === 'pair remote' && e.talk === true && e.actions === true));
   const { rec } = await talker();
-  assert.match(sync(HOME, ['pair', '--list']).out, new RegExp(`${rec.did.slice(0, 8)}\\s+remote: dibs app on iPhone, can talk`));
+  assert.match(sync(HOME, ['pair', '--list']).out, new RegExp(`${rec.did.slice(0, 8)}\\s+remote: dibs app on iPhone, can act \\(no Face ID\\) and talk \\(Face ID each time\\)`));
   // A talk link paired without a key (an old page) pairs a phone that acts but can't talk.
   const w = wire();
   const plain = await B.pair(w.chan, fresh({ talk: true }), 'Old page', memStore());

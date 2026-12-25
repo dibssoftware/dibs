@@ -1021,7 +1021,7 @@ export function pairAccount({ act = false } = {}) {
 }
 const clockOf = t => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 
-export const level = d => (d.talk === true && d.tk ? (d.act === true ? 'can act (no Face ID) and talk (Face ID each time)' : 'can talk (Face ID each time), can\'t act') : d.act === true ? 'can act' : 'look only');
+export const level = d => (d.talk === true && d.tk ? (d.act === true ? 'can act (no Face ID) and talk (Face ID each time)' : 'can talk (Face ID each time) but not act') : d.act === true ? 'can act' : 'look only');
 export function listRemote() {
   const ds = devices();
   if (load().mcp) console.log(`(${mcpLine()})`);

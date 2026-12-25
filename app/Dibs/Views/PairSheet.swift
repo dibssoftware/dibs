@@ -258,7 +258,7 @@ struct PhonePairing: View {
                 Spacer(minLength: Space.s)
                 Button("Pair a phone to look") { Task { await store.pairRemote(act: false) } }
                     .buttonStyle(InkButton(prominent: true))
-                Button("Pair a phone that can act") { Task { await store.pairRemote(act: true) } }
+                Button("Pair a phone that can change jobs") { Task { await store.pairRemote(act: true) } }
                     .buttonStyle(InkButton())
             }
             .disabled(store.running.contains("pair-remote"))
@@ -272,7 +272,7 @@ struct PhonePairing: View {
                                 Text("Scan it with your phone, or type the code at app.dibs.cc.").foregroundStyle(Palette.ink2)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
-                            Text(p.act ? "It can act: boost, pause, resume and stop jobs, cap agents, set the speed, cancel runs for later." : "It can only look.")
+                            Text(p.act ? "It can change jobs and settings, with no Face ID: stop, pause and reorder jobs, your hours, the speed." : "It can only look.")
                                 .foregroundStyle(Palette.ink2)
                                 .fixedSize(horizontal: false, vertical: true)
                             Text("Good until \(Format.clock(p.at.addingTimeInterval(10 * 60))).").font(Typeface.small).foregroundStyle(Palette.ink3)
