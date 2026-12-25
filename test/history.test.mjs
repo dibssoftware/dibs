@@ -121,15 +121,16 @@ test('when the event log can\'t be written, the run still runs and exits with it
   const r = sync(h, 'a', ['-m', 'check how dibs handles this', 't', '--', 'sh', '-c', 'echo ran; exit 4']);
   assert.equal(r.code, 4, r.err);
   assert.equal(r.out, 'ran\n');
+  const file = path.join(h, 'dibs.log');
+  // One line per process, not one per event. Read after this one run: Windows gives a later
+  // process an ended one's pid, so over several runs two processes read as one (CI, 2026-12-25).
+  const pids = fs.readFileSync(file, 'utf8').trim().split('\n').map(l => l.match(/pid (\d+)/)[1]);
+  assert.equal(new Set(pids).size, pids.length, `a process complained twice: ${pids}`);
   const a = await holder(t, h);
   assert.equal(sync(h, 'late', ['-m', 'check how dibs handles this', 't', '--', 'true']).code, 75);
   a.release();
   assert.equal(await a.done, 0);
-  const log = fs.readFileSync(path.join(h, 'dibs.log'), 'utf8');
-  assert.match(log, /couldn't write .*events\.jsonl/);
-  // One line per process, not one per event.
-  for (const pid of new Set(log.trim().split('\n').map(l => l.match(/pid (\d+)/)[1])))
-    assert.equal(log.split(`pid ${pid}.`).length - 1, 1);
+  assert.match(fs.readFileSync(file, 'utf8'), /couldn't write .*events\.jsonl/);
 });
 
 test('the log rotates past 15 days or 10 MB, so two files keep at most 30 days and 20 MB', async t => {
