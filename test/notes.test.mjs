@@ -91,6 +91,20 @@ test('an upgrade replaces the old note where it is, never adds a second, and lea
   assert.ok(now.endsWith('<!-- dibs:end -->\n\n## after\nmore of mine\n'), now);
 });
 
+test('what others wrote inside the note is kept, right below it, by an upgrade and by --remove', t => {
+  const mine = '## boat\nOne VM at most.\n\n- never respawn\n\n## Stripe\nTest mode only.';
+  const p = place(t, { claude: `# my rules\n\n<!-- dibs:start -->\n## dibs\nRead /old/place/dibs.md first.\n${mine}\n<!-- dibs:end -->\n\n## after\nmore\n` });
+  for (let i = 0; i < 2; i++) {
+    assert.equal(p.init().code, 0);
+    const now = read(p.claude);
+    assert.ok(now.includes(`<!-- dibs:end -->\n\n${mine}\n\n## after\nmore\n`), now);
+    assert.equal(now.split('## boat').length, 2, 'once');
+    assert.doesNotMatch(now, /old\/place/);
+  }
+  assert.equal(p.init(['--remove']).code, 0);
+  assert.ok(read(p.claude).includes(mine));
+});
+
 test('a CRLF file keeps its line endings, inside the note too', t => {
   const p = place(t, { claude: '# mine\r\nkeep this\r\n' });
   assert.equal(p.init().code, 0);
