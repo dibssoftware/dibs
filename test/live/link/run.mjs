@@ -43,7 +43,7 @@ function computer(name, dir = name.replace(/\W/g, '')) {
   const home = path.join(top, dir);
   const claude = path.join(home, 'claude');
   fs.mkdirSync(path.join(claude, 'sessions'), { recursive: true });
-  const env = { ...clean, DIBS_HOME: home, DIBS_COMPUTER: name, DIBS_RELAY_URL: URL_, DIBS_RELAY_PAGE: `${URL_.replace(/^ws/, 'http')}/`, CLAUDE_CONFIG_DIR: claude, DIBS_CLAUDE_DIR: claude, DIBS_ALLOW_UNPATCHED: '1', DIBS_NO_UPDATE_CHECK: '1',
+  const env = { ...clean, DIBS_HOME: home, DIBS_COMPUTER: name, DIBS_RELAY_URL: URL_, DIBS_RELAY_PAGE: `${URL_.replace(/^ws/, 'http')}/`, CLAUDE_CONFIG_DIR: claude, DIBS_CLAUDE_DIR: claude, DIBS_ALLOW_UNPATCHED: '1', DIBS_NO_UPDATE_CHECK: '1', DIBS_KEEP_MD: '0',
     DIBS_FAKE_MACHINE: JSON.stringify({ diskFree: 1e12, swapUsed: 0, memFree: 90, load: 0, memTotal: 16 * 1024 ** 3 }) };
   const c = { name, home, env, claude };
   c.relay = () => (c.proc = run(process.execPath, [BIN, 'relay', '--url', URL_], env));
