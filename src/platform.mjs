@@ -293,8 +293,19 @@ export function launch(argv, { env, background = false, gate = false }) {
   // a process started under `taskpolicy -b` keeps background QoS whatever `taskpolicy -B -p` says.
   // Its children inherit it. Gated, the command doesn't start until it's lowered.
   if (background && child.pid) lower(child.pid);
-  child.go = () => { if (gate) child.stdio[3].end('go\n'); };
+  child.go = () => {
+    if (!gate) return;
+    if (background && child.pid) keepLow(child.pid);
+    child.stdio[3].end('go\n');
+  };
   return child;
+}
+// macOS drops the change when it lands while the process is still starting, and the whole job then runs at
+// normal priority: 6 of 200 low jobs did (MacBook Pro, 2026-12-25). So it's read back before the command goes.
+function keepLow(pid) {
+  if (OS !== 'macos') return;
+  const low = () => { const r = spawnSync('ps', ['-o', 'pri=', '-p', String(pid)], { encoding: 'utf8' }); return r.status !== 0 || Number(r.stdout) <= 4; };
+  for (let i = 0; i < 5 && !low(); i++) lower(pid);
 }
 
 // dibs killed outright (kill -9) can't stop its job, which would run on until

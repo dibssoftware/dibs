@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 // helpers first: it points DIBS_HOME at a temp folder before any src module loads.
-import { tmp, bg, until, board, allLow, noneLow, flat } from './helpers.mjs';
+import { tmp, bg, until, board, allLow, noneLow, groupTree, flat } from './helpers.mjs';
 
 // macOS only: Linux lets only root raise a nice value back, so a lift can't land there.
 test('a low job holding the simulator is lifted off background priority while a normal job waits for it, and dropped back when that one leaves', { skip: process.platform !== 'darwin' }, async t => {
@@ -35,6 +35,18 @@ test('a low job holding the simulator is lifted off background priority while a 
   assert.equal(await low.done, 0);
   assert.equal(await third.done, 0, third.err);
   assert.equal(third.out, 'third\n');
+});
+
+// What macOS does now and then to a job that's still starting (3 in 100 on a MacBook Pro), done here every time.
+test('a low job whose priority was put back to normal while it started is low once it runs', { skip: process.platform !== 'darwin' }, async t => {
+  const { launch, raise } = await import('../src/platform.mjs');
+  const c = launch(['sh', '-c', 'while :; do sleep 0.1; done'], { env: process.env, background: true, gate: true });
+  t.after(() => { try { process.kill(-c.pid, 'SIGKILL'); } catch {} });
+  await until(() => allLow(c.pid));
+  raise(c.pid);
+  assert.ok(noneLow(c.pid));
+  c.go();
+  await until(() => /\ssleep 0\.1$/m.test(groupTree(c.pid)) && !/IFS=/.test(groupTree(c.pid)) && allLow(c.pid), 20e3);
 });
 
 // relayreview, 2026-11-05: a waiter killed with kill -9 never leaves the line itself, so its lift
