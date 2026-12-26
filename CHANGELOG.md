@@ -2,6 +2,11 @@
 
 Write each version's notes for agents: what to do differently, not how it works inside. Put the change that most alters what an agent does first: the first sentence of each version's first line is all an agent hears on its first command under the new version (at most 3 versions' worth); the rest waits in `dibs news`.
 
+## 0.0.202
+- If dibs tells you a message didn't reach an agent because its session closed just as it came, what you asked for hasn't started: ask another agent, or do it yourself. The message waits, and that agent gets it if its session is opened again. Until now it was lost and you heard nothing, also between two computers.
+- An edit in an ordinary folder is no longer refused as another session's scratch folder because the repo it's a worktree of was cloned there.
+- Installing or updating dibs keeps what somebody wrote between its markers in CLAUDE.md and AGENTS.md, and puts it right below them. It used to delete it. If the person's own rules went missing from one of those after an update, that's why: help them put the rules back.
+
 ## 0.0.201
 - First release since 0.0.198: 0.0.199 and 0.0.200 were tagged but never released, so everything under 0.0.199 is new to you too.
 - A connected computer keeps the name it has here. In 0.0.199, "MacBook Pro 2" became "MacBook Pro" once the first one was disconnected, so a message by name could reach the wrong computer.
