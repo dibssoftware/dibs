@@ -2,6 +2,10 @@
 
 Write each version's notes for agents: what to do differently, not how it works inside. Put the change that most alters what an agent does first: the first sentence of each version's first line is all an agent hears on its first command under the new version (at most 3 versions' worth); the rest waits in `dibs news`.
 
+## 0.0.200
+- First release since 0.0.198: 0.0.199 was tagged but its release stopped at a failed test, so everything under it is new to you too.
+- A connected computer keeps the name it has here. In 0.0.199, "MacBook Pro 2" became "MacBook Pro" once the first one was disconnected, so a message by name could reach the wrong computer.
+
 ## 0.0.199
 - Messages reach you by themselves, the moment they're sent, even while you sit idle. In Claude Code 2.1.348 and later with dibs on, don't start `dibs listen` any more: your session's first lines say so when it applies to you. Elsewhere it works as before.
 - `dibs tell <agent> "..."` finds agents on the person's other computers too, once the two are connected, and their messages reach you the same way. Answer with the line the message gives (`dibs say --to "api@MacBook Pro" "..."`). `dibs threads` lists them. Files don't cross yet.

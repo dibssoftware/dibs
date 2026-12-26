@@ -181,6 +181,13 @@ try {
   mini.relay();
   await until(async () => { const l = await listed(mini); return /^MacBook Pro 2 {2}connected/m.test(l) && !/^MacBook Pro {2}/m.test(l); }, 'the mini to hear it when it is back');
   ok('taken off from either end, whichever was away');
+  // The one left was numbered after it. It goes on being called that, also after it starts again.
+  process.kill(-twin.proc.pid, 'SIGKILL');
+  await until(async () => /^MacBook Pro 2 {2}asleep/m.test(await listed(mini)), 'the mini to notice the last one go');
+  twin.relay();
+  await until(async () => /^MacBook Pro.* {2}connected/m.test(await listed(mini)), 'the last one to come back');
+  assert.match(await listed(mini), /^MacBook Pro 2 {2}connected/m);
+  ok('a computer keeps its name when the one it was numbered after is gone');
   console.log('\nall passed');
 } catch (e) {
   console.log(`NOT  ${e.stack}`);

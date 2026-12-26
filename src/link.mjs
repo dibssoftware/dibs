@@ -317,7 +317,11 @@ function serve(h, { base, hosted, off, undelivered, prove }) {
   // Two computers of the same name are "MacBook Pro" and "MacBook Pro 2" here, in the order they were linked.
   // pid: its link, whose record already has a name and may not say yet which computer it is.
   function named(said, cid, pid = cid) {
-    const taken = every().filter(x => x.cid !== cid && x.id !== pid).map(x => x.name);
+    const all = every(), taken = all.filter(x => x.cid !== cid && x.id !== pid).map(x => x.name);
+    // It keeps the name it has, also once the computer it was numbered after is taken off: agents write to it by
+    // that name, and "MacBook Pro" must never come to mean another computer by itself.
+    const had = (all.find(x => x.cid === cid) || all.find(x => x.id === pid))?.name;
+    if (had && (alike(had, said) || (alike(had.slice(0, said.length), said) && /^ \d+$/.test(had.slice(said.length)))) && !taken.some(t => alike(t, had))) return had;
     let name = said;
     for (let i = 2; taken.some(t => alike(t, name)); i++) name = `${said} ${i}`;
     return name;
