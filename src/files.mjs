@@ -84,7 +84,7 @@ export function claudeTmp() {
 // folder, another session's, or a glob that could be any of them).
 function othersTmp(p, session) {
   for (const root of claudeTmp()) {
-    if (!overlap(p, root)) continue;
+    if (!overlapHere(p, root)) continue;
     const rel = p.startsWith(root + '/') ? p.slice(root.length + 1).split('/') : [];
     if (rel.length >= 2 && rel[1] === session) return null;
     return rel.length >= 2 && !GLOB.test(rel[1]) ? path.join(root, rel[0], rel[1]) : root + (rel.length ? '/' + rel.slice(0, 2).join('/') : '');
@@ -463,8 +463,11 @@ function walk(a, i, b, j) {
 // file, a folder and anything under it, or globs some name could match both.
 // Unsure counts as yes. Both are keyed by the main worktree first (canon), so
 // a lease an older dibs stored under a worktree's own path still counts.
-export function overlap(a, b) {
-  const segs = p => folded(canon(slash(p.replace(FILES, '')))).split('/').filter(Boolean);
+export const overlap = (a, b) => overlaps(a, b, canon);
+// The same for the folders themselves, whatever repo they're worktrees of (othersTmp).
+const overlapHere = (a, b) => overlaps(a, b, p => p);
+function overlaps(a, b, as) {
+  const segs = p => folded(as(slash(p.replace(FILES, '')))).split('/').filter(Boolean);
   return walk(segs(a), 0, segs(b), 0);
 }
 
