@@ -10,11 +10,12 @@ import { tmp, sync, bg, until, board, flat, MACHINE } from './helpers.mjs';
 const config = (h, c) => fs.writeFileSync(path.join(h, 'config.json'), JSON.stringify({ cores: 32, ...c }));
 const M = ['-m', 'solve the next batch of hands'];
 
-// A job that runs until the test opens its gate, or the test ends.
+// A job that runs until the test opens its gate, or the test ends: its folder goes then, and a scheduled job is
+// nobody's child to end with it (one was left running after every suite until 2026-12-25).
 function gated(t, h, name) {
   const gate = path.join(h, `gate-${name}`), ran = path.join(h, `ran-${name}`);
   t.after(() => { try { fs.writeFileSync(gate, ''); } catch {} });
-  return { cmd: ['sh', '-c', `touch '${ran}'; while [ ! -e '${gate}' ]; do sleep 0.05; done`], open: () => fs.writeFileSync(gate, ''), ran: () => fs.existsSync(ran) };
+  return { cmd: ['sh', '-c', `touch '${ran}'; while [ ! -e '${gate}' ] && [ -d '${h}' ]; do sleep 0.05; done`], open: () => fs.writeFileSync(gate, ''), ran: () => fs.existsSync(ran) };
 }
 
 test('a session holding every heavy slot goes behind another session waiting for one, and dibs why says so', async t => {

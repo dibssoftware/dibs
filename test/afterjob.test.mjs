@@ -12,7 +12,7 @@ const config = (h, c) => fs.writeFileSync(path.join(h, 'config.json'), JSON.stri
 function gated(t, h, name, code = 0) {
   const gate = path.join(h, `gate-${name}`), ran = path.join(h, `ran-${name}`);
   t.after(() => { try { fs.writeFileSync(gate, ''); } catch {} });
-  return { cmd: ['sh', '-c', `touch '${ran}'; while [ ! -e '${gate}' ]; do sleep 0.05; done; exit ${code}`], open: () => fs.writeFileSync(gate, ''), ran: () => fs.existsSync(ran) };
+  return { cmd: ['sh', '-c', `touch '${ran}'; while [ ! -e '${gate}' ] && [ -d '${h}' ]; do sleep 0.05; done; exit ${code}`], open: () => fs.writeFileSync(gate, ''), ran: () => fs.existsSync(ran) };
 }
 async function running(t, h, name, code, words = 'the drift test on the solver') {
   const g = gated(t, h, name, code);
