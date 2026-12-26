@@ -78,7 +78,7 @@ test('a listening agent ranks above an equal one that is working, and dibs tell 
 
   const r = w.dibs('viewer', ['tell', '--who-knows', 'src/auth', 'does the token refresh on 401?'], AGENT);
   assert.equal(r.code, 0, r.err);
-  assert.match(r.out, /picked ear: edited .*src\/auth\/token\.ts 5 min ago.*\nqueued for ear: it's listening/);
+  assert.match(r.out, /picked ear: edited .*src\/auth\/token\.ts 5 min ago.*\nqueued for ear: it has it now\./);
   const th = JSON.parse(w.dibs('viewer', ['threads', '--json']).out).threads.find(x => x.to === 'ear');
   const m = th.messages.find(x => x.kind === 'message');
   assert.equal(m.by, 'viewer', "another agent's message never reads as the person's");

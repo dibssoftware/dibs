@@ -42,13 +42,14 @@ async function host(t, dir) {
   return `http://127.0.0.1:${server.address().port}`;
 }
 
-const install = (dir, env, script = path.join(ROOT, 'install.sh')) => new Promise(resolve => {
+// DIBS_NO_ON: dibs on would put this checkout's copy in the login items of whoever runs the suite.
+const install = (dir, env, script = path.join(ROOT, 'install.sh'), args = []) => new Promise(resolve => {
   const home = path.join(dir, 'home');
   fs.mkdirSync(home, { recursive: true });
   // Run from the temp folder: install.sh notes the repo it runs in, and this checkout's files aren't the test's to change.
-  execFile('sh', [script], {
+  execFile('sh', [script, ...args], {
     cwd: dir,
-    env: { PATH: process.env.PATH, HOME: home, DIBS_PREFIX: path.join(home, '.dibs-cli'), DIBS_BIN_DIR: path.join(home, 'bin'), DIBS_VERSION: TAG, ...env },
+    env: { PATH: process.env.PATH, HOME: home, DIBS_PREFIX: path.join(home, '.dibs-cli'), DIBS_BIN_DIR: path.join(home, 'bin'), DIBS_VERSION: TAG, DIBS_NO_ON: '1', ...env },
   }, (err, out, errOut) => resolve({ code: err ? err.code : 0, out: out + errOut, home }));
 });
 
@@ -138,4 +139,29 @@ test('install.sh with DIBS_NO_AGENT_NOTES=1 writes no dibs.md and no note', asyn
   assert.equal(r.code, 0, r.out);
   assert.equal(fs.existsSync(path.join(r.home, '.dibs-cli', 'dibs.md')), false);
   assert.equal(fs.existsSync(path.join(r.home, '.claude', 'CLAUDE.md')), false);
+});
+
+test('install.sh turns dibs on, leaves it off for someone who turned it off, and passes a code on to dibs connect', { skip: process.platform !== 'darwin' && 'login items are launchd\'s here' }, async t => {
+  const dir = tmp(t, 'install'), items = path.join(dir, 'items'), ctl = path.join(dir, 'launchctl');
+  // Nothing here reaches the real login items: a stand-in launchctl, and a folder of its own for the plists.
+  fs.mkdirSync(items);
+  fs.writeFileSync(ctl, '#!/bin/sh\n[ "$1" = print ] && exit 113\nexit 0\n', { mode: 0o755 });
+  const env = { DIBS_SOURCE: ROOT, DIBS_NO_ON: '', DIBS_LAUNCHCTL: ctl, DIBS_LAUNCH_AGENTS: items, DIBS_ALLOW_UNPATCHED: '1', DIBS_NO_AGENT_NOTES: '1', DIBS_RELAY_URL: 'ws://127.0.0.1:9', DIBS_LINK_WAIT: '300' };
+  const parts = () => fs.readdirSync(items).sort();
+  let r = await install(dir, env);
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /dibs is on, and starts by itself when you log in\./);
+  assert.deepEqual(parts(), ['dev.dibs.guard.plist', 'dev.dibs.web.plist']);
+  assert.match(fs.readFileSync(path.join(r.home, '.claude', 'settings.json'), 'utf8'), /dibs-guard/);
+
+  fs.writeFileSync(path.join(r.home, '.dibs', 'was-on.json'), '["web"]');
+  for (const f of parts()) fs.rmSync(path.join(items, f));
+  r = await install(dir, env);
+  assert.match(r.out, /dibs is still off here\. Turn it on: dibs on/);
+  assert.deepEqual(parts(), []);
+
+  fs.rmSync(path.join(r.home, '.dibs', 'was-on.json'));
+  r = await install(dir, env, undefined, ['7KQM-2XRP-9DHT']);
+  assert.notEqual(r.code, 0);
+  assert.match(r.out, /dibs is on[^]*The part of dibs that keeps computers connected isn't answering/);
 });

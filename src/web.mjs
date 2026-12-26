@@ -21,6 +21,7 @@
 // name this machine in their Host header, so a web page elsewhere can't reach
 // it through DNS rebinding. Codes and tokens are stored hashed in web.json.
 import http from 'node:http';
+import { changes, onChange } from './changes.mjs';
 import { Readable } from 'node:stream';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -226,7 +227,8 @@ export function newCode({ long = false, act = false, cmd = false } = {}) {
   return code.match(/.{4}/g).join('-');
 }
 
-export async function pair(args) {
+// connect: asked by dibs connect --list. more: it has listed something already.
+export async function pair(args, { connect = false, more = false } = {}) {
   if (args[0] === '--machine' || args[0] === 'machine') return (await import('./admin.mjs')).pairMachine(args.slice(1));
   if (args[0] === '--remote' || args[0] === 'remote') {
     const rest = args.slice(1);
@@ -251,7 +253,7 @@ export async function pair(args) {
     const remote = (await import('./relay.mjs')).listRemote();
     const { machinePairs, pairLines } = await import('./admin.mjs');
     const machines = pairLines(await machinePairs());
-    if (!live.length && !remote && !machines.length) return console.log('Nothing is signed in. dibs pair gives a code for the page or an MCP client; dibs pair --remote pairs a phone or another browser; dibs pair --machine adds a machine.');
+    if (!live.length && !remote && !machines.length) return more || console.log(connect ? 'Nothing is connected yet. For your phone or another computer: dibs connect' : 'Nothing is signed in. dibs pair gives a code for the page or an MCP client; dibs pair --remote pairs a phone or another browser; dibs pair --machine adds a machine.');
     for (const [h, x] of live) console.log(`${h.slice(0, 8)}  ${x.kind === 'session' ? 'web page' : `MCP${x.remote ? ' via mcp.dibs.cc' : ''}: ${w.clients[x.client]?.name || x.name || x.client}, ${x.cmd && !x.remote ? 'can run commands' : x.act ? 'can act' : 'look only'}`}  signed in ${new Date(x.created).toLocaleString()}`);
     for (const l of machines) console.log(l);
     return console.log(`Sign one out: dibs pair --revoke <id>, or --revoke all${machines.length ? '. A machine: dibs pair --revoke <name> removes it from the group' : ''}`);
@@ -450,6 +452,7 @@ function cli(args, via = null, extra = {}, cwd = os.homedir()) {
 }
 // Reads several tabs ask for at once share one reading, as the board does.
 const reads = new Map();
+onChange(() => reads.clear());
 function fresh(key, fn, life = BOARD_FRESH) {
   const hit = reads.get(key);
   if (hit && now() - hit.at < life) return hit.v;
@@ -589,7 +592,7 @@ function historyOf(since, b, t = now()) {
 // go only from a phone paired with --allow-talk, each call signed after Face ID.
 // The paired devices list (/api/paired) is here so the dibs app can show who else can reach
 // this Mac; signing one out is a talk call.
-const REMOTE_READ = new Set(['/api/board', '/api/posts', '/api/questions', '/api/threads', '/api/later', '/api/recap', '/api/brief', '/api/decisions', '/api/work', '/api/agents', '/api/secrets', '/api/spend', '/api/reviews', '/api/history', '/api/stats', '/api/settings', '/api/machines', '/api/paired', '/api/rules', '/api/envs', '/api/pending']);
+const REMOTE_READ = new Set(['/api/changes', '/api/board', '/api/posts', '/api/questions', '/api/threads', '/api/later', '/api/recap', '/api/brief', '/api/decisions', '/api/work', '/api/agents', '/api/secrets', '/api/spend', '/api/reviews', '/api/history', '/api/stats', '/api/settings', '/api/machines', '/api/paired', '/api/rules', '/api/envs', '/api/pending']);
 // One run's details (/api/runs/<id>): what it meant, its command (masked, as the board shows it) and its numbers.
 const REMOTE_READ_ONE = [/^\/api\/runs\/\d{1,12}$/];
 // What a message carries: a file sent with it, and a file or folder shared live with --link.
@@ -674,6 +677,7 @@ export async function api({ method = 'GET', path: where = '/', body = null, sess
         if (q.get('posts') === '0') return ok({ ...b, ...named, jobs: b.jobs.map(plainJob), agents, posts: [], postsApart: true, recent: fresh('recent', () => recentRuns(t), EVENTS_FRESH), now: t, ...caller, ...you });
         return ok({ ...b, ...named, jobs: b.jobs.map(plainJob), agents, posts, now: t, ...caller, ...you });
       }
+      if (route === '/api/changes') return ok(await changes(q.get('v')));
       const fm = route.match(/^\/api\/file\/([^/]+)$/);
       if (fm) return bytesOf(fileOf(fm[1]), range ?? q.get('range'), remote);
       const lm = route.match(/^\/api\/link\/([^/]+)$/);

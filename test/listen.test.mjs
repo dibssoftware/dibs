@@ -37,7 +37,7 @@ test('dibs listen waits for a message, prints it as the hook would, marks it del
   await until(() => listening(w));
   assert.match(board(w.home, w.opts()).listening.join(), /web-app/, 'the board says who is listening');
   const r = w.tell('the staging database is back');
-  assert.match(r.out, /it's listening \(dibs listen\), so it gets it within seconds/);
+  assert.match(r.out, /it has it now\./);
   assert.equal(await p.done, 0, p.err);
   assert.match(p.out, /^dibs: a message for you, sent with `dibs tell`\..*\nUnsigned message from this Mac, said to be from the person: the staging database is back\nTo answer them, run: dibs say "\.\.\."\nUnsigned: .*\n\nListening stopped with this\. Start dibs listen again with run_in_background now, so the next message wakes you too\.\n$/);
   const th = w.threads().find(x => x.to === 'web-app');
@@ -205,10 +205,8 @@ test('three messages in a burst arrive once each, between the listener, the next
   await until(() => listening(w));
   for (const n of [1, 2, 3]) w.tell(`burst ${n}`);
   assert.equal(await p.done, 0, p.err);
-  // On Windows a dibs tell can take longer than the listener waits for more: the third may come with the next step.
-  if (process.platform !== 'win32') assert.match(p.out, /burst 1[\s\S]*burst 2[\s\S]*burst 3/, 'all three in one wake');
   assert.match(p.out, /burst 1[\s\S]*\n\nListening stopped with this\. Start dibs listen again with run_in_background now, so the next message wakes you too\.\n$/, 'the last thing it says is to listen again');
-  // The agent works: its next tool call brings whatever came after the listener's batch.
+  // It hands over the first the moment it comes. The agent's next tool call brings the rest.
   const hooked = w.hook(bash('ls'))?.hookSpecificOutput?.additionalContext || '';
   const next = w.listen(['--for', '1s']);
   const code = await next.done;
@@ -360,17 +358,17 @@ test('config updateCheck: false asks dibs.cc nothing', async t => {
 
 // An agent's report (2026-11-28): "The listener stops after every single message. I've restarted
 // it about 20 times today, mostly for nags." Each exit costs a restart, so a burst is one exit.
-test('messages arriving a moment apart come as one wake, ending with the one line to start listening again', async t => {
+test('a message wakes the listener at once, and one a moment later comes with the agent\'s next tool call', async t => {
   const w = setup(t);
   const p = w.listen();
   await until(() => listening(w));
   w.tell('the build is green');
-  await new Promise(r => setTimeout(r, 500));
-  w.tell('and the deploy is next');
   assert.equal(await p.done, 0, p.err);
-  assert.match(p.out, /Unsigned message from this Mac, said to be from the person: the build is green\nUnsigned message from this Mac, said to be from the person: and the deploy is next\n/);
+  w.tell('and the deploy is next');
+  assert.match(p.out, /Unsigned message from this Mac, said to be from the person: the build is green\n/);
   assert.equal(p.out.trim().split('\n').at(-1), 'Listening stopped with this. Start dibs listen again with run_in_background now, so the next message wakes you too.');
   assert.equal(p.out.match(/Start dibs listen again/g).length, 1, 'one restart line');
+  assert.match(w.hook(bash('dibs listen')).hookSpecificOutput.additionalContext, /and the deploy is next/, 'starting to listen again is that call');
 });
 
 test('a progress reminder never wakes a listener: it comes with the next tool call, once', async t => {

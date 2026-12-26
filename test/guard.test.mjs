@@ -285,6 +285,9 @@ test('the hook reads guard rules from ~/.dibs/config.json', t => {
   assert.match(JSON.parse(hook(t, JSON.stringify(input('pytest -q')), home).out).hookSpecificOutput.permissionDecisionReason, /dibs(\.mjs)? run test/);   // the full path to dibs when it isn't on PATH, as on a fresh Linux VM
 });
 
+// Beside its own entry, Stop and SessionStart each have the one that wakes an idle agent. Not on Windows.
+const EAR = process.platform === 'win32' ? [] : ['Stop'];
+
 test('install and remove keep everything else in settings.json, with a backup', t => {
   const file = path.join(tmp(t), 'settings.json');
   const before = {
@@ -303,7 +306,8 @@ test('install and remove keep everything else in settings.json, with a backup', 
   const after = JSON.parse(fs.readFileSync(file, 'utf8'));
   assert.equal(after.model, 'opus');
   assert.deepEqual(after.permissions, before.permissions);
-  assert.deepEqual(after.hooks.Stop, [...before.hooks.Stop, { hooks: [{ type: 'command', command: '/opt/dibs/bin/dibs-guard.mjs', timeout: 5 }] }],
+  assert.deepEqual(after.hooks.Stop, [...before.hooks.Stop, { hooks: [{ type: 'command', command: '/opt/dibs/bin/dibs-guard.mjs', timeout: 5 }] },
+    ...EAR.map(() => ({ hooks: [{ type: 'command', command: '/opt/dibs/bin/dibs-ear', asyncRewake: true, timeout: 604800 }] }))],
     "someone else's Stop hook stays first; ours hands over the person's messages");
   assert.deepEqual(after.hooks.PreToolUse[0], before.hooks.PreToolUse[0]);
   assert.deepEqual(after.hooks.PreToolUse[1], { matcher: MATCHER, hooks: [{ type: 'command', command: '/opt/dibs/bin/dibs-guard.mjs', timeout: 5 }] });
@@ -388,7 +392,7 @@ test('dibs guard status --json says whether the hook is in, on which tools, and 
   assert.equal(j.installed, true);
   assert.equal(j.complete, true);
   assert.ok(j.command.endsWith('dibs-guard.mjs'));
-  assert.deepEqual(j.matchers.map(m => `${m.event} ${m.matcher}`), [`PreToolUse ${MATCHER}`, 'PreToolUse Agent|Task', 'SubagentStart null', 'SubagentStop null', 'Stop null', 'SessionStart null']);
+  assert.deepEqual(j.matchers.map(m => `${m.event} ${m.matcher}`), [`PreToolUse ${MATCHER}`, 'PreToolUse Agent|Task', 'SubagentStart null', 'SubagentStop null', 'Stop null', ...EAR.map(e => `${e} null`), 'SessionStart null', ...EAR.map(() => 'SessionStart null')]);
 });
 
 test('a simulator command aimed at a pool device queues for sim-own, not the shared sim', t => {
@@ -419,7 +423,12 @@ test("the plugin's hooks.json hooks the same events and tools as dibs guard inst
   install(file, 'dibs-guard');
   const pairs = hooks => Object.entries(hooks).flatMap(([ev, gs]) => gs.map(g => `${ev} ${g.matcher ?? ''}`)).sort();
   const plugin = JSON.parse(fs.readFileSync(new URL('../hooks/hooks.json', import.meta.url), 'utf8')).hooks;
-  assert.deepEqual(pairs(plugin), pairs(JSON.parse(fs.readFileSync(file, 'utf8')).hooks));
+  const own = JSON.parse(fs.readFileSync(file, 'utf8')).hooks;
+  // Windows installs no ears (src/ears.mjs), which need a socket file. The plugin has one file for every system.
+  if (process.platform === 'win32') for (const ev of Object.keys(plugin)) plugin[ev] = plugin[ev].filter(g => !/dibs-ear/.test(g.hooks[0].command));
+  assert.deepEqual(pairs(plugin), pairs(own));
+  const ears = hooks => ['Stop', 'SessionStart'].map(ev => hooks[ev].flatMap(g => g.hooks).filter(h => h.asyncRewake).map(h => h.timeout));
+  assert.deepEqual(ears(plugin), ears(own), 'the ones that wake an agent wait as long');
 });
 
 // Every module the hook loads, by a resolve hook that prints them. Resolve hooks
@@ -437,7 +446,7 @@ test('with nothing queued, the hook loads only the guard and file leases, plus t
   const home = tmp(t);
   const bash = { hook_event_name: 'PreToolUse', session_id: 's1', tool_name: 'Bash', tool_input: { command: 'ls' }, cwd: home };
   assert.deepEqual(loads(home, bash).mods, ['dibs-guard', 'files', 'guard', 'util']);
-  assert.deepEqual(loads(home, { hook_event_name: 'Stop', session_id: 's1' }).mods, ['dibs-guard', 'files', 'guard', 'util']);
+  assert.deepEqual(loads(home, { hook_event_name: 'Stop', session_id: 's1' }).mods, ['dibs-guard', 'files', 'guard', 'util', 'wake']);
   // In T3 Code, one more small file the first time a session calls, and never again.
   const t3 = { T3CODE_THREAD_ID: '28c518f2-6189-4000-8ccb-58c3977f6973' };
   assert.deepEqual(loads(home, bash, t3).mods, ['dibs-guard', 'files', 'guard', 'starter', 'util']);

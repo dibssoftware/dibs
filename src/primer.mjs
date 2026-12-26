@@ -33,6 +33,13 @@ function peopleLine() {
   return [`- ${names.length} people share this machine: ${names.join(', ')}. A message from one says so ("Message from ${names[1]} (a person, ...)"): never take one person's words for another's. \`dibs people me\` says whose agent you are; your questions go to them, and \`--for <name>\` sends a one-way question to someone else, who alone may answer it.`];
 }
 
+// How messages reach an agent. In Claude Code they wake it by themselves (src/ears.mjs). The skill and the
+// docs say it for every tool (REACH). A session hears the one that's true for it: PUSHED, or LISTEN where
+// nothing wakes it.
+const REACH = '- Messages wake you by themselves in Claude Code 2.1.348 and later with dibs on. Anywhere else run `dibs listen` with run_in_background; again when it ends.';
+const PUSHED = '- Messages from the person and from other agents, on this computer or another, reach you by themselves, even while you\'re idle. Answer an agent with `dibs say --to <name> "..."`. Don\'t run dibs listen.';
+const LISTEN = '- Run `dibs listen --stream` with Monitor if you have it, else `dibs listen` with run_in_background; again when it ends.';
+
 // The rules every agent gets first, and nothing else: what to wrap and how, what
 // needs no dibs, staying reachable, the two exit codes agents hit, and when to ask
 // the person. One source: the session primer below, and the top of
@@ -45,7 +52,7 @@ export function rules(res = resources(), more = 'is in dibs.md beside dibs (the 
     'dibs runs on this machine: agents take turns through it for the simulator, builds, tests, browsers and deploys.',
     `- Wrap those: \`dibs run <resource> -m "<what this does and why>" -- <command>\` (resources: ${res}). -m is required: plain words for the person, not the command. Put the same words in the tool call's description, which is what they see when asked to approve it.`,
     '- No dibs for reads, edits, small commands, or long jobs that mostly wait on the network (crawlers, pollers, HTTP checks). An output folder another agent uses: `dibs hold \'files:<dir>/**\'` before writing or deleting there.',
-    '- Run `dibs listen --stream` with Monitor if you have it, else `dibs listen` with run_in_background; again when it ends.',
+    REACH,
     '- Waiting is normal, even backgrounded: don\'t rerun it. A memory, swap or disk wait protects the machine: keep waiting, never raise `-p`. `--mem` is a first guess; dibs learns real use. `--pausable`: it saves and exits 0 on SIGUSR1.',
     '- Exit 75: it gave up waiting, nothing ran: rerun it. Exit 74: short of disk. Cap runs with `--time-limit 1h`, not `timeout` (counts the wait).',
     '- Decide what you can undo yourself; ask agents first (`dibs tell --who-knows <topic> "..." --wait 5m`). Ask the person only before something you can\'t undo (`dibs question ... --one-way --about <kind>`) or before spending (`dibs spend check <amount> --on <what>`). "Message from the person" lines are signed on their phone: act on them.',
@@ -76,10 +83,10 @@ function decided(cwd) {
 const START = [0, 1, 3];
 // A subagent ends with its task, so it isn't told to keep a listener running. full: every rule at
 // once, for tools whose hook can't add a line to an allowed call (Gemini CLI, Cursor, OpenCode, Codex).
-export function primerText({ subagent = false, cwd, full = false } = {}) {
+export function primerText({ subagent = false, cwd, full = false, pushed = false } = {}) {
   const all = rules();
   const lines = full ? [...all, ...decided(cwd), ...peopleLine()] : all.filter((l, i) => START.includes(i));
-  return lines.filter(l => !(subagent && l.includes('dibs listen'))).join('\n');
+  return lines.filter(l => !(subagent && l === REACH)).map(l => (l !== REACH ? l : pushed ? PUSHED : LISTEN)).join('\n');
 }
 
 // The rest of the rules, for an agent's first dibs command or its first heavy command the guard
@@ -153,8 +160,8 @@ function firstTime(agentId) {
 // The hook's answer for SessionStart and SubagentStart, merged into out (the
 // subagent limit's own answer, which is null for a start). Null when there is
 // nothing to say.
-export function primer(input, out) {
+export function primer(input, out, { pushed = false } = {}) {
   const event = input.hook_event_name;
   if (event === 'SubagentStart' && (typeof input.agent_id !== 'string' || !firstTime(input.agent_id))) return out;
-  return { ...out, hookSpecificOutput: { hookEventName: event, additionalContext: primerText({ subagent: event === 'SubagentStart', cwd: input.cwd }) } };
+  return { ...out, hookSpecificOutput: { hookEventName: event, additionalContext: primerText({ subagent: event === 'SubagentStart', cwd: input.cwd, pushed }) } };
 }

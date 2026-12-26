@@ -207,7 +207,8 @@ test('install adds the Stop hook, and upgrades a 0.0.70 install that lacks it, o
   assert.equal(installed(file).command, cmd);
   assert.match(install(file, cmd), /updated/);
   const s = JSON.parse(fs.readFileSync(file, 'utf8'));
-  assert.deepEqual(s.hooks.Stop, [other, g()]);
+  assert.deepEqual(s.hooks.Stop.slice(0, 2), [other, g()]);
+  assert.deepEqual(s.hooks.Stop.slice(2).map(x => x.hooks[0].command), process.platform === 'win32' ? [] : ['/opt/dibs/bin/dibs-ear']);
   assert.equal(s.hooks.PreToolUse.length, 2);
   assert.match(install(file, cmd), /already installed/);
 });
@@ -273,7 +274,7 @@ test('dibs tell says when the agent is idle and not listening, so nothing will h
   const w = setup(t, [{ pid: process.pid, sessionId: 'sess-idle', name: 'quiet-one', status: 'idle' }]);
   const r = tell(w, 'quiet-one', 'are you there?');
   assert.equal(r.code, 0, r.err);
-  assert.match(r.out, /queued for quiet-one, but quiet-one is idle and not listening: it won't see this until it next works/);
+  assert.match(r.out, /queued for quiet-one, but quiet-one is idle and nothing can wake it, so it sees this when it next works/);
   const busy = setup(t, [{ pid: process.pid, sessionId: 'sess-busy', name: 'busy-one', status: 'busy' }]);
   assert.match(tell(busy, 'busy-one', 'hi').out, /queued for busy-one: it gets it with its next tool call/);
 });

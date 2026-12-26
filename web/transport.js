@@ -232,7 +232,8 @@
   }
 
   // A session over chan for a paired record. Resolves once the Mac has proved it holds the keys.
-  async function open(chan, record) {
+  // onPush: what the Mac sends without being asked, for a linked computer (src/link.mjs). onEnd: the session is over.
+  async function open(chan, record, { onPush = null, onEnd = null } = {}) {
     const M = unb64u(record.m, 32);
     if (!M || await fingerprint(M) !== record.fp) throw fail('impostor', 'the stored Mac key doesn\'t match its fingerprint');
     const D = new Uint8Array(await subtle.exportKey('raw', record.keys.publicKey));
@@ -285,6 +286,7 @@
       chan.close(e.message);
       for (const p of pending.values()) p.reject(e);
       pending.clear();
+      onEnd?.(e);
     }
     // The first frame is the Mac's proof it derived the same keys.
     const confirmed = (async () => {
@@ -296,6 +298,7 @@
         await confirmed;
         for (;;) {
           const msg = await readFrame(await chan.recv());
+          if (msg.t === 'push') { onPush?.(msg); continue; }
           const p = msg.t === 'res' && pending.get(msg.id);
           if (p) { pending.delete(msg.id); p.resolve({ status: msg.status, json: msg.json }); }
         }

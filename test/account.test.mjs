@@ -343,12 +343,31 @@ test('a passkey\'s PRF output opens the wrapped account key; another one doesn\'
   await assert.rejects(A.unwrapAk(crypto.randomBytes(32), w), /doesn't open/);
 });
 
-test('dibs connect explains every way to connect, and dibs connect --remove takes the Mac off an account', async () => {
-  const menu = sync(HOME, ['connect']).out;
-  for (const w of ['a phone', 'another computer', 'another Claude account', 'dibs connect --list']) assert.ok(menu.includes(w), w);
+test('dibs connect is one code for a phone or another computer; an agent\'s is for a computer only', () => {
+  const code = /dibs connect ([0-9A-HJKMNP-TV-Z]{4}-){2}[0-9A-HJKMNP-TV-Z]{4}\n/;
+  const mine = sync(HOME, ['connect'], { agent: '', env: { DIBS_OWNER: '1' } }).out;
+  assert.match(mine, /^dibs isn't reachable from outside yet, so these won't work until it is: dibs on\n\nOn a phone, scan this\. It can read and answer your agents, with Face ID each time\./);
+  assert.match(mine, code);
+  assert.match(mine, /install\.sh \| sh -s -- [0-9A-Z-]{14}\n/);
+  assert.doesNotMatch(mine, /Type a number|relay|coordinator/);
+  const [phone, typed] = relay.load().pairs.slice(-2);
+  assert.deepEqual([phone.talk, phone.act, phone.links, phone.cr], [true, undefined, undefined, undefined], 'the QR code: a phone, and no code to type');
+  assert.deepEqual([typed.talk, typed.act, typed.links], [undefined, undefined, true]);
+  assert.equal(phone.group, typed.group);
+
+  const theirs = sync(HOME, ['connect'], { env: { CLAUDECODE: '1' } }).out;
+  assert.match(theirs, code);
+  assert.doesNotMatch(theirs, /phone/, 'what a phone says counts as the person\'s');
+  const [computer] = relay.load().pairs.slice(-1);
+  assert.deepEqual([computer.talk, computer.act, computer.links], [undefined, undefined, true]);
+});
+
+test('dibs help connect has every way to connect, and dibs connect --remove takes the Mac off an account', async () => {
+  const menu = sync(HOME, ['help', 'connect']).out;
+  for (const w of ['your phone or another computer', 'another Claude account', 'dibs connect --list']) assert.ok(menu.includes(w), w);
   // Seeing computers and joining them are told apart, and each flag says what it lets a phone do.
   assert.match(menu, /--account .*see all your computers in any browser/);
-  assert.match(menu, /--machine .*another computer that shares work with this one/);
+  assert.match(menu, /--machine .*another computer that runs jobs for this one/);
   assert.match(menu, /--allow-talk\s+all of that/);
   const { s } = await joined();
   const r = sync(HOME, ['connect', '--remove', s.aid.slice(0, 8)]);

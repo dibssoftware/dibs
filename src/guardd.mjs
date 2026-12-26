@@ -21,6 +21,8 @@ import { fileURLToPath } from 'node:url';
 import { HOME } from './config.mjs';
 import { singleInstance } from './proc.mjs';
 import { log } from './util.mjs';
+import { earServer } from './ears.mjs';
+import { besideThreads } from './lock.mjs';
 
 export const GUARD_SOCK = path.join(HOME, 'guard.sock');
 const PIDFILE = path.join(HOME, 'guard.pid');
@@ -36,6 +38,7 @@ const CALL_LIMIT = 1500;
 // Slots in the list of running workers that src/lock.mjs reads to tell a sibling's lock from a dead
 // one's. Two wait loaded, and each call holds one for at most CALL_LIMIT: more than enough.
 const THREAD_SLOTS = 64;
+const OFFER_EVERY = 5000;
 // No hook input comes near this; a client sending more is cut off.
 const MAX_FRAME = 8 * 1024 ** 2;
 
@@ -82,6 +85,23 @@ export async function serveGuard() {
     });
   }
 
+  // The other thing on the socket: bin/dibs-ear, waiting for a message to wake its agent with
+  // (src/ears.mjs). Its frame is its parent pid and the hook's JSON, each ending in a NUL.
+  besideThreads(threads);
+  const { handPushed } = await import('./talk.mjs');
+  const ears = earServer({ take: handPushed, log });
+  // Work waiting for whoever is free (dibs work pickup on) is offered to the idle ones too.
+  const { offerIdle } = await import('./pickup.mjs');
+  const offers = setInterval(() => { try { offerIdle(ears.sessions()); } catch (e) { log(`offers: ${e.message}`); } }, OFFER_EVERY);
+  async function ear(buf, res) {
+    let input = null;
+    try { input = JSON.parse(buf.toString('utf8').split('\0')[1]); } catch {}
+    const gone = new Promise(r => res.on('close', r));
+    const end = text => { if (res.destroyed || res.writableEnded) return false; res.end(`${text}\n`); return true; };
+    const leave = await ears.add(input, end);
+    if (leave) { await gone; leave(); }
+  }
+
   try { fs.unlinkSync(GUARD_SOCK); } catch {}
   // HTTP over the socket, because curl is the client every Mac and Linux box has
   // that waits for an answer: macOS nc hangs up as soon as its input ends.
@@ -90,6 +110,7 @@ export async function serveGuard() {
     let size = 0;
     req.on('data', d => { size += d.length; if (size > MAX_FRAME) req.destroy(); else chunks.push(d); });
     req.on('end', async () => {
+      if (req.url === '/ear') return ear(Buffer.concat(chunks), res);
       const f = frame(Buffer.concat(chunks));
       const out = f ? await call(f) : null;
       res.end(f ? `ok\n${out ? `${JSON.stringify(out)}\n` : ''}` : 'bad frame\n');
@@ -99,6 +120,6 @@ export async function serveGuard() {
     fs.chmodSync(GUARD_SOCK, 0o600);
     log(`answering the Claude Code hook on ${GUARD_SOCK}`);
   });
-  const stop = () => { server.close(); try { fs.unlinkSync(GUARD_SOCK); } catch {} try { fs.rmSync(PIDFILE); } catch {} process.exit(0); };
+  const stop = () => { clearInterval(offers); ears.close(); server.close(); try { fs.unlinkSync(GUARD_SOCK); } catch {} try { fs.rmSync(PIDFILE); } catch {} process.exit(0); };
   process.on('SIGINT', stop); process.on('SIGTERM', stop);
 }

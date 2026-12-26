@@ -80,8 +80,8 @@ const HELP = `dibs ${VERSION}: agents take turns on this machine's simulator, bu
 What agents use (-m on run and hold is required: what it does and why, in plain words the person reads)
   dibs run test -m "login tests after the redirect fix" -- npm test   wait for a turn, run, give it back when it exits
   dibs hold sim --for 20m -m "check the onboarding screens by hand"   keep it across commands (dibs release sim gives it back)
-  dibs listen                                start it with run_in_background: it wakes you when something is for you
-  dibs say "done: tests pass"                a note to the person; dibs tell <agent> "..." messages another agent
+  dibs tell <agent> "..."                    message another agent, on this computer or a linked one. Messages to you wake you by themselves
+  dibs say "done: tests pass"                a note to the person
   dibs question "Ship 123?" --recommend yes -m why --one-way "testers get it"   only for what can't be undone
   dibs progress "what you did" --task <name> --eta 30m   as often as you commit; then --blocked or --done
   dibs why                                   why you're waiting, in sentences
@@ -109,6 +109,7 @@ More for the person
 
 Other agents and their jobs
   dibs tell <agent> "..." --wait 5m          ...and wait for its answer, which it prints (exit 75: none in time)
+  dibs listen                                only where messages don't wake you by themselves (an older Claude Code, another tool): with run_in_background
   dibs who knows src/payments                which agents edited, held, ran or posted about it lately, best first
   dibs tell --who-knows src/payments "..."   ask the best of them that's running, in place of a name (exit 1: nobody)
   dibs tell --all "..."                      every agent running here
@@ -135,7 +136,7 @@ Set up
   dibs pace quiet|normal|max                 how hard dibs drives this machine
   dibs guard install [--for tool]            make agents use dibs when they forget: Claude Code, or codex, gemini, cursor, opencode
   dibs on | off | open                       turn it on (it starts at login), turn it off, see your page
-  dibs connect                               a phone or another computer: it asks which, and what it may do
+  dibs connect                               a code for your phone or another computer
   dibs init                                  point your agents' instruction files at dibs.md (install does it)
   dibs machines                              other machines in the group`;
 
@@ -366,8 +367,9 @@ the person's page and MCP server
   dibs on | dibs off                       turn dibs on: it starts what it needs, now and at login, and your agents take
                                            turns without being told. off stops all of it and keeps what it knew
   dibs open                                your page in your browser, signed in: what needs you, and how your agents are doing
-  dibs connect                             connect a phone, another computer or another Claude account. At a terminal it asks
-                                           which, and what that may do, and starts whatever the connection needs
+  dibs connect                             one code, for a phone (scan it) or another computer (dibs connect <code>). The phone
+                                           can read and answer your agents, with Face ID each time. Agents on the two computers
+                                           can message each other, and do nothing else there
   dibs connect <code>                      on the other computer: the code dibs connect showed on the first
   dibs connect --account [--allow-actions]   see all your Macs in any browser you sign in with: run it once on each Mac. It
                                            doesn't join the Macs together; dibs connect --machine does
@@ -402,10 +404,11 @@ talk with your agents
   dibs threads [--json]                    one thread per agent: its notes, questions, and your messages
   dibs threads read <agent>                the conversation; marks its notes read
   dibs tell <agent> "..."                  a message for that agent: it gets it with its next tool call, or as it
-                                           finishes its turn (needs dibs guard install). From an agent, it says which agent sent it
+                                           finishes its turn, or at once when it's idle. From an agent, it says which agent sent it
+  dibs tell "<agent>@<computer>" "..."     the one of that name on a linked computer (dibs connect --list), when this one has one too
   dibs tell desk "..."                     to the agent config.json names as "desk": it answers with dibs say --to person
   dibs listen [--for 30m] [--json]         waits until a message, an answer, a vote, work handed to you or a notice you should
-                                           act on is queued, gathers for a moment, prints all of it and exits 0; no time limit unless --for (exit 3:
+                                           act on is queued, prints all of it and exits 0; no time limit unless --for (exit 3:
                                            none in time), and it ends quietly with your session. A dibs update doesn't end it,
                                            and a second one waits behind the first instead of ending it. Start it with run_in_background at the start of
                                            a session and again each time it exits: its exit wakes you even while idle

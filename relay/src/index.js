@@ -31,9 +31,9 @@ export { Accounts } from './accounts.js';
 
 const MID = /^[A-Za-z0-9_-]{22}$/;
 // Paired tabs per machine at once. A person has a few devices, each with a tab or two.
-const MAX_BROWSERS = 8;
+const MAX_BROWSERS = 16;
 // Paired tabs from one address at once.
-const MAX_TABS_PER_IP = 4;
+const MAX_TABS_PER_IP = 8;
 // Tabs that haven't proved anything yet. Past the cap the oldest goes, never the newcomer.
 const MAX_UNPROVEN = 6;
 const MAX_UNPROVEN_PER_IP = 3;
@@ -59,10 +59,11 @@ const OFFLINE_GRACE = 5e3;
 const MAX_FROM_BROWSER = 65536 + 64;
 const MAX_FROM_MAC = 4 * 1024 * 1024 + 64;
 // Token buckets: a page polls every few seconds; the Mac answers every tab.
-const BROWSER_RATE = { per: 20, burst: 60 };
+// A linked computer sends its agents' messages and their answers the same way, in bursts.
+const BROWSER_RATE = { per: 50, burst: 200 };
 const MAC_RATE = { per: 200, burst: 400 };
 // New tab connections per address per minute, here (the Worker also limits per address, per colo).
-const OPENS_PER_MIN = 30;
+const OPENS_PER_MIN = 60;
 // A tab silent this long is closed; its page reconnects when it needs to.
 const BROWSER_IDLE = 10 * 60e3;
 // The Mac pings every 25 s. Twice that and a bit with no ping means it's gone.
@@ -340,12 +341,17 @@ async function mcp(req, env, url) {
   return r.offline ? mcpJson(r.status, r.text) : answer(r);
 }
 
-// A typed pairing code's box. Only the page itself asks (same origin); the answer is the same for
+// A browser always says which site a request comes from, so another site's page can't use a visitor's browser
+// to get in here. Another computer's dibs (src/link.mjs) is no browser and says nothing. Neither gets further
+// than a ticket or a relay token takes it.
+const crossSite = (req, url) => { const o = req.headers.get('Origin'); return o !== null && o !== url.origin; };
+
+// A typed pairing code's box, for the page itself or another computer's dibs; the answer is the same for
 // a name nobody holds, one that expired, and one handed out its 3 times. Each address gets the
 // Worker's per-address limit and the code index's own count a minute.
 async function pairCode(req, env, url) {
   if (req.method !== 'POST') return json(405, { error: 'POST only' });
-  if (req.headers.get('Origin') !== url.origin) return json(403, { error: 'cross-site request refused' });
+  if (crossSite(req, url)) return json(403, { error: 'cross-site request refused' });
   const ip = req.headers.get('CF-Connecting-IP') || 'local';
   const limited = json(429, { error: 'Too many tries from this network. Wait a minute and try again.' });
   if (env.RL) {
@@ -387,8 +393,7 @@ export default {
     if (ws) {
       if (req.headers.get('Upgrade')?.toLowerCase() !== 'websocket') return plain(426, 'WebSocket only', host);
       if (!MID.test(ws[2])) return plain(404, 'no such machine', host);
-      // Browsers only from the page itself; the Mac (no Origin) proves itself by signature.
-      if (ws[1] === 'b' && req.headers.get('Origin') !== url.origin) return plain(403, 'cross-site connection refused', host);
+      if (ws[1] === 'b' && crossSite(req, url)) return plain(403, 'cross-site connection refused', host);
       const ip = req.headers.get('CF-Connecting-IP') || 'local';
       if (env.RL) {
         const { success } = await env.RL.limit({ key: `${ws[1]}:${ip}` });

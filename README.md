@@ -12,18 +12,17 @@ You run several AI coding agents at once (Claude Code, Codex, Cursor, Gemini CLI
 ## Start
 
 ```bash
-curl -fsSL https://dibs.cc/install.sh | sh    # or: npm i -g @dibssoftware/dibs
-dibs on
+curl -fsSL https://dibs.cc/install.sh | sh    # or: npm i -g @dibssoftware/dibs && dibs on
 ```
 
-macOS and Linux, with Node 22.24.0 or newer. On Windows: `irm https://dibs.cc/install.ps1 | iex` in PowerShell. No sudo and nothing else to install. Your agents start taking turns by themselves.
+macOS and Linux, with Node 22.24.0 or newer. On Windows: `irm https://dibs.cc/install.ps1 | iex` in PowerShell, then `dibs on`. No sudo and nothing else to install. Your agents start taking turns by themselves.
 
 Then:
 
 ```bash
 dibs            # what needs you, and the latest from your agents
 dibs open       # the same in your browser
-dibs connect    # the same on your phone, or with another computer
+dibs connect    # your phone, or another computer: its agents and yours can message each other
 ```
 
 That's all you need. [Using dibs](docs/guide.md) is one page and covers the rest.
@@ -35,7 +34,7 @@ An agent puts `dibs run` in front of anything that would collide. It waits for i
 ```bash
 dibs run test -m "login tests after the redirect fix" -- npm test   # wait for a turn at the test runner, then run the tests
 dibs run sim -m "check the new onboarding screens" -- ./ui-test.sh   # the iPhone simulator, one agent at a time
-dibs tell web-app "use the staging database"   # a message that reaches that agent on its next step
+dibs tell web-app "use the staging database"   # a message that reaches that agent at once, on this computer or your other one
 dibs question "Ship build 123?" --options yes,no --recommend yes --one-way "testers get it at once"
 ```
 

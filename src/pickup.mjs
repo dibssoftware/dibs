@@ -8,14 +8,15 @@
 // agent on no project is offered nothing. Off until the person (or an agent, on the record)
 // turns it on: dibs work pickup on. An item made with --no-pickup is never offered.
 //
-// There's no service doing this: each listener looks for its own agent (src/talk.mjs listen),
-// and the offer is written under the items' lock, so two listeners never offer one item at once.
+// Each listener looks for its own agent (src/talk.mjs listen), and the resident helper for the ones Claude
+// Code wakes by itself (offerIdle). The offer is written under the items' lock, so one item is never offered twice at once.
 import { loadConfig } from './config.mjs';
 import { peek } from './state.mjs';
 import { notify, threadOf } from './talk.mjs';
 import { locked, load, blockedWhy, fromName, liveOffer, OFFER_FOR, OPEN, TAKEN } from './handoffs.mjs';
 import { read as readPosts, tasks } from './progress.mjs';
 import { filesTaken, liveLeases } from './work.mjs';
+import { sessionFiles } from './proc.mjs';
 import { now } from './util.mjs';
 
 const MAIN = 'main';
@@ -35,6 +36,13 @@ const ofThread = th => x => (th.session && (x.session || x.sessionId)
 // waiting, offer it the oldest one (one addressed to it first). Returns whether it offered one.
 // The item's goal and context are its maker's words: their lines are indented, so none reads as a
 // message of its own ("Message from the person: ...") to the agent offered it.
+// For the agents of these sessions that sit idle. Asked every few seconds in the process that answers the guard
+// hook, so it stops at one small read while no item is waiting.
+export function offerIdle(sessions, t = now()) {
+  if (!sessions.length || !pickupOn() || !load().handoffs.some(x => x.state === OPEN && x.pickup !== false && !liveOffer(x, t))) return;
+  const idle = new Set(sessionFiles().filter(f => f.status === 'idle').map(f => f.sessionId));
+  for (const s of sessions) if (idle.has(s)) offer({ key: `${s}|${MAIN}` }, t);
+}
 const under = text => String(text).replace(/\r\n?|[\n\u2028\u2029]/g, '\n  ');
 export function offer(listener, t = now()) {
   if (!pickupOn()) return false;

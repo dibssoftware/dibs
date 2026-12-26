@@ -502,11 +502,13 @@ function talked(input) {
 // Only a session that has used dibs, listened before, or was just handed a message (talking): agents that
 // never touched dibs were asked for a listener at every stop (five of eleven said so, 2026-12-25).
 const usedDibs = sid => { try { return JSON.parse(fs.readFileSync(FIRST_USE, 'utf8')).some(k => String(k).startsWith(`${sid}|`)); } catch { return false; } };
-function rearm(input, talking, env = process.env) {
+function rearm(input, talking, pushed, env = process.env) {
   if (input?.hook_event_name !== 'Stop' || input.stop_hook_active || input.agent_id || 'turn_id' in input) return null;
   const sid = input.session_id;
   if (typeof sid !== 'string' || !sid) return null;
   if (/^sdk-/.test(env.CLAUDE_CODE_ENTRYPOINT || '') || /^(1|true|yes|on)$/i.test(env.CLAUDE_CODE_DISABLE_BACKGROUND_TASKS || '')) return null;
+  // Claude Code wakes this one for a message by itself (src/ears.mjs).
+  if (pushed) return null;
   let l = null;
   try { l = JSON.parse(fs.readFileSync(LISTENERS, 'utf8'))[`${sid}|main`] || null; } catch {}
   if (!l && !talking && !usedDibs(sid)) return null;
@@ -535,9 +537,9 @@ function rearm(input, talking, env = process.env) {
 
 // The re-arm line added to a stop's answer: alone, or after the messages handed over at that stop.
 // additionalContext keeps the agent going without the "blocking error" a decision: 'block' shows.
-function withRearm(input, out) {
+function withRearm(input, out, pushed) {
   const prev = out?.hookSpecificOutput?.additionalContext;
-  const line = rearm(input, !!prev);
+  const line = rearm(input, !!prev, pushed);
   if (!line) return out;
   return { ...out, hookSpecificOutput: { ...out?.hookSpecificOutput, hookEventName: 'Stop', additionalContext: [prev, line].filter(Boolean).join('\n\n') } };
 }
@@ -627,22 +629,24 @@ export async function decide(input) {
       if (nudge) out = { ...out, hookSpecificOutput: { hookEventName: 'PreToolUse', ...out?.hookSpecificOutput, additionalContext: [out?.hookSpecificOutput?.additionalContext, nudge].filter(Boolean).join('\n\n') } };
     }
   } catch (e) { logError(e, input); }
+  let pushed = false;
+  try { if (vendor === 'claude' && !input.agent_id && ['Stop', 'SessionStart'].includes(input?.hook_event_name)) pushed = (await import('./wake.mjs')).pushes(input.session_id); } catch (e) { logError(e, input); }
   // A new session, or a subagent's first start, hears the few rules that keep it out of trouble (src/primer.mjs).
-  try { if (START_EVENT(input)) out = (await import('./primer.mjs')).primer(input, out); } catch (e) { logError(e, input); }
+  try { if (START_EVENT(input)) out = (await import('./primer.mjs')).primer(input, out, { pushed }); } catch (e) { logError(e, input); }
   try {
     if (queuedFor(input)) out = (await import('./talk.mjs')).deliver(input, out);
     else if (input?.hook_event_name === 'SubagentStop' && talked(input)) (await import('./talk.mjs')).finished(input);
   } catch (e) { logError(e, input); }
   // The first dibs call of a session (or a subagent) hears the rules it didn't need at its start.
   try { if (vendor === 'claude' && firstUse(input, out)) out = (await import('./primer.mjs')).firstUse(input, out); } catch (e) { logError(e, input); }
-  try { out = withRearm(input, out); } catch (e) { logError(e, input); }
+  try { out = withRearm(input, out, pushed); } catch (e) { logError(e, input); }
   // A Codex session isn't one Claude Code knows, so its messages wait under its name, as for a terminal's.
   try { if (vendor === 'codex') out = await (await import('./vendors.mjs')).codexAnswer(input, out); } catch (e) { logError(e, input); }
   return out;
 }
 
 // Cursor's hooks.json leaves type out; it means a command there.
-const isGuard = h => (h?.type ?? 'command') === 'command' && /dibs-guard\.mjs['"]?$|\bdibs(\.mjs)?['"]? guard['"]?$/.test(String(h?.command || '').trim());
+const isGuard = h => (h?.type ?? 'command') === 'command' && /dibs-(guard\.mjs|ear)['"]?$|\bdibs(\.mjs)?['"]? guard['"]?$/.test(String(h?.command || '').trim());
 
 export function readSettings(file) {
   if (!fs.existsSync(file)) return {};
@@ -672,12 +676,16 @@ export function writeSettings(file, s) {
 // about to end its turn; SubagentStop does the same for subagents.
 // SessionStart (no matcher: startup, resume, clear and compact all need it) tells a session the rules.
 const ENTRIES = [['PreToolUse', 'Bash|Edit|Write|MultiEdit|NotebookEdit'], ['PreToolUse', 'Agent|Task'], ['SubagentStart', null], ['SubagentStop', null], ['Stop', null],
-  ['SessionStart', null]];
+  ['SessionStart', null], ...(WIN ? [] : [['Stop', null, 'ear'], ['SessionStart', null, 'ear']])];
+// bin/dibs-ear, which keeps an idle agent reachable: in the background, and it wakes the agent when it
+// exits 2 (asyncRewake). Its week is how long an agent can sit idle and still hear a message.
+const EAR_LIFE = 7 * 86400;
+const earCommand = command => (/dibs-guard\.mjs/.test(command) ? command.replace(/^node /, '').replace('dibs-guard.mjs', 'dibs-ear') : quote(path.join(ROOT, 'bin', 'dibs-ear')));
 
 // A tool's hook file: its events and matchers, one handler, and whether its groups
 // hold a list of handlers (Claude Code, Codex, Gemini CLI) or are the handler (Cursor).
 // src/vendors.mjs has the others.
-export const CLAUDE = { name: 'Claude Code', entries: ENTRIES, handler: command => ({ type: 'command', command, timeout: 5 }) };
+export const CLAUDE = { name: 'Claude Code', entries: ENTRIES, handler: (command, kind) => (kind === 'ear' ? { type: 'command', command: earCommand(command), asyncRewake: true, timeout: EAR_LIFE } : { type: 'command', command, timeout: 5 }) };
 const events = t => [...new Set(t.entries.map(e => e[0]))];
 const handlers = (t, g) => (t.flat ? [g].filter(isGuard) : Array.isArray(g?.hooks) ? g.hooks.filter(isGuard) : []);
 
@@ -708,7 +716,7 @@ const ours = (s, ev, t = CLAUDE) => (Array.isArray(s.hooks?.[ev]) ? s.hooks[ev] 
 // Every entry there with this command, and nothing else of ours: an older
 // install (Bash alone, or no subagent events) is replaced, not added to.
 const complete = (s, command, t = CLAUDE) => events(t).every(ev => ours(s, ev, t).length === t.entries.filter(e => e[0] === ev).length)
-  && t.entries.every(([ev, matcher]) => ours(s, ev, t).some(g => (g.matcher ?? null) === matcher && handlers(t, g).some(h => h.command === command)));
+  && t.entries.every(([ev, matcher, kind]) => ours(s, ev, t).some(g => (g.matcher ?? null) === matcher && handlers(t, g).some(h => h.command === t.handler(command, kind).command)));
 
 export function installed(file = SETTINGS, t = CLAUDE) {
   return ours(readSettings(file), t.entries[0][0], t).flatMap(g => handlers(t, g))[0] || null;
@@ -723,9 +731,9 @@ export function install(file = SETTINGS, command = HOOK_COMMAND, t = CLAUDE) {
   strip(s, t);
   Object.assign(s, { ...t.top, ...s });
   s.hooks ||= {};
-  for (const [ev, matcher] of t.entries) {
+  for (const [ev, matcher, kind] of t.entries) {
     const m = matcher ? { matcher } : {};
-    (s.hooks[ev] ||= []).push(t.flat ? { ...m, ...t.handler(command) } : { ...m, hooks: [t.handler(command)] });
+    (s.hooks[ev] ||= []).push(t.flat ? { ...m, ...t.handler(command) } : { ...m, hooks: [t.handler(command, kind)] });
   }
   const backup = writeSettings(file, s);
   return `${had ? 'updated' : 'installed'} in ${file}${backup ? ` (old file in ${backup})` : ''}`;
@@ -739,7 +747,7 @@ export function remove(file = SETTINGS, t = CLAUDE) {
 }
 
 // Whether the hook in file is this version's whole set of entries.
-export const isComplete = (file, t = CLAUDE) => { const h = installed(file, t); return !!h && complete(readSettings(file), h.command, t); };
+export const isComplete = (file = SETTINGS, t = CLAUDE) => { const h = installed(file, t); return !!h && complete(readSettings(file), h.command, t); };
 
 const USAGE = `dibs guard: catch heavy commands an agent runs outside dibs, turn away edits to files another session leased, cap subagents running at once when you set a limit, and hand agents the person's messages (dibs tell). A hook for Claude Code, Codex, Gemini CLI and Cursor, and a plugin for OpenCode
   dibs guard install [--for tools] [--settings file]   add the hook to ~/.claude/settings.json (backup kept)

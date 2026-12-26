@@ -294,8 +294,26 @@
     } finally {
       boardLoading = false;
       clearTimeout(timer);
-      if (!document.hidden && signedIn()) timer = setTimeout(load, POLL);
+      if (!document.hidden && signedIn()) { timer = setTimeout(load, POLL); hear(); }
     }
+  }
+  // A message or a question is drawn as it's sent: this call is answered when there's one, not before. It
+  // ends on any trouble, and the next load starts it again. An older dibs doesn't know it.
+  let heard = null, hearing = false;
+  async function hear() {
+    if (hearing) return;
+    hearing = true;
+    try {
+      while (!document.hidden && signedIn()) {
+        const at = Date.now();
+        const r = await T.fetchApi('GET', `/api/changes${heard ? `?v=${heard}` : ''}`);
+        if (r.status !== 200) break;
+        const news = heard && r.json.v !== heard;
+        heard = r.json.v;
+        if (news) { if (view === 'home') load(); else refresh(view, true); }
+        if (Date.now() - at < 300) await new Promise(done => setTimeout(done, 300));
+      }
+    } catch {} finally { hearing = false; }
   }
 
   // The line above the title: what the page waits on while it does, else the day, time and Mac.
@@ -3278,7 +3296,7 @@
 
     if (m.group) {
       if (m.group.error) out.push(section('Other machines', m.group.coordinator, quiet("Can't reach the coordinator.", `${m.group.error}. This Mac keeps its own queue meanwhile.`)));
-      else if (!others.length) out.push(section('Other machines', m.group.coordinator, quiet('No other computer has joined yet.', 'Run dibs connect here and pick Another computer. It shows a code for the other one.')));
+      else if (!others.length) out.push(section('Other machines', m.group.coordinator, quiet('No other computer has joined yet.', 'Run dibs connect --machine here. It shows a code for the other one.')));
       else {
         out.push(section('Other machines', `Coordinator ${m.group.coordinator}`, table([
           { label: 'Machine', get: x => { const f = el('span', 'who-cell'); f.append(el('span', `dot ${machineState(x).dot}`), x.name); return f; } },
@@ -3290,7 +3308,7 @@
         ], others.sort((a, b) => a.name.localeCompare(b.name)))));
       }
     } else {
-      out.push(section('Other machines', null, quiet('This Mac works alone.', 'To let it share work with another computer, run dibs connect here and pick Another computer.')));
+      out.push(section('Other machines', null, quiet('This Mac works alone.', 'To let another computer run jobs for it, run dibs connect --machine here.')));
     }
 
     if (m.quotas?.length) {
@@ -3344,7 +3362,7 @@
     if (p.none) {
       const where = m.group && !/^http:\/\/(127\.0\.0\.1|localhost)(:|$)/.test(m.group.coordinator) ? `the coordinator, ${m.group.coordinator}` : null;
       return [section('Pair a machine', null, quiet(where ? `Machines join on ${where}.` : 'This Mac runs no coordinator.',
-        where ? 'Open its dibs page, or run dibs pair --machine there.' : 'To share work with another computer, run dibs connect here and pick Another computer.'))];
+        where ? 'Open its dibs page, or run dibs pair --machine there.' : 'To let another computer run jobs for this one, run dibs connect --machine here.'))];
     }
     if (p.error) return [section('Pair a machine', null, quiet("Can't reach this Mac's coordinator.", `${p.error}. Run dibs on here to start it again.`))];
     const out = [];

@@ -2,6 +2,12 @@
 
 Write each version's notes for agents: what to do differently, not how it works inside. Put the change that most alters what an agent does first: the first sentence of each version's first line is all an agent hears on its first command under the new version (at most 3 versions' worth); the rest waits in `dibs news`.
 
+## 0.0.199
+- Messages reach you by themselves, the moment they're sent, even while you sit idle. In Claude Code 2.1.348 and later with dibs on, don't start `dibs listen` any more: your session's first lines say so when it applies to you. Elsewhere it works as before.
+- `dibs tell <agent> "..."` finds agents on the person's other computers too, once the two are connected, and their messages reach you the same way. Answer with the line the message gives (`dibs say --to "api@MacBook Pro" "..."`). `dibs threads` lists them. Files don't cross yet.
+- To connect the person's other computer when they ask: run `dibs connect` here and `dibs connect <code>` there, or the install line it prints when dibs isn't on it. It no longer asks anything. A connected computer passes messages and does nothing else here.
+- You may turn dibs on for the person (`dibs on`), and the install line now does it by itself. Not after they ran `dibs off`: then ask them.
+
 ## 0.0.198
 - The person's page works when dibs was installed with the install script or npm: its files were missing from both, so `dibs open` and `dibs web` answered every page with an error. Only a dibs run from a git checkout had it. If the person says their page is broken, have them install again and run `dibs on`.
 

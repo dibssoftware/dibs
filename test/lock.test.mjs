@@ -272,6 +272,8 @@ for (let i = 0; i < 40; i++) withState(s => { s.hammer = (s.hammer || 0) + 1; })
   // left by thread 999 of this process, which isn't running.
   const js = `import fs from 'node:fs';
 import { Worker } from 'node:worker_threads';
+import { withState } from ${JSON.stringify(STATE)};
+import { besideThreads } from ${JSON.stringify(STATE.replace('state.mjs', 'lock.mjs'))};
 fs.mkdirSync(${JSON.stringify(path.join(home, 'lock'))});
 fs.writeFileSync(${JSON.stringify(path.join(home, 'lock'))} + '/owner.' + process.pid + '.0.t999-ab', '');
 const threads = new Int32Array(new SharedArrayBuffer(4 * 64));
@@ -284,10 +286,14 @@ const ws = Array.from({ length: 5 }, () => {
   w.on('error', e => errors.push(e.stack));
   return w;
 });
-await Promise.all(ws.map(w => new Promise(r => w.once('exit', r))));
+// Its own thread changes things too, as it hands messages to idle agents (src/ears.mjs).
+besideThreads(threads);
+const ended = Promise.all(ws.map(w => new Promise(r => w.once('exit', r))));
+for (let i = 0; i < 40; i++) { withState(s => { s.hammer = (s.hammer || 0) + 1; }); await new Promise(r => setTimeout(r, 2)); }
+await ended;
 if (errors.length) { console.error(errors.join('\\n')); process.exit(1); }`;
   const r = spawnSync(process.execPath, ['--input-type=module', '-e', js], { env: env(home), encoding: 'utf8', timeout: 100e3 });
   assert.equal(r.status, 0, r.stderr);
-  assert.equal(state(home).hammer, 200, `changes landed: ${state(home).hammer} of 200`);
+  assert.equal(state(home).hammer, 240, `changes landed: ${state(home).hammer} of 240`);
   assert.deepEqual(leftovers(home), [], 'nothing left beside it');
 });

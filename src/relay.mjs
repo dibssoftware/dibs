@@ -68,6 +68,7 @@ const CALL_TIME = 30e3;
 // Pings keep the relay's idle timer and NATs happy, and tell a dead connection from a quiet one.
 const PING_EVERY = 25e3;
 const PONG_WAIT = 60e3;
+const SLEPT = 15e3;
 const BACKOFF_MIN = 1000, BACKOFF_MAX = 60e3;
 // How often relay.json is checked for changes the relay must hear about. A stat and a read; cheap.
 const TOKEN_SYNC = 1000;
@@ -191,7 +192,10 @@ const CRED_MAX = 1023;
 // time having to go up from the last one this device used.
 export const UV_WINDOW = 120e3;
 // { kind, pub, cred? } as kept on the device, or null for anything else.
+// A computer that types the code instead of a phone (dibs connect <code>) seals this in the same place.
+export const COMPUTER = 'computer';
 export function talkKeyOf(j) {
+  if (j?.kind === COMPUTER) return { kind: COMPUTER };
   if (!j || (j.kind !== 'raw' && j.kind !== 'webauthn')) return null;
   const pub = unb64u(j.pub, 65);
   if (!pub || pub[0] !== 4 || !p256(pub)) return null;
@@ -288,20 +292,24 @@ function locked(fn) {
 // talk: it may also message agents and answer them, with Face ID each time (it implies act). The
 // link ends in .t so the phone knows to make its talking key before it pairs.
 // person: whose phone it is (dibs people), given the device as it pairs.
+// links: for another computer to link with this one (src/link.mjs), and nothing else: no phone or browser
+// can use it, and no computer can use any other. It's typed on the other computer, where a program could
+// use it first, and as a phone it would speak as the person.
+// group: made together with another one (the QR code and the typed code of one dibs connect): using either ends both.
 // noAct: a phone that may talk and not act. Talking brings acting with it otherwise, and acting asks
 // for no Face ID, which nobody who picked --allow-talk was told (the owner, 2026-12-25).
-export function newPairing({ act = false, account = false, talk = false, noAct = false, person = null } = {}) {
+export function newPairing({ act = false, account = false, talk = false, noAct = false, person = null, links = false, group = null } = {}) {
   const k = keys();
   const secret = crypto.randomBytes(32);
   if (talk) act = !noAct;
   const frag = `${k.mid}.${b64u(secret)}.${k.fp}${talk ? '.t' : ''}`;
   // A browser link gets a code to type as well. The account link opens on /account, which has
   // its own sign-in, so it has none.
-  const code = account ? null : freshCode();
+  const code = account || (group && !links) ? null : freshCode();
   const box = code && sealCode(frag, code.slice(0, 4), code.slice(4));
   const pid = b64u(pairId(secret));
   locked(w => {
-    w.pairs.push({ pid, key: b64u(pairKey(secret)), nk: b64u(nameKey(secret)), th: tokenHash(pairTicket(secret)), exp: now() + PAIR_LIFE, fails: 0, ...(act ? { act: true } : {}), ...(talk ? { talk: true } : {}), ...(account ? { acct: true } : {}), ...(code ? { cr: code.slice(0, 4), cb: box } : {}), ...(person ? { person } : {}) });
+    w.pairs.push({ pid, key: b64u(pairKey(secret)), nk: b64u(nameKey(secret)), th: tokenHash(pairTicket(secret)), exp: now() + PAIR_LIFE, fails: 0, ...(act ? { act: true } : {}), ...(talk ? { talk: true } : {}), ...(account ? { acct: true } : {}), ...(code ? { cr: code.slice(0, 4), cb: box } : {}), ...(person ? { person } : {}), ...(links ? { links: true } : {}), ...(group ? { group } : {}) });
     w.pairs = w.pairs.slice(-MAX_PAIRS);
   });
   return { link: account ? `${PAGE}account#join=${frag}` : `${PAGE}#p=${frag}`, ...(code ? { code: showCode(code) } : {}), pid, frag, mid: k.mid, fp: k.fp, life: PAIR_LIFE, exp: now() + PAIR_LIFE, act, talk };
@@ -383,6 +391,26 @@ export function revoke(which) {
     for (const id of Object.keys(w.devices)) if (which === 'all' || id.startsWith(which)) { delete w.devices[id]; n++; }
     if (which === 'all') w.pairs = [];
     return n;
+  });
+}
+
+// Which computer dialed in, proved with the key its machine id is a hash of: so linking the same two again
+// ends the link they had, and no computer can pass for another and end that one's.
+export const linkProof = (k, mid, did) => ({ pub: b64u(k.relayPub), sig: b64u(crypto.sign(null, tx('dibs-link-v1', mid, did), k.relay)) });
+export function provenComputer(k, did, b) {
+  const pub = unb64u(b?.pub, 32), sig = unb64u(b?.sig, 64);
+  try { return pub && sig && crypto.verify(null, tx('dibs-link-v1', k.mid, did), okp('Ed25519', pub), sig) ? machineId(pub) : null; } catch { return null; }
+}
+// What a linked computer is called here, and which one it is (provenComputer).
+function nameComputer(did, name, cid) {
+  const same = ([x, d]) => (x === did ? d.name === name && d.cid === cid : !cid || d.cid !== cid);
+  if (Object.entries(load().devices).every(same)) return [];
+  return locked(w => {
+    if (!w.devices[did]?.computer) return [];
+    const before = [];
+    Object.assign(w.devices[did], { name: cleanName(name), ...(cid && { cid }) });
+    for (const [x, d] of Object.entries(w.devices)) if (x !== did && cid && d.computer && d.cid === cid) { delete w.devices[x]; before.push(x); }
+    return before;
   });
 }
 
@@ -601,9 +629,11 @@ export function removeAccount(which) {
 // opens. No sockets in here: `send(ch, bytes)` and `kick(ch, why)` go to the relay,
 // and `call({method, path, body, session})` is src/web.mjs's api().
 // admit(ch, hash): tell the relay a pairing tab is now a paired one (after its token's hash is registered).
-export function macPeer({ k = keys(), send, kick, call, admit = () => {}, clock = now }) {
+// links: the linked computers' side of it (src/link.mjs hosting()), for the sessions that are computers.
+export function macPeer({ k = keys(), send, kick, call, admit = () => {}, clock = now, links = null }) {
   const chans = new Map();
-  const drop = (ch, why) => { clearTimeout(chans.get(ch)?.timer); chans.delete(ch); kick(ch, why); };
+  const forgetChan = ch => { const c = chans.get(ch); clearTimeout(c?.timer); chans.delete(ch); c?.left?.(); };
+  const drop = (ch, why) => { forgetChan(ch); kick(ch, why); };
   // Errors before a session exists are unauthenticated hints for the page, nothing more.
   const refuse = (ch, code) => { send(ch, hs({ t: 'err', code })); drop(ch, code); };
 
@@ -639,17 +669,18 @@ export function macPeer({ k = keys(), send, kick, call, admit = () => {}, clock 
       if (!opened) return { err: 'bad-pair' };
       // Only a link made with --allow-talk lets its key talk; a key sent with any other is ignored.
       // A talk link paired without a key pairs a device that can act but not talk.
-      const tk = p.talk === true && tkBox ? openTalkKey(unb64u(p.nk, 32), tkBox) : null;
-      if (p.talk === true && tkBox && !tk) return { err: 'bad-pair' };
+      const sealed = tkBox ? openTalkKey(unb64u(p.nk, 32), tkBox) : null;
+      const computer = sealed?.kind === COMPUTER, tk = p.talk === true && !computer ? sealed : null;
+      if (computer !== (p.links === true) || (p.talk === true && tkBox && !tk)) return { err: 'bad-pair' };
       name = cleanName(opened.name);
       rth = tokenHash(opened.rt);
-      w.pairs = w.pairs.filter(x => x !== p);
+      w.pairs = w.pairs.filter(x => x !== p && !(p.group && x.group === p.group));
       const did = b64u(crypto.randomBytes(16));
-      w.devices[did] = { pub: b64u(d), name, rth, created: clock(), ...(p.act === true ? { act: true } : {}), ...(tk ? { talk: true, tk } : {}), ...(p.acct === true ? { acct: true } : {}) };
-      return { did, key: unb64u(p.key, 32), person: typeof p.person === 'string' ? p.person : null };
+      w.devices[did] = { pub: b64u(d), name, rth, created: clock(), ...(computer ? { computer: true } : p.act === true ? { act: true } : {}), ...(tk ? { talk: true, tk } : {}), ...(p.acct === true ? { acct: true } : {}) };
+      return { did, computer, key: unb64u(p.key, 32), person: typeof p.person === 'string' ? p.person : null };
     });
     if (r.err) return refuse(ch, r.err);
-    if (r.person) { try { giveDevice(r.person, r.did); } catch (e) { log(`relay: couldn't give ${r.did.slice(0, 8)} to ${r.person}: ${e.message}`); } }
+    if (r.person && !r.computer) { try { giveDevice(r.person, r.did); } catch (e) { log(`relay: couldn't give ${r.did.slice(0, 8)} to ${r.person}: ${e.message}`); } }
     const nm = crypto.randomBytes(32);
     const t2 = tx('dibs-pair2-v1', k.mid, pid, d, nb, box, k.idPub, nm, utf8(r.did));
     const s2 = crypto.sign(null, t2, k.identity);
@@ -692,6 +723,8 @@ export function macPeer({ k = keys(), send, kick, call, admit = () => {}, clock 
     // Key confirmation. The page may already have sent its first call behind hello3 (it reads this
     // before any answer); that frame is handled after this function, so the keys are in place.
     out(ch, c, { t: 'ready' });
+    const dev = load().devices[c.did];
+    if (dev?.computer) c.left = links?.joined(c.did, dev.name, msg => { if (chans.get(ch) === c) out(ch, c, msg); }, () => { if (chans.get(ch) === c) drop(ch, 'it stopped answering'); });
   }
 
   function out(ch, c, obj) {
@@ -719,7 +752,9 @@ export function macPeer({ k = keys(), send, kick, call, admit = () => {}, clock 
     const refused = route && remoteAccess(m.method, route, dev.act === true, !!signed?.body);
     // An account paired through dibs connect --account gives this Mac its account key, so it can
     // hand that key on to the account's new browsers (approve, below). Only such a device may.
-    if (route === '/api/account/join' && m.method === 'POST') res = joinAccount(dev, c.did, m.body);
+    // A linked computer has the one route, and nothing else here has it: it can't reach api() at all.
+    if (dev.computer === true || route === '/api/peer') res = dev.computer === true && links && route === '/api/peer' && m.method === 'POST' ? { status: 200, json: await links.asked(c.did, dev.name, m.body) } : { status: 403, json: { error: 'a linked computer can only pass messages between agents' } };
+    else if (route === '/api/account/join' && m.method === 'POST') res = joinAccount(dev, c.did, m.body);
     else if (!METHODS.includes(m.method) || !route?.startsWith('/api/')) res = { status: 400, json: { error: 'not an API call' } };
     else if (signed?.error) res = { status: 403, json: { error: signed.error, uv: true } };
     else if (refused) res = { status: 403, json: { error: refused === 'look' ? lookOnlyText(c.did) : refused === 'talk' ? talkText(c.did) : LOCAL_ONLY_TEXT } };
@@ -755,7 +790,7 @@ export function macPeer({ k = keys(), send, kick, call, admit = () => {}, clock 
   return {
     open: opened,
     data,
-    gone: ch => { clearTimeout(chans.get(ch)?.timer); chans.delete(ch); },
+    gone: forgetChan,
     // After a revoke: sessions of devices no longer paired end now, not on their next call.
     sweep() { const d = load().devices; for (const [ch, c] of chans) if (c.did && d[c.did]?.pub !== b64u(c.D)) drop(ch, 'unpaired'); },
     closeAll() { for (const ch of [...chans.keys()]) drop(ch, 'Mac going offline'); },
@@ -863,10 +898,11 @@ export async function relay(args) {
   const k = keys();
   const { api } = await import('./web.mjs');
   log(`dibs relay: machine ${k.mid}, fingerprint ${k.fp.slice(0, 16)}...; pair a browser with dibs pair --remote`);
+  const links = await (await import('./link.mjs')).run({ base: url, hosted: () => devices().filter(d => d.computer), rename: nameComputer, off: did => revoke(did), prove: (mid, did) => linkProof(k, mid, did), proven: (did, b) => provenComputer(k, did, b) });
   let wait = BACKOFF_MIN;
   for (;;) {
     const began = now();
-    const why = await connectOnce(base, k, api);
+    const why = await connectOnce(base, k, api, links);
     // A connection that held a while starts the backoff over.
     if (now() - began > BACKOFF_MAX) wait = BACKOFF_MIN;
     status('reconnecting', { url: base.origin, error: why });
@@ -877,7 +913,7 @@ export async function relay(args) {
 }
 
 // One connection, until it drops. Resolves with why.
-export function connectOnce(base, k, call) {
+export function connectOnce(base, k, call, links = null) {
   return new Promise(resolve => {
     const url = new URL(`/ws/m/${k.mid}`, base);
     status('connecting', { url: base.origin });
@@ -885,7 +921,7 @@ export function connectOnce(base, k, call) {
     try { ws = new WebSocket(url); } catch (e) { return resolve(e.message); }
     ws.binaryType = 'arraybuffer';
     let authed = false, lastHeard = now(), done = false, sentTokens = '', sentDrops = '';
-    const finish = why => { if (done) return; done = true; clearInterval(beat); clearInterval(watch); clearInterval(approvals); peer.closeAll(); try { ws.close(); } catch {} resolve(why); };
+    const finish = why => { if (done) return; done = true; clearInterval(awake); clearInterval(beat); clearInterval(watch); clearInterval(approvals); peer.closeAll(); try { ws.close(); } catch {} resolve(why); };
     // The relay's list of who may connect follows relay.json within a second: a new link opens
     // the pairing pool, a pairing adds a hash, a revoke removes one (and its open sessions end).
     const syncTokens = () => {
@@ -917,11 +953,14 @@ export function connectOnce(base, k, call) {
     };
     const approvals = setInterval(askApprovals, APPROVAL_POLL);
     const peer = macPeer({
-      k, call,
+      k, call, links,
       send: (ch, buf) => ws.readyState === 1 && ws.send(Buffer.concat([Buffer.from(ch, 'base64url'), buf])),
       kick: ch => ws.readyState === 1 && ws.send(JSON.stringify({ t: 'kick', ch })),
       admit: (ch, h) => { syncTokens(); if (ws.readyState === 1) ws.send(JSON.stringify({ t: 'admit', ch, h })); },
     });
+    // A Mac that slept wakes holding a connection that's gone: seen by the timer running late, and made again at once.
+    let ticked = now();
+    const awake = setInterval(() => { const t = now(), slept = t - ticked > SLEPT; ticked = t; if (slept) finish('this computer was asleep'); }, 3000);
     const beat = setInterval(() => {
       if (now() - lastHeard > PONG_WAIT) return finish('the relay stopped answering');
       if (ws.readyState === 1) ws.send('{"t":"ping"}');
@@ -975,20 +1014,26 @@ export function grants({ act, talk }) {
   if (!act && !talk) out.push('To let it do more: dibs help phone');
   return out.join('\n');
 }
-export async function pairRemote({ act = false, talk = false, noAct = false, person = null } = {}) {
-  const p = newPairing({ act, talk, noAct, person });
-  console.log(`${grants(p)}\n`);
-  logChange('pair remote', { actions: p.act, ...(talk && { talk: true }), ...(person && { person }) });
-  // The code is shown only once the relay has taken it, so the one printed works. Another Mac
-  // holding the same drop name gets a fresh code for the same link; no answer from the relay
-  // (it's slow, or the connector isn't running) prints the code with a warning.
-  const s = statusLine();
+// A link and its code. The code comes back only once the relay has taken it, so the one shown works. Another
+// Mac holding the same drop name gets a fresh code for the same link; no answer from the relay (it's slow,
+// or the connector isn't running) gives the code with ack null. wait: how long a connector just started
+// has to get through before it counts as not running.
+export async function invite(o, wait = 0) {
+  const p = newPairing(o);
+  logChange('pair remote', { actions: p.act, ...(o.talk && { talk: true }), ...(o.links && { computer: true }), ...(o.person && { person: o.person }) });
+  let s = statusLine();
+  for (const t = now(); !s?.startsWith('connected') && now() - t < wait; s = statusLine()) await sleep(100);
   const connected = !!s?.startsWith('connected');
   let code = p.code, ack = connected ? await codeAck(p.pid, code) : null;
   for (let i = 1; ack === 'taken' && i < CODE_TRIES; i++) {
     code = recode(p.pid, p.frag);
     ack = code ? await codeAck(p.pid, code) : 'gone';
   }
+  return { p, code, ack, connected, s };
+}
+export async function pairRemote({ act = false, talk = false, noAct = false, person = null } = {}) {
+  console.log(`${grants({ act: talk ? !noAct : act, talk })}\n`);
+  const { p, code, ack, connected, s } = await invite({ act, talk, noAct, person });
   const page = PAGE.replace(/^https?:\/\//, '').replace(/\/$/, '');
   if (ack === 'taken') {
     console.log(`${render(qr(p.link))}\n`);
@@ -1021,9 +1066,9 @@ export function pairAccount({ act = false } = {}) {
 }
 const clockOf = t => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 
-export const level = d => (d.talk === true && d.tk ? (d.act === true ? 'can act (no Face ID) and talk (Face ID each time)' : 'can talk (Face ID each time) but not act') : d.act === true ? 'can act' : 'look only');
+export const level = d => (d.computer === true ? 'a computer: its agents and yours can message each other' : d.talk === true && d.tk ? (d.act === true ? 'can act (no Face ID) and talk (Face ID each time)' : 'can talk (Face ID each time) but not act') : d.act === true ? 'can act' : 'look only');
 export function listRemote() {
-  const ds = devices();
+  const ds = devices().filter(d => !d.computer);
   if (load().mcp) console.log(`(${mcpLine()})`);
   for (const d of ds) console.log(`${d.id.slice(0, 8)}  ${d.acct ? 'account' : 'remote'}: ${d.name}, ${level(d)}  paired ${new Date(d.created).toLocaleString()}, last connected ${ago(d.seen)}`);
   const accts = Object.entries(load().accounts);

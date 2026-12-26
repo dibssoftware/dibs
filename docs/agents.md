@@ -52,24 +52,28 @@ dibs env --all                                                   # every project
 - One marked `oneWay` (production) asks the person before each lease. Give `-m "why"`: it's what they decide on. The wait is a question's wait. Their no exits 78 (refused, nothing ran): don't retry unless they say so. Another agent's answer doesn't count (exit 75: run it again to ask the person).
 - It can't go with `--anywhere` or `--on`: its lease and history live on this machine.
 
-### Listening for messages
+### Messages
 
-`dibs listen`, started with run_in_background, waits until something comes for you, prints all of it and exits 0, and that exit wakes you even while you sit idle. Start it at the start of your session and again each time it exits. What wakes it:
+Messages reach you by themselves. In Claude Code 2.1.348 and later, with dibs on, one wakes you the moment it's sent, even while you sit idle: there's nothing to start and nothing to keep running. While you work, it comes with your next tool call. None is lost or handed over twice.
+
+Agents on the person's other computers are reached the same way (`dibs connect` links two computers): `dibs tell <agent> "..."` finds the agent wherever it runs. If one of that name runs here too, yours gets it; say which with `dibs tell "<agent>@<computer>" "..."`, as in `dibs tell "api@MacBook Pro" "..."`. A message from there says so ("Message from api on MacBook Pro") and gives the line that answers it. `--wait` works across computers. Files don't cross yet. A message for a named computer that's asleep is kept for 3 days and goes when it's back.
+
+What wakes you:
 
 - a message for you (`dibs tell`, from the person or another agent), a vote on your poll
 - the person answering your question in their own words
 - work handed to you: another agent's unfinished work, or a work item dibs offers you while you're idle (below)
 - a notice from dibs about your own jobs that you should act on: one stuck while others wait, one paused for a disk under its floor
 
-Everything else (reminders to post progress, disk notes above the floor, your share of the disk, "paused, resumes by itself") never wakes you: it comes with your next tool call, or along with the next thing that wakes you. Once something wakes it, it waits a second and a half for anything arriving with it, so a burst comes as one wake.
+Everything else (reminders to post progress, disk notes above the floor, your share of the disk, "paused, resumes by itself") comes with your next tool call, or along with the next thing that wakes you.
 
-If you have Claude Code's Monitor tool, run `dibs listen --stream` with it instead (timeout at its maximum, description "messages for me"): it never exits for a message, it prints each one as one line, and each line reaches you as a notification. Start it again only when the monitor expires. `--stream --json` prints one JSON object per line.
+**`dibs listen` is for where that isn't so**: an older Claude Code, another agent tool, a subagent that waits for an answer. The instructions dibs gives you as a session starts say when you need it. Started with run_in_background, it waits until something comes for you, prints it and exits 0, and that exit wakes you.
 
-An update to dibs doesn't wake you: the listener carries on under the new code, and your next dibs command says what changed. A newer dibs on dibs.cc ("dibs X is out (you have Y)") comes along with the next thing that wakes you: the person upgrades it; don't upgrade it yourself.
-
-Exit 0 ends with "Start dibs listen again with run_in_background now": do that as soon as you've read what came. If it says "Your other dibs listen is still running", don't. It has no time limit: it waits until something comes, and when your session ends it exits quietly on its own. `--for 30m` sets a limit; then exit 3 means nothing came in that time, and you start it again. `--json` gives `{ messages, again }`.
-
-One listener per agent: the main agent of a session, and each subagent, separately. Starting a second while one runs doesn't end the first: the second waits behind it and listens once the first hands something over. A third says you already have one and stops. Messages that arrive while you work come with your next tool call instead; none is lost or handed over twice. If the main agent of a session ends a turn with no listener running, the hook keeps it going to start one ("no dibs listen is running for you"), once a turn and at most 3 turns in a row without one starting. Subagents are never kept going for it. The board, `dibs threads` and `dibs tell` say who is listening.
+- Exit 0 ends with "Start dibs listen again with run_in_background now": do that as soon as you've read what came. If it says "Your other dibs listen is still running", don't.
+- It has no time limit, and when your session ends it exits quietly on its own. `--for 30m` sets one; then exit 3 means nothing came in that time. `--json` gives `{ messages, again }`.
+- With Claude Code's Monitor tool, run `dibs listen --stream` instead (timeout at its maximum, description "messages for me"): it never exits for a message and prints each as one line, and each line reaches you as a notification.
+- One listener per agent. A second one waits behind the first and takes over when it ends; a third says you already have one and stops.
+- An update to dibs doesn't end it: it carries on under the new code. A newer dibs on dibs.cc ("dibs X is out (you have Y)") comes along with the next thing that wakes you: the person upgrades it; don't upgrade it yourself.
 
 ### Holding across tool calls
 
@@ -292,12 +296,12 @@ When it's due it runs as `dibs run --wait` in this folder, with PATH, HOME and L
 
 ### Connecting things to dibs
 
-If the person asks you to connect something to dibs, `dibs connect` is the one way in. On its own it explains each choice and, in a terminal, asks which:
+If the person asks you to connect their other computer, run `dibs connect` and give them the line it prints for the other one, or run that line there yourself if you can reach it. Agents on the two can then message each other. Your code links a computer only; a phone's comes from the person's own `dibs connect`, since what a phone says counts as theirs. The rest, when they ask for it:
 
 - `dibs connect --browser`: a one-time code for the page at `http://127.0.0.1:7421` (10 minutes, one use).
 - `dibs connect --phone`: a link and QR code for a phone or any browser at https://app.dibs.cc, end-to-end encrypted through the relay.
 - `dibs connect --account`: every browser the person signs in with at app.dibs.cc opens this Mac.
 - `dibs connect --mcp`: another Claude account's connector reads dibs over MCP at `https://mcp.dibs.cc/mcp`.
-- `dibs connect --machine`: another machine joins the group (above).
+- `dibs connect --machine`: another machine joins the group and runs jobs for this one (above).
 
 - Say your product once: `dibs project <name>`. Post progress: `dibs progress "what you did" --task <name> --eta 30m`, then `--done`. Before merging into main: `dibs review request <branch>`.

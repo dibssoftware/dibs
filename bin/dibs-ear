@@ -1,0 +1,29 @@
+#!/bin/sh
+# How a message reaches an agent that's doing nothing. Claude Code starts this in the background when
+# a session begins and each time its agent ends a turn, and wakes the agent with what it prints when it
+# exits 2 (a hook with asyncRewake). It waits on dibs's resident helper (src/ears.mjs) in curl, which
+# costs a few MB and no processor time, so an agent never has to run dibs listen. One waits per
+# session; another exits at once. dibs installs it with its other hooks (src/guard.mjs).
+case "${CLAUDE_CODE_ENTRYPOINT:-}" in sdk-*) exit 0 ;; esac
+# The plugin brings this to Windows too, where the helper has no socket file to wait on.
+case "$(uname -s)" in MINGW* | MSYS* | CYGWIN*) exit 0 ;; esac
+command -v curl >/dev/null 2>&1 || exit 0
+S=${DIBS_HOME:-$HOME/.dibs}/guard.sock
+in=$(cat)
+# No helper (dibs is off, or only the hook is installed): nothing to wait for. The next turn's end asks again.
+[ -S "$S" ] || exit 0
+held= tries=0
+while kill -0 "$PPID" 2>/dev/null; do
+  began=$(date +%s)
+  out=$({ printf '%s\000' "$PPID"; printf '%s\000' "$in"; } | curl -sf --unix-socket "$S" --data-binary @- http://guard/ear 2>/dev/null)
+  tries=$((tries + 1))
+  case $out in
+    wake*) printf '%s\n' "${out#wake?}" >&2; exit 2 ;;
+    done*) exit 0 ;;
+    wait*) held=1 tries=0 ;;
+    *) [ $(($(date +%s) - began)) -ge 2 ] && held=1 tries=0 ;;
+  esac
+  # Cut off. A helper that held this is restarting (an upgrade) and is back within seconds. One that never did isn't there.
+  [ -n "$held" ] && [ $tries -le 90 ] || exit 0
+  sleep 1
+done

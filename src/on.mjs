@@ -8,9 +8,10 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { HOME } from './config.mjs';
 import { ensureServices, notReady, installedKinds, removeService, canInstall } from './service.mjs';
-import { installed, guard } from './guard.mjs';
+import { installed, isComplete, guard } from './guard.mjs';
 import { remoteConf } from './remote.mjs';
 import { load as loadRelay } from './relay.mjs';
+import { linked } from './link.mjs';
 import { actor, logChange } from './owner.mjs';
 import { unpatched } from './nodecheck.mjs';
 import { OS } from './platform.mjs';
@@ -18,6 +19,8 @@ import { die, sleep } from './util.mjs';
 
 // What was running when they turned dibs off, so on brings back the same.
 const WAS = path.join(HOME, 'was-on.json');
+// They ran dibs off and connected nothing since. Their page alone (dibs open) isn't turning it on again.
+const turnedOff = () => fs.existsSync(WAS) && installedKinds().every(k => k === 'web');
 const LOCAL = /^http:\/\/(127\.0\.0\.1|localhost)(:|$)/;
 const PAGE = `http://127.0.0.1:${process.env.DIBS_WEB_PORT || 7421}/`;
 
@@ -27,42 +30,50 @@ const PAGE = `http://127.0.0.1:${process.env.DIBS_WEB_PORT || 7421}/`;
 const here = kinds => kinds.filter(k => OS !== 'windows' || k !== 'guard');
 export function needed() {
   const r = loadRelay(), rc = remoteConf(() => null), out = here(['web', 'guard']);
-  if (Object.keys(r.devices).length || Object.keys(r.accounts).length || r.pairs.length || r.mcp) out.push('relay');
+  if (Object.keys(r.devices).length || Object.keys(r.accounts).length || r.pairs.length || r.mcp || linked()) out.push('relay');
   if (rc) out.push(...(LOCAL.test(rc.url) ? ['serve', 'worker'] : ['worker']));
   return out;
+}
+
+// The hook, for a connection made before anyone ran dibs on: it's what hands agents their messages.
+export async function hook() {
+  if (canInstall() && !isComplete() && !(actor().agent && turnedOff())) await guard(['install']);
 }
 
 const hole = () => { const h = !process.env.DIBS_ALLOW_UNPATCHED && unpatched(); return h ? `${h}. dibs would run on that Node (${process.execPath}): put a fixed one first on your PATH` : null; };
 
 // Starts what a connection needs, for the commands that make one (dibs connect, dibs pair, dibs join).
-// The person's own call only: an agent doesn't put things in someone's login items. Returns whether
+// Not for an agent once the person has turned dibs off. Returns whether
 // they're up, so the caller can say what to do when they aren't: it never ends the command that asked,
 // which may already have spent a one-time code.
 export async function start(wanted) {
   if (!canInstall()) return false;
   const kinds = here(wanted);
   const have = installedKinds();
-  if (actor().agent && !kinds.every(k => have.includes(k))) return false;
+  if (actor().agent && turnedOff() && !kinds.every(k => have.includes(k))) return false;
   if (!notReady(kinds).length) return true;
   const h = hole();
   if (h) { console.log(`${h}, then: dibs on`); return false; }
-  try { logChange('on', { services: ensureServices(kinds) }); } catch (e) { console.log(`dibs couldn't set itself to run in the background here: ${e.message}`); return false; }
+  try { logChange('on', { services: ensureServices(kinds) }); if (!actor().agent && kinds.some(k => k !== 'web')) fs.rmSync(WAS, { force: true }); } catch (e) { console.log(`dibs couldn't set itself to run in the background here: ${e.message}`); return false; }
   return true;
 }
 
+// --installed: from install.sh, which leaves dibs off for someone who turned it off.
 export async function on(args) {
+  if (args.join() === '--installed') { if (turnedOff()) return console.log('dibs is still off here. Turn it on: dibs on'); args = []; }
   if (args.length) die('dibs on takes nothing else. To connect a phone or another computer: dibs connect');
   const me = actor(), have = installedKinds();
-  // An agent may bring back up what the person already turned on (an alert says to), never turn it on.
-  if (me.agent && !have.length) die('dibs is off here, and turning it on is the person\'s to do: ask them to run dibs on in their own terminal.');
+  // An agent may set dibs up, which is how most people get it, but not undo the person's dibs off.
+  if (me.agent && !have.length && turnedOff()) die('the person turned dibs off here, so turning it on again is theirs to do: ask them to run dibs on.');
   if (!canInstall()) die('this dibs keeps its files in DIBS_HOME, so it won\'t add itself to your login items. Without DIBS_HOME: dibs on');
   let was = [];
   try { was = JSON.parse(fs.readFileSync(WAS, 'utf8')); } catch {}
-  const kinds = me.agent ? have : here([...new Set([...needed(), ...have, ...(Array.isArray(was) ? was : [])])]);
+  const kinds = me.agent && have.length ? have : here([...new Set([...needed(), ...have, ...(Array.isArray(was) ? was : [])])]);
   const h = notReady(kinds).length && hole();
   if (h) die(`${h} and run this again.`);
   // The hook first: from here on agents take turns, whatever the system says to the rest.
-  if (!me.agent && !installed()) await guard(['install']);
+  // One from before an upgrade gets what this version adds.
+  if (!isComplete() && (!me.agent || !have.length || installed())) await guard(['install']);
   let fresh;
   try { fresh = ensureServices(kinds); } catch (e) {
     process.exitCode = 1;
@@ -84,7 +95,8 @@ export async function off(args) {
   if (!canInstall()) die('this dibs keeps its files in DIBS_HOME, so it isn\'t in your login items');
   const have = installedKinds();
   if (!have.length && !installed()) return console.log('dibs is off already. Turn it on: dibs on');
-  if (have.length) fs.writeFileSync(WAS, JSON.stringify(have));
+  // Kept even when it's empty: it's also what says they turned it off (turnedOff()).
+  fs.writeFileSync(WAS, JSON.stringify(have));
   for (const k of have) removeService(k, { quiet: true });
   if (installed()) await guard(['remove']);
   logChange('off', { services: have });

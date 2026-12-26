@@ -226,7 +226,7 @@ async function main() {
   silent.socket.destroy();
   // The new-tab budget is per address: one address using all of it leaves another its own.
   const opened = [];
-  for (let i = 0; i < 30; i++) { const x = await rawTab(mid, { ip: '203.0.113.7' }); opened.push(x.status); x.socket?.destroy(); }
+  for (let i = 0; i < 60; i++) { const x = await rawTab(mid, { ip: '203.0.113.7' }); opened.push(x.status); x.socket?.destroy(); }
   assert.ok(opened.every(x => x === 101 || x === 429) && opened.filter(x => x === 101).length >= 3);
   const over = await rawTab(mid, { ip: '203.0.113.7' });
   assert.equal(over.status, 429);
@@ -234,7 +234,7 @@ async function main() {
   const other = await rawTab(mid, { ip: '198.51.100.4' });
   assert.equal(other.status, 101);
   other.socket.destroy();
-  step('31 new tabs a minute from one address: refused past 30; another address still gets in');
+  step('61 new tabs a minute from one address: refused past 60; another address still gets in');
   step('tabs without a registered relay token are closed: one byte, a made-up token, pairing with no link open, silence (5 s); a 4th unproven tab per address is refused');
 
   // Asking to pair without the link's ticket gets the same answer whether a link is open or

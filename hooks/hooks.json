@@ -43,6 +43,16 @@
             "timeout": 5
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/dibs-ear\"",
+            "asyncRewake": true,
+            "timeout": 604800
+          }
+        ]
       }
     ],
     "SubagentStop": [
@@ -63,6 +73,16 @@
             "type": "command",
             "command": "node \"${CLAUDE_PLUGIN_ROOT}/bin/dibs-guard.mjs\"",
             "timeout": 5
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/dibs-ear\"",
+            "asyncRewake": true,
+            "timeout": 604800
           }
         ]
       }

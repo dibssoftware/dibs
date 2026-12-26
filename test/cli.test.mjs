@@ -312,11 +312,11 @@ test('dibs news is the whole of what changed lately', t => {
 test('dibs help leads with the commands agents use, keeps every other one below, and dibs help <topic> prints one part', t => {
   const help = dibs(tmp(t), ['help'], { env: { AI_AGENT: '1' } }).out;
   const first = help.split('\n').slice(0, 18).join('\n');
-  for (const c of ['run', 'hold', 'listen', 'say', 'tell', 'question', 'progress', 'why', 'stop', 'disk', 'help'])
+  for (const c of ['run', 'hold', 'say', 'tell', 'question', 'progress', 'why', 'stop', 'disk', 'help'])
     assert.match(first, new RegExp(`dibs ${c}\\b`), `${c} on the first screen`);
   assert.match(first, /Exit 75: .*\nExit 74: .*Exit 78: /);
   for (const c of ['handoff', 'review request', 'work next', 'halt', 'boost', 'recap', 'trail', 'pace', 'guard install', 'init', 'machines', 'poll',
-    'spend check', 'decisions', 'who knows', 'yield', 'when', 'who', 'history', 'project', 'news'])
+    'spend check', 'decisions', 'who knows', 'yield', 'when', 'who', 'history', 'project', 'news', 'listen'])
     assert.match(help, new RegExp(`dibs ${c}\\b`), `${c} is still in dibs help`);
   const work = dibs(tmp(t), ['help', 'work']);
   assert.equal(work.code, 0);

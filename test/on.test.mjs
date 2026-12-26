@@ -22,7 +22,7 @@ case "$1" in
   bootout) rm -f "${up}/\${2##*/}" ;;
 esac
 `, { mode: 0o755 });
-  const env = { DIBS_LAUNCHCTL: path.join(bin, 'launchctl'), DIBS_LAUNCH_AGENTS: items, DIBS_ALLOW_UNPATCHED: '1', DIBS_OWNER: '1' };
+  const env = { DIBS_LAUNCHCTL: path.join(bin, 'launchctl'), DIBS_LAUNCH_AGENTS: items, DIBS_ALLOW_UNPATCHED: '1', DIBS_OWNER: '1', DIBS_LINK_WAIT: '300' };
   const parts = () => fs.readdirSync(items).map(f => /^dev\.dibs\.(\w+)\.plist$/.exec(f)[1]).sort();
   const hook = () => { try { return /dibs-guard/.test(fs.readFileSync(path.join(home, 'claude-settings.json'), 'utf8')); } catch { return false; } };
   return { home, up, bin, env, parts, hook, dibs: (...a) => sync(home, a, { agent: '', env }), agent: (...a) => sync(home, a, { env: { ...env, ...AGENT.env } }) };
@@ -61,15 +61,47 @@ test('connecting something starts what it needs, and off then on brings the same
   assert.ok(fs.existsSync(path.join(m.up, 'dev.dibs.relay')));
 });
 
-test('turning dibs on and off, and signing a browser in, are the person\'s; an agent may only bring back what they turned on', mac, t => {
+test('an agent may set dibs up, but turning it off, on again after that, and signing a browser in are the person\'s', mac, t => {
   const m = machine(t);
-  for (const c of ['on', 'off', 'open']) { const r = m.agent(c); assert.notEqual(r.code, 0, c); assert.match(r.err, /person/, c); }
-  m.agent('connect', '--phone');
-  assert.deepEqual(m.parts(), [], 'an agent\'s pairing adds nothing to the login items');
+  for (const c of ['off', 'open']) { const r = m.agent(c); assert.notEqual(r.code, 0, c); assert.match(r.err, /person/, c); }
+  assert.equal(m.agent('on').code, 0);
+  assert.deepEqual([m.parts(), m.hook()], [['guard', 'web'], true]);
+  m.dibs('off');
+  const no = m.agent('on');
+  assert.notEqual(no.code, 0);
+  assert.match(no.err, /the person turned dibs off here/);
+  m.agent('connect');
+  assert.deepEqual([m.parts(), m.hook()], [[], false], 'nor does an agent\'s connecting something turn it on again');
   m.dibs('on');
   fs.rmSync(path.join(m.up, 'dev.dibs.web'));
   assert.equal(m.agent('on').code, 0);
   assert.ok(fs.existsSync(path.join(m.up, 'dev.dibs.web')));
+});
+
+test('dibs on gives a hook from before an upgrade what this version adds, an agent\'s too', mac, t => {
+  const m = machine(t), file = path.join(m.home, 'claude-settings.json');
+  const ears = () => (fs.readFileSync(file, 'utf8').match(/dibs-ear/g) || []).length;
+  for (const run of [m.dibs, m.agent]) {
+    m.dibs('on');
+    // As 0.0.198 wrote it: no dibs-ear.
+    const s = JSON.parse(fs.readFileSync(file, 'utf8'));
+    for (const ev of Object.keys(s.hooks)) s.hooks[ev] = s.hooks[ev].filter(g => !/dibs-ear/.test(JSON.stringify(g)));
+    fs.writeFileSync(file, JSON.stringify(s));
+    assert.equal(ears(), 0);
+    assert.equal(run('on').code, 0);
+    assert.equal(ears(), 2);
+  }
+});
+
+test('dibs off is remembered even when only the hook was in, and connecting something ends it', mac, t => {
+  const m = machine(t);
+  m.dibs('guard', 'install');
+  m.dibs('off');
+  assert.equal(m.hook(), false);
+  assert.match(m.agent('on').err, /the person turned dibs off here/);
+  assert.match(m.dibs('on', '--installed').out, /still off here/);
+  m.dibs('connect', '--phone');
+  assert.match(m.dibs('on', '--installed').out, /dibs is on/);
 });
 
 test('after an upgrade, dibs on starts again what still runs the old code', mac, t => {

@@ -246,3 +246,27 @@ test('the page has a button and a place for every view, and opens on Home', () =
   const ids = new Set([...html.matchAll(/\bid="([\w-]+)"/g)].map(m => m[1]));
   for (const [, id] of js.matchAll(/\$\('([\w-]+)'\)/g)) assert.ok(ids.has(id) || js.includes(`.id = '${id}'`), `#${id} is on the page`);
 });
+
+test('GET /api/changes answers as a message is sent, so the page shows it then; without one it waits', async t => {
+  const home = tmp(t, 'changes'), p = await port();
+  bg(t, home, ['web', '--port', String(p)], { env: AGENT.env });
+  await until(() => answers(p));
+  const base = `http://127.0.0.1:${p}`;
+  const code = sync(home, ['pair']).out.split('\n')[0].trim();
+  const { token } = await (await fetch(`${base}/api/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code }) })).json();
+  const ask = v => fetch(`${base}/api/changes${v ? `?v=${v}` : ''}`, { headers: { Authorization: `Bearer ${token}` } }).then(r => r.json());
+  assert.equal((await fetch(`${base}/api/changes`)).status, 401);
+  const { v } = await ask();
+  assert.equal((await ask('from-before-a-restart')).v, v, 'a version it doesn\'t know is answered at once');
+  let next = null;
+  const waiting = ask(v).then(x => { next = x; });
+  await new Promise(r => setTimeout(r, 400));
+  assert.equal(next, null, 'nothing yet, so it waits');
+  const threads = () => fetch(`${base}/api/threads`, { headers: { Authorization: `Bearer ${token}` } }).then(r => r.json());
+  assert.equal((await threads()).threads.length, 0);
+  sync(home, ['say', 'The login page is done.'], { env: { CLAUDE_CODE_SESSION_ID: 'sess-ch' } });
+  await waiting;
+  assert.notEqual(next.v, v);
+  assert.match(JSON.stringify(await threads()), /The login page is done/, 'and what it then reads isn\'t from before it');
+  assert.equal(remoteAccess('GET', '/api/changes', false), null);
+});

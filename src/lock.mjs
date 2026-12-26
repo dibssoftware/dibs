@@ -63,14 +63,16 @@ export const STUCK_AFTER = 60e3;
 // alone doesn't name a holder there: two calls at once each took the other's lock for its own dead
 // one, and both wrote messages.json.<pid>.tmp (ENOENT on the rename, 2026-11-24). A worker's owner
 // names its thread, and the guard keeps a shared list of the threads still running (THREADS).
-const THREADS = workerData?.threads;
+let THREADS = workerData?.threads;
+// The guard's own thread takes locks too (src/ears.mjs), beside its workers: it says which those are.
+export const besideThreads = list => { THREADS = list; };
 const TAG = isMainThread ? '' : `t${threadId}-`;
 let made = 0;
 const nonce = () => `${process.pid}.${START}.${TAG}${(++made).toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 const threadOf = name => Number(name?.split('.')[3]?.match(/^t(\d+)-/)?.[1]) || 0;
 // Whether the thread of this process that holds a lock is still running. Without the guard's list
 // (a thread nothing keeps a list for), it's taken for gone, as any lock of this pid once was.
-const threadRuns = id => !!THREADS && (id === 0 || THREADS.includes(id));
+const threadRuns = id => !!THREADS && (id === 0 ? !isMainThread : THREADS.includes(id));
 
 export class LostLock extends Error {
   constructor(lock) { super(`${lock} was taken over while this process held it`); this.code = 'ELOSTLOCK'; }

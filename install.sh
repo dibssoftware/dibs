@@ -2,6 +2,7 @@
 # Install or upgrade dibs for this user, without sudo.
 #
 #   curl -fsSL https://dibs.cc/install.sh | sh
+#   curl -fsSL https://dibs.cc/install.sh | sh -s -- <code>   # and connect it to your other computer (dibs connect there)
 #   sh install.sh                      # from a clone
 #
 # Everything below is one function, called on the last line, so a download cut
@@ -12,7 +13,8 @@
 # folder in place, so services and hooks that point into ~/.dibs-cli keep working.
 # Your queue and settings live in ~/.dibs and are never touched. It writes dibs.md
 # (the agent instructions) into ~/.dibs-cli and a marked note pointing at it into
-# your agents' instruction files; dibs init --remove takes them out.
+# your agents' instruction files; dibs init --remove takes them out. Then it turns dibs on
+# (dibs on), unless you turned it off before; dibs off undoes that.
 #
 # Settings, all optional:
 #   DIBS_VERSION   release tag to install (default below)
@@ -25,6 +27,7 @@
 #   DIBS_PREFIX    where the release goes (default ~/.dibs-cli)
 #   DIBS_BIN_DIR   where the dibs link goes (default ~/.local/bin)
 #   DIBS_FORCE=1   replace a dibs in DIBS_BIN_DIR that this script didn't make
+#   DIBS_NO_ON=1   leave turning it on to you
 #   DIBS_NO_AGENT_NOTES=1  don't write dibs.md or the note about it in ~/.claude/CLAUDE.md,
 #                  ~/.codex/AGENTS.md and this repo's CLAUDE.md and AGENTS.md
 set -eu
@@ -32,7 +35,7 @@ set -eu
 main() {
 # Release settings. DEFAULT_VERSION is set at each release; release.sh writes
 # DEFAULT_SHA256 into the copy dibs.cc serves.
-DEFAULT_VERSION="v0.0.198"
+DEFAULT_VERSION="v0.0.199"
 DEFAULT_SHA256=""
 DEFAULT_BASE="https://dibs.cc/releases"
 # Node 20 is the oldest that has every built-in dibs uses.
@@ -160,10 +163,13 @@ case ":$PATH:" in
      say "  export PATH=\"$BIN_DIR:\$PATH\""
      say "" ;;
 esac
-say "Turn it on. From this terminal, not from inside an agent:"
-say "  dibs on"
-say ""
-say "Then: dibs (what needs you), dibs open (your page), dibs connect (your phone or another computer)."
+if [ -n "${DIBS_NO_ON:-}" ]; then
+  say "Turn it on: dibs on"
+else
+  node "$TARGET" on --installed || say "Turn it on: dibs on"
+  # The code dibs connect shows on their other computer.
+  if [ -n "${1:-}" ]; then say ""; node "$TARGET" connect "$1"; fi
+fi
 }
 
 main "$@"
