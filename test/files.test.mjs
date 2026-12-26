@@ -471,6 +471,29 @@ test("deletes and writes in another Claude Code session's temp folder are turned
   assert.equal(as(edit('/', `${mine}/notes.md`, 'Write')), null);
 });
 
+// 2026-12-25: a repo cloned into a scratchpad, checked out again in an ordinary folder. Its files count as one with
+// the clone's for leases, and dibs took that for the folder they're in: every edit in the ordinary one was refused.
+test("a worktree counts as another session's only when it's in that session's temp folder, wherever its repo is", t => {
+  const base = tmp(t, 'claude-tmp'), home = tmp(t), root = path.posix.join(realPath(base), `claude-${CLAUDE_UID}`, '-Users-x-proj');
+  const main = path.posix.join(root, 'sess-other', 'scratchpad', 'clone'), plain = path.posix.join(realPath(tmp(t, 'plain')), 'wt'), inside = path.posix.join(root, 'sess-other', 'scratchpad', 'wt');
+  const repo = gitProject(t, { 'README.md': 'hi\n' });
+  git(repo, 'add', '-A');
+  git(repo, 'commit', '-qm', 'first');
+  fs.mkdirSync(path.dirname(main), { recursive: true });
+  git(repo, 'clone', '-q', repo, main);
+  git(main, 'worktree', 'add', '-q', plain);
+  git(repo, 'worktree', 'add', '-q', inside);
+  const call = input => {
+    const r = spawnSync(process.execPath, [HOOK], { encoding: 'utf8', env: { ...process.env, DIBS_HOME: home, DIBS_CLAUDE_TMP: base }, input: JSON.stringify({ ...input, session_id: 'sess-1' }) });
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout ? JSON.parse(r.stdout).hookSpecificOutput?.permissionDecision : undefined;
+  };
+  assert.equal(call(edit(plain, path.posix.join(plain, 'README.md'))), undefined, 'an ordinary folder');
+  assert.equal(call(bash(plain, 'echo x > README.md')), undefined);
+  assert.equal(call(edit(main, path.posix.join(main, 'README.md'))), 'deny', "the clone in the other session's folder");
+  assert.equal(call(edit(inside, path.posix.join(inside, 'README.md'))), 'deny', 'a worktree in there of a repo elsewhere');
+});
+
 // These paths go into shell commands, so they're written with / on Windows too, as Claude Code's
 // Git Bash commands write them (realPath gives the root that way).
 test("any agent of a session may delete anything in its own scratchpad, however old and whoever made it; the scratchpad itself and the session folder stay whole", t => {

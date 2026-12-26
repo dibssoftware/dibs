@@ -103,6 +103,19 @@ test('what comes from a linked computer is checked before an agent sees it', asy
   assert.deepEqual(await tell(), { ok: true });
 });
 
+test('a computer can say its agent never read a message sent from here: the writer hears, and only about a message that went there', async () => {
+  const { lostThere } = await import('../src/talk.mjs');
+  const file = path.join(HOME, 'messages.json'), t = Date.now(), uid = crypto.randomUUID();
+  const thread = { key: 's-api', session: 's-api', agentId: 'main', who: 'api', at: t, last: t };
+  fs.writeFileSync(file, JSON.stringify({ v: 1, seq: 9, threads: [thread], messages: [{ id: 3, kind: 'sent', key: 's-api', session: 's-api', agentId: 'main', uid, to: 'web@MacBook Pro', text: 'ship it', at: t, state: 'sent' }] }));
+  const ask = answers({ deliver: () => [], agents: () => [], lost: lostThere });
+  const told = () => JSON.parse(fs.readFileSync(file, 'utf8')).messages.filter(m => m.kind === 'notice').map(m => m.text);
+  for (const [name, b] of [['studio', { uid }], ['MacBook Pro', { uid: crypto.randomUUID() }], ['MacBook Pro', { uid: 7 }]]) assert.deepEqual(await ask({ id: 'a', name }, { op: 'lost', ...b }), {});
+  assert.deepEqual(told(), []);
+  for (let i = 0; i < 2; i++) await ask({ id: 'a', name: 'MacBook Pro' }, { op: 'lost', uid });
+  assert.deepEqual(told(), ['your message to web on MacBook Pro ("ship it") didn\'t reach it: its session closed just as it came. It gets it if that session is opened again.']);
+});
+
 test('messages that come while something else changes the messages wait without holding up the rest, and go in together', async () => {
   const changes = [];
   let taken = true;

@@ -564,7 +564,7 @@ function fromAway(s, { uid, to, text, from, computer, waitFor }) {
 
 // A message kept for a computer that was asleep, and that no agent there could take once it was back.
 export function undelivered(back, m, computer, why) {
-  const text = `message to ${m.to} on ${computer} ("${String(m.text).replace(/\s+/g, ' ').slice(0, 60)}") didn't reach it: ${why}.`;
+  const text = `message to ${m.to}${computer ? ` on ${computer}` : ''} ("${String(m.text).replace(/\s+/g, ' ').slice(0, 60)}") didn't reach it: ${why}.`;
   if (back) return notify(back, `undelivered:${m.uid}`, `your ${text}`);
   // The person's own: a note where they read the rest.
   try {
@@ -1273,6 +1273,62 @@ export function handPushed(session) {
     return handAll(s, list, 'push', at);
   }, BRIEF_LOCK_WAIT);
   return got && { text: texts(got), undo: () => requeue(got.map(m => m.id), at) };
+}
+
+// A session's Claude Code ended: what was handed to its main agent just before and isn't in its transcript never
+// reached it. Claude Code takes a hook's words as it's closing too, and drops them (2026-12-25: T3 closed an
+// agent as a message came, and dibs called it delivered). Back in line for when the session opens again, and
+// its writer hears so.
+const CLOSING = 5 * 6e4, TAIL = 4 * 1024 ** 2;
+const HANDED = new Set(['push', 'tool', 'stop']);
+export function neverRead(session, transcript) {
+  const t = now();
+  const last = m => m.session === session && m.agentId === MAIN && m.state === 'delivered' && m.kind !== 'notice' && HANDED.has(m.via) && t - m.deliveredAt < CLOSING;
+  if (!transcript || !load().messages.some(last)) return;
+  const end = tailOf(transcript);
+  if (!end) return;
+  const lost = locked(s => {
+    const gone = s.messages.filter(m => last(m) && end.from <= m.deliveredAt && !readIn(end.lines, m));
+    for (const m of gone) { m.state = 'queued'; delete m.deliveredAt; delete m.via; }
+    const ids = new Set(gone.map(m => m.id));
+    s.messages = s.messages.filter(m => !(m.kind === 'delivered' && ids.has(m.about)));
+    const named = names(s.threads);
+    return gone.filter(m => m.kind === 'message').map(m => ({ ...m, name: named.get(m.key), from: m.by && !m.computer ? s.threads.find(x => named.get(x.key) === m.by) || null : null }));
+  });
+  for (const m of lost) {
+    if (m.computer) { if (m.uid) import('./link.mjs').then(l => l.ask({ op: 'lost', computer: m.computer, uid: m.uid })).catch(() => {}); }
+    else if (m.from || !m.by) undelivered(m.from && { sessionId: m.from.session, agentId: m.from.agentId, who: m.from.who }, { to: m.name, text: m.text, uid: m.id }, null, CLOSED);
+  }
+}
+const CLOSED = 'its session closed just as it came. It gets it if that session is opened again';
+// The end of a transcript, a line each, or null when there's none to read.
+const stampOf = l => { try { return Date.parse(JSON.parse(l).timestamp) || 0; } catch { return 0; } };
+function tailOf(file) {
+  let fd;
+  try {
+    fd = fs.openSync(file, 'r');
+    const { size } = fs.fstatSync(fd), n = Math.min(size, TAIL), b = Buffer.alloc(n);
+    fs.readSync(fd, b, 0, n, size - n);
+    const lines = b.toString('utf8').split('\n');
+    // Cut off after the handover, it can't say what the agent never had.
+    const first = size > n && lines.slice(1).map(stampOf).find(Boolean);
+    return { lines, from: first || 0 };
+  } catch { return null; } finally { if (fd != null) fs.closeSync(fd); }
+}
+// Whether m's words are in a line of the transcript from after it was handed over. A line that only says
+// something was queued for the agent (queue-operation) isn't the agent having it.
+function readIn(lines, m) {
+  const key = String(m.text).split('\n').flatMap(l => l.split(/["\\\t]/)).reduce((a, b) => (b.length > a.length ? b : a), '').slice(0, 120);
+  return lines.some(l => {
+    if (!l.includes(key)) return false;
+    try { const x = JSON.parse(l); return x.type !== 'queue-operation' && Date.parse(x.timestamp) >= m.deliveredAt - 1000; } catch { return false; }
+  });
+}
+// The same from a linked computer, about a message an agent here sent: by its uid, and only to that computer.
+export function lostThere({ uid, computer }) {
+  const m = load().messages.find(x => x.kind === 'sent' && x.uid === uid && String(x.to).endsWith(`@${computer}`));
+  const th = m && load().threads.find(x => x.key === m.key);
+  if (th) undelivered({ sessionId: th.session, agentId: th.agentId, who: th.who }, { to: m.to.slice(0, -computer.length - 1), text: m.text, uid }, computer, CLOSED);
 }
 
 // The same listener, run again under the code now on disk, without ending the tool call it

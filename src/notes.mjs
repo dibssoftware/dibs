@@ -72,12 +72,17 @@ function writeAtomic(file, text) {
   } catch (e) { try { fs.rmSync(tmp, { force: true }); } catch {} throw e; }
 }
 
+// What somebody else wrote between the markers: every section after dibs's own. People and agents add theirs at
+// the end of the file's last section and land inside, and an install deleted them (2026-12-25: two of the
+// owner's rules on their MacBook). They go right below the note, as they were.
+const theirs = old => old.replace(/<!-- dibs:(start|end) -->(\r?\n)?/g, '').replace(/^\s*## dibs[^\n]*\n/, '').match(/(?:^|\n)(#{1,6} [\s\S]*?)\s*$/)?.[1] || '';
+
 // text with the block in it: replaced where the markers are, else added at the end.
 // Line endings follow the file's own.
 export function withBlock(text, b) {
   const nl = /\r\n/.test(text) ? '\r\n' : '\n';
   const mine = b.replace(/\n/g, nl);
-  if (BLOCK_RE.test(text)) return text.replace(BLOCK_RE, (m, end) => mine + (end || ''));
+  if (BLOCK_RE.test(text)) return text.replace(BLOCK_RE, (m, end) => { const kept = theirs(m); return mine + (end || '') + (kept && `${end ? '' : nl}${nl}${kept}${nl}`); });
   if (!text) return mine + nl;
   const gap = text.endsWith(nl + nl) ? '' : text.endsWith(nl) ? nl : nl + nl;
   return text + gap + mine + nl;
@@ -88,6 +93,8 @@ export function withoutBlock(text) {
   if (!m) return text;
   let before = text.slice(0, m.index);
   const after = text.slice(m.index + m[0].length);
+  const kept = theirs(m[0]);
+  if (kept) return before + kept + (m[1] || '\n') + after;
   if (!after) before = before.replace(/(\r?\n)\r?\n$/, '$1');
   return before + after;
 }
