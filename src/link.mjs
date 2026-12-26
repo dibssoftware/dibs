@@ -250,13 +250,15 @@ function intake(deliver) {
 }
 
 // What a linked computer may ask for. deliver, agents: src/talk.mjs fromLink and agentsHere. bye: it unlinked itself.
-export function answers({ deliver, agents, bye = () => {}, clock = now }) {
+export function answers({ deliver, agents, bye = () => {}, lost = () => {}, clock = now }) {
   const lately = new Map(), take = intake(deliver);
   return async (from, b) => {
     try {
       if (b?.op === 'hello' || b?.op === 'ping') return { name: myName() };
       if (b?.op === 'who') return { agents: agents() };
       if (b?.op === 'bye') { bye(from); return {}; }
+      // An agent there never read a message sent from here.
+      if (b?.op === 'lost') { if (typeof b.uid === 'string') lost({ uid: b.uid, computer: from.name }); return {}; }
       if (b?.op !== 'tell') return { error: 'unknown' };
       const t = clock(), recent = (lately.get(from.id) || []).filter(x => t - x < 6e4);
       if (recent.length >= PER_MIN) return { busy: true };
@@ -379,6 +381,7 @@ function serve(h, { base, hosted, off, undelivered, prove }) {
       for (const x of hit) for (const i of x.ids) drop(i, !!await h.call(i, { op: 'bye' }));
       return { names: hit.map(x => x.name) };
     },
+    async lost({ computer, uid }) { const x = all().find(y => alike(y.name, computer)); if (x?.up) await h.call(x.id, { op: 'lost', uid }); return {}; },
     // to: the agent's name there. computer: which one, when the sender said. back: who to tell if it can't be delivered later.
     async tell({ to, computer, text, from, uid, waitFor, back }) {
       const m = { op: 'tell', uid, to, text, from, waitFor };
@@ -431,7 +434,7 @@ export async function run({ base = RELAY, hosted, rename, off, prove, proven }) 
   const talk = await import('./talk.mjs');
   let s = null;
   const h = hub({
-    handle: answers({ deliver: talk.fromLink, agents: talk.agentsHere, bye: from => setImmediate(() => s.drop(from.id)) }),
+    handle: answers({ deliver: talk.fromLink, agents: talk.agentsHere, bye: from => setImmediate(() => s.drop(from.id)), lost: talk.lostThere }),
     onUp: p => setImmediate(() => s?.flush(p.id).catch(e => log(`link: ${e.message}`))),
   });
   s = serve(h, { base, hosted, off, undelivered: talk.undelivered, prove });

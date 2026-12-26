@@ -564,18 +564,18 @@ function fromAway(s, { uid, to, text, from, computer, waitFor }) {
 
 // A message kept for a computer that was asleep, and that no agent there could take once it was back.
 export function undelivered(back, m, computer, why) {
-  const text = `message to ${m.to} on ${computer} ("${String(m.text).replace(/\s+/g, ' ').slice(0, 60)}") didn't reach it: ${why}.`;
-  if (back) return notify(back, `undelivered:${m.uid}`, `your ${text}`);
+  try { return locked(s => sayUndelivered(s, back, m, computer, why), HOOK_LOCK_WAIT); } catch { return false; }
+}
+function sayUndelivered(s, back, m, computer, why) {
+  const text = `message to ${m.to}${computer ? ` on ${computer}` : ''} ("${String(m.text).replace(/\s+/g, ' ').slice(0, 60)}") didn't reach it: ${why}.`;
+  if (back) return putNotice(s, back, `undelivered:${m.uid}`, `your ${text}`);
   // The person's own: a note where they read the rest.
-  try {
-    locked(s => {
-      const key = keyOf(null, 'dibs', MAIN), t = now();
-      let th = s.threads.find(x => x.key === key);
-      if (!th) s.threads.push(th = { key, who: 'dibs', session: null, agentId: MAIN, label: '', spid: null, sstart: null, readAt: 0, last: t });
-      s.messages.push({ id: ++s.seq, key, at: t, from: 'agent', kind: 'note', text: `Your ${text}`, badge: 'fyi' });
-      th.last = t;
-    }, HOOK_LOCK_WAIT);
-  } catch {}
+  const key = keyOf(null, 'dibs', MAIN), t = now();
+  let th = s.threads.find(x => x.key === key);
+  if (!th) s.threads.push(th = { key, who: 'dibs', session: null, agentId: MAIN, label: '', spid: null, sstart: null, readAt: 0, last: t });
+  s.messages.push({ id: ++s.seq, key, at: t, from: 'agent', kind: 'note', text: `Your ${text}`, badge: 'fyi' });
+  th.last = t;
+  return true;
 }
 
 // The agents a linked computer can write to, with what each is doing.
@@ -777,19 +777,18 @@ function addressed(s, m, to) {
 // quiet: it asks nothing of the agent (a job resumed, one paused that resumes by itself), so
 // it never wakes a dibs listen: it comes with whatever wakes it next, or its next tool call.
 // offer: a work item offered to an idle agent (src/pickup.mjs), said under its own heading.
-export function notify(to, once, text, { quiet = false, offer = false } = {}) {
-  const session = to.sessionId || to.session || null;
+export function notify(to, once, text, o = {}) {
+  if (!to.sessionId && !to.session && !to.who) return false;
+  try { return locked(s => putNotice(s, to, once, text, o), HOOK_LOCK_WAIT); } catch { return false; }
+}
+function putNotice(s, to, once, text, { quiet = false, offer = false } = {}) {
+  const session = to.sessionId || to.session || null, agentId = to.agentId || MAIN;
   if (!session && !to.who) return false;
-  const agentId = to.agentId || MAIN;
-  try {
-    return locked(s => {
-      const same = m => m.kind === 'notice' && m.once === once && m.session === session && m.agentId === agentId && (session || m.to === to.who);
-      if (s.messages.some(same)) return false;
-      s.messages.push({ id: ++s.seq, key: keyOf(session, to.who, agentId), at: now(), from: 'dibs', kind: 'notice', text: text.slice(0, MAX_TEXT),
-        state: 'queued', session, agentId, once, ...(session ? {} : { to: to.who }), ...(quiet && { quiet: true }), ...(offer && { offer: true }) });
-      return true;
-    }, HOOK_LOCK_WAIT);
-  } catch { return false; }
+  const same = m => m.kind === 'notice' && m.once === once && m.session === session && m.agentId === agentId && (session || m.to === to.who);
+  if (s.messages.some(same)) return false;
+  s.messages.push({ id: ++s.seq, key: keyOf(session, to.who, agentId), at: now(), from: 'dibs', kind: 'notice', text: text.slice(0, MAX_TEXT),
+    state: 'queued', session, agentId, once, ...(session ? {} : { to: to.who }), ...(quiet && { quiet: true }), ...(offer && { offer: true }) });
+  return true;
 }
 
 // A message from one agent to another still undelivered this long, to an agent that isn't
@@ -1273,6 +1272,68 @@ export function handPushed(session) {
     return handAll(s, list, 'push', at);
   }, BRIEF_LOCK_WAIT);
   return got && { text: texts(got), undo: () => requeue(got.map(m => m.id), at) };
+}
+
+// A session's Claude Code ended: what was handed to its main agent just before and isn't in its transcript never
+// reached it. Claude Code takes a hook's words as it's closing too, and drops them (2026-12-25: T3 closed an
+// agent as a message came, and dibs called it delivered). Back in line for when the session opens again, and
+// its writer hears so.
+const CLOSING = 5 * 6e4, TAIL = 4 * 1024 ** 2;
+const HANDED = new Set(['push', 'tool', 'stop']);
+export function neverRead(session, transcript, t = now()) {
+  const last = m => m.session === session && m.agentId === MAIN && m.state === 'delivered' && m.kind !== 'notice' && HANDED.has(m.via) && m.deliveredAt <= t && t - m.deliveredAt < CLOSING;
+  if (!transcript || !load().messages.some(last)) return;
+  const end = tailOf(transcript);
+  if (!end) return;
+  // One change: the writer never sees it back in line without a word about it. Throws when others hold the file.
+  const away = locked(s => {
+    const gone = s.messages.filter(m => last(m) && end.from <= m.deliveredAt && !readIn(end.lines, m));
+    for (const m of gone) { m.state = 'queued'; delete m.deliveredAt; delete m.via; }
+    const ids = new Set(gone.map(m => m.id));
+    s.messages = s.messages.filter(m => !(m.kind === 'delivered' && ids.has(m.about)));
+    const named = names(s.threads);
+    for (const m of gone.filter(m => m.kind === 'message' && !m.computer)) {
+      const from = m.by && s.threads.find(x => named.get(x.key) === m.by);
+      if (from || !m.by) sayUndelivered(s, from ? backTo(from) : null, { to: named.get(m.key), text: m.text, uid: m.id }, null, CLOSED);
+    }
+    return gone.filter(m => m.kind === 'message' && m.computer && m.uid).map(m => ({ computer: m.computer, uid: m.uid }));
+  }, HOOK_LOCK_WAIT);
+  for (const x of away) import('./link.mjs').then(l => l.ask({ op: 'lost', ...x })).catch(() => {});
+}
+const backTo = th => ({ sessionId: th.session, agentId: th.agentId, who: th.who });
+const CLOSED = 'its session closed just as it came. It gets it if that session is opened again';
+// The end of a transcript, a line each, or null when there's none to read.
+const stampOf = l => { try { return Date.parse(JSON.parse(l).timestamp) || 0; } catch { return 0; } };
+function tailOf(file) {
+  let fd;
+  try {
+    fd = fs.openSync(file, 'r');
+    const { size } = fs.fstatSync(fd), n = Math.min(size, TAIL), b = Buffer.alloc(n);
+    fs.readSync(fd, b, 0, n, size - n);
+    const lines = b.toString('utf8').split('\n');
+    // Cut off after the handover, it can't say what the agent never had.
+    const first = size > n && lines.slice(1).map(stampOf).find(Boolean);
+    return { lines, from: first || 0 };
+  } catch { return null; } finally { if (fd != null) fs.closeSync(fd); }
+}
+// Whether m's words are in a line of the transcript from after it was handed over. A line that only says
+// something was queued for the agent (queue-operation) isn't the agent having it.
+function readIn(lines, m) {
+  const key = String(m.text).split('\n').flatMap(l => l.split(/["\\\t]/)).reduce((a, b) => (b.length > a.length ? b : a), '').slice(0, 120);
+  return lines.some(l => {
+    if (!l.includes(key)) return false;
+    try { const x = JSON.parse(l); return x.type !== 'queue-operation' && Date.parse(x.timestamp) >= m.deliveredAt - 1000; } catch { return false; }
+  });
+}
+// The same from a linked computer, about a message an agent here sent: by its uid, and only to that computer.
+export function lostThere({ uid, computer }, tries = 5) {
+  try {
+    locked(s => {
+      const m = s.messages.find(x => x.kind === 'sent' && x.uid === uid && String(x.to).endsWith(`@${computer}`));
+      const th = m && s.threads.find(x => x.key === m.key);
+      if (th) sayUndelivered(s, backTo(th), { to: m.to.slice(0, -computer.length - 1), text: m.text, uid }, computer, CLOSED);
+    }, BRIEF_LOCK_WAIT);
+  } catch { if (tries > 1) setTimeout(lostThere, 1000, { uid, computer }, tries - 1).unref(); }
 }
 
 // The same listener, run again under the code now on disk, without ending the tool call it

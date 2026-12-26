@@ -44,13 +44,15 @@ export function ears() {
 }
 
 // The helper's half. take(session): what's queued for its main agent, handed over: { text, undo } or null.
-export function earServer({ take, log = () => {}, clock = Date.now, homeOf = home, busy = working, file = EARS, inbox = INBOX }) {
+export function earServer({ take, log = () => {}, clock = Date.now, homeOf = home, busy = working, file = EARS, inbox = INBOX, ended = () => {} }) {
   const open = new Map();        // session -> { end, at, pid, start }
   // A second ear per session. The first goes with the message it's woken with, and the next one comes only
   // when that turn ends: a turn the person interrupts, or that fails, never ends that way (no Stop hook), and
   // the agent would be deaf from then on.
   const spare = new Map();
   const known = {};              // what goes in ears.json
+  const record = new Map();      // session -> its transcript, for ended()
+  const owed = new Map();        // session -> what ended() still has to look at
   const quick = new Map();       // session -> quick wakes in a row
   const by = { pid: process.pid, start: pstart(process.pid) };
   let saved = '';
@@ -92,11 +94,26 @@ export function earServer({ take, log = () => {}, clock = Date.now, homeOf = hom
     next(session);
     save();
   }
+  // Its Claude Code is gone. Claude Code takes a message from an ear or a hook and may be closing by then, so
+  // ended(session, transcript, at) looks at whether the agent ever had what was handed over last.
+  function over(session) {
+    if (known[session]) owed.set(session, { transcript: record.get(session) || null, at: clock(), tries: 5 });
+    delete known[session];
+    record.delete(session);
+    settle();
+  }
+  // Again on the next look when the messages were in use just then.
+  function settle() {
+    for (const [session, o] of owed) {
+      try { ended(session, o.transcript, o.at); owed.delete(session); }
+      catch (e) { log(`ears: ${e.message}`); if (!--o.tries) owed.delete(session); }
+    }
+  }
   // The ears of a Claude Code that ended. One of a newer Claude Code in the same session (claude --continue) stays.
   function letGo(session) {
     const e = open.get(session), s = spare.get(session);
     open.delete(session);
-    delete known[session];
+    over(session);
     clearTimeout(e.held);
     e.end('done');
     if (s && runs(s.pid)) next(session); else if (s) { spare.delete(session); s.end('done'); }
@@ -128,6 +145,8 @@ export function earServer({ take, log = () => {}, clock = Date.now, homeOf = hom
   try { watcher = fs.watch(path.dirname(inbox), (ev, name) => { if (open.size && (!name || name === path.basename(inbox))) look(); }); } catch {}
   // Also where a session that ended lets go of its ear.
   const timer = setInterval(() => {
+    settle();
+    for (const [s, k] of Object.entries(known)) if (!open.has(s) && !runs(k.pid)) { over(s); save(); }
     if (!open.size) return;
     const up = makeAlive([...open.values()].map(e => e.pid));
     for (const [s, e] of open) if (!up(e.pid, e.start)) letGo(s);
@@ -159,6 +178,8 @@ export function earServer({ take, log = () => {}, clock = Date.now, homeOf = hom
       if (!at || at.old || spare.has(session)) return void end('done');
       // The same session in a Claude Code started since: its ears are the ones that count.
       if (open.has(session) && open.get(session).pid !== at.pid) letGo(session);
+      else if (known[session] && known[session].pid !== at.pid) over(session);
+      if (typeof input.transcript_path === 'string') record.set(session, input.transcript_path);
       if (open.has(session)) {
         const e = { end, at: clock(), pid: at.pid, start: at.start };
         spare.set(session, e);

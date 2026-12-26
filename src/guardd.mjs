@@ -88,8 +88,8 @@ export async function serveGuard() {
   // The other thing on the socket: bin/dibs-ear, waiting for a message to wake its agent with
   // (src/ears.mjs). Its frame is its parent pid and the hook's JSON, each ending in a NUL.
   besideThreads(threads);
-  const { handPushed } = await import('./talk.mjs');
-  const ears = earServer({ take: handPushed, log });
+  const { handPushed, neverRead } = await import('./talk.mjs');
+  const ears = earServer({ take: handPushed, log, ended: neverRead });
   // Work waiting for whoever is free (dibs work pickup on) is offered to the idle ones too.
   const { offerIdle } = await import('./pickup.mjs');
   const offers = setInterval(() => { try { offerIdle(ears.sessions()); } catch (e) { log(`offers: ${e.message}`); } }, OFFER_EVERY);

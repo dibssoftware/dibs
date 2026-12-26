@@ -21,7 +21,7 @@ function server(t, o = {}) {
   const dir = tmp(t, 'ears'), queue = [], inbox = path.join(dir, 'inbox.json');
   let undone = 0, looks = 0;
   const list = (s = 's1') => fs.writeFileSync(inbox, JSON.stringify({ [s]: ['main'] }));
-  const s = earServer({ file: path.join(dir, 'ears.json'), inbox, homeOf: () => ({ pid: process.pid, start: pstart(process.pid), old: false, ...o.home }), ...(o.busy && { busy: o.busy }),
+  const s = earServer({ file: path.join(dir, 'ears.json'), inbox, homeOf: () => ({ pid: process.pid, start: pstart(process.pid), old: false, ...o.home }), ...(o.busy && { busy: o.busy }), ...(o.ended && { ended: o.ended }),
     take: () => { looks++; const got = queue.splice(0); return got.length ? { text: got.join('\n'), undo: () => { undone++; queue.push(...got); list(); } } : null; } });
   t.after(() => s.close());
   return { s, queue, list, looks: () => looks, undone: () => undone, put: x => { queue.push(x); list(); }, ears: () => JSON.parse(fs.readFileSync(path.join(dir, 'ears.json'), 'utf8')) };
@@ -219,4 +219,53 @@ test('an ear leaves at once for claude -p, which would wait on it to exit', { sk
   const w = session(t);
   await until(() => fs.existsSync(path.join(w.home, 'guard.sock')));
   assert.equal(await w.listen({ CLAUDE_CODE_ENTRYPOINT: 'sdk-cli' }).done, 0);
+});
+
+test('once its Claude Code is gone, a session is looked at again until the messages can be read', async t => {
+  const claude = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1e3)'], { stdio: 'ignore' }), calls = [];
+  t.after(() => claude.kill('SIGKILL'));
+  const w = server(t, { home: { pid: claude.pid, start: pstart(claude.pid) }, ended: (...a) => { calls.push(a); if (calls.length === 1) throw new Error('locked'); } }), a = ear();
+  await w.s.add({ session_id: 's1', transcript_path: '/tmp/s1.jsonl' }, a.end);
+  assert.equal(calls.length, 0);
+  claude.kill('SIGKILL');
+  await until(() => calls.length === 2);
+  assert.deepEqual(calls[0].slice(0, 2), ['s1', '/tmp/s1.jsonl']);
+  assert.deepEqual(calls[1], calls[0], 'as of when it closed, not of the second look');
+  await wait(2300);
+  assert.equal(calls.length, 2);
+});
+
+test('a message handed to a session that was closing goes back in line, and its writer hears; one its record shows stays delivered', { skip: posixOnly('the ear is a shell script') }, async t => {
+  const w = session(t), messages = path.join(w.home, 'messages.json'), record = path.join(w.home, 'transcript.jsonl');
+  await until(() => fs.existsSync(path.join(w.home, 'guard.sock')));
+  // A Claude Code of its own, that can end.
+  const claude = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1e3)'], { stdio: 'ignore' });
+  t.after(() => claude.kill('SIGKILL'));
+  const file = path.join(w.e.DIBS_SESSIONS, `${claude.pid}.json`);
+  fs.writeFileSync(file, JSON.stringify({ pid: claude.pid, sessionId: 'sess-2', name: 'short', version: '2.1.350', status: 'idle' }));
+  const say = text => assert.equal(w.dibs(['tell', 'short', text], { agent: 'api', ...AGENT }).code, 0);
+  const ear = async () => {
+    const p = spawn('/bin/sh', [EAR], { env: env(w.home, { env: w.e }), stdio: ['pipe', 'ignore', 'pipe'] });
+    p.stdin.on('error', () => {});
+    p.stdin.end(JSON.stringify({ session_id: 'sess-2', hook_event_name: 'Stop', transcript_path: record }));
+    await until(() => { try { return JSON.parse(fs.readFileSync(path.join(w.home, 'ears.json'), 'utf8')).on['sess-2']?.open; } catch { return false; } });
+    return new Promise(r => p.on('exit', r));
+  };
+  const get = text => JSON.parse(fs.readFileSync(messages, 'utf8')).messages.find(m => m.text === text);
+  for (const text of ['the "first" one, which it read', 'the last one, as it closed']) {
+    let heard;
+    const waiting = ear().then(c => { heard = c; });
+    await wait(150);
+    say(text);
+    await waiting;
+    assert.equal(heard, 2);
+    // Claude Code writes down what the agent has. A line about its queue isn't that.
+    const type = /read/.test(text) ? 'user' : 'queue-operation';
+    fs.appendFileSync(record, `${JSON.stringify({ type, timestamp: new Date().toISOString(), message: { content: `Message from api: ${text}` } })}\n`);
+  }
+  claude.kill('SIGKILL');
+  fs.rmSync(file);
+  await until(() => get('the last one, as it closed').state === 'queued');
+  assert.equal(get('the "first" one, which it read').state, 'delivered');
+  assert.ok(JSON.parse(fs.readFileSync(messages, 'utf8')).messages.some(m => m.kind === 'notice' && /^your message to short \("the last one, as it closed"\) didn't reach it: its session closed just as it came\. It gets it if that session is opened again\.$/.test(m.text)));
 });
