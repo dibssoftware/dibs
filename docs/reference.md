@@ -247,4 +247,4 @@ Memory pressure at warning level holds new jobs while others run, with two ways 
 
 [docs/README.md](README.md) lists every page, by who it's for.
 
-Platforms: macOS, Linux and Windows run the test suite in CI on every push. What Windows doesn't have yet: [windows.md](windows.md).
+Platforms: Linux and Windows run the test suite in CI on every push, macOS before every release. What Windows doesn't have yet: [windows.md](windows.md).

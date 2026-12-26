@@ -20,10 +20,11 @@ The dibs.cc files live in the R2 bucket `dibs-releases`; the `dibs-waitlist` Wor
 From the public repo, after the AGENTS.md steps and with the version bumped everywhere (test/version.test.mjs checks):
 
 1. Each change in the release lands in the public repo as a commit of its own, with its own message, authored and committed by `dibs maintainers <licensing@dibs.cc>`. Never one squashed commit per release, and never a rewrite of what's already public. `release.sh` refuses a tag with any other author since the last tag.
-2. `git tag vX && git push origin main vX`. The release workflow runs the suite on macOS and Linux, makes the GitHub release, and publishes `@dibssoftware/dibs` to npm through trusted publishing: no npm token anywhere, and npm shows the package's provenance as that workflow run. package.json has no dependencies and no scripts, so nothing runs on anyone's machine at install.
-3. `sh release.sh` uploads the tarball, its sum, install.sh and install.ps1 to dibs.cc, then downloads each back and compares bytes. `DIBS_DRY_RUN=1` builds and checks without uploading.
-4. The Mac app: `dibs run xcode-build -m "build the Mac app for release" -- app/release.sh`, then `sh release.sh --mac` to upload the DMG and, last, `latest.json`.
-5. Plugin users get the new version once the `version` in `.claude-plugin/plugin.json` changes and their marketplace refreshes (`claude plugin marketplace update dibs`).
+2. `sh test/macs.sh here <machine>` runs the whole suite on your own Macs, split between them, and names the commit that passed. Read the result, then tag that commit and no other.
+3. `git tag vX && git push origin main vX`. The release workflow runs the suite on Linux, makes the GitHub release, and publishes `@dibssoftware/dibs` to npm through trusted publishing: no npm token anywhere, and npm shows the package's provenance as that workflow run. package.json has no dependencies and no scripts, so nothing runs on anyone's machine at install.
+4. Only once that run says success: `sh release.sh` uploads the tarball, its sum, install.sh and install.ps1 to dibs.cc, then downloads each back and compares bytes. `DIBS_DRY_RUN=1` builds and checks without uploading.
+5. The Mac app: `dibs run xcode-build -m "build the Mac app for release" -- app/release.sh`, then `sh release.sh --mac` to upload the DMG and, last, `latest.json`.
+6. Plugin users get the new version once the `version` in `.claude-plugin/plugin.json` changes and their marketplace refreshes (`claude plugin marketplace update dibs`).
 
 The tarball is `git archive` of the tag through `gzip -n`, so the same tag always gives the same bytes and the same sum.
 
@@ -32,3 +33,5 @@ The tarball is `git archive` of the tag through `gzip -n`, so the same tag alway
 - 0.0.194: `claude plugin validate --strict .` fails on one warning, that claude.ai refuses a plugin with files in `bin/`. v0.0.181 fails it the same way under Claude Code 2.1.337, so it isn't a regression; the plain `claude plugin validate .` passes. Moving `dibs.mjs` and `dibs-guard.mjs` out of `bin/` is left for a later release.
 - 0.0.194: tagged but never released. Its release workflow failed twice on flaky macOS tests, so nothing went to GitHub releases, npm or dibs.cc. 0.0.195 replaces it, with the Windows tests passing; `install.ps1` is no longer pinned.
 - 0.0.195: the strict plugin check fails on the same `bin/` warning as 0.0.194 and is waived the same way.
+- 0.0.199: tagged but never released. Its macOS run failed on a real bug, a connected computer losing its name. It was the download on dibs.cc for a minute or two before 0.0.198 went back.
+- 0.0.200: tagged but never released. GitHub had no Mac to run its tests on. 0.0.201 replaces both.

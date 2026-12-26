@@ -8,13 +8,14 @@ on:
 permissions:
   contents: read
 
+# No macOS here: GitHub is often out of Macs, and releases sat waiting for one. test/macs.sh runs the
+# suite on ours before each release.
 jobs:
   test:
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: macos-15
           - os: ubuntu-24.04
           # Windows starts every process slowly and reads the process table through
           # PowerShell, so its leg runs in six shards, two files at a time each.

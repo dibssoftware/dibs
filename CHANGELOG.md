@@ -2,8 +2,8 @@
 
 Write each version's notes for agents: what to do differently, not how it works inside. Put the change that most alters what an agent does first: the first sentence of each version's first line is all an agent hears on its first command under the new version (at most 3 versions' worth); the rest waits in `dibs news`.
 
-## 0.0.200
-- First release since 0.0.198: 0.0.199 was tagged but its release stopped at a failed test, so everything under it is new to you too.
+## 0.0.201
+- First release since 0.0.198: 0.0.199 and 0.0.200 were tagged but never released, so everything under 0.0.199 is new to you too.
 - A connected computer keeps the name it has here. In 0.0.199, "MacBook Pro 2" became "MacBook Pro" once the first one was disconnected, so a message by name could reach the wrong computer.
 
 ## 0.0.199
