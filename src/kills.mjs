@@ -321,7 +321,7 @@ function killall(args) {
   try {
     const re = (MAC ? o.m : o.r || o.regexp) && names.map(n => new RegExp(n));
     // The system keeps 15 characters of a program's name.
-    hit = p => !names.length || (re ? re.some(r => r.test(base(p.comm))) : names.some(n => [p.comm, base(p.comm)].includes(n) || (n.length > 15 && base(p.comm).slice(0, 15) === n.slice(0, 15))));
+    hit = p => !names.length || (re ? re.some(r => r.test(base(p.comm)) || r.test(called(p))) : names.some(n => [p.comm, base(p.comm), called(p)].includes(n) || (n.length > 15 && base(p.comm).slice(0, 15) === n.slice(0, 15))));
   } catch { return { unseen: true }; }
   return { pids: table().filter(p => (!o.u || p.uid === uid) && hit(p)).map(p => p.pid) };
 }
@@ -333,6 +333,9 @@ function table() {
   return (rows ??= read('ps', ['-axo', 'pid=,ppid=,pgid=,uid=,comm=']).split('\n').map(l => /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(.*)$/.exec(l)).filter(Boolean)
     .map(m => ({ pid: +m[1], ppid: +m[2], pgid: +m[3], uid: +m[4], comm: m[5].trim() })));
 }
+// The program a process runs. Linux gives the name of its main thread, which for Node is node-MainThread.
+const called = p => { if (!MAC && p) try { return base(fs.readlinkSync(`/proc/${p.pid}/exe`)).replace(/ \(deleted\)$/, ''); } catch {} return base(p?.comm || '?'); };
+const agent = p => !!p && (AGENTS.test(base(p.comm)) || AGENTS.test(called(p)));
 const parents = () => new Map(table().map(p => [p.pid, p]));
 // The hook's parent and everything above it: the session, the app it runs in.
 function line() {
@@ -345,7 +348,7 @@ function line() {
 // gone but whose environment still names the session (macOS shows that for node and Python, not for sh or sleep).
 function mine(pids, sid) {
   const by = parents(), up = line(), files = sessionFiles();
-  const root = up.find(p => files.some(f => f.pid === p) || AGENTS.test(base(by.get(p).comm))) ?? callerPid();
+  const root = up.find(p => files.some(f => f.pid === p) || agent(by.get(p))) ?? callerPid();
   const jobs = new Set([root]);
   try {
     const s = JSON.parse(fs.readFileSync(path.join(HOME, 'state.json'), 'utf8'));
@@ -353,7 +356,7 @@ function mine(pids, sid) {
   } catch {}
   const under = pid => { for (let p = by.get(pid), n = 0; p && pid !== root && n < 40; p = by.get(p.ppid), n++) if (jobs.has(p.pid) || jobs.has(p.pgid)) return true; return false; };
   const own = new Set(pids.filter(p => !up.includes(p) && under(p)));
-  const rest = pids.filter(p => !own.has(p) && !up.includes(p) && !AGENTS.test(base(by.get(p)?.comm || '')));
+  const rest = pids.filter(p => !own.has(p) && !up.includes(p) && !agent(by.get(p)));
   const marks = [['CLAUDE_CODE_SESSION_ID', sid], ...['T3CODE_THREAD_ID', 'CODEX_THREAD_ID'].map(k => [k, process.env[k]])].filter(([, v]) => v).map(([k, v]) => `${k}=${v}`);
   if (rest.length && rest.length <= MARKED && marks.length) for (const [pid, env] of environments(rest)) if (marks.some(m => env.includes(m))) own.add(pid);
   return own;
@@ -369,7 +372,7 @@ const many = (n, one, more) => `${n} ${n === 1 ? one : more}`;
 // line, which can hold a password.
 function whose(pids) {
   const by = parents(), files = sessionFiles(), left = new Set(pids), out = [];
-  const agents = pids.filter(p => files.some(f => f.pid === p) || /^claude$|^codex$/i.test(base(by.get(p)?.comm || '')));
+  const agents = pids.filter(p => files.some(f => f.pid === p) || /^claude$|^codex$/i.test(called(by.get(p))));
   for (const p of agents) left.delete(p);
   if (agents.length) { const n = agents.map(p => files.find(f => f.pid === p)?.name).filter(Boolean).map(x => `"${x}"`); out.push(`${many(agents.length, 'agent', 'agents')}${n.length ? ` (${some(n, NAMED)})` : ''}`); }
   try {
@@ -381,7 +384,7 @@ function whose(pids) {
     if (jobs.length) out.push(`${many(jobs.length, 'job', 'jobs')} in dibs (${some(jobs, NAMED)})`);
   } catch {}
   const kinds = new Map();
-  for (const p of left) { const n = base(by.get(p)?.comm || '?'); kinds.set(n, [...(kinds.get(n) || []), p]); }
+  for (const p of left) { const n = called(by.get(p)); kinds.set(n, [...(kinds.get(n) || []), p]); }
   const rest = [...kinds].sort((a, b) => b[1].length - a[1].length).map(([n, l]) => (l.length === 1 ? `${n} (${l[0]})` : `${l.length} ${n}`));
   if (rest.length) out.push(some(rest, NAMED + 1));
   return out.join('; ');
@@ -408,7 +411,7 @@ export function refusal(cmd, { sid = null, own = true } = {}) {
     const all = many(own ? pids.length : others.length, 'process', 'processes');
     return `this ${a.verb} would end ${own && ours.size ? `${all}, and your session started only ${ours.size} of them. The others: ` : `${all} ${own ? 'your session' : 'this job'} didn't start: `}${whose(others)}. Nothing was ended.\n`
       + (a.late ? `On macOS every word after the pattern is another pattern, so ${some(a.late.map(x => `"${x}"`), 4)} each matched on their own. Options go before the pattern.\n` : '')
-      + (yours.length && yours.length <= LISTED ? `Yours: ${yours.map(p => `${base(by.get(p).comm)} (${p})`).join(', ')}. End the one you meant by its number: kill <number>.` : 'End only what you started, by its number: kill <number>. To see what a pattern matches, with nothing ended: pgrep -fl <pattern>');
+      + (yours.length && yours.length <= LISTED ? `Yours: ${yours.map(p => `${called(by.get(p))} (${p})`).join(', ')}. End the one you meant by its number: kill <number>.` : 'End only what you started, by its number: kill <number>. To see what a pattern matches, with nothing ended: pgrep -fl <pattern>');
   }
   return null;
 }

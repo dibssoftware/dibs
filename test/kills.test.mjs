@@ -111,7 +111,7 @@ test('killall goes by the program\'s name', async t => {
   spawnSync('sh', ['-c', `'${prog}' -e '${IDLE}' >/dev/null 2>&1 & echo $! > '${file}'`]);
   const pid = Number(fs.readFileSync(file, 'utf8'));
   t.after(() => { try { process.kill(pid, 'SIGKILL'); } catch {} });
-  await until(() => spawnSync('ps', ['-o', 'comm=', '-p', String(pid)], { encoding: 'utf8' }).stdout.includes(n));
+  await until(() => spawnSync('ps', ['-ww', '-o', 'command=', '-p', String(pid)], { encoding: 'utf8' }).stdout.startsWith(prog));
   for (const c of [`killall ${n}`, `killall -9 ${n}`, `killall -KILL ${n}`]) assert.match(w.ask(c) || 'went through', new RegExp(`this killall would end 1 process your session didn't start: ${n} \\(${pid}\\)`), c);
   for (const c of [`killall ${name().slice(0, 12)}`, 'killall -l', `killall -0 ${n}`]) assert.equal(w.ask(c), null, c);
   assert.equal(w.ran(), '');
