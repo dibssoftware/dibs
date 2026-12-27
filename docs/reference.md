@@ -142,7 +142,7 @@ Open http://127.0.0.1:7421 and type the code. It opens on **Home**, for when you
 
 One place decides all of that (`src/brief.mjs`), and every screen shows its list: this page and app.dibs.cc (`/api/brief`), plain `dibs` and `dibs pending` in your own terminal, your phone's notifications, the Mac and iPhone apps, and Claude (the `brief` MCP tool). Hide something on one and it's gone from all of them. `dibs brief --json` has it for scripts; `dibs board` is every job.
 
- The other views are under **More**, with **Messages** beside it:
+ Beside it are **Messages**, **Jobs** and **Settings**. Jobs has the other views as tabs across the top, and leaves out the ones with nothing in them:
 
 - **Jobs**: alerts first: anything wrong, why, and the one fix. Failed runs an agent still has to fix, and what's settled, are folded. Then every agent's running and waiting jobs on a timeline that spans only the time something is in, file locks, tasks with their ETAs, and every `dibs progress` post, live. Click a job to make it go first, give it back its normal place, let others go first, pause, resume or stop it (stop asks twice). Pick an agent to hold all its jobs back (`dibs cap`).
 - **Questions**: what agents asked you at one-way doors. Answer with an option or your own words, or say not now.

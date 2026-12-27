@@ -671,7 +671,8 @@ export async function api({ method = 'GET', path: where = '/', body = null, sess
         // ?posts=0: the day's posts (most of the board's bytes) stay apart, at GET /api/posts, for
         // the one view that lists them; the agents still carry each one's tasks and last post.
         // The page's first paint through the relay waits on a third of the bytes.
-        const named = { computer: await computerName() };
+        // group, envs: whether there's anything for Machines and Environments to show, or the page leaves them out.
+        const named = { computer: await computerName(), group: !!remoteConf(() => null), envs: fresh('envs', () => ({ envs: envsJson({ st: peek() }) })).envs.length };
         const owners = me ? new Map(fresh(`threads ${me}`, () => threadsJson(now(), null, { described: true, me })).threads.filter(th => th.owner).map(th => [th.agent, th.owner])) : undefined;
         const agents = people(b, posts, trailDay(t), me, owners);
         const you = me ? { you: me } : {};
@@ -722,7 +723,9 @@ export async function api({ method = 'GET', path: where = '/', body = null, sess
         const done = fresh(`brief done ${me}`, () => recapNow(t - BRIEF_FOR, t, me).done, EVENTS_FRESH);
         const brief = fresh(`brief ${since} ${me}`, () => briefNow({ t, since, alerts: b.alerts, done, halt: b.halt, disk: b.machine?.diskFree ?? null }));
         const { helpers, ...shown } = brief;
-        return ok({ ...scrub(shown), computer: await computerName(), ...caller });
+        // On this computer's own page: whether a phone or another browser is connected yet, which Home offers until one is.
+        const alone = !remote && !(await import('./relay.mjs')).devices().some(d => !d.computer);
+        return ok({ ...scrub(shown), computer: await computerName(), ...caller, ...(alone && { alone }) });
       }
       const run = route.match(/^\/api\/runs\/([^/]+)$/);
       if (run) { const r = runJson(idOf(run[1])); return r ? ok(scrub(r)) : { status: 404, json: { error: `dibs has no record of run #${run[1]}. Runs are kept 30 days.` } }; }

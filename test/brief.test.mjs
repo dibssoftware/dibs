@@ -241,7 +241,9 @@ test('the page has a button and a place for every view, and opens on Home', () =
   const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8'), js = fs.readFileSync(path.join(root, 'app.js'), 'utf8');
   const views = /const VIEWS = \[([^\]]+)\]/.exec(js)[1].match(/\w+/g);
   assert.equal(views[0], 'home');
-  assert.deepEqual([...html.matchAll(/data-view="(\w+)"/g)].map(m => m[1]).sort(), [...views].sort());
+  const buttons = [...html.matchAll(/data-view="(\w+)"/g)].map(m => m[1]);
+  assert.deepEqual([...new Set(buttons)].sort(), [...views].sort());
+  assert.deepEqual([...html.matchAll(/class="rail-row view" data-view="(\w+)"/g)].map(m => m[1]), ['home', 'messages', 'now', 'settings'], 'four places in the menu');
   for (const v of views) assert.match(html, new RegExp(`id="v-${v}"`), v);
   const ids = new Set([...html.matchAll(/\bid="([\w-]+)"/g)].map(m => m[1]));
   for (const [, id] of js.matchAll(/\$\('([\w-]+)'\)/g)) assert.ok(ids.has(id) || js.includes(`.id = '${id}'`), `#${id} is on the page`);

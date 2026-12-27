@@ -40,20 +40,8 @@
     <div class="views" id="views">
       <button class="rail-row view" data-view="home"><svg class="i" aria-hidden="true"><use href="/web/icons.svg#home"/></svg><span class="rail-name">Home</span><span class="rail-meta" id="c-home"></span></button>
       <button class="rail-row view" data-view="messages"><svg class="i" aria-hidden="true"><use href="/web/icons.svg#message"/></svg><span class="rail-name">Messages</span><span class="rail-meta" id="c-messages"></span></button>
-      <button class="rail-row view more-views" id="more" type="button" aria-expanded="false" aria-controls="views-more"><svg class="i" aria-hidden="true"><use href="/web/icons.svg#more"/></svg><span class="rail-name">More</span><svg class="i chev" aria-hidden="true"><use href="/web/icons.svg#chevron-down"/></svg></button>
-      <div id="views-more" class="views-more" hidden>
-      <button class="rail-row view" data-view="now"><svg class="i" aria-hidden="true"><use href="/web/icons.svg#hammer"/></svg><span class="rail-name">Jobs</span><span class="rail-meta" id="c-now"></span></button>
-      <button class="rail-row view" data-view="questions"><svg class="i" aria-hidden="true"><use href="/web/icons.svg#hand"/></svg><span class="rail-name">Questions</span><span class="rail-meta" id="c-questions"></span></button>
-      <button class="rail-row view" data-view="progress"><svg class="i" aria-hidden="true"><use href="/web/icons.svg#flag"/></svg><span class="rail-name">Progress</span><span class="rail-meta"></span></button>
-      <button class="rail-row view" data-view="queues"><svg class="i" aria-hidden="true"><use href="/web/icons.svg#queue"/></svg><span class="rail-name">Queues</span><span class="rail-meta" id="c-queues"></span></button>
-      <button class="rail-row view" data-view="schedule"><svg class="i" aria-hidden="true"><use href="/web/icons.svg#calendar"/></svg><span class="rail-name">Schedule</span><span class="rail-meta"></span></button>
-      <button class="rail-row view" data-view="machines"><svg class="i" aria-hidden="true"><use href="/web/icons.svg#laptop"/></svg><span class="rail-name">Machines</span><span class="rail-meta" id="c-machines"></span></button>
-      <button class="rail-row view" data-view="later"><svg class="i" aria-hidden="true"><use href="/web/icons.svg#hourglass"/></svg><span class="rail-name">Later</span><span class="rail-meta" id="c-later"></span></button>
-      <button class="rail-row view" data-view="envs"><svg class="i" aria-hidden="true"><use href="/web/icons.svg#server"/></svg><span class="rail-name">Environments</span><span class="rail-meta"></span></button>
-      <button class="rail-row view" data-view="stats"><svg class="i" aria-hidden="true"><use href="/web/icons.svg#gauge"/></svg><span class="rail-name">Stats</span><span class="rail-meta"></span></button>
-      <button class="rail-row view" data-view="history"><svg class="i" aria-hidden="true"><use href="/web/icons.svg#clock"/></svg><span class="rail-name">History</span><span class="rail-meta"></span></button>
+      <button class="rail-row view" data-view="now"><svg class="i" aria-hidden="true"><use href="/web/icons.svg#hammer"/></svg><span class="rail-name">Jobs</span><span class="rail-meta" id="c-jobs"></span></button>
       <button class="rail-row view" data-view="settings"><svg class="i" aria-hidden="true"><use href="/web/icons.svg#settings"/></svg><span class="rail-name">Settings</span><span class="rail-meta"></span></button>
-      </div>
     </div>
     <div class="agents" id="rail-agents" hidden>
       <div class="rail-head">
@@ -80,6 +68,18 @@
       <p id="asks" class="hold" hidden></p>
       <p id="hold" class="hold" hidden></p>
     </header>
+    <nav id="screens" class="screens" aria-label="Jobs" hidden>
+      <button class="screen view" data-view="now"><svg class="i" aria-hidden="true"><use href="/web/icons.svg#play"/></svg>Now<span class="rail-meta" id="c-now"></span></button>
+      <button class="screen view" data-view="queues"><svg class="i" aria-hidden="true"><use href="/web/icons.svg#queue"/></svg>Queues<span class="rail-meta" id="c-queues"></span></button>
+      <button class="screen view" data-view="schedule"><svg class="i" aria-hidden="true"><use href="/web/icons.svg#calendar"/></svg>Schedule</button>
+      <button class="screen view" data-view="progress"><svg class="i" aria-hidden="true"><use href="/web/icons.svg#flag"/></svg>Progress</button>
+      <button class="screen view" data-view="history"><svg class="i" aria-hidden="true"><use href="/web/icons.svg#clock"/></svg>History</button>
+      <button class="screen view" data-view="stats"><svg class="i" aria-hidden="true"><use href="/web/icons.svg#gauge"/></svg>Stats</button>
+      <button class="screen view" data-view="questions"><svg class="i" aria-hidden="true"><use href="/web/icons.svg#hand"/></svg>Questions<span class="rail-meta" id="c-questions"></span></button>
+      <button class="screen view" data-view="later"><svg class="i" aria-hidden="true"><use href="/web/icons.svg#hourglass"/></svg>Later<span class="rail-meta" id="c-later"></span></button>
+      <button class="screen view" data-view="machines"><svg class="i" aria-hidden="true"><use href="/web/icons.svg#laptop"/></svg>Machines<span class="rail-meta" id="c-machines"></span></button>
+      <button class="screen view" data-view="envs"><svg class="i" aria-hidden="true"><use href="/web/icons.svg#server"/></svg>Environments</button>
+    </nav>
 
     <div id="v-home" class="view-body home"></div>
 

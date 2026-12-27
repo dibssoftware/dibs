@@ -789,9 +789,13 @@ table.csv th { position: sticky; top: 0; background: var(--surface-solid); font-
   /* The views row shares its line with the logo, so it stops short of it; the agents row, below, runs to the edge. */
   .agents { margin-right: -64px; padding-right: 64px; }
   .rail-head, .rail-foot { display: none; }
-  .rail-row.view { grid-template-columns: 16px auto auto; column-gap: 7px; }
+  /* Each name under its icon, as phone apps do, so all four fit beside the logo. Only what waits on the person counts here. */
+  .rail-row.view { position: relative; display: flex; flex-direction: column; justify-content: center; gap: 4px; height: 50px; padding: 0 11px; }
+  .rail-row.view .i { width: 19px; height: 19px; }
+  .rail-row.view .rail-name { font-size: 11.5px; }
+  .rail-row.view .rail-meta:not(.hot) { display: none; }
+  .rail-row.view .rail-meta.hot { display: inline-block; position: absolute; top: 2px; left: calc(50% + 3px); min-width: 17px; padding: 2px 5px; font-size: 11px; }
   .rail-row .rail-name { overflow: visible; min-width: auto; }
-  .rail-row.view .rail-meta { display: inline; }
   .rail-row { width: auto; grid-template-columns: 14px auto; white-space: nowrap; }
   .rail-meta { display: none; }
   .panel { margin: 0 8px 8px; padding: 26px 16px 60px; }
@@ -1109,15 +1113,22 @@ button.home-fold:hover, button.home-fold:hover .home-how { color: var(--ink); }
 .home-by .home-hide { flex: none; padding: 0 2px; }
 .home-by:has(.home-hide) { margin: 0; }
 .home-hide:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
-.views-more { display: flex; flex-direction: column; gap: 1px; }
-.views-more[hidden], .agents[hidden], .rail-foot[hidden] { display: none; }
-.more-views .chev { justify-self: end; margin-right: 2px; color: var(--ink-3); }
+.phone-code { display: flex; align-items: center; gap: 22px; margin-top: 16px; }
+.phone-code .home-text { margin: 0 0 6px; }
+.screens[hidden], .agents[hidden], .rail-foot[hidden] { display: none; }
+/* Everything about jobs, across the top of the panel. A fade says there's more past the edge. */
+.screens.more-right { mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent); }
+.screens.more-left { mask-image: linear-gradient(to left, #000 calc(100% - 36px), transparent); }
+.screens.more-left.more-right { mask-image: linear-gradient(to right, transparent, #000 36px, #000 calc(100% - 36px), transparent); }
+.screens { display: flex; gap: 4px; margin: -8px -10px 26px; overflow-x: auto; scrollbar-width: none; }
+.screen { flex: none; display: inline-flex; align-items: center; gap: 7px; height: 34px; padding: 0 11px; border: 0; border-radius: 9px; background: transparent; color: var(--ink-2); font: inherit; font-size: 14px; font-weight: 560; white-space: nowrap; transition: background-color 120ms ease, color 120ms ease; }
+.screen[hidden] { display: none; }
+.screen:hover { background: var(--hover); color: var(--ink); }
+.screen[aria-current="true"] { background: var(--sunken); color: var(--ink); font-weight: 650; }
 /* Home alone in the rail: no rule under it with nothing below. */
 .views:has(+ .agents[hidden]) { box-shadow: none; }
 #alerts > .home-fold { align-self: flex-start; }
 @media (max-width: 760px) {
-  .views-more { flex-direction: row; gap: 4px; }
-  .more-views .chev { display: none; }
   .home { gap: 32px; }
   .home .need { padding: 18px; }
   /* Fingers: the names and the folded lines get room around them. */

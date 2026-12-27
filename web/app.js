@@ -413,7 +413,7 @@
     if (v !== 'messages') seen = { to: null, at: 0 };
     if (changed) document.querySelector('.panel')?.scrollTo?.(0, 0);
     // Drawn now from what's kept; fresh data follows.
-    drawMore();
+    drawMenu();
     render();
     if (other) load();
     refresh();
@@ -427,11 +427,11 @@
     if (chosen && view === 'now' && !agents.some(a => a.who === chosen) && !side.stats?.agents?.some(a => a.who === chosen)) chosen = '';
 
     // Rail: the views, then the agents.
-    for (const b of document.querySelectorAll('.view')) b.setAttribute('aria-current', String(b.dataset.view === view));
     const jobs = agents.flatMap(a => a.jobs);
     const running = jobs.filter(j => j.state !== 'waiting').length;
     const asks = side.questions ? side.questions.open : data.questions;
     setCount('c-now', jobs.length);
+    setCount('c-jobs', jobs.length);
     setCount('c-questions', asks, true);
     setCount('c-messages', side.threads ? side.threads.threads.reduce((n, t) => n + t.unread, 0) : data.notes || 0);
     setCount('c-queues', jobs.filter(j => j.state === 'waiting' && !isLock(j)).length);
@@ -451,7 +451,7 @@
     }));
     document.querySelector('.rail-row[data-agent=""]').setAttribute('aria-current', String(!chosen));
     meters(data.machine);
-    edges();
+    drawMenu();
 
     drawHead();
     // The banners are about what runs now; other views have their own words and the rail's counts.
@@ -479,7 +479,7 @@
 
   // Opened from Home, which doesn't read the board: the view's name and that it's on its way.
   function coming() {
-    for (const b of document.querySelectorAll('.view[data-view]')) b.setAttribute('aria-current', String(b.dataset.view === view));
+    drawMenu();
     for (const v of VIEWS) $(`v-${v}`).hidden = v !== view;
     $('title').textContent = TITLES[view];
     $('title').classList.remove('hot');
@@ -553,16 +553,17 @@
   // ---- Home ----------------------------------------------------------------
   // For someone with ten agents and no time for ten threads (src/brief.mjs): what only they can do,
   // then the threads they started, one line each, with the agents those started folded under them,
-  // then what got finished. Everything else is under More.
+  // then what got finished.
 
-  // Closed unless the person opened it, or a view inside it is the one on screen.
-  const MORE = 'dibs:details';
-  const FRONT = ['home', 'messages'];
-  let moreOpen = (() => { try { return localStorage.getItem(MORE) === '1'; } catch { return false; } })();
-  function drawMore() {
-    const open = moreOpen || !FRONT.includes(view);
-    for (const id of ['views-more', 'rail-agents', 'rail-foot']) $(id).hidden = !open || (id !== 'views-more' && view === 'home');
-    $('more').setAttribute('aria-expanded', String(open));
+  // Four places in the menu. Everything about jobs is one of them, with its screens as tabs across the top,
+  // and one that would be empty isn't there.
+  const FRONT = ['home', 'messages', 'settings'];
+  function drawMenu() {
+    const jobs = !FRONT.includes(view);
+    for (const id of ['screens', 'rail-agents', 'rail-foot']) $(id).hidden = !jobs;
+    for (const b of document.querySelectorAll('.view[data-view]')) b.setAttribute('aria-current', String(b.dataset.view === view || (jobs && b.dataset.view === 'now' && !b.classList.contains('screen'))));
+    const none = { questions: !$('c-questions').textContent, later: !$('c-later').textContent, machines: data?.group === false, envs: data?.envs === 0 };
+    for (const b of document.querySelectorAll('.screen')) b.hidden = !!none[b.dataset.view] && b.dataset.view !== view;
     edges();
   }
 
@@ -576,7 +577,7 @@
     if (NO_BRIEF.includes(r.status)) {
       homeless = true;
       document.querySelector('[data-view="home"]').hidden = true;
-      if (view === 'home') { view = 'now'; drawMore(); }
+      if (view === 'home') { view = 'now'; drawMenu(); }
       return false;
     }
     if (r.status !== 200) throw new Error(r.json?.error || `the server answered ${r.status}`);
@@ -653,7 +654,7 @@
   const unfolded = new Set();
   let homeSig = '', homeless = false;
   function home() {
-    for (const b of document.querySelectorAll('.view[data-view]')) b.setAttribute('aria-current', String(b.dataset.view === 'home'));
+    drawMenu();
     for (const v of VIEWS) $(`v-${v}`).hidden = v !== 'home';
     for (const id of ['asks', 'hold']) $(id).hidden = true;
     $('mach-line').replaceChildren();
@@ -704,7 +705,33 @@
       }
       part(all.since ? 'Finished while you were away' : 'Finished today', l);
     }
+    if (brief?.alone && !T.remote && !noPhone()) part('', phoneCard());
     return out;
+  }
+
+  // Until a phone is connected, Home on the computer itself offers it: the same code as dibs connect.
+  const NO_PHONE = 'dibs:no-phone';
+  const noPhone = () => { try { return localStorage.getItem(NO_PHONE) === '1'; } catch { return false; } };
+  function phoneCard() {
+    const card = el('article', 'need card phone-card'), acts = el('div', 'need-acts');
+    const live = remotePair && Date.now() - remotePair.at < 10 * 6e4;
+    card.append(el('h3', 'home-need', 'Answer your agents from your phone'));
+    if (live) {
+      const row = el('div', 'phone-code'), words = el('div');
+      words.append(el('p', 'home-text', 'Point your phone\'s camera at this.'), el('p', 'home-how', `It works once, until ${clock(remotePair.at + 10 * 6e4)}.`));
+      row.append(qrSvg(remotePair.qr), words);
+      card.append(row);
+    } else {
+      const b = button('btn primary', remotePair ? 'New code' : 'Connect my phone', async () => {
+        const r = await post('/api/pair/remote', { act: false, talk: true }, 'pair-remote');
+        if (r?.link) { remotePair = { ...r, at: Date.now() }; homeSig = ''; home(); }
+      });
+      b.disabled = busy.has('pair-remote');
+      acts.append(b);
+    }
+    acts.append(button('home-hide', 'Not now', () => { try { localStorage.setItem(NO_PHONE, '1'); } catch {} homeSig = ''; home(); }));
+    card.append(acts);
+    return card;
   }
   // When, and on which computer when there are several.
   const when = (x, now) => el('span', 'home-when', [x.place, x.at && agoWords(now - x.at)].filter(Boolean).join(', '));
@@ -3859,7 +3886,6 @@
   // ---- Wiring ----------------------------------------------------------------
 
   document.querySelector('.rail').addEventListener('click', e => {
-    if (e.target.closest('#more')) { moreOpen = !moreOpen; try { localStorage.setItem(MORE, moreOpen ? '1' : ''); } catch {} return drawMore(); }
     const v = e.target.closest('.view');
     if (v) return go(v.dataset.view);
     const row = e.target.closest('.rail-row');
@@ -3925,9 +3951,10 @@
   addEventListener('pagehide', looked);
   // On a phone the views are one sideways row: a fade at whichever edge has more past it.
   function edges() {
-    const v = $('views');
-    v.classList.toggle('more-right', v.scrollLeft + v.clientWidth < v.scrollWidth - 4);
-    v.classList.toggle('more-left', v.scrollLeft > 4);
+    for (const v of [$('views'), $('screens')]) {
+      v.classList.toggle('more-right', v.scrollLeft + v.clientWidth < v.scrollWidth - 4);
+      v.classList.toggle('more-left', v.scrollLeft > 4);
+    }
   }
   // Used even when this browser has a sign-in kept: that one may have run out.
   if (fromOpen && !T.remote) {
@@ -3936,10 +3963,10 @@
       if (r.status === 200) token.set(r.json.token);
     } catch {}
   }
-  drawMore();
-  $('views').addEventListener('scroll', edges, { passive: true });
+  drawMenu();
+  for (const id of ['views', 'screens']) $(id).addEventListener('scroll', edges, { passive: true });
   addEventListener('resize', edges);
   // A view's data comes in while the pointer is still on its way to the click.
-  for (const ev of ['pointerenter', 'focusin']) document.querySelector('.views').addEventListener(ev, e => prefetch(e.target.closest?.('.view')?.dataset.view), true);
+  for (const ev of ['pointerenter', 'focusin']) for (const id of ['views', 'screens']) $(id).addEventListener(ev, e => prefetch(e.target.closest?.('.view')?.dataset.view), true);
   load();
 })();
