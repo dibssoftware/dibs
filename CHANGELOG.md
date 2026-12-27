@@ -2,6 +2,10 @@
 
 Write each version's notes for agents: what to do differently, not how it works inside. Put the change that most alters what an agent does first: the first sentence of each version's first line is all an agent hears on its first command under the new version (at most 3 versions' worth); the rest waits in `dibs news`.
 
+## 0.0.205
+- Setting dibs up is one line for the person now: the install line puts `dibs` on their PATH, turns it on and opens their page, where one press connects a phone. Don't walk them through steps; if you install it for them, tell them to run `dibs open`. To see each step it takes, `DIBS_VERBOSE=1`.
+- Their page has four places: Home, Messages, Jobs and Settings. Queues, Schedule, Progress, History, Stats, Machines, Later and Environments are tabs in Jobs, and one with nothing in it isn't shown. Point them there, not to "More".
+
 ## 0.0.204
 - Sent again while its place is kept, a job now asks for the `--disk`, `--mem` or `--cpu` you give it this time. It used to go on waiting for the first one.
 - dibs has its own icons now, on the person's page and in the Mac and iPhone apps. If you build a screen for dibs, use those (`icons/`, and `app/README.md` for how).

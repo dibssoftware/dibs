@@ -28,6 +28,8 @@
 #   DIBS_BIN_DIR   where the dibs link goes (default ~/.local/bin)
 #   DIBS_FORCE=1   replace a dibs in DIBS_BIN_DIR that this script didn't make
 #   DIBS_NO_ON=1   leave turning it on to you
+#   DIBS_NO_PATH=1 leave your shell's settings alone (else the first install adds DIBS_BIN_DIR to your PATH there)
+#   DIBS_VERBOSE=1 say each step: what it downloads, its checksum, and the files it writes
 #   DIBS_NO_AGENT_NOTES=1  don't write dibs.md or the note about it in ~/.claude/CLAUDE.md,
 #                  ~/.codex/AGENTS.md and this repo's CLAUDE.md and AGENTS.md
 set -eu
@@ -35,7 +37,7 @@ set -eu
 main() {
 # Release settings. DEFAULT_VERSION is set at each release; release.sh writes
 # DEFAULT_SHA256 into the copy dibs.cc serves.
-DEFAULT_VERSION="v0.0.204"
+DEFAULT_VERSION="v0.0.205"
 DEFAULT_SHA256=""
 DEFAULT_BASE="https://dibs.cc/releases"
 # Node 20 is the oldest that has every built-in dibs uses.
@@ -52,6 +54,27 @@ TARGET="$PREFIX/bin/dibs.mjs"
 
 say() { printf '%s\n' "$*"; }
 fail() { printf 'dibs install: %s\n' "$*" >&2; exit 1; }
+more() { [ -z "${DIBS_VERBOSE:-}" ] || say "$@"; }
+# So that typing dibs works: one line in the file their shell reads, once, as other installers do.
+on_path() {
+  [ -z "$installed" ] || return 0
+  dir=$BIN_DIR rc=
+  case "$dir" in "$HOME"/*) dir="\$HOME${dir#"$HOME"}" ;; esac
+  case "${SHELL:-}" in
+    */zsh) rc="${ZDOTDIR:-$HOME}/.zshrc" ;;
+    */bash) rc="$HOME/.bashrc"
+      # A Mac's Terminal reads the first of these two, so a new one would hide the other.
+      if [ "$(uname -s)" = Darwin ]; then rc="$HOME/.bash_profile"; [ -e "$rc" ] || [ ! -e "$HOME/.profile" ] || rc="$HOME/.profile"; fi ;;
+  esac
+  if [ -n "${DIBS_NO_PATH:-}" ] || [ -z "$rc" ] || ! { grep -qsF "$dir" "$rc" || printf '\n# dibs\nexport PATH="%s:$PATH"\n' "$dir" >> "$rc"; } 2>/dev/null; then
+    say "To use the dibs command, add this to your shell's settings:"
+    say "  export PATH=\"$dir:\$PATH\""
+  else
+    more "added $dir to your PATH in $rc"
+    say "The dibs command works in terminals you open from now on."
+  fi
+  say ""
+}
 
 if [ "$(id -u)" = 0 ] && [ -z "${DIBS_ALLOW_ROOT:-}" ]; then
   fail "don't run this as root. dibs installs per user, in your home folder. (DIBS_ALLOW_ROOT=1 if you mean it)"
@@ -87,7 +110,7 @@ else
 
   if [ -n "${DIBS_SOURCE:-}" ]; then
     [ -f "$DIBS_SOURCE/bin/dibs.mjs" ] || fail "$DIBS_SOURCE doesn't look like dibs (no bin/dibs.mjs)"
-    say "copying dibs from $DIBS_SOURCE"
+    more "copying dibs from $DIBS_SOURCE"
     for f in bin src web docs skills LICENSE README.md CHANGELOG.md; do
       [ -e "$DIBS_SOURCE/$f" ] && cp -R "$DIBS_SOURCE/$f" "$stage/"
     done
@@ -106,7 +129,7 @@ else
       url="${REPO%.git}/archive/refs/tags/$VERSION.tar.gz"
       want_sum="${DIBS_SHA256:-}"
     fi
-    say "downloading $url"
+    more "downloading $url"
     code=$(curl -sSL -w '%{http_code}' "$url" -o "$stage/release.tar.gz") || fail "couldn't reach $url. Check your connection. Nothing was installed."
     [ "$code" = 404 ] && fail "there's no release $VERSION at ${REPO:-$BASE} (404). Check DIBS_VERSION. Nothing was installed."
     [ "$code" = 200 ] || fail "downloading $url failed (HTTP $code). Nothing was installed."
@@ -114,12 +137,12 @@ else
       if command -v shasum >/dev/null 2>&1; then got=$(shasum -a 256 "$stage/release.tar.gz" | cut -d' ' -f1)
       else got=$(sha256sum "$stage/release.tar.gz" | cut -d' ' -f1); fi
       [ "$got" = "$want_sum" ] || fail "checksum mismatch for $url: expected $want_sum, got $got. Nothing was installed."
-      say "checksum ok: $got"
+      more "checksum ok: $got"
     fi
     tar -xzf "$stage/release.tar.gz" -C "$stage" --strip-components 1
     rm -f "$stage/release.tar.gz"
   else
-    say "fetching dibs $VERSION from $REPO"
+    more "fetching dibs $VERSION from $REPO"
     if ! GIT_TERMINAL_PROMPT=0 git clone --quiet --depth 1 --branch "$VERSION" "$REPO" "$stage/src.git" 2>/dev/null; then
       GIT_TERMINAL_PROMPT=0 git ls-remote "$REPO" >/dev/null 2>&1 || fail "couldn't reach $REPO: it doesn't exist or you're offline. Check DIBS_REPO and your connection. Nothing was installed."
       fail "$REPO has no release $VERSION. Check DIBS_VERSION. Nothing was installed."
@@ -144,30 +167,28 @@ else
     mv "$stage" "$PREFIX"
   fi
   trap - EXIT
-  say "installed dibs $(node "$TARGET" --version 2>/dev/null || echo "$VERSION") in $PREFIX"
+  more "installed dibs $(node "$TARGET" --version 2>/dev/null || echo "$VERSION") in $PREFIX"
 fi
 
 mkdir -p "$BIN_DIR"
 if [ "$(readlink "$LINK" 2>/dev/null || true)" != "$TARGET" ]; then
   ln -sf "$TARGET" "$LINK"
-  say "linked $LINK"
+  more "linked $LINK"
 fi
 
 # The agents' instructions: dibs.md in $PREFIX, rewritten for this version, and a note
 # pointing at it in their instruction files (dibs init; DIBS_NO_AGENT_NOTES=1 skips it).
-node "$TARGET" init --quiet || say "couldn't write dibs.md or the agents' notes. Run dibs init to try again."
+if notes=$(node "$TARGET" init --quiet); then [ -z "$notes" ] || more "$notes"; else say "couldn't write dibs.md or the agents' notes. Run dibs init to try again."; fi
 
-say ""
 case ":$PATH:" in
   *":$BIN_DIR:"*) ;;
-  *) say "$BIN_DIR isn't on your PATH. Add this to your shell profile:"
-     say "  export PATH=\"$BIN_DIR:\$PATH\""
-     say "" ;;
+  *) on_path ;;
 esac
 if [ -n "${DIBS_NO_ON:-}" ]; then
-  say "Turn it on: dibs on"
+  say "dibs $(node "$TARGET" --version 2>/dev/null | head -n 1) is installed. Turn it on: dibs on"
 else
-  node "$TARGET" on --installed || say "Turn it on: dibs on"
+  # The first time, at a person's own terminal, dibs on opens their page.
+  node "$TARGET" on --installed $([ -n "$installed" ] || [ -n "${1:-}" ] || echo --first) || say "Turn it on: dibs on"
   # The code dibs connect shows on their other computer.
   if [ -n "${1:-}" ]; then say ""; node "$TARGET" connect "$1"; fi
 fi
