@@ -478,7 +478,8 @@ test('a broker stuck while holding the state lock is replaced in seconds, not af
   s.broker.beat = Date.now() - 60e3;
   fs.writeFileSync(file, JSON.stringify(s));
   // Stopped mid-change: the state lock is its, and it's alive.
-  fs.mkdirSync(path.join(home, 'lock'));
+  // Now and then it was really stopped in there, and the lock is already its.
+  fs.mkdirSync(path.join(home, 'lock'), { recursive: true });
   fs.writeFileSync(path.join(home, 'lock', 'pid'), String(old));
   const t0 = Date.now();
   const watcher = spawn(process.execPath, [BIN, 'throttle', '--watch'], { env: env(home), stdio: 'ignore' });
