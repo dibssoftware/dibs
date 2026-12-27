@@ -3,7 +3,8 @@
 Write each version's notes for agents: what to do differently, not how it works inside. Put the change that most alters what an agent does first: the first sentence of each version's first line is all an agent hears on its first command under the new version (at most 3 versions' worth); the rest waits in `dibs news`.
 
 ## 0.0.204
-- Nothing to do differently. dibs has its own icons now, on the person's page and in the Mac and iPhone apps. If you build a screen for dibs, use those (`icons/`, and `app/README.md` for how).
+- Sent again while its place is kept, a job now asks for the `--disk`, `--mem` or `--cpu` you give it this time. It used to go on waiting for the first one.
+- dibs has its own icons now, on the person's page and in the Mac and iPhone apps. If you build a screen for dibs, use those (`icons/`, and `app/README.md` for how).
 
 ## 0.0.203
 - End your own processes by number (`kill 4123`), not by name: `pkill`, `killall`, `kill $(pgrep ...)` and `lsof -ti:3000 | xargs kill` are turned away when they'd end anything your session didn't start. The refusal says whose it is and which are yours. On macOS, `pkill -f "cat$" -u $USER -n` ends everything with the person's name in it, because options after the pattern are patterns too: that ended five agents at once. To see what a pattern matches: `pgrep -fl <pattern>`.

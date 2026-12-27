@@ -20,6 +20,15 @@ async function holder(t, h) {
   return p;
 }
 
+test('a job sent again in its kept place asks for what it says this time', async t => {
+  const h = tmp(t);
+  await holder(t, h);
+  const ask = (...size) => { const r = sync(h, 'b', ['-m', 'check how dibs handles this', 't', '--max-wait', '1s', ...size, '--', 'true']); assert.equal(r.code, 75, r.err); return JSON.parse(lines(path.join(h, 'state.json'))).queue.map(q => [q.id, q.disk, q.mem, q.cpu]); };
+  const [[id]] = ask('--disk', '8G', '--mem', '4G', '--cpu', '3');
+  assert.deepEqual(ask('--disk', '1G', '--mem', '2G', '--cpu', '1'), [[id, 1024 ** 3, 2 * 1024 ** 3, 1]]);
+  assert.deepEqual(ask(), [[id, 1024 ** 3, 2 * 1024 ** 3, 1]], 'and keeps that when it says nothing');
+});
+
 test('waiters go in arrival order', async t => {
   const h = tmp(t);
   const order = path.join(h, 'order');

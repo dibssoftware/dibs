@@ -774,7 +774,14 @@ export async function acquire(o, kind, cfg) {
       || s.queue.find(x => x.ticket === ticket && !x.pid && x.keptFor === pid)
       || s.queue.find(x => x.ticket === ticket && !x.pid && !x.keptFor);
     // Stamped as looked-at now: a place picked up is decided for again from here on.
-    if (q) { Object.assign(q, { pid, pstart: myStart, keepUntil: null, polledAt: now() }); delete q.wake; delete q.keptFor; }
+    if (q) {
+      Object.assign(q, { pid, pstart: myStart, keepUntil: null, polledAt: now() }); delete q.wake; delete q.keptFor;
+      // A size asked for this time counts, not the one it got in line with: sent again with --disk 1G, a job went
+      // on waiting for 8 (2026-12-27).
+      if (o.disk != null) q.disk = disk;
+      if (o.mem != null) Object.assign(q, { mem, asked });
+      if (o.cpu != null) Object.assign(q, { cpu, askedCpu });
+    }
     else {
       q = { id: o.afterId ?? ++s.seq, ticket, res, mem, cpu, disk, asked, askedCpu, usual, pid, pstart: myStart, enq: now(), polledAt: now(),
             who: id.who, agent: id.agent, label: id.label, spid: id.spid, purpose: o.purpose || '', cmd, key, kind,
