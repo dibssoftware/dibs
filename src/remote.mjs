@@ -428,8 +428,10 @@ async function follow(rc, jobId, bring) {
 
 // Where the Tailscale CLI may be: on PATH, or inside the Mac app.
 export const TS_CLI = ['tailscale', '/Applications/Tailscale.app/Contents/MacOS/Tailscale'];
-// How long a joiner listens for coordinators answering its broadcast, and gives each a hello.
-const LOOKUP_MS = 1500, HELLO_MS = 2500;
+// How long a joiner listens for coordinators answering its broadcast, and gives each a hello. It asks again
+// every ASK_EVERY, and with no answer yet goes on to LOOKUP_MAX: asked once, a packet the Wi-Fi dropped or a
+// coordinator that took 2 s to answer (the mini at load 9, 2026-12-27) read as nobody there.
+const LOOKUP_MS = 1500, LOOKUP_MAX = 5000, ASK_EVERY = 500, HELLO_MS = 2500;
 // Tailscale peers asked at most: a big tailnet is asked about the machines it has online, not every one.
 const MAX_PEERS = 64;
 
@@ -460,7 +462,9 @@ function lookup() {
   return new Promise(resolve => {
     const found = new Set();
     const sock = dgram.createSocket('udp4');
-    const done = () => { try { sock.close(); } catch {} resolve([...found]); };
+    const t0 = now();
+    let asking = null;
+    const done = () => { clearInterval(asking); try { sock.close(); } catch {} resolve([...found]); };
     sock.on('error', done);
     sock.on('message', (msg, from) => {
       try {
@@ -472,8 +476,12 @@ function lookup() {
     });
     sock.bind(() => {
       sock.setBroadcast(true);
-      for (const tgt of targets) sock.send(FIND, port, tgt, () => {});
-      setTimeout(done, LOOKUP_MS);
+      const ask = () => { for (const tgt of targets) sock.send(FIND, port, tgt, () => {}); };
+      ask();
+      asking = setInterval(() => {
+        if (now() - t0 >= (found.size ? LOOKUP_MS : LOOKUP_MAX)) done();
+        else ask();
+      }, ASK_EVERY);
     });
   });
 }

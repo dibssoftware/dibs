@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
+import dgram from 'node:dgram';
 import { spawn } from 'node:child_process';
 // helpers first: it points DIBS_HOME at a temp folder before any src module loads.
 import { tmp, sync, bg, port, answers, until, gitProject, SERVE_START, machinesOf, env, BIN } from './helpers.mjs';
@@ -59,6 +60,28 @@ test('dibs join <code> finds the coordinator on the network with no address give
   const j = sync(tmp(t, 'found'), ['join', code, '--name', 'found'], NET(c.p));
   assert.equal(j.code, 0, j.err);
   assert.ok(machinesOf(c.h0).invited.some(m => m.name === 'found' && m.paired));
+});
+
+test('a coordinator that misses the first question is asked again, instead of nobody being there', async t => {
+  const c = await coordinator(t), { code } = c.code(), t0 = Date.now();
+  // Stands on the port the joiner asks, deaf for 2 s, then answers as the coordinator does.
+  const sock = dgram.createSocket('udp4');
+  let asked = 0;
+  sock.on('message', (msg, from) => {
+    asked++;
+    if (Date.now() - t0 > 2000) sock.send(JSON.stringify({ t: 'dibs-coordinator-v1', name: 'late', port: c.p, urls: [] }), from.port, from.address);
+  });
+  await new Promise(r => sock.bind(0, r));
+  t.after(() => sock.close());
+  const j = await new Promise(resolve => {
+    const p = spawn(process.execPath, [BIN, 'join', code, '--name', 'patient'], { env: env(tmp(t, 'patient'), NET(sock.address().port)) });
+    let err = '';
+    p.stderr.on('data', d => { err += d; });
+    p.on('close', code => resolve({ code, err }));
+  });
+  assert.equal(j.code, 0, j.err);
+  assert.ok(asked > 2, `asked ${asked} times`);
+  assert.ok(machinesOf(c.h0).invited.some(m => m.name === 'patient' && m.paired));
 });
 
 test('a machine that answers without holding the code never receives it', async t => {

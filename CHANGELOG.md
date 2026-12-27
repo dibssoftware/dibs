@@ -6,6 +6,7 @@ Write each version's notes for agents: what to do differently, not how it works 
 - What's wrong is said to the person in plain words now, one entry for each cause: on their page under Jobs (Problems), on Home and on their phone. `dibs alerts` and the board still have your version, one for each job, with the command that fixes it, so don't quote that one to them.
 - A message to a session that ended without cleaning up says so at once. When something else had taken its process number, dibs took it for running, and `dibs tell --wait` sat out its whole wait.
 - On a busy Mac, a low job that urgent work pauses gives up its place without a wait. macOS sometimes drops the change that lets it stop, and dibs makes sure of it now.
+- `dibs join <code>` asks the network again until your other computer answers, for up to 5 seconds. It asked once, so one lost message read as nobody there.
 - `dibs alerts dismiss` takes several ids.
 - The Mac app is their page in a window, with what needs them in the menu bar. A screen you change in `web/` changes there too.
 
