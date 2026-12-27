@@ -22,7 +22,7 @@ enum MacInfo {
         var alerts: [DibsAlert]
         var caps: [Cap]
 
-        enum CodingKeys: String, CodingKey { case name, machine, limits, hold, alerts, caps }
+        enum CodingKeys: String, CodingKey { case name, machine, limits, hold, alerts, trouble, caps }
 
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -30,7 +30,7 @@ enum MacInfo {
             machine = c.lenient(.machine) ?? Reading()
             limits = (c.lenient(.limits) as String?).flatMap { $0.isEmpty ? nil : $0 }
             hold = (c.lenient(.hold) as String?).flatMap { $0.isEmpty ? nil : $0 }
-            alerts = (c.lenient(.alerts) as [Lenient<DibsAlert>]?)?.compactMap(\.value) ?? []
+            alerts = c.problems(.trouble, alerts: .alerts)
             caps = (c.lenient(.caps) as [Lenient<Cap>]?)?.compactMap(\.value) ?? []
         }
     }
@@ -131,7 +131,7 @@ enum MacInfo {
 
     static func pastLine(_ a: DibsAlert, now: Date = .now) -> String {
         if let r = a.resolvedDate { return "Fixed \(Span.ago(now.timeIntervalSince(r)))" }
-        return "Dismissed, still going since \(Format.stamp(a.sinceDate, now: now))"
+        return "Hidden, still going since \(Format.stamp(a.sinceDate, now: now))"
     }
 
     // MARK: Holding new jobs

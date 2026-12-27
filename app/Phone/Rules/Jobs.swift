@@ -337,3 +337,8 @@ enum AlertFix {
         }
     }
 }
+
+extension DibsAlert {
+    // What /api/alerts/dismiss takes: every alert the entry stands for, and one id for a Mac from before it took several.
+    var dismissal: [(String, JS)] { [("id", .string(ids?.first ?? id))] + (ids.map { [("ids", .array($0.map(JS.string)))] } ?? []) }
+}

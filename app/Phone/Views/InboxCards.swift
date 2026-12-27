@@ -51,7 +51,6 @@ struct UrgentAlertCard: View {
                 .padding(10)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(Palette.sunken, in: .rect(cornerRadius: 10, style: .continuous))
-                .accessibilityLabel("Fix: \(alert.fix)")
             buttons
         }
         .padding(16)
@@ -73,10 +72,10 @@ struct UrgentAlertCard: View {
                 }
                 Spacer()
                 if store.level.canAct {
-                    Button(dismissing ? "Dismissing" : "Dismiss") {
+                    Button(dismissing ? "Hiding" : "Hide for a day") {
                         Task {
                             dismissing = true
-                            _ = await store.post("/api/alerts/dismiss", [("id", .string(alert.id))])
+                            _ = await store.post("/api/alerts/dismiss", alert.dismissal)
                             dismissing = false
                         }
                     }

@@ -135,7 +135,7 @@ struct PageBoard: Decodable, Sendable {
         }
     }
 
-    enum CodingKeys: String, CodingKey { case name, computer, jobs, halt, handoffs, hold, canAct, canTalk, later, recent, alerts, machine, limits }
+    enum CodingKeys: String, CodingKey { case name, computer, jobs, halt, handoffs, hold, canAct, canTalk, later, recent, alerts, trouble, machine, limits }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -149,7 +149,7 @@ struct PageBoard: Decodable, Sendable {
         canTalk = c.lenient(.canTalk) ?? false
         later = (c.lenient(.later) as [Lenient<Later>]?)?.compactMap(\.value) ?? []
         recent = (c.lenient(.recent) as [Lenient<Recent>]?)?.compactMap(\.value) ?? []
-        alerts = (c.lenient(.alerts) as [Lenient<DibsAlert>]?)?.compactMap(\.value) ?? []
+        alerts = c.problems(.trouble, alerts: .alerts)
         machine = c.lenient(.machine)
         limits = c.lenient(.limits)
     }

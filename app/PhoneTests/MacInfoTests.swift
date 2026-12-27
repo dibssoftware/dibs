@@ -54,7 +54,25 @@ struct MacInfoTests {
         """)
         #expect(MacInfo.openAlerts(b.alerts).map(\.id) == ["urgent", "note"])
         #expect(MacInfo.pastAlerts(b.alerts).map(\.id) == ["fixed", "hidden"])
-        #expect(MacInfo.pastLine(b.alerts.first { $0.id == "hidden" }!).hasPrefix("Dismissed"))
+        #expect(MacInfo.pastLine(b.alerts.first { $0.id == "hidden" }!).hasPrefix("Hidden"))
+    }
+
+    // src/trouble.mjs, 0.0.206: one entry for each cause, worded for the person.
+    @Test func aMacThatSendsThePersonsListIsShownByItAndNotByItsAlerts() {
+        let b = Self.decode(MacInfo.Board.self, """
+        {"alerts": [{"id": "disk", "cause": "disk", "level": "urgent", "title": "Free disk is 4.9 GB, and dibs keeps 5.0 GB free", "fix": "Free disk", "since": 5}],
+         "trouble": [
+          {"id": "disk", "is": "disk", "level": "urgent", "title": "This computer is almost full", "line": "4.9 GB left.", "since": 5, "who": null, "job": null,
+           "jobs": [{"who": "ios", "what": "ship 1"}, {"who": "ios", "what": "ship 2"}, {"who": "api", "what": "build"}, {"who": "api", "what": "tests"}], "ids": ["disk", "wait:#4"]},
+          {"id": "idle:#7", "is": "idle", "level": "warn", "title": "api's job looks stuck", "line": "Stop it.", "since": 9, "who": "api", "job": 7, "ids": ["idle:#7"]},
+          {"id": 3}]}
+        """)
+        #expect(b.alerts.map(\.title) == ["This computer is almost full", "api's job looks stuck"])
+        #expect(b.alerts[0].detail == "ship 1\nship 2\nbuild\nAnd 1 more")
+        #expect(b.alerts[0].kind == .disk && b.alerts[1].kind == .idle)
+        #expect(JS.object(b.alerts[0].dismissal).text == #"{"id":"disk","ids":["disk","wait:#4"]}"#)
+        #expect(AlertFix.action(b.alerts[1].run)?.job == 7)
+        #expect(MacInfo.openAlerts(b.alerts).count == 2)
     }
 
     @Test func aHoldUntilLiftedNeedsAReasonAndATimedOneDoesNot() {

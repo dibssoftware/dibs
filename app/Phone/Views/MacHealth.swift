@@ -109,7 +109,7 @@ struct MacAlerts: View {
     }
 
     private func dismiss(_ a: DibsAlert) async {
-        guard await store.post("/api/alerts/dismiss", [("id", .string(a.id))]) else { return }
+        guard await store.post("/api/alerts/dismiss", a.dismissal) else { return }
         dismissed.insert(a.id)
         await reread()
     }
@@ -130,7 +130,7 @@ private struct MacAlertCard: View {
                     Text(Format.stamp(a.sinceDate)).font(Typeface.footnote).foregroundStyle(Palette.ink3)
                 }
                 if let why = a.why { Text(why).font(Typeface.callout).foregroundStyle(Palette.ink2) }
-                Text("Fix: \(a.fix)").font(Typeface.callout).foregroundStyle(Palette.ink)
+                Text(a.fix).font(Typeface.callout).foregroundStyle(Palette.ink)
             }
             .fixedSize(horizontal: false, vertical: true)
             .accessibilityElement(children: .combine)
@@ -143,7 +143,7 @@ private struct MacAlertCard: View {
                         busy = false
                     }
                 } label: {
-                    Text("Dismiss").font(Typeface.callout.weight(.semibold))
+                    Text("Hide for a day").font(Typeface.callout.weight(.semibold))
                 }
                 .buttonStyle(.dibs)
                 .foregroundStyle(Palette.ink)

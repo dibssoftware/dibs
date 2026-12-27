@@ -21,6 +21,8 @@ struct DibsAlert: Decodable, Sendable, Hashable, Identifiable {
     // The command that fixes it, for agents to type (0.0.192). Never shown to the person: the
     // phone turns it into a button (AlertFix).
     var run: String?
+    // The alerts this one stands for, when it's an entry of the person's list (Trouble).
+    var ids: [String]?
 
     var open: Bool { resolvedAt == nil }
     var sinceDate: Date { Date(ms: since) }
@@ -36,6 +38,39 @@ struct DibsAlert: Decodable, Sendable, Hashable, Identifiable {
         case "ended": .ended
         default: .broken
         }
+    }
+}
+
+// The person's list (src/trouble.mjs, 0.0.206): what's wrong in plain words, one entry for each cause.
+// A Mac that sends it is shown by it, instead of by its alerts, which are worded for agents.
+struct Trouble: Decodable, Sendable {
+    struct Job: Decodable, Sendable { var who: String?; var what: String }
+    var id: String
+    var `is`: String
+    var level: String
+    var title: String
+    var line: String
+    var since: Double
+    var who: String?
+    var job: Int?
+    var jobs: [Job]?
+    var ids: [String]
+
+    var alert: DibsAlert {
+        let cause = ["failed": "ended", "lost": "ended", "hardstop": "disk"][self.is] ?? self.is
+        // Three of the jobs are enough to know what it's about; the Jobs tab has them all.
+        let names = (jobs ?? []).prefix(3).map(\.what)
+        let rest = (jobs?.count ?? 0) - names.count
+        let detail = names.isEmpty || self.is == "failed" ? nil : names.joined(separator: "\n") + (rest > 0 ? "\nAnd \(rest) more" : "")
+        return DibsAlert(id: id, cause: cause, level: level, title: title, detail: detail, fix: line, job: job, who: who, since: since,
+                         run: self.is == "idle" || self.is == "slow" ? job.map { "dibs stop \($0)" } : nil, ids: ids)
+    }
+}
+
+extension KeyedDecodingContainer {
+    func problems(_ trouble: Key, alerts: Key) -> [DibsAlert] {
+        if let list = lenient(trouble) as [Lenient<Trouble>]? { return list.compactMap(\.value?.alert) }
+        return (lenient(alerts) as [Lenient<DibsAlert>]?)?.compactMap(\.value) ?? []
     }
 }
 

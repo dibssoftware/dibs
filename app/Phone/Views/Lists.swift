@@ -249,7 +249,7 @@ struct InboxRow: View {
         case .ask(let a): AskRow(ask: a, open: { open(.thread(a.to)) })
         case .pending(let p): PendingRow(item: p, open: { open(.thread(p.who)) })
         case .alert(let a): AlertRow(alert: a)
-                .swipeActions(edge: .trailing) { if store.level.canAct { Button("Dismiss") { Task { await dismiss(a) } } } }
+                .swipeActions(edge: .trailing) { if store.level.canAct { Button("Hide") { Task { await dismiss(a) } } } }
         case .handoff(let h): HandoffRow(h: h)
                 .swipeActions(edge: .trailing) { Button("Hide") { store.hide(h) }.tint(Palette.ink2) }
         }
@@ -260,7 +260,7 @@ struct InboxRow: View {
     }
 
     private func dismiss(_ a: DibsAlert) async {
-        _ = await store.post("/api/alerts/dismiss", [("id", .string(a.id))])
+        _ = await store.post("/api/alerts/dismiss", a.dismissal)
     }
 }
 
@@ -489,10 +489,10 @@ private struct AlertRow: View {
                         Button("Open the job") { job = j }.buttonStyle(.dibs)
                     }
                     if store.level.canAct {
-                        Button(dismissing ? "Dismissing" : "Dismiss") {
+                        Button(dismissing ? "Hiding" : "Hide for a day") {
                             Task {
                                 dismissing = true
-                                _ = await store.post("/api/alerts/dismiss", [("id", .string(alert.id))])
+                                _ = await store.post("/api/alerts/dismiss", alert.dismissal)
                                 dismissing = false
                             }
                         }
