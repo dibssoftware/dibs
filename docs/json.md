@@ -60,7 +60,7 @@ The board. `dibs status --json` prints the same.
 | `halt` | object or null | a `dibs halt` in force |
 | `questions` | number | open questions waiting for the person |
 | `notes` | number | agents' notes the person hasn't read |
-| `alerts` | array | what's wrong, each with its fix (as `dibs alerts --json`) |
+| `alerts` | array | what's wrong, each with its fix (as `dibs alerts --json`); `facts` are what the page makes the person's words from |
 | `held` | array | older view of the running and paused jobs: the raw lease records |
 | `waiting` | array | older view of the waiting jobs: the raw queue entries with `place` |
 

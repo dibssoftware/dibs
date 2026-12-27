@@ -83,7 +83,7 @@ dibs review approve r3 "bounded by the caller"   # or: dibs review changes r3 "w
 dibs review check fix-login   # exit 0 if that commit has an approving review, 1 if not
 dibs halt --for 7m -m "restarting the mini"   # no new dibs job starts until then; running ones go on; every agent is told. dibs halt off
 dibs alerts             # what's wrong and the one fix for each: long waits, memory holding work back (and what to close), stuck jobs, failed or lost jobs, dibs itself, a full disk
-dibs alerts dismiss <id>   # close one for a day; it comes back if its cause is still there
+dibs alerts dismiss <id>...   # close them for a day; it comes back if its cause is still there
 dibs doctor             # every state file parses and no lease or waiter is left from a process that ended; puts right what it can, on the record (--check only looks, exit 1 if something needs it)
 dibs listen                                    # an agent waits for a message (run_in_background), as long as its session lives
 dibs listen --stream                           # never exits for a message: one line each, for Claude Code's Monitor tool
@@ -144,7 +144,7 @@ One place decides all of that (`src/brief.mjs`), and every screen shows its list
 
  Beside it are **Messages**, **Jobs** and **Settings**. Jobs has the other views as tabs across the top, and leaves out the ones with nothing in them:
 
-- **Jobs**: alerts first: anything wrong, why, and the one fix. Failed runs an agent still has to fix, and what's settled, are folded. Then every agent's running and waiting jobs on a timeline that spans only the time something is in, file locks, tasks with their ETAs, and every `dibs progress` post, live. Click a job to make it go first, give it back its normal place, let others go first, pause, resume or stop it (stop asks twice). Pick an agent to hold all its jobs back (`dibs cap`).
+- **Jobs**: problems first, one for each cause, in plain words: a full disk with the jobs it holds back under it, jobs that have waited long, one that looks stuck. Failed runs their agents still have to fix are folded. (`dibs alerts` has the same, one for each job, with the command that fixes it.) Then every agent's running and waiting jobs on a timeline that spans only the time something is in, file locks, tasks with their ETAs, and every `dibs progress` post, live. Click a job to make it go first, give it back its normal place, let others go first, pause, resume or stop it (stop asks twice). Pick an agent to hold all its jobs back (`dibs cap`).
 - **Questions**: what agents asked you at one-way doors. Answer with an option or your own words, or say not now.
 - **Messages**: one thread per agent. What you send reaches the agent with its next tool call. Images an agent sent show in the thread; PDFs, CSVs (as a table), reports (rendered markdown) and live folders open in a viewer, and polls take a tap.
 - **Handoffs** (on Jobs): work agents handed each other, and work a session left unfinished when it ended, with what dibs knows of it. Give it to an agent or drop it.

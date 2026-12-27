@@ -472,6 +472,9 @@
     if (h) {
       $('hold').append(el('span', 'asks-text', `No new dibs job starts ${h.until ? `until ${clock(h.until)}` : "until it's lifted"} (set by ${h.by || 'you'}${h.reason ? `: "${h.reason}"` : ''}). Jobs already running go on.`));
       if (canTalk()) $('hold').append(button('btn', 'Lift it now', () => post('/api/halt/off', {}, 'halt')));
+    } else if (data.trouble) {
+      $('hold').hidden ||= !data.pause;
+      $('hold').textContent = data.pause;
     } else if (data.hold) $('hold').textContent = `Nothing new starts until ${data.hold}`;
     document.title = running ? `dibs (${running} running)` : 'dibs';
     renderView();
@@ -657,7 +660,6 @@
     drawMenu();
     for (const v of VIEWS) $(`v-${v}`).hidden = v !== 'home';
     for (const id of ['asks', 'hold']) $(id).hidden = true;
-    $('mach-line').replaceChildren();
     drawHead();
     const all = everywhere();
     if (!all) { $('title').textContent = 'Home'; $('title').classList.remove('hot'); $('summary').replaceChildren(); return; }
@@ -891,7 +893,6 @@
     const pick = chosen ? data.agents.filter(a => a.who === chosen) : data.agents;
     const jobs = pick.flatMap(a => a.jobs);
     const running = jobs.filter(j => j.state !== 'waiting').length, waiting = jobs.length - running;
-    const working = pick.filter(a => stateOf(a, t) !== 'idle').length;
     const alerts = (data.alerts || []).filter(a => !chosen || a.who == null || a.who === chosen);
     const open = alerts.filter(a => !a.resolvedAt);
     // An alert about a job says more than its Needs card would, so the card goes.
@@ -906,12 +907,12 @@
     $('title').textContent = chosen || (!homeless ? TITLES.now : n ? `${n} thing${n === 1 ? '' : 's'} need${n === 1 ? 's' : ''} you` : 'Nothing needs you');
     // Red when something waits on the person, as the Mac app's headline.
     $('title').classList.toggle('hot', homeless && !chosen && n > 0);
-    summary(jobs, running, waiting, working, data.agents.length);
+    summary(jobs, running, waiting);
     firstRun();
     capRow();
     recapSection(side.recap);
-    alertsSection(alerts, t);
-    needsSection(needs, t);
+    // A dibs from before there was one list (0.0.206) has two, in its own words.
+    if (data.trouble) { $('needs-sec').hidden = true; troubleSection(t); } else { alertsSection(alerts, t); needsSection(needs, t); }
     schedule(pick, t);
     work(t);
     reviews(t);
@@ -942,26 +943,16 @@
     const used = m.memFree != null ? 1 - m.memFree / 100 : 0;
     const out = [row('Memory', m.memFree != null ? `${m.memFree}% free` : '?', used, m.memFree != null && m.memFree < 15)];
     if (m.diskFree != null) out.push(row('Disk', `${gb(m.diskFree)} free`, Math.min(1, 5 * 1024 ** 3 / Math.max(1, m.diskFree)), m.diskFree < 5 * 1024 ** 3));
-    if (m.load != null) out.push(row('Load', `${m.load.toFixed(1)} on ${m.cores || '?'} cores`, m.cores ? m.load / m.cores : 0, m.cores && m.load > m.cores));
+    if (m.load != null && m.cores) out.push(row('Processor', m.load > m.cores ? 'overloaded' : m.load > 0.7 * m.cores ? 'busy' : 'has room', m.load / m.cores, m.load > m.cores));
     $('meters').replaceChildren(...out);
-    // A phone has no rail foot: the same readings on one line under the title.
-    const line = [['Memory', m.memFree != null ? `${m.memFree}% free` : null, m.memFree != null && m.memFree < 15],
-      ['Disk', m.diskFree != null ? `${gb(m.diskFree)} free` : null, m.diskFree < 5 * 1024 ** 3],
-      ['Load', m.load != null ? `${m.load.toFixed(1)} on ${m.cores || '?'} cores` : null, m.cores && m.load > m.cores]].filter(x => x[1]);
-    $('mach-line').replaceChildren(...line.flatMap(([k, v, bad], i) => [i ? '  ·  ' : '', `${k} `, el('span', bad ? 'bad' : null, v)]));
   }
 
-  // One plain sentence on the line: what runs, what waits, who goes next.
-  function summary(jobs, running, waiting, working, total) {
-    const box = $('summary');
-    let first;
-    if (running || waiting) first = `${running} job${running === 1 ? '' : 's'} running${waiting ? ` and ${waiting} waiting` : ''}${chosen ? '' : `, ${working} of ${total} agents busy`}.`;
-    else first = chosen ? 'No jobs right now.' : `No jobs right now${working ? `; ${working} of ${total} agents posting` : ''}.`;
-    const next = jobs.filter(j => j.state === 'waiting').sort((x, y) => (x.startsAt || Infinity) - (y.startsAt || Infinity) || x.place - y.place)[0];
-    const soon = jobs.filter(j => j.endsAt).sort((x, y) => x.endsAt - y.endsAt)[0];
-    box.replaceChildren(first);
-    if (next) box.append(' Next: ', el('b', null, next.who), ` on ${next.res.join(', ')}${next.startsAt ? ` around ${clock(next.startsAt)}` : ''}.`);
-    else if (soon) box.append(' First to finish: ', el('b', null, soon.who), ` around ${clock(soon.endsAt)}.`);
+  // One plain sentence: what runs, what waits, and when that changes. No names: an agent's is often a sentence itself.
+  function summary(jobs, running, waiting) {
+    const first = !running && !waiting ? 'No jobs right now.' : `${plural(running, 'job')} running${waiting ? `, ${waiting} waiting` : ''}.`;
+    const at = (list, k) => Math.min(...list.map(j => j[k]).filter(Boolean));
+    const next = at(jobs.filter(j => j.state === 'waiting'), 'startsAt'), done = at(jobs, 'endsAt');
+    $('summary').textContent = `${first}${waiting ? (next < Infinity ? ` The next one starts around ${clock(next)}.` : '') : running > 1 && done < Infinity ? ` The first finishes around ${clock(done)}.` : running && done < Infinity ? ` It finishes around ${clock(done)}.` : ''}`;
   }
 
   // No agent has used dibs yet: whether the hook that brings them is set up, and the button
@@ -1288,6 +1279,52 @@
       return [b, ...(shown ? cards(list) : [])];
     };
     $('alerts').replaceChildren(...cards(rest), ...fold('theirs', theirs, `${plural(theirs.length, 'failed job')} for agents to fix`), ...fold('over', over, `${over.length} settled`));
+  }
+  // What's wrong here, in the person's words, one entry per cause (src/trouble.mjs). An agent picked: its own, and the computer's.
+  function troubleSection(now) {
+    const mine = data.trouble.map(x => (chosen && x.jobs ? { ...x, jobs: x.jobs.filter(j => j.who === chosen) } : x))
+      .filter(x => !chosen || (x.jobs && x.is !== 'disk' && x.is !== 'memory' ? x.jobs.length : !x.who || x.who === chosen));
+    $('alerts-sec').hidden = !mine.length;
+    if (!mine.length) return;
+    $('t-alerts').textContent = 'Problems';
+    $('alerts-note').textContent = '';
+    const jobs = (x, what) => {
+      const open = alertsShown.has(x.id);
+      const b = button('home-fold', what, () => { if (!alertsShown.delete(x.id)) alertsShown.add(x.id); renderView(); });
+      b.append(icon('chevron-down', 'chev'));
+      b.setAttribute('aria-expanded', String(open));
+      const list = el('ul', 'trouble-jobs');
+      if (open) list.append(...x.jobs.slice(0, 8).map(j => {
+        const row = el('li');
+        if (x.is === 'failed') row.append(el('b', null, j.who), el('span', null, `${j.n > 1 ? `${j.n} failed, the last ` : ''}${j.n > 1 ? ago(now - j.at) : upper(ago(now - j.at))}: ${j.what}`));
+        else row.append(el('b', null, upper(j.what)), el('span', null, `${j.who}, ${mins(now - j.at)}`));
+        return row;
+      }), ...(x.jobs.length > 8 ? [el('li', 'more', `And ${x.jobs.length - 8} more.`)] : []));
+      return open ? [b, list] : [b];
+    };
+    $('alerts').replaceChildren(...mine.flatMap(x => {
+      const n = x.jobs?.length;
+      if (x.is === 'failed') return jobs(x, `Failed jobs for ${plural(n, 'agent')} to fix`);
+      const card = el('article', 'need card'), head = el('div', 'need-head'), title = el('h3', 'need-title');
+      title.append(el('span', `dot ${ALERT_DOT[x.level] || 'idle'}`), ' ', el('b', null, x.title));
+      head.append(title);
+      if (x.is !== 'wait') head.append(el('span', 'need-ago', ago(now - x.since)));
+      card.append(head, el('p', 'need-text', x.line));
+      if (n) card.append(...jobs(x, x.is === 'wait' ? (n === 1 ? 'Which job' : 'Which jobs') : `${plural(n, 'job')} waiting for it`));
+      const acts = el('div', 'need-acts'), key = `alert-${x.id}`;
+      if ((x.is === 'idle' || x.is === 'slow') && x.job != null && canAct()) {
+        const armed = stopArmed === x.id;
+        acts.append(button(`btn ${armed ? 'primary' : 'danger'}`, armed ? 'Yes, stop it' : 'Stop it…', () => {
+          if (!armed) { stopArmed = x.id; return renderView(); }
+          stopArmed = null;
+          post(`/api/jobs/${x.job}/stop`, { expect: 'running' }, key);
+        }));
+      }
+      if (!remote()) acts.append(button('btn', 'Hide for a day', () => post('/api/alerts/dismiss', { id: x.ids[0], ids: x.ids }, key)));
+      for (const b of acts.children) b.disabled = busy.has(key);
+      if (acts.childElementCount) card.append(acts);
+      return [card];
+    }));
   }
   // What happened while the person was away, from the Mac's recap (src/recap.mjs): what's stuck
   // and what missed its deadline first, then what finished, then what was decided without them.

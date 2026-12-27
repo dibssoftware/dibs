@@ -51,6 +51,7 @@ import { decisionsJson } from './decisions.mjs';
 import { trailNow } from './trail.mjs';
 import { agentsJson, runJson } from './picture.mjs';
 import { briefNow, briefLines, hides } from './brief.mjs';
+import { trouble, pause } from './trouble.mjs';
 import { workJson } from './work.mjs';
 import { secretsJson } from './vault.mjs';
 import { spendJson } from './spend.mjs';
@@ -338,6 +339,7 @@ export function snapshot(j, t = now()) {
   const later = (j.later || []).filter(x => x.state !== 'done' && x.state !== 'running').map(x => ({
     id: x.id, who: x.agent || x.who, res: x.res, purpose: x.purpose || null, when: x.when || null, at: x.at || null, state: x.state,
   }));
+  const list = trouble(j.alerts || [], t);
   return {
     at: t, version: VERSION, name: j.me?.name || null,
     machine: { memFree: m.memFree ?? null, diskFree: m.diskFree ?? null, swapUsed: m.swapUsed ?? null, load: m.load ?? null, cores: m.cores ?? null },
@@ -345,7 +347,9 @@ export function snapshot(j, t = now()) {
     caps: Object.entries(j.caps || {}).map(([who, c]) => ({ who, prio: c.prio, by: c.by || null })),
     // What's wrong and what fixes it (src/alerts.mjs), open ones first.
     alerts: (j.alerts || []).map(a => ({ id: a.id, cause: a.cause, level: a.level, title: a.title, why: a.why || null, detail: a.detail || null, fix: a.fix,
-      job: a.job ?? null, who: a.who || null, since: a.since, resolvedAt: a.resolvedAt || null, dismissed: !!a.dismissed })),
+      job: a.job ?? null, who: a.who || null, since: a.since, resolvedAt: a.resolvedAt || null, dismissed: !!a.dismissed, ...(a.facts && { facts: a.facts }) })),
+    // The same in the person's words, one entry per cause, and what keeps new jobs from starting.
+    trouble: list, pause: pause(j.hold, list),
     // Agents waiting on dibs listen: a message to them wakes them within seconds.
     listening: Array.isArray(j.listening) ? j.listening : [],
     // dibs halt: no new job starts until it lifts (null when none is on).
@@ -788,7 +792,11 @@ export async function api({ method = 'GET', path: where = '/', body = null, sess
     // A full disk is the brief's own item (src/brief.mjs), put away for the day on every screen. What an
     // agent asked isn't: putting that away is a talk call (/api/pending/clear), so it takes Face ID.
     if (route === '/api/alerts/dismiss' && /^disk-/.test(String(a.id)) && hides(a.id)) return act(['pending', 'clear', String(a.id)]);
-    if (route === '/api/alerts/dismiss') return gone(await act(['alerts', 'dismiss', /^[\w:#.-]{1,80}$/.test(String(a.id)) ? String(a.id) : bad('dismiss an alert by its id')]), /^No open alert matches/);
+    // ids: one problem on the page can stand for several alerts (src/trouble.mjs).
+    if (route === '/api/alerts/dismiss') {
+      const ids = (Array.isArray(a.ids) && a.ids.length ? a.ids.slice(0, 200) : [a.id]).map(String);
+      return gone(await act(['alerts', 'dismiss', ...(ids.every(x => /^[\w:#.-]{1,80}$/.test(x)) ? ids : bad('dismiss an alert by its id'))]), /^No open alert matches/);
+    }
     const qa = route.match(/^\/api\/questions\/([^/]+)\/(answer|dismiss)$/);
     // asked: the question as the phone showed it, signed with the answer, so a question changed since
     // can't collect an answer the person gave to other words.

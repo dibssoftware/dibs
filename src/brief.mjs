@@ -14,6 +14,7 @@ import crypto from 'node:crypto';
 import { HOME } from './config.mjs';
 import { agentsNow } from './picture.mjs';
 import { known } from './alerts.mjs';
+import { ROOM, FULL, fullLine, inPlainWords } from './trouble.mjs';
 import { toPerson } from './about.mjs';
 import { threadIds, startedBy } from './starter.mjs';
 import { pendingJson } from './talk.mjs';
@@ -30,8 +31,6 @@ const ASK_FOR = 2 * DAY;
 // A thread nobody touched for this long is off the first screen.
 const THREAD_FOR = 12 * HOUR;
 const FINISHED = 4;
-// Twice dibs's own floor (minDisk, 5 GB): under it, work waits again within the hour.
-const ROOM = 10 * 1024 ** 3;
 // What a tool call says about itself that tells the person nothing.
 const EMPTY_STEP = /^(Running a command|Searching the code|Updating its to-do list|Using ToolSearch)$/;
 
@@ -137,9 +136,9 @@ export function briefOf({ t, since = null, agents, ids = new Map(), pending = []
   // Room on the disk is the one thing about the machine that only a person can settle. Free space goes
   // over and under dibs's floor all day on a full disk, so the need stays until there's real room.
   const full = alerts.find(a => a.cause === 'disk' && a.level === 'urgent' && !a.job && !a.dismissed && (!a.resolvedAt || t - a.resolvedAt < HOUR));
-  if (full && (disk == null || disk < ROOM) && !hidden.includes(diskId(t))) needs.push({ kind: 'disk', id: diskId(t), who: null, text: 'This computer is almost full', free: disk, short: disk == null ? null : ROOM - disk, at: full.since });
+  if (full && (disk == null || disk < ROOM) && !hidden.includes(diskId(t))) needs.push({ kind: 'disk', id: diskId(t), who: null, text: FULL, free: disk, short: disk == null ? null : ROOM - disk, at: full.since });
   // dibs itself is broken: a service that keeps dying, a job lost in a crash.
-  for (const a of alerts.filter(x => x.cause === 'dibs' && !x.resolvedAt && x.level === 'urgent')) needs.push({ kind: 'dibs', id: a.id, who: null, text: a.title, fix: a.fix || null, at: a.since });
+  for (const a of alerts.filter(x => x.cause === 'dibs' && !x.resolvedAt && x.level === 'urgent')) needs.push({ kind: 'dibs', id: a.id, who: null, text: inPlainWords(a).title, fix: inPlainWords(a).line || null, at: a.since });
 
   // The words for what isn't an agent's own, so every screen has the same ones.
   for (const n of needs) if (n.kind === 'disk' || n.kind === 'halt' || n.kind === 'dibs') n.detail = detailOf(n);
@@ -167,7 +166,6 @@ export function ago(ms) {
   const m = Math.round(ms / 6e4), h = Math.round(ms / HOUR);
   return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : h < 24 ? `${h} hr ago` : ms < 2 * DAY ? 'yesterday' : `${Math.floor(ms / DAY)} days ago`;
 }
-const size = b => `${(b / 1024 ** 3).toFixed(1)} GB`;
 const word = w => (/^[\w./@#-]+$/.test(w) ? w : `"${w.replace(/["$`\\]/g, '\\$&')}"`);
 export const headline = n => (n ? `${plural(n, 'thing')} need${n === 1 ? 's' : ''} you` : 'Nothing needs you');
 export function working(b) {
@@ -182,7 +180,7 @@ export const doing = x => {
 };
 function detailOf(n) {
   if (n.kind === 'halt') return `${n.until ? `Until ${clock(n.until)}. ` : ''}Agents can't start anything until you lift it.`;
-  if (n.kind === 'disk') return `${n.free != null ? `${size(n.free)} left. ` : ''}Free up ${n.short > 0 ? `about ${Math.ceil(n.short / 1024 ** 3)} GB` : 'some space'} so your agents' big jobs don't have to wait.`;
+  if (n.kind === 'disk') return fullLine(n.free);
   return n.fix || '';
 }
 // One need: { title, lines, fix }. fix: the command that settles it, for a terminal.
