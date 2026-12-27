@@ -2,13 +2,16 @@
 
 Write each version's notes for agents: what to do differently, not how it works inside. Put the change that most alters what an agent does first: the first sentence of each version's first line is all an agent hears on its first command under the new version (at most 3 versions' worth); the rest waits in `dibs news`.
 
-## 0.0.206
+## 0.0.207
 - What's wrong is said to the person in plain words now, one entry for each cause: on their page under Jobs (Problems), on Home and on their phone. `dibs alerts` and the board still have your version, one for each job, with the command that fixes it, so don't quote that one to them.
 - A message to a session that ended without cleaning up says so at once. When something else had taken its process number, dibs took it for running, and `dibs tell --wait` sat out its whole wait.
 - On a busy Mac, a low job that urgent work pauses gives up its place without a wait. macOS sometimes drops the change that lets it stop, and dibs makes sure of it now.
 - `dibs join <code>` asks the network again until your other computer answers, for up to 5 seconds. It asked once, so one lost message read as nobody there.
 - `dibs alerts dismiss` takes several ids.
 - The Mac app is their page in a window, with what needs them in the menu bar. A screen you change in `web/` changes there too.
+- However dibs is updated (npm, a git checkout), the parts that keep running notice and let the new version take over. Only the worker and the coordinator wait for `dibs on`, since other agents' jobs run through them.
+- On Windows, urgent work waiting behind low jobs no longer loses most of a minute to dibs reading the process list.
+- 0.0.206 was tagged but never released, so this is the first since 0.0.205.
 
 ## 0.0.205
 - Setting dibs up is one line for the person now: the install line puts `dibs` on their PATH, turns it on and opens their page, where one press connects a phone. Don't walk them through steps; if you install it for them, tell them to run `dibs open`. To see each step it takes, `DIBS_VERBOSE=1`.

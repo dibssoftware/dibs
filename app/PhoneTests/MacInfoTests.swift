@@ -60,7 +60,7 @@ struct MacInfoTests {
         #expect(MacInfo.pastLine(b.alerts.first { $0.id == "hidden" }!).hasPrefix("Hidden"))
     }
 
-    // src/trouble.mjs, 0.0.206: one entry for each cause, worded for the person.
+    // src/trouble.mjs, 0.0.207: one entry for each cause, worded for the person.
     @Test func aMacThatSendsThePersonsListIsShownByItAndNotByItsAlerts() {
         let b = Self.decode(MacInfo.Board.self, """
         {"alerts": [{"id": "disk", "cause": "disk", "level": "urgent", "title": "Free disk is 4.9 GB, and dibs keeps 5.0 GB free", "fix": "Free disk", "since": 5}],

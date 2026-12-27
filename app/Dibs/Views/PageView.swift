@@ -3,7 +3,7 @@ import SwiftUI
 import WebKit
 
 // The window: the same page the person's browser and phone show (web/), signed in by itself.
-// Until 0.0.206 the app drew every screen again in Swift, and each one fell behind the page's.
+// Until 0.0.207 the app drew every screen again in Swift, and each one fell behind the page's.
 @MainActor
 @Observable
 final class Page: NSObject {

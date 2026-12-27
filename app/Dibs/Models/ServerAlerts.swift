@@ -41,7 +41,7 @@ struct DibsAlert: Decodable, Sendable, Hashable, Identifiable {
     }
 }
 
-// The person's list (src/trouble.mjs, 0.0.206): what's wrong in plain words, one entry for each cause.
+// The person's list (src/trouble.mjs, 0.0.207): what's wrong in plain words, one entry for each cause.
 // A Mac that sends it is shown by it, instead of by its alerts, which are worded for agents.
 struct Trouble: Decodable, Sendable {
     struct Job: Decodable, Sendable { var who: String?; var what: String }

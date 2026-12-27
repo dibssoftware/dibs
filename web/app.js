@@ -912,7 +912,7 @@
     firstRun();
     capRow();
     recapSection(side.recap);
-    // A dibs from before there was one list (0.0.206) has two, in its own words.
+    // A dibs from before there was one list (0.0.207) has two, in its own words.
     if (data.trouble) { $('needs-sec').hidden = true; troubleSection(t); } else { alertsSection(alerts, t); needsSection(needs, t); }
     schedule(pick, t);
     work(t);

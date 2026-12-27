@@ -35,3 +35,4 @@ The tarball is `git archive` of the tag through `gzip -n`, so the same tag alway
 - 0.0.195: the strict plugin check fails on the same `bin/` warning as 0.0.194 and is waived the same way.
 - 0.0.199: tagged but never released. Its macOS run failed on a real bug, a connected computer losing its name. It was the download on dibs.cc for a minute or two before 0.0.198 went back.
 - 0.0.200: tagged but never released. GitHub had no Mac to run its tests on. 0.0.201 replaces both.
+- 0.0.206: tagged but never released. On the mini, a throttle watcher from two days earlier wrote the alerts its own way over the new version's, and the page listed 89 problems instead of 2. Its release run was canceled, and 0.0.207 replaces it.
