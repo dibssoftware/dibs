@@ -100,18 +100,17 @@ export function runtimes(pids) {
 // On Windows each PowerShell CIM read costs about half a second, and a walk up
 // to the agent is a dozen levels: one read of the whole table answers them all.
 let parentCache = null;
-export function parent(pid) {
-  if (WIN) {
-    if (!parentCache || Date.now() - parentCache.at > 5000) {
-      const table = new Map();
-      for (const l of (ps('Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,Name | ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId) $($_.Name)" }') ?? '').split(/\r?\n/)) {
-        const m = l.trim().match(/^(\d+)\s+(\d+)\s+(.*)$/);
-        if (m) table.set(Number(m[1]), { ppid: Number(m[2]), name: m[3].replace(/\.exe$/i, '') });
-      }
-      parentCache = { at: Date.now(), table };
-    }
-    return parentCache.table.get(Number(pid)) ?? null;
+function winParents() {
+  if (parentCache && Date.now() - parentCache.at <= 5000) return parentCache.table;
+  const table = new Map();
+  for (const l of (ps('Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,Name | ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId) $($_.Name)" }') ?? '').split(/\r?\n/)) {
+    const m = l.trim().match(/^(\d+)\s+(\d+)\s+(.*)$/);
+    if (m) table.set(Number(m[1]), { ppid: Number(m[2]), name: m[3].replace(/\.exe$/i, '') });
   }
+  return (parentCache = { at: Date.now(), table }).table;
+}
+export function parent(pid) {
+  if (WIN) return winParents().get(Number(pid)) ?? null;
   const m = run('ps', ['-o', 'ppid=,comm=', '-p', String(pid)]).trim().match(/^(\d+)\s+(.*)$/);
   if (!m) return null;
   let name = path.basename(m[2]);
@@ -177,9 +176,12 @@ export function pidsIn(groups) {
 // Process groups of everything descended from pid (its own included). Children
 // that start their own group (browsers, dev servers) are found this way.
 export function descendants(pid) {
-  procCache = null;
+  procCache = parentCache = null;
   const kids = new Map();
-  for (const p of processes()) { if (!kids.has(p.ppid)) kids.set(p.ppid, []); kids.get(p.ppid).push(p); }
+  // On Windows a group is a pid, and who started whom is all this needs: processes() also times
+  // everything for a second to know its CPU.
+  const all = WIN ? [...winParents()].map(([p, x]) => ({ pid: p, pgid: p, ppid: x.ppid })) : processes();
+  for (const p of all) { if (!kids.has(p.ppid)) kids.set(p.ppid, []); kids.get(p.ppid).push(p); }
   const groups = new Set(), stack = [pid];
   while (stack.length) for (const p of kids.get(stack.pop()) || []) { groups.add(p.pgid); stack.push(p.pid); }
   return groups;
