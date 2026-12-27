@@ -21,6 +21,10 @@ function setup(t) {
   const PATH = `${bin}${path.delimiter}${process.env.PATH}`;
   // What the hook says about a command: its refusal, or null when it goes through.
   const ask = (command, o = {}) => {
+    for (let i = 0; i < 5; i++) { const no = askOnce(command, o); if (o.slow || !/too busy/.test(no || '')) return no; }
+    throw new Error(`too busy to look, five times: ${command}`);
+  };
+  const askOnce = (command, o) => {
     const r = spawnSync(process.execPath, [HOOK], { input: JSON.stringify({ session_id: o.session || 'sess-1', cwd: '/', hook_event_name: 'PreToolUse', tool_name: 'Bash', permission_mode: 'default', tool_input: { command } }),
       env: env(home, { env: { PATH, DIBS_SESSIONS: path.join(home, 'sessions'), ...o.env } }), encoding: 'utf8', timeout: 15000 });
     assert.equal(r.status, 0, r.stderr);
@@ -132,6 +136,18 @@ test('without a way to look the command goes through, as whenever the hook fails
   assert.ok(w.ask(`pkill -f ${n}`));
   fs.writeFileSync(path.join(w.home, 'config.json'), JSON.stringify({ guard: { kills: false } }));
   assert.equal(w.ask(`pkill -f ${n}`), null);
+});
+
+test('a computer too busy to look in time gets a no, not a yes, and before the hook runs out of time', async t => {
+  const w = setup(t), n = name(), bin = path.join(w.home, 'slowbin');
+  await other(t, w, n);
+  fs.mkdirSync(bin);
+  for (const p of ['pgrep', 'lsof']) fs.writeFileSync(path.join(bin, p), '#!/bin/sh\nexec sleep 8\n', { mode: 0o755 });
+  for (const c of [`pkill -f ${n}`, 'lsof -ti:3000 | xargs kill -9']) {
+    const t0 = Date.now(), no = w.ask(c, { slow: true, env: { PATH: `${bin}${path.delimiter}${w.PATH}` } });
+    assert.match(no || 'went through', /^dibs guard: this computer is too busy for dibs to see in time/, c);
+    assert.ok(Date.now() - t0 < 5000, `${Date.now() - t0} ms`);
+  }
 });
 
 test('a job from another computer that would end something here is refused before it gets in line', async t => {

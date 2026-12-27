@@ -9,8 +9,8 @@
 //
 // The hook loads this only for a Bash command that mentions kill, pkill or killall (src/guard.mjs), and it asks
 // for processes only when one of them would look some up: kill 1234 costs nothing. Anything that breaks here lets the
-// command through, like the rest of the hook. A command dibs can read but not follow is turned away: looking first
-// costs an agent one call.
+// command through, like the rest of the hook. One dibs can read but not follow is turned away, and so is one it
+// couldn't look at in time: a computer that busy is full of other agents' work, and trying again costs one call.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -22,8 +22,11 @@ import { AGENTS } from './platform.mjs';
 
 const MAC = process.platform === 'darwin';
 const HOME = process.env.DIBS_HOME || path.join(os.homedir(), '.dibs');
-// Each look. The resident guard gives a whole call 1.5 s (src/guardd.mjs); these take 10 to 50 ms.
-const WAIT = 600;
+// All the looks of one call together. The resident guard lets a call through after 1.5 s (src/guardd.mjs), so this
+// has to answer before that. One takes 10 to 50 ms, and lsof over 600 on a busy MacBook (2026-12-27).
+const WAIT = 1100;
+class Slow extends Error {}
+let deadline = 0;
 const NESTED = 4;       // sh -c inside dibs run inside eval: further down isn't followed
 const NAMED = 3;        // of each kind, by name, in a refusal
 const LISTED = 10;      // the session's own processes a refusal lists
@@ -41,8 +44,10 @@ const base = s => s.slice(s.lastIndexOf('/') + 1);
 const ints = text => text.split(/\s+/).filter(x => /^\d+$/.test(x)).map(Number);
 
 function read(cmd, args, input) {
-  const r = spawnSync(cmd, args, { encoding: 'utf8', input: input ?? '', timeout: WAIT, maxBuffer: 64 * 1024 ** 2, stdio: ['pipe', 'pipe', 'ignore'] });
-  if (r.error) throw r.error;
+  const left = deadline - Date.now();
+  if (left < 1) throw new Slow();
+  const r = spawnSync(cmd, args, { encoding: 'utf8', input: input ?? '', timeout: left, killSignal: 'SIGKILL', maxBuffer: 64 * 1024 ** 2, stdio: ['pipe', 'pipe', 'ignore'] });
+  if (r.error) throw r.error.code === 'ETIMEDOUT' ? new Slow() : r.error;
   return r.stdout;
 }
 
@@ -393,7 +398,14 @@ function whose(pids) {
 const LOOK = 'Look first, with the same words and no kill (pgrep -fl <pattern>), then end your own by number: kill <number>.';
 // Why a command is turned away, or null. sid: the session asking. own: false for a job another computer sent,
 // which has nothing here but itself.
-export function refusal(cmd, { sid = null, own = true } = {}) {
+export function refusal(cmd, o = {}) {
+  deadline = Date.now() + WAIT;
+  try { return judge(cmd, o); } catch (e) {
+    if (e instanceof Slow) return `this computer is too busy for dibs to see in time which processes this would end, and a wrong one ends other agents' work. Nothing was ended.\nTry it again, or end your own by number: kill <number>.`;
+    throw e;
+  }
+}
+function judge(cmd, { sid = null, own = true }) {
   if (process.platform === 'win32') return null;
   rows = null;
   const me = process.getuid();

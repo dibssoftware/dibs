@@ -34,7 +34,7 @@ Yours: node (4123), sh (4188). End the one you meant by its number: kill <number
 - **What it can't follow is turned away** when the list comes from the running processes: a `$NAME` set nowhere, `ps ... | sed ... | xargs kill`. Looking first costs an agent one call.
 - **A job from another computer** is checked on the computer it runs on, before it gets in line (exit 78, nothing ran).
 
-It takes 50 to 200 ms, only for commands that look processes up, and nothing on any other. If `pgrep` or `ps` can't run, the command goes through, like after any other error in the hook. `DIBS_GUARD=off` doesn't skip it, since `kill <number>` always works; `"guard": { "kills": false }` in `~/.dibs/config.json` turns it off. Not on Windows. A `pkill` inside a script file or a program isn't seen.
+It takes 50 to 200 ms, only for commands that look processes up, and nothing on any other. If `pgrep` or `ps` can't run, the command goes through, like after any other error in the hook. If the computer is so busy that looking takes over a second, the command is turned away and can be tried again. `DIBS_GUARD=off` doesn't skip it, since `kill <number>` always works; `"guard": { "kills": false }` in `~/.dibs/config.json` turns it off. Not on Windows. A `pkill` inside a script file or a program isn't seen.
 
 ## Leased files
 
