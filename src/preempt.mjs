@@ -35,7 +35,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { resCfg, HOME } from './config.mjs';
 import { makeAlive, pstart, tag, isMine } from './proc.mjs';
-import { descendants, stopTree, runningIn, unstoppedIn, pidsIn, raise, lower, OS } from './platform.mjs';
+import { descendants, stopTree, runningIn, unstoppedIn, pidsIn, lower, OS, raiseAll } from './platform.mjs';
 import { verdict, used, holdsOf, lent, coveredNow, overBy, BACKGROUND, swapGrowing, diskDraining, working, remaining, typical, pausedFor } from './schedule.mjs';
 import { pressureVictim, pausedLine } from './overlap.mjs';
 import { tellOverAsk } from './measure.mjs';
@@ -192,10 +192,11 @@ function sync(l) {
     // STOP_ROUNDS, rather than call it paused. The usual cost is one ps call.
     queued.push(() => {
       for (const g of stopped) stopTree(g, 'SIGSTOP');
+      let slow = [];
       if (bg) {
         sleepSync(STOP_GAP);
-        const slow = unstoppedIn(stopped);
-        for (const pid of slow) raise(pid);
+        slow = unstoppedIn(stopped);
+        raiseAll(slow);
         if (slow.length) for (const g of stopped) stopTree(g, 'SIGSTOP');
       }
       let left = [];
@@ -208,6 +209,8 @@ function sync(l) {
       // A process in the kernel (D) reads as stopped only once a stop has reached it, and one
       // forked since the last stop hasn't had one: one more, which a stopped process ignores.
       for (const g of stopped) stopTree(g, 'SIGSTOP');
+      // One forked before its parent was raised started in the background, and has its stop to take too.
+      if (slow.length) raiseAll(pidsIn(stopped));
       if (left.length) try { fs.appendFileSync(path.join(HOME, 'cool.log'), `${new Date().toISOString()} pausing #${l.id} (${l.who} ${l.res.join(',')}): pids ${left.join(' ')} still running after ${STOP_ROUNDS} stops\n`); } catch {}
     });
     tell(l);

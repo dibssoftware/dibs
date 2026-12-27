@@ -139,6 +139,30 @@ test('a low job the first stop missed is raised out of background, stopped again
   await until(() => allLow(pgid));
 });
 
+// macOS drops a priority change that lands while the process forks. Made to happen here: this taskpolicy
+// loses the first raise of each process, and the ones after it land.
+test('a raise that macOS drops is made again, so a paused low job never keeps its stop waiting in the background', { skip: process.platform !== 'darwin' && 'only macOS has the background state and drops changes to it' }, async t => {
+  const h = home(tmp(t)), bin = path.join(h, 'bin');
+  fs.mkdirSync(bin);
+  fs.writeFileSync(path.join(bin, 'taskpolicy'), `#!/bin/sh\nif [ "$1" = -B ] && [ ! -f "${h}/dropped-$3" ]; then : > "${h}/dropped-$3"; exit 0; fi\nexec /usr/sbin/taskpolicy "$@"\n`, { mode: 0o755 });
+  const env = { DIBS_FAKE_UNSTOPPED: '1', PATH: `${bin}:${process.env.PATH}` };
+  const low = spawnDibs(t, h, ['-m', 'check how dibs handles this', 't', '-p', 'low', '--', 'sh', '-c', 'while :; do sleep 0.05; done'], { agent: 'lo', env });
+  low.lease = () => board(h).held.find(l => l.who === 'lo');
+  low.agent = 'lo';
+  await until(() => low.lease()?.pgid);
+  const pgid = low.lease().pgid;
+  await until(() => allLow(pgid));
+  const gate = path.join(h, 'urgent-may-finish');
+  const urgent = spawnDibs(t, h, ['t', '-p', 'urgent', '-m', 'prod is down', '--', 'sh', '-c', `while [ ! -f '${gate}' ]; do sleep 0.1; done`], { agent: 'boss', env });
+  await paused(low);
+  await until(() => noneLow(pgid), 8e3).catch(() => assert.fail(`still in the background after its raise was dropped:\n${groupTree(pgid)}`));
+  assert.ok(fs.readdirSync(h).some(f => f.startsWith('dropped-')), 'the first raise was dropped');
+  fs.writeFileSync(gate, '');
+  assert.equal(await urgent.done, 0);
+  await runs(low);
+  await until(() => allLow(pgid));
+});
+
 // The first-stop test above failed on loaded Macs (2026-11-26) with the paused shell back at
 // background priority: a normal waiter had lifted the low job (src/override.mjs inversions), the
 // urgent one paused it, and when the normal one stopped waiting the lift was undone by lowering a

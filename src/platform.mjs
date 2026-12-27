@@ -395,6 +395,16 @@ export function raise(pid) {
   } catch { return false; }
 }
 
+// Raise these, and read back that it took: macOS drops the change when it lands while the process forks
+// (one paused job in a full suite on the MacBook, 2026-12-27, still in the background 30 s later).
+export function raiseAll(pids) {
+  for (let i = 0; i < 5 && pids.length; i++) {
+    for (const pid of pids) raise(pid);
+    if (OS !== 'macos') return;
+    pids = run('ps', ['-o', 'pid=,pri=', '-p', pids.join(',')]).split('\n').map(l => l.trim().split(/\s+/)).filter(([pid, pri]) => pid && Number(pri) <= 4).map(([pid]) => Number(pid));
+  }
+}
+
 // Free bytes on the volume holding dir, or null when it can't be read. Null,
 // not Infinity: a failed reading must not pass as plenty of room.
 export function freeDisk(dir) {
