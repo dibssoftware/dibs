@@ -164,6 +164,30 @@ test('dibs open hands the browser an address that signs it in once', { skip: pos
   assert.notEqual((await login()).status, 200, 'once');
 });
 
+test('the first install opens the person\'s page and stops there; an update, an agent or a page that doesn\'t come up gets words', mac, async t => {
+  const m = machine(t), p = await port(), said = path.join(m.home, 'opened'), browser = path.join(m.home, 'browser');
+  fs.writeFileSync(browser, `#!/bin/sh\nprintf %s "$1" > "${said}"\n`, { mode: 0o755 });
+  const env = { ...m.env, DIBS_WEB_PORT: String(p), DIBS_OPEN: browser };
+  const on = (args, more = {}) => sync(m.home, ['on', '--installed', ...args], { agent: '', env: { ...env, ...more } });
+  assert.match(on([]).out, /See your agents +dibs open/);
+  assert.match(on(['--first'], { ...AGENT.env, DIBS_OWNER: undefined }).out, /See your agents +dibs open/);
+  assert.ok(!fs.existsSync(said));
+  const web = bg(t, m.home, ['web', '--port', String(p)]);
+  await until(() => answers(p));
+  const r = on(['--first']);
+  assert.equal(r.out, 'dibs is on, and starts by itself when you log in.\n\nYour page is open in your browser. Connect your phone there.\n');
+  await until(() => fs.existsSync(said) && fs.readFileSync(said, 'utf8'));
+  assert.match(fs.readFileSync(said, 'utf8'), /^http:\/\/127\.0\.0\.1:\d+\/#code=/);
+  // Home on this computer offers a phone until one is connected.
+  const code = /#code=(.+)$/.exec(fs.readFileSync(said, 'utf8'))[1];
+  const { token } = await (await fetch(`http://127.0.0.1:${p}/api/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code }) })).json();
+  const brief = async () => (await fetch(`http://127.0.0.1:${p}/api/brief`, { headers: { Authorization: `Bearer ${token}` } })).json();
+  assert.equal((await brief()).alone, true);
+  fs.writeFileSync(path.join(m.home, 'relay.json'), JSON.stringify({ devices: { d1: { name: 'iPhone', created: Date.now() } } }));
+  assert.equal((await brief()).alone, undefined);
+  web.kill();
+});
+
 test('dibs connect <code> is the other computer\'s half, the same as dibs join', t => {
   const home = tmp(t, 'other');
   const r = sync(home, ['connect', 'ABCD-EFGH', '--at', 'http://127.0.0.1:9'], { agent: '', env: { DIBS_OWNER: '1' } });

@@ -58,9 +58,11 @@ export async function start(wanted) {
   return true;
 }
 
-// --installed: from install.sh, which leaves dibs off for someone who turned it off.
+// --installed: from install.sh, which leaves dibs off for someone who turned it off. --first: there was no dibs
+// here before, so their page opens by itself, which is where the rest of setting up is.
 export async function on(args) {
-  if (args.join() === '--installed') { if (turnedOff()) return console.log('dibs is still off here. Turn it on: dibs on'); args = []; }
+  const first = args.join() === '--installed,--first';
+  if (first || args.join() === '--installed') { if (turnedOff()) return console.log('dibs is still off here. Turn it on: dibs on'); args = []; }
   if (args.length) die('dibs on takes nothing else. To connect a phone or another computer: dibs connect');
   const me = actor(), have = installedKinds();
   // An agent may set dibs up, which is how most people get it, but not undo the person's dibs off.
@@ -82,6 +84,7 @@ ${OS === 'windows' ? '  Open a terminal as administrator and run dibs on again.'
   }
   if (fresh.length) logChange('on', { services: fresh });
   fs.rmSync(WAS, { force: true });
+  if (first && !me.agent && screen() && !await openPage()) return console.log('dibs is on, and starts by itself when you log in.\n\nYour page is open in your browser. Connect your phone there.');
   console.log(`dibs is on${fresh.length ? ', and starts by itself when you log in' : ' already'}.
 
   See your agents                      dibs open
@@ -103,6 +106,9 @@ export async function off(args) {
   console.log(`dibs is off. Your agents run things straight away now, without taking turns.${have.includes('serve') || have.includes('worker') ? '\nYour other computers can\'t run jobs here until it\'s on again.' : ''}\nEverything it knew is kept. Turn it on: dibs on`);
 }
 
+// Whether a browser opened from here is one they see: not from a script, over ssh, or on a Linux box with no desktop.
+const screen = () => !!process.env.DIBS_OPEN || (process.stdout.isTTY && !process.env.SSH_CONNECTION && (OS !== 'linux' || !!(process.env.DISPLAY || process.env.WAYLAND_DISPLAY)));
+
 const answers = async () => { try { return (await fetch(PAGE, { signal: AbortSignal.timeout(800) })).ok; } catch { return false; } };
 
 // The page in their browser, signed in: the one-time code goes along in the address, after a #, which
@@ -110,10 +116,16 @@ const answers = async () => { try { return (await fetch(PAGE, { signal: AbortSig
 export async function open(args) {
   if (args.length) die('dibs open takes nothing else');
   if (actor().agent) die('dibs open signs a browser in as the person, so it\'s theirs to run. The same in words: dibs brief');
+  const why = await openPage();
+  if (why) die(why);
+  console.log(`Opened your page (${PAGE}).`);
+}
+// Returns why it couldn't, or nothing.
+async function openPage() {
   if (!await answers()) {
-    if (!await start(['web'])) die('the page isn\'t running. Turn dibs on: dibs on');
+    if (!await start(['web'])) return 'the page isn\'t running. Turn dibs on: dibs on';
     for (let i = 0; i < 40 && !await answers(); i++) await sleep(250);
-    if (!await answers()) die('the page didn\'t start. Why is in ~/.dibs/web.log');
+    if (!await answers()) return 'the page didn\'t start. Why is in ~/.dibs/web.log';
   }
   const { newCode } = await import('./web.mjs');
   const url = `${PAGE}#code=${newCode()}`;
@@ -122,5 +134,4 @@ export async function open(args) {
   p.on('error', () => console.log(`Open this in your browser: ${url}`));
   p.unref();
   await sleep(50);
-  console.log(`Opened your page (${PAGE}).`);
 }

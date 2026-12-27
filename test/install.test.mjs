@@ -49,7 +49,7 @@ const install = (dir, env, script = path.join(ROOT, 'install.sh'), args = []) =>
   // Run from the temp folder: install.sh notes the repo it runs in, and this checkout's files aren't the test's to change.
   execFile('sh', [script, ...args], {
     cwd: dir,
-    env: { PATH: process.env.PATH, HOME: home, DIBS_PREFIX: path.join(home, '.dibs-cli'), DIBS_BIN_DIR: path.join(home, 'bin'), DIBS_VERSION: TAG, DIBS_NO_ON: '1', ...env },
+    env: { PATH: process.env.PATH, HOME: home, DIBS_PREFIX: path.join(home, '.dibs-cli'), DIBS_BIN_DIR: path.join(home, 'bin'), DIBS_VERSION: TAG, DIBS_NO_ON: '1', DIBS_VERBOSE: '1', ...env },
   }, (err, out, errOut) => resolve({ code: err ? err.code : 0, out: out + errOut, home }));
 });
 
@@ -61,6 +61,30 @@ test('install.sh from a release host checks the .sha256 beside the tarball and i
   assert.match(r.out, new RegExp(`checksum ok: ${sum}`));
   assert.ok(fs.existsSync(path.join(r.home, '.dibs-cli', 'bin', 'dibs.mjs')));
   assert.equal(fs.readlinkSync(path.join(r.home, 'bin', 'dibs')), path.join(r.home, '.dibs-cli', 'bin', 'dibs.mjs'));
+});
+
+test('install.sh says next to nothing, and puts dibs on the PATH once, in the file their shell reads', async t => {
+  const dir = tmp(t, 'install'), base = await (tarball(dir), host(t, dir)), home = path.join(dir, 'home');
+  fs.mkdirSync(home, { recursive: true });
+  fs.writeFileSync(path.join(home, '.zshrc'), 'alias g=git\n');
+  const env = { DIBS_BASE: base, DIBS_VERBOSE: '', SHELL: '/bin/zsh' };
+  let r = await install(dir, env);
+  assert.equal(r.out, `The dibs command works in terminals you open from now on.\n\ndibs ${VERSION} is installed. Turn it on: dibs on\n`);
+  const rc = 'alias g=git\n\n# dibs\nexport PATH="$HOME/bin:$PATH"\n';
+  assert.equal(fs.readFileSync(path.join(home, '.zshrc'), 'utf8'), rc);
+  assert.match(execFileSync('sh', ['-c', '. "$HOME/.zshrc"; command -v dibs'], { env: { HOME: home, PATH: '/usr/bin:/bin' }, encoding: 'utf8' }), /home\/bin\/dibs$/m);
+  r = await install(dir, env);
+  assert.equal(fs.readFileSync(path.join(home, '.zshrc'), 'utf8'), rc, 'an update leaves it alone');
+  assert.doesNotMatch(r.out, /PATH/);
+
+  // A shell it doesn't know, or one asked to be left alone: the line to add.
+  for (const o of [{ SHELL: '/bin/tcsh' }, { DIBS_NO_PATH: '1' }]) {
+    const d = tmp(t, 'install');
+    tarball(d);
+    const x = await install(d, { ...env, DIBS_BASE: await host(t, d), ...o });
+    assert.match(x.out, /To use the dibs command, add this to your shell's settings:\n {2}export PATH="\$HOME\/bin:\$PATH"/);
+    assert.deepEqual(fs.readdirSync(x.home).filter(f => /rc$|profile$/.test(f)), []);
+  }
 });
 
 test('install.sh in a job another computer sent installs the release, not from the project the job came from', async t => {
@@ -159,6 +183,7 @@ test('install.sh turns dibs on, leaves it off for someone who turned it off, and
   let r = await install(dir, env);
   assert.equal(r.code, 0, r.out);
   assert.match(r.out, /dibs is on, and starts by itself when you log in\./);
+  assert.match(r.out, /See your agents +dibs open/, 'no browser opens from a script');
   assert.deepEqual(parts(), ['dev.dibs.guard.plist', 'dev.dibs.web.plist']);
   assert.match(fs.readFileSync(path.join(r.home, '.claude', 'settings.json'), 'utf8'), /dibs-guard/);
 

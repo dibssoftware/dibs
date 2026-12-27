@@ -2,13 +2,17 @@
 
 dibs makes your coding agents take turns, and tells you when one of them needs you.
 
-## Turn it on
+## Set it up
 
 ```bash
-dibs on
+curl -fsSL https://dibs.cc/install.sh | sh
 ```
 
-It starts by itself when you log in from then on. Your agents take turns without being told. `dibs off` stops all of it.
+That turns dibs on and opens your page. Your agents take turns from then on, without being told, and dibs starts by itself when you log in.
+
+On the page, press **Connect my phone** and point your phone's camera at the code.
+
+`dibs off` stops all of it, and `dibs on` brings it back.
 
 ## See what's going on
 
