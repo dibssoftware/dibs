@@ -8,14 +8,13 @@ struct MenuBarLabel: View {
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        // Only questions waiting on the person's answer count here.
-        Image(nsImage: Self.glyph(count: store.asks.count))
-            .accessibilityLabel(store.asks.isEmpty ? "dibs: no questions for you" : "dibs: \(store.asks.count) waiting on your answer")
+        Image(nsImage: Self.glyph(count: store.needs.count))
+            .accessibilityLabel("dibs: \(store.headline)")
             .onChange(of: store.openRequest) { _, section in
                 guard let section else { return }
-                store.section = section
                 store.openRequest = nil
                 openWindow(id: "main")
+                store.page.go(section)
                 NSApp.activate()
             }
     }
@@ -52,93 +51,51 @@ struct MenuBarLabel: View {
 struct MenuBarView: View {
     @Environment(Store.self) private var store
     @Environment(\.openWindow) private var openWindow
+    // As many as fit a menu; the rest are on Home.
+    private static let shown = 4
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if let error = store.boardError, store.board == nil {
+            if let error = store.problem, store.brief == nil {
                 Text(error.kind == .notInstalled ? "dibs isn't installed." : error.message)
                     .foregroundStyle(Palette.ink2)
                     .lineLimit(3)
                     .padding(Space.l)
             } else {
                 VStack(alignment: .leading, spacing: Space.xs) {
-                    Text(store.status.headline)
+                    Text(store.headline)
                         .font(Typeface.title)
-                        .foregroundStyle(store.needs.isEmpty && store.asks.isEmpty ? Palette.ink : Palette.accentInk)
-                    Text(store.status.detail)
+                        .foregroundStyle(store.needs.isEmpty ? Palette.ink : Palette.accentInk)
+                    Text(store.detail)
                         .font(Typeface.small)
                         .foregroundStyle(Palette.ink2)
-                        .fixedSize(horizontal: false, vertical: true)
-                    if let f = store.freshness(), f.stale {
-                        Text(f.text)
-                            .font(Typeface.small.weight(.medium))
-                            .foregroundStyle(Palette.accentInk)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
                 }
                 .padding(Space.l)
                 // What a click here did, or why it didn't: the window may be closed.
-                if let error = store.actionError {
+                if let said = store.actionError ?? store.lastAction {
                     Divider().overlay(Palette.hairline)
                     HStack(alignment: .firstTextBaseline, spacing: Space.s) {
-                        Text(error)
-                            .font(Typeface.small.weight(.medium))
-                            .foregroundStyle(Palette.accentInk)
+                        Text(said)
+                            .font(Typeface.small)
+                            .foregroundStyle(store.actionError == nil ? Palette.ink2 : Palette.accentInk)
                             .fixedSize(horizontal: false, vertical: true)
-                            .copyable(error)
-                        Spacer(minLength: Space.s)
-                        Button("OK") { store.actionError = nil }
-                            .buttonStyle(InkButton())
-                    }
-                    .padding(.horizontal, Space.l)
-                    .padding(.vertical, Space.m)
-                } else if let done = store.lastAction {
-                    Divider().overlay(Palette.hairline)
-                    Text(done)
-                        .font(Typeface.small)
-                        .foregroundStyle(Palette.ink2)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.horizontal, Space.l)
-                        .padding(.vertical, Space.m)
-                }
-                ForEach(store.asks.prefix(3)) { item in
-                    Divider().overlay(Palette.hairline)
-                    MenuAsk(item: item)
-                        .padding(.horizontal, Space.l)
-                        .padding(.vertical, Space.m)
-                }
-                if store.asks.count > 3 {
-                    Divider().overlay(Palette.hairline)
-                    Button("\(store.asks.count - 3) more in Questions") { open(.questions) }
-                        .buttonStyle(.plain)
-                        .font(Typeface.small)
-                        .foregroundStyle(Palette.ink2)
-                        .padding(.horizontal, Space.l)
-                        .padding(.vertical, Space.s)
-                }
-                // dibs's alerts that need the person, with their fix; failed jobs stay in the window.
-                ForEach(store.loudAlerts.prefix(3)) { alert in
-                    Divider().overlay(Palette.hairline)
-                    VStack(alignment: .leading, spacing: Space.xs) {
-                        HStack(alignment: .firstTextBaseline, spacing: Space.s) {
-                            StateDot(kind: alert.level == "urgent" ? .running : .waiting)
-                            Text(alert.title).font(Typeface.headline).foregroundStyle(Palette.ink).lineLimit(3)
+                        if store.actionError != nil {
+                            Spacer(minLength: Space.s)
+                            Button("OK") { store.actionError = nil }.buttonStyle(InkButton())
                         }
-                        Text("Fix: \(alert.fix)").font(Typeface.small).foregroundStyle(Palette.ink2).lineLimit(3)
                     }
-                    .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, Space.l)
                     .padding(.vertical, Space.m)
                 }
-                ForEach(store.needs.prefix(3)) { need in
+                ForEach(store.needs.prefix(Self.shown)) { need in
                     Divider().overlay(Palette.hairline)
-                    NeedBody(need: need, compact: true)
+                    MenuNeed(need: need) { open(.home) }
                         .padding(.horizontal, Space.l)
                         .padding(.vertical, Space.m)
                 }
-                if store.needs.count > 3 {
+                if store.needs.count > Self.shown {
                     Divider().overlay(Palette.hairline)
-                    Text("\(store.needs.count - 3) more on Now")
+                    Text("\(store.needs.count - Self.shown) more on Home")
                         .font(Typeface.small)
                         .foregroundStyle(Palette.ink2)
                         .padding(.horizontal, Space.l)
@@ -147,20 +104,9 @@ struct MenuBarView: View {
             }
             Divider().overlay(Palette.hairline)
             HStack {
-                Button("Open dibs") { open(store.asks.isEmpty ? .now : .questions) }
+                Button("Open dibs") { open(.home) }
                     .buttonStyle(InkButton())
                     .keyboardShortcut("o")
-                Button("Queues") { open(.queues) }
-                    .buttonStyle(InkButton())
-                if store.webSupported {
-                    Button("Connect\u{2026}") {
-                        store.pairing = true
-                        openWindow(id: "main")
-                        NSApp.activate()
-                    }
-                    .buttonStyle(InkButton())
-                    .help("Connect a browser or Claude")
-                }
                 Spacer()
                 Button("Quit") { NSApp.terminate(nil) }
                     .keyboardShortcut("q")
@@ -181,47 +127,36 @@ struct MenuBarView: View {
     }
 
     private func open(_ section: Store.Section) {
-        store.section = section
         openWindow(id: "main")
+        store.page.go(section)
         NSApp.activate()
     }
 }
 
-// A question waiting on the person, short enough for the menu: who, what,
-// and the options. Other words need the window.
-struct MenuAsk: View {
+// One thing that needs the person: who, what, and the answers to pick from. Other words need the window.
+private struct MenuNeed: View {
     @Environment(Store.self) private var store
-    @Environment(\.openWindow) private var openWindow
-    let item: ChatItem
+    let need: Brief.Need
+    let open: () -> Void
 
     var body: some View {
-        let q = item.question
         VStack(alignment: .leading, spacing: Space.s) {
-            Text("\(Text(store.chatName(item)).foregroundStyle(Palette.ink)) needs your answer")
-                .font(Typeface.headline)
-                .foregroundStyle(Palette.ink2)
-            AskLines(text: item.text, context: 3, font: Typeface.body)
-            if let pick = q?.recommend {
-                Text("Recommends: \(pick)")
-                    .font(Typeface.small)
-                    .foregroundStyle(Palette.ink2)
-            }
-            Flow(spacing: Space.s) {
-                ForEach(q?.options ?? [], id: \.self) { option in
-                    Button(option == q?.recommend ? "\(option) (recommended)" : option) {
-                        Task { await store.answer(questionId: q?.id ?? "", option, agent: item.agent) }
-                    }
-                    .buttonStyle(InkButton(prominent: option == q?.recommend))
+            Text(store.title(need)).font(Typeface.headline).foregroundStyle(Palette.ink)
+            Text(need.words).font(Typeface.body).foregroundStyle(Palette.ink2).lineLimit(5)
+            HStack(spacing: Space.s) {
+                ForEach((need.options ?? []).prefix(3), id: \.self) { option in
+                    Button(option) { Task { await store.answer(need, option) } }
+                        .buttonStyle(InkButton(prominent: option == need.recommend))
                 }
-                Button("Reply\u{2026}") {
-                    store.section = .questions
-                    store.focusQuestion = q?.id
-                    openWindow(id: "main")
-                    NSApp.activate()
+                switch need.kind {
+                case "halt": Button("Let new jobs start") { Task { await store.liftHalt() } }.buttonStyle(InkButton(prominent: true))
+                case "disk", "dibs", "note": Button("Hide") { Task { await store.hide(need) } }.buttonStyle(InkButton())
+                default: Button("Reply\u{2026}", action: open).buttonStyle(InkButton(prominent: need.options?.isEmpty ?? true))
                 }
-                .buttonStyle(InkButton(prominent: q?.options.isEmpty ?? true))
             }
-            .disabled(store.running.contains("q-\(q?.id ?? "")"))
+            .lineLimit(1)
+            .disabled(store.running.contains(need.id))
         }
+        .fixedSize(horizontal: false, vertical: true)
     }
 }

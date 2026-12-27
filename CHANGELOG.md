@@ -2,6 +2,11 @@
 
 Write each version's notes for agents: what to do differently, not how it works inside. Put the change that most alters what an agent does first: the first sentence of each version's first line is all an agent hears on its first command under the new version (at most 3 versions' worth); the rest waits in `dibs news`.
 
+## 0.0.206
+- What's wrong is said to the person in plain words now, one entry for each cause: on their page under Jobs (Problems), on Home and on their phone. `dibs alerts` and the board still have your version, one for each job, with the command that fixes it, so don't quote that one to them.
+- `dibs alerts dismiss` takes several ids.
+- The Mac app is their page in a window, with what needs them in the menu bar. A screen you change in `web/` changes there too.
+
 ## 0.0.205
 - Setting dibs up is one line for the person now: the install line puts `dibs` on their PATH, turns it on and opens their page, where one press connects a phone. Don't walk them through steps; if you install it for them, tell them to run `dibs open`. To see each step it takes, `DIBS_VERBOSE=1`.
 - Their page has four places: Home, Messages, Jobs and Settings. Queues, Schedule, Progress, History, Stats, Machines, Later and Environments are tabs in Jobs, and one with nothing in it isn't shown. Point them there, not to "More".

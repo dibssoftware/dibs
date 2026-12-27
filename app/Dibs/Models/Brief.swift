@@ -25,8 +25,12 @@ struct Brief: Decodable, Sendable {
         var detail: String?
         // A message reaches the agent now: it's at work or listening.
         var hears: Bool?
+        // A question's answers to pick from, the one the agent would take, and what can't be undone.
+        var options: [String]?
+        var recommend: String?
+        var cantUndo: String?
 
-        enum CodingKeys: String, CodingKey { case kind, id, who, text, all, more, at, questionId, detail, hears }
+        enum CodingKeys: String, CodingKey { case kind, id, who, text, all, more, at, questionId, detail, hears, options, recommend, cantUndo }
 
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -40,7 +44,13 @@ struct Brief: Decodable, Sendable {
             questionId = c.lenient(.questionId) ?? (c.lenient(.questionId) as Int?).map(String.init)
             detail = c.lenient(.detail)
             hears = c.lenient(.hears)
+            options = c.lenient(.options)
+            recommend = c.lenient(.recommend)
+            cantUndo = c.lenient(.cantUndo)
         }
+
+        // What it's about, under its title: dibs's own words, or the agent's.
+        var words: String { kind == "ask" ? asked : detail ?? text ?? "" }
 
         // The questions in full, one after another, each with what the agent said about it.
         var asked: String {
@@ -50,12 +60,18 @@ struct Brief: Decodable, Sendable {
         }
     }
 
-    var needs: [Need]
+    // One of the person's own agents. state: working, waiting, stuck, ready or idle.
+    struct Thread: Decodable, Sendable, Hashable { var to: String; var name: String; var state: String }
 
-    enum CodingKeys: String, CodingKey { case needs }
+    var needs: [Need]
+    var threads: [Thread]
+
+    enum CodingKeys: String, CodingKey { case needs, threads }
 
     init(from decoder: Decoder) throws {
-        needs = try decoder.container(keyedBy: CodingKeys.self).decode([Need].self, forKey: .needs)
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        needs = try c.decode([Need].self, forKey: .needs)
+        threads = (c.lenient(.threads) as [Lenient<Thread>]?)?.compactMap(\.value) ?? []
     }
 }
 

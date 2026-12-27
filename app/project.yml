@@ -21,8 +21,6 @@ targets:
     platform: macOS
     sources:
       - path: Dibs
-      # dibs's icons, written from ../icons by icons.mjs.
-      - path: Icons.xcassets
       # The web page's face and logo, the same files the page serves.
       - path: ../web/SchibstedGrotesk.woff2
         buildPhase: resources

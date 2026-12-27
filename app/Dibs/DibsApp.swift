@@ -26,6 +26,14 @@ struct DibsApp: App {
         .windowResizability(.contentMinSize)
         .commands { GoCommands(store: store) }
 
+        Window("dibs app", id: "settings") {
+            AppSettings()
+                .environment(store)
+                .font(Typeface.body)
+        }
+        .windowResizability(.contentSize)
+        .defaultLaunchBehavior(.suppressed)
+
         MenuBarExtra {
             MenuBarView()
                 .environment(store)
@@ -45,27 +53,26 @@ struct GoCommands: Commands {
     var body: some Commands {
         CommandGroup(after: .appInfo) {
             Button("Check for Updates\u{2026}") {
-                show(.settings)
+                openWindow(id: "settings")
                 Task { await store.checkForUpdate(byHand: true) }
             }
         }
         CommandGroup(replacing: .appSettings) {
-            Button("Settings\u{2026}") { show(.settings) }
+            Button("Settings\u{2026}") { openWindow(id: "settings") }
                 .keyboardShortcut(",")
         }
         CommandMenu("Go") {
-            // The sidebar's order, Cmd-1 to Cmd-9 then Cmd-0, as the web page's keys; Settings keeps Cmd-comma.
-            ForEach(Store.Section.allCases.filter { $0.key != nil && $0 != .settings }, id: \.self) { section in
-                Button(section.title) { show(section) }.keyboardShortcut(KeyEquivalent(section.key!))
+            // The page's menu, in its order.
+            ForEach(Array(Store.Section.allCases.enumerated()), id: \.element) { i, section in
+                Button(section.title) { show(section) }.keyboardShortcut(KeyEquivalent(Character("\(i + 1)")))
             }
             Divider()
-            Button("Find\u{2026}") { show(store.section ?? .now); store.paletteOpen = true }.keyboardShortcut("k")
-            Button("Refresh") { store.poke() }.keyboardShortcut("r")
+            Button("Reload") { store.page.load() }.keyboardShortcut("r")
         }
     }
 
     private func show(_ section: Store.Section) {
-        store.section = section
         openWindow(id: "main")
+        store.page.go(section)
     }
 }

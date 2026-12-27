@@ -1,8 +1,10 @@
 # dibs for Mac
 
-A window and a menu bar item over the dibs command line, written for someone who isn't technical. Chat is one conversation with every agent: a question only the person can answer (one that can't be undone) comes with the agent's recommendation and buttons, and raises a notification that can be answered in place; notes are quiet lines with nothing to do; decisions agents made themselves are one small line each, which the person can overrule by replying. With no agent picked, the box talks to dibs's desk agent. Home is the machine: a deploy held up, a full disk, and whether everything else is okay. Most days it says "Nothing needs you." Home also shows a job that looks stuck while others wait for it, and when dibs is holding all new work back; the sidebar says when the board was last updated. Lines shows each resource like the counter at a deli: who's using it, who's next, when they'll start and why anyone moved. This Week is a short note on where the waiting was. It reads and changes nothing on its own; every number comes from `dibs --json`, `dibs questions --json`, `dibs threads --json` and `dibs history --json`, and every button runs a dibs command with `DIBS_OWNER=1`, which dibs believes only from this app.
+Your dibs page in a window of its own, plus what only a Mac app can do: what needs you in the menu bar, a notification you can answer in place, and a count on its icon in the Dock.
 
-A signed, notarized download will be at https://dibs.cc/mac/. Until then, build it from source.
+The window is the page `dibs web` serves (`../web`), so a screen is written once and looks the same here, in a browser and on a phone. The app signs itself in with a one-time code from `dibs pair`. The menu bar and the notifications come from `dibs brief --json`, the same list Home shows. Every button runs a dibs command with `DIBS_OWNER=1`, which dibs believes only from this app.
+
+A signed, notarized download is at https://dibs.cc/mac.
 
 You need macOS 26, Xcode 26 and xcodegen (`brew install xcodegen`), which writes the Xcode project from `project.yml`. With the dibs CLI on your PATH:
 
@@ -18,12 +20,12 @@ Swift 6, no dependencies. A source build is signed ad hoc, to run on the Mac tha
 
 ```
 Dibs/CLI/DibsCLI.swift     finds dibs (PATH, ~/bin, ~/.local/bin) and runs it off the main thread
-Dibs/Models/               Codable shapes of the CLI's JSON, the board's rows, the alert rules
-Dibs/Models/Plain.swift    the lines and their sentences: dibs 0.8.0's `lines` and `plain`, or the same worked out from 0.7.0's fields
-Dibs/Store/                polling (2s while you look, 15s otherwise), owner actions, notifications
-Dibs/Views/                Chat (every agent, one conversation), Home (what needs you on this Mac), Lines (CounterCard is one line), This Week, Settings, the menu bar
-Dibs/Views/Theme.swift     the design system: palette from the icon, type scale, spacing, the ticket shape
-Icons.xcassets             dibs's own icons, for all three targets: Image(.ticket). Written by icons.mjs, never by hand
+Dibs/Models/               Codable shapes of dibs's JSON, shared with the iPhone app
+Dibs/Store/                the short list of what needs you (every 15s, 3s while the menu is open), notifications, updates
+Dibs/Views/PageView.swift  the window: the page, its sign-in, its links and downloads
+Dibs/Views/                the menu bar, the app's own settings, and what shows when dibs isn't there
+Dibs/Views/Theme.swift     the page's colors, type and spacing, for those
+Icons.xcassets             dibs's own icons, for the iPhone app and its widgets: Image(.ticket). Written by icons.mjs, never by hand
 DibsTests/                 decoding and alert rules against Fixtures/*.json
 ```
 
@@ -33,9 +35,7 @@ Builds for screenshots or testing pass `DIBS_BUNDLE_SUFFIX=.dev` to xcodebuild, 
 
 `DIBS_BIN=/path/to/dibs` points the app at another dibs, such as a checkout or a stand-in that prints fixtures.
 
-A dibs older than 0.0.80 sends no sentences and has no conversations; the app writes its own sentences from the board's fields and builds each agent's conversation from its questions, so the screens read the same. "Why this order?" on Lines repeats the rules in src/schedule.mjs with its numbers (LineHelp.swift): change one there, change it there too.
-
-A dibs older than 0.0.70 has no questions, history or owner actions. The app hides those parts with a line saying so and keeps showing the board.
+`DIBS_PAGE=http://127.0.0.1:7499/` points the window at another page, for a test against a copy of dibs (`dibs web --port 7499` with its own `DIBS_HOME`). It never asks to send notifications then.
 
 ## dibs for iPhone
 

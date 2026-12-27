@@ -366,7 +366,8 @@
     // Signed out, unpaired or forgotten: the kept reports go too, and what this tab holds.
     forgetReports();
     cache.clear();
-    if (!T.remote) return $('code').focus();
+    // In the Mac app's window (app/Dibs/Views/PageView.swift) the app has the code, so nobody types one.
+    if (!T.remote) { window.webkit?.messageHandlers?.dibs?.postMessage('signin'); return $('code').focus(); }
     // Away from this Mac: the code dibs pair --remote shows beside its QR code, typed here.
     const f = $('signin-form');
     f.querySelector('h1').textContent = 'Pair this browser';

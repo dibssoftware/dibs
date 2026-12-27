@@ -6,10 +6,7 @@ import UserNotifications
 @MainActor
 final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     private var gate = AlertGate()
-    private var alertGate = AlertCauseGate()
     var onOpen: (Store.Section) -> Void = { _ in }
-    // A browser waiting for the account key: Settings, scrolled to its group.
-    var onAccounts: () -> Void = {}
     // A question answered from its notification: its id and the words.
     var onAnswer: (String, String) -> Void = { _, _ in }
     // Questions already raised, so each one notifies once.
@@ -23,8 +20,9 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         UNUserNotificationCenter.current().delegate = self
     }
 
-    // macOS asks the person once; after that this does nothing.
+    // macOS asks the person once; after that this does nothing. Never from a test (Page.address).
     func requestPermission() {
+        guard ProcessInfo.processInfo.environment["DIBS_PAGE"] == nil else { return }
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
     }
 
@@ -64,58 +62,40 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
-    // dibs's own alerts (src/alerts.mjs): what's wrong and its fix, each once,
-    // at most one notification per cause every 30 minutes (AlertCauseGate).
-    func post(alerts: [DibsAlert], enabled: Set<Need.Kind>) {
-        for (cause, list) in alertGate.pass(alerts, now: .now, enabled: enabled) {
-            let content = UNMutableNotificationContent()
-            content.title = list.count == 1 ? list[0].title : "\(list.count) problems: \(list[0].title)"
-            content.body = list.count == 1 ? "Fix: \(list[0].fix)" : list.map(\.title).joined(separator: "\n")
-            content.sound = list.contains { $0.level == "urgent" } ? .default : nil
-            content.threadIdentifier = "alert-\(cause)"
-            UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
-        }
-    }
-
     // Each question waiting on the person raises one notification with its
     // options as buttons and a box for any other words, so it can be answered
     // without opening the app. A question's options are its own, so each gets
     // its own category. The recommended option comes first.
-    func ask(_ items: [(item: ChatItem, name: String)], enabled: Bool) {
-        let open = Set(items.compactMap { $0.item.question?.id })
+    func ask(_ items: [(need: Brief.Need, title: String)], enabled: Bool) {
+        let open = Set(items.compactMap(\.need.questionId))
         let center = UNUserNotificationCenter.current()
         // An answered question's notification has nothing left to ask.
         let answered = asked.subtracting(open)
         if !answered.isEmpty { center.removeDeliveredNotifications(withIdentifiers: answered.map { Self.askPrefix + $0 }) }
         asked.formIntersection(open)
-        let fresh = items.filter { $0.item.question.map { !asked.contains($0.id) } ?? false }
-        guard !fresh.isEmpty else { return }
+        guard items.contains(where: { $0.need.questionId.map { !asked.contains($0) } ?? false }) else { return }
         // Every category this app uses is a question's, so the open ones are the whole set.
-        center.setNotificationCategories(Set(items.compactMap { $0.item.question.map(Self.category) }))
-        for (item, name) in fresh {
-            guard let q = item.question else { continue }
-            asked.insert(q.id)
-            guard enabled else { continue }
+        center.setNotificationCategories(Set(items.compactMap { Self.category($0.need) }))
+        for (need, title) in items {
+            guard let id = need.questionId, asked.insert(id).inserted, enabled else { continue }
             let content = UNMutableNotificationContent()
-            content.title = "\(name) is asking"
-            content.body = [item.text, q.needsYou.map { "Only you can: \($0)" } ?? q.cantUndo.map { "Can't be undone: \($0)" }, q.recommend.map { "Recommends: \($0)" }]
-                .compactMap { $0 }.joined(separator: "\n")
+            content.title = title
+            content.body = [need.words, need.cantUndo.map { "Can't be undone: \($0)" }, need.recommend.map { "It would pick \($0)" }].compactMap { $0 }.joined(separator: "\n")
             content.sound = .default
-            content.categoryIdentifier = Self.askPrefix + q.id
-            content.userInfo = ["question": q.id, "options": q.options]
+            content.categoryIdentifier = Self.askPrefix + id
+            content.userInfo = ["question": id, "options": need.options ?? []]
             content.threadIdentifier = "question"
-            center.add(UNNotificationRequest(identifier: Self.askPrefix + q.id, content: content, trigger: nil))
+            center.add(UNNotificationRequest(identifier: Self.askPrefix + id, content: content, trigger: nil))
         }
     }
 
     // An answer from a notification that didn't go through. The window may be closed,
-    // so it's said the same way it was given; clicking it opens Questions to try again.
+    // so it's said the same way it was given; clicking it opens Home to try again.
     func failed(_ title: String, _ why: String) {
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = why
         content.sound = .default
-        content.userInfo = ["open": "questions"]
         content.threadIdentifier = "question"
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
     }
@@ -124,14 +104,15 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     nonisolated static let replyAction = "reply"
 
     // Notifications show the first few actions; the recommended option leads.
-    nonisolated static func category(_ q: ChatQuestion) -> UNNotificationCategory {
-        let options = q.recommend.map { r in [r] + q.options.filter { $0 != r } } ?? q.options
+    nonisolated static func category(_ n: Brief.Need) -> UNNotificationCategory? {
+        guard let id = n.questionId else { return nil }
+        let all = n.options ?? [], options = n.recommend.map { r in [r] + all.filter { $0 != r } } ?? all
         let buttons = options.enumerated().map { i, o in
-            UNNotificationAction(identifier: "option-\(q.options.firstIndex(of: o) ?? i)", title: o.prefix(1).uppercased() + o.dropFirst(), options: [])
+            UNNotificationAction(identifier: "option-\(all.firstIndex(of: o) ?? i)", title: o.prefix(1).uppercased() + o.dropFirst(), options: [])
         }
         let reply = UNTextInputNotificationAction(identifier: replyAction, title: "Reply", options: [],
                                                   textInputButtonTitle: "Send", textInputPlaceholder: "Your answer")
-        return UNNotificationCategory(identifier: askPrefix + q.id, actions: buttons + [reply], intentIdentifiers: [])
+        return UNNotificationCategory(identifier: askPrefix + id, actions: buttons + [reply], intentIdentifiers: [])
     }
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async
@@ -143,7 +124,6 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         let info = response.notification.request.content.userInfo
         let id = info["question"] as? String
         let accounts = info["open"] as? String == "accounts"
-        let questions = id != nil || info["open"] as? String == "questions"
         let options = info["options"] as? [String] ?? []
         let action = response.actionIdentifier
         var answer: String?
@@ -154,12 +134,12 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         }
         await MainActor.run {
             if accounts {
-                onAccounts()
+                onOpen(.settings)
             } else if let id, let answer, !answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 onAnswer(id, answer)
             } else {
-                // Clicked, not answered: questions are in the chat, the rest on Home.
-                onOpen(questions ? .questions : .now)
+                // Clicked, not answered: everything that needs the person is on Home.
+                onOpen(.home)
             }
         }
     }

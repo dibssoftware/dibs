@@ -214,6 +214,8 @@ button { font: inherit; color: inherit; cursor: pointer; }
   z-index: 1;
   background: var(--canvas);
 }
+/* In the Mac app the window's own buttons sit on the menu's top edge. */
+.in-app .rail { padding-top: 44px; }
 /* dibs's own icons: drawn heavy, so never under 14px, and the words beside them carry the meaning. */
 .i { flex: none; width: 16px; height: 16px; fill: currentColor; vertical-align: -3px; }
 .i.chev { width: 9px; height: 9px; transition: transform 150ms ease; }
