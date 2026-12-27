@@ -20,7 +20,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { HOME, paths, loadConfig } from './config.mjs';
-import { identity, makeAlive, pstart, sessionFiles } from './proc.mjs';
+import { identity, makeAlive, makeSessionAlive, pstart, sessionFiles } from './proc.mjs';
 import { actor, logChange } from './owner.mjs';
 import { readPeople, several, ownerOf } from './people.mjs';
 import { takeAgent, talkKey } from './files.mjs';
@@ -173,8 +173,9 @@ function names(threads) {
 // and the thread's own pid is the one it had when the thread began.
 function liveness(threads) {
   const files = sessionFiles();
-  const up = makeAlive([...files.map(f => f.pid), ...threads.map(th => th.spid)].filter(Boolean));
-  const live = new Set(files.filter(f => up(f.pid)).map(f => f.sessionId));
+  // One read of the process table for both.
+  const up = makeAlive([...files.map(f => f.pid), ...threads.map(th => th.spid)].filter(Boolean)), open = makeSessionAlive(files);
+  const live = new Set(files.filter(open).map(f => f.sessionId));
   const known = new Set(files.map(f => f.sessionId));
   // A main session's thread marked ended is alive again once its session runs again; a finished subagent stays finished.
   return th => (th.agentId === MAIN && live.has(th.session))
@@ -313,8 +314,7 @@ function target(s, name) {
   const alive = liveness(s.threads);
   const found = s.threads.filter(th => named.get(th.key) === name).sort((a, b) => b.last - a.last);
   const files = sessionFiles().filter(f => f.name === name);
-  const up = makeAlive(files.map(f => f.pid));
-  const running = files.filter(f => up(f.pid)).sort((a, b) => b.updated - a.updated);
+  const running = files.filter(makeSessionAlive(files)).sort((a, b) => b.updated - a.updated);
   // A live thread (a subagent's, or a caller's outside Claude Code) only when no session by that name runs.
   const live = found.find(alive);
   if (live && !running.length) return live;
@@ -322,7 +322,8 @@ function target(s, name) {
   if (f) {
     const key = keyOf(f.sessionId, name, MAIN);
     let th = s.threads.find(x => x.key === key);
-    if (!th) s.threads.push(th = withOwner({ key, who: name, session: f.sessionId, agentId: MAIN, label: '', spid: f.pid, sstart: pstart(f.pid), readAt: 0, last: now() }, f));
+    // One that has ended keeps no start time, since its number may be something else's now: 'ended' matches none.
+    if (!th) s.threads.push(th = withOwner({ key, who: name, session: f.sessionId, agentId: MAIN, label: '', spid: f.pid, sstart: running.length ? pstart(f.pid) : 'ended', readAt: 0, last: now() }, f));
     // The session's thread under the name and process it has now: a session renamed or
     // resumed keeps its thread, which still named the old ones (2026-11-02: "dibs tell
     // alex-a4" answered "queued for alex-8e, but its session has ended").
@@ -335,7 +336,7 @@ function target(s, name) {
 
 const nobody = (s, name) => {
   const known = [...new Set(names(s.threads).values())];
-  const running = sessionFiles().filter(f => f.name && makeAlive([f.pid])(f.pid)).map(f => f.name);
+  const files = sessionFiles(), running = files.filter(f => f.name).filter(makeSessionAlive(files)).map(f => f.name);
   return `no agent called ${name}. ${known.length ? `Threads: ${known.join(', ')}. ` : ''}${running.length ? `Running sessions: ${[...new Set(running)].join(', ')}. ` : ''}See them: dibs threads`;
 };
 

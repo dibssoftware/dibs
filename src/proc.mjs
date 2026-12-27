@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { starts, parent, AGENTS } from './platform.mjs';
+import { starts, startMs, parent, AGENTS } from './platform.mjs';
 import { sleep, callerPid } from './util.mjs';
 
 const SESSIONS = process.env.DIBS_SESSIONS || path.join(os.homedir(), '.claude', 'sessions');
@@ -32,6 +32,17 @@ export function makeAlive(pids) {
   if (known.size > KNOWN_MAX) for (const [p, k] of known) if (t - k.at >= STARTS_FOR) known.delete(p);
   const startOf = pid => (st.has(pid) ? st.get(pid) : known.get(pid)?.start);
   return (pid, started) => !!pid && startOf(pid) != null && (!started || startOf(pid) === started);
+}
+
+// Whether the process a session's file names (sessionFiles) is still that session. Its number alone doesn't
+// say: a session that died leaves its file behind, and the number goes to something else, on Windows within
+// seconds (2026-12-27: dibs tell --wait sat out its minute for a session that was gone). What started well
+// after the session did isn't it; the slack is for a clock that was set meanwhile. Only for who gets a
+// message: where being wrong deletes something, the number alone still counts as alive.
+const LATER = 60e3;
+export function makeSessionAlive(files) {
+  const up = makeAlive(files.map(f => f.pid));
+  return f => up(f.pid) && !(f.started && startMs(known.get(f.pid)?.start) > f.started + LATER);
 }
 
 // The agent session that owns this call (Claude Code, Codex, Cursor...), found

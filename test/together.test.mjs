@@ -36,6 +36,8 @@ const told = (w, session) => hook(w, bash(session))?.hookSpecificOutput?.additio
 
 // A pid that was alive a moment ago and isn't now.
 const deadPid = () => Number(spawnSync(process.execPath, ['-e', 'console.log(process.pid)'], { encoding: 'utf8' }).stdout.trim());
+// When a session that has ended began: its number may be something else's by now, which started later.
+const HOUR_AGO = () => Date.now() - 36e5;
 // A process that lives until the test ends or kills it, to stand for an agent session.
 const session = t => track(t, spawn('sleep', ['120'], { stdio: 'ignore' }));
 
@@ -44,7 +46,7 @@ const overrides = (home, act) => events(home).filter(e => e.kind === 'override' 
 
 test('dibs tell --all reaches every running agent once, signed by the agent that sent it, never the sender or an ended session', t => {
   const w = setup(t, [{ pid: process.pid, sessionId: 'sess-a', name: 'web-app' }, { pid: process.ppid, sessionId: 'sess-b', name: 'api', status: 'busy' },
-    { pid: deadPid(), sessionId: 'sess-c', name: 'old-app' }]);
+    { pid: deadPid(), sessionId: 'sess-c', name: 'old-app', startedAt: HOUR_AGO() }]);
   const r = dibs(w, 'web-app', ['tell', '--all', 'hold off on deploys until 15:00'], as('sess-a'));
   assert.equal(r.code, 0, r.err);
   assert.match(r.out, /^Sent to 1 agent: api\.$/m);
@@ -154,7 +156,8 @@ test('an idle agent running dibs listen hears the question and how to answer it,
 });
 
 test('no answer in time: exit 75, and an answer that comes later reaches the asker like any message', t => {
-  const w = setup(t, [{ pid: process.pid, sessionId: 'sess-a', name: 'web-app' }, { pid: deadPid(), sessionId: 'sess-c', name: 'old-app' }]);
+  // old-app's number belongs to something else now, that started long after it did.
+  const w = setup(t, [{ pid: process.pid, sessionId: 'sess-a', name: 'web-app' }, { pid: session(t).pid, sessionId: 'sess-c', name: 'old-app', startedAt: HOUR_AGO() }]);
   const r = dibs(w, 'lead', ['tell', 'web-app', 'still there?', '--wait', '2s'], as());
   assert.equal(r.code, 75);
   assert.match(r.err, /no answer from web-app in 2s \(exit 75\)\. Your message is still waiting for them/);

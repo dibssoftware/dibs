@@ -11,11 +11,14 @@ const line = x => `${JSON.stringify(x)}\n`;
 const assistant = (content, at) => ({ type: 'assistant', timestamp: new Date(at).toISOString(), cwd: '/work/web-app', gitBranch: 'fix-login',
   message: { role: 'assistant', model: 'claude-opus-5-5', content } });
 
+// When this process began, as Claude Code writes it for a session, resumed ones too (src/proc.mjs makeSessionAlive).
+const STARTED = Math.round(performance.timeOrigin);
+
 function setup(t) {
   const home = tmp(t, 'about');
   const sessions = path.join(home, 'sessions');
   fs.mkdirSync(sessions);
-  fs.writeFileSync(path.join(sessions, `${process.pid}.json`), JSON.stringify({ pid: process.pid, sessionId: 'sess-a', name: 'web-app', startedAt: 1_700_000_000_000 }));
+  fs.writeFileSync(path.join(sessions, `${process.pid}.json`), JSON.stringify({ pid: process.pid, sessionId: 'sess-a', name: 'web-app', startedAt: STARTED }));
   const dir = path.join(home, 'claude-projects', '-work-web-app');
   fs.mkdirSync(path.join(dir, 'sess-a', 'subagents'), { recursive: true });
   // A long tool output first, so the newest lines are only in the transcript's tail.
@@ -42,7 +45,7 @@ test('each thread says what its agent is: the session title, project, branch, mo
   assert.equal(r.code, 0, r.err);
   const main = JSON.parse(r.out).threads.find(th => th.agentId === 'main');
   assert.deepEqual(main.about, {
-    title: 'Safari login button fix', project: 'web-app', branch: 'fix-login', model: 'Opus 5.5', started: 1_700_000_000_000,
+    title: 'Safari login button fix', project: 'web-app', branch: 'fix-login', model: 'Opus 5.5', started: STARTED,
     asked: 'Fix the login page: the button does nothing on Safari.', now: { text: 'Run the login tests', at: 1_700_000_100_000 },
   });
   assert.doesNotMatch(r.out, /abc123/, 'a command line never reaches the screens: it can carry a token');

@@ -31,7 +31,9 @@ const sync = (h, agent, args) => dibs(h, args, { agent });
 // A job that counts as fast as it can, so a stopped one is easy to see.
 function counter(t, h, agent, res, prio = 'low') {
   const file = path.join(h, `count-${agent}`);
-  const p = spawnDibs(t, h, ['-m', 'check how dibs handles this', res, '-p', prio, '--', 'sh', '-c', `i=0; while :; do i=$((i+1)); echo $i > '${file}'; sleep 0.05; done`], { agent });
+  // Once a second on Windows, where nothing is ever paused: 20 programs a second from each took a CI
+  // machine's cores, and one dibs call beside them took 50 s, or on 2026-12-27 more than its 60.
+  const p = spawnDibs(t, h, ['-m', 'check how dibs handles this', res, '-p', prio, '--', 'sh', '-c', `i=0; while :; do i=$((i+1)); echo $i > '${file}'; sleep ${WIN ? 1 : 0.05}; done`], { agent });
   p.count = () => { try { return Number(fs.readFileSync(file, 'utf8')) || 0; } catch { return 0; } };
   p.lease = () => board(h).held.find(l => l.who === agent);
   p.agent = agent;

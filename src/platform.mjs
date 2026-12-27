@@ -71,6 +71,10 @@ export function starts(pids) {
   return out;
 }
 
+// A start time from starts() as a clock time in ms: Windows' count of 100 ns since 1601, or what ps wrote.
+// NaN when it can't be read, which no comparison takes for later.
+export const startMs = start => (start == null ? NaN : WIN ? Number(start) / 1e4 - 11644473600000 : Date.parse(start));
+
 // How long each process has run and the CPU time it has used, in ms, from one ps.
 // Empty on Windows. ps writes both as [[dd-]hh:]mm:ss, CPU time with hundredths.
 export function duration(text) {

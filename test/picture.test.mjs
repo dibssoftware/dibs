@@ -27,7 +27,7 @@ function world(t, sessions) {
   let pid = process.pid;
   // One file per session, each under a live pid: this process and its parent.
   for (const [name, id] of Object.entries(sessions)) {
-    fs.writeFileSync(path.join(dir, `${pid}.json`), JSON.stringify({ pid, sessionId: id, name, startedAt: Date.now() - 60 * MIN, status: 'busy' }));
+    fs.writeFileSync(path.join(dir, `${pid}.json`), JSON.stringify({ pid, sessionId: id, name, startedAt: Math.round(performance.timeOrigin), status: 'busy' }));
     pid = process.ppid;
   }
   const projects = path.join(home, 'claude-projects', '-work-poker');
