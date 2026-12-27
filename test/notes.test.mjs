@@ -105,6 +105,18 @@ test('what others wrote inside the note is kept, right below it, by an upgrade a
   assert.ok(read(p.claude).includes(mine));
 });
 
+test('a note whose markers somebody took out is marked again where it is, not added a second time', t => {
+  const p = place(t, { claude: '# my rules\n\n## dibs\nThis machine runs dibs, the CLI that coding agents use. Read /old/place/dibs.md before running builds. Docs: https://dibs.cc\n## Copy\nshort\n' });
+  for (let i = 0; i < 2; i++) {
+    assert.equal(p.init().code, 0);
+    assert.match(read(p.claude), /^# my rules\n\n<!-- dibs:start -->\n## dibs\nThis machine runs dibs, [^\n]*\n<!-- dibs:end -->\n## Copy\nshort\n$/);
+    assert.doesNotMatch(read(p.claude), /old\/place/);
+  }
+  const own = place(t, { claude: '## dibs\nAsk me before using dibs.\n' });
+  assert.equal(own.init().code, 0);
+  assert.ok(read(own.claude).startsWith('## dibs\nAsk me before using dibs.\n\n<!-- dibs:start -->'), "the person's own section about dibs stays theirs");
+});
+
 test('a CRLF file keeps its line endings, inside the note too', t => {
   const p = place(t, { claude: '# mine\r\nkeep this\r\n' });
   assert.equal(p.init().code, 0);

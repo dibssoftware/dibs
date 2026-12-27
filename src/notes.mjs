@@ -77,6 +77,8 @@ function writeAtomic(file, text) {
 // owner's rules on their MacBook). They go right below the note, as they were.
 const theirs = old => old.replace(/<!-- dibs:(start|end) -->(\r?\n)?/g, '').replace(/^\s*## dibs[^\n]*\n/, '').match(/(?:^|\n)(#{1,6} [\s\S]*?)\s*$/)?.[1] || '';
 
+const BARE_RE = /(^|\n)## dibs\r?\nThis machine runs dibs, [^\r\n]*dibs\.md[^\r\n]*/;
+
 // text with the block in it: replaced where the markers are, else added at the end.
 // Line endings follow the file's own.
 export function withBlock(text, b) {
@@ -84,6 +86,8 @@ export function withBlock(text, b) {
   const mine = b.replace(/\n/g, nl);
   if (BLOCK_RE.test(text)) return text.replace(BLOCK_RE, (m, end) => { const kept = theirs(m); return mine + (end || '') + (kept && `${end ? '' : nl}${nl}${kept}${nl}`); });
   if (!text) return mine + nl;
+  // dibs's own words with the markers gone (somebody tidied the file): marked again where they are, not said twice.
+  if (BARE_RE.test(text)) return text.replace(BARE_RE, (m, before) => before + mine);
   const gap = text.endsWith(nl + nl) ? '' : text.endsWith(nl) ? nl : nl + nl;
   return text + gap + mine + nl;
 }
