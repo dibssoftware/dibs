@@ -20,6 +20,8 @@ enum MacInfo {
         var limits: String?
         var hold: String?
         var alerts: [DibsAlert]
+        // It sent the person's list (Trouble), so nothing here works out problems of its own.
+        var told: Bool
         var caps: [Cap]
 
         enum CodingKeys: String, CodingKey { case name, machine, limits, hold, alerts, trouble, caps }
@@ -31,6 +33,7 @@ enum MacInfo {
             limits = (c.lenient(.limits) as String?).flatMap { $0.isEmpty ? nil : $0 }
             hold = (c.lenient(.hold) as String?).flatMap { $0.isEmpty ? nil : $0 }
             alerts = c.problems(.trouble, alerts: .alerts)
+            told = c.contains(.trouble)
             caps = (c.lenient(.caps) as [Lenient<Cap>]?)?.compactMap(\.value) ?? []
         }
     }
@@ -80,19 +83,15 @@ enum MacInfo {
     static func gauges(_ m: Reading, limits: String?, maxLoad: Double?) -> [Gauge] {
         var out: [Gauge] = []
         if let f = m.memFree {
-            out.append(Gauge(name: "Memory", value: "\(Int(f.rounded()))% free", note: "New jobs wait under \(Int(memFloor))%", fill: min(1, max(0, 1 - f / 100)), bad: f < memFloor))
+            out.append(Gauge(name: "Memory", value: "\(Int(f.rounded()))% free", note: f < memFloor ? "New jobs wait until \(Int(memFloor))% is free" : nil, fill: min(1, max(0, 1 - f / 100)), bad: f < memFloor))
         }
         if let d = m.diskFree {
             let floor = diskFloor(limits)
-            out.append(Gauge(name: "Disk", value: "\(Format.gb(d)) free", note: "Nothing new starts under \(Format.gb(floor))", fill: min(1, floor / max(1, d)), bad: d < floor))
+            out.append(Gauge(name: "Disk", value: "\(Format.gb(d)) free", note: d < floor ? "New jobs wait until \(Format.gb(floor)) is free" : nil, fill: min(1, floor / max(1, d)), bad: d < floor))
         }
-        if let s = m.swapUsed {
-            out.append(Gauge(name: "Swap", value: s < 1_048_576 ? "None" : "\(Format.gb(s)) used", note: nil, fill: min(1, s / swapCeiling), bad: s > swapCeiling))
-        }
-        if let l = m.load {
-            let cores = m.cores.map { " on \($0) cores" } ?? ""
-            let limit = maxLoad ?? m.cores.map(Double.init) ?? 1
-            out.append(Gauge(name: "Load", value: String(format: "%.1f", l) + cores, note: maxLoad.map { "Normal work waits past \($0.formatted())" }, fill: min(1, l / max(1, limit)), bad: maxLoad.map { l > $0 } ?? false))
+        if let l = m.load, let limit = m.cores.map(Double.init) ?? maxLoad {
+            let full = l / max(1, limit)
+            out.append(Gauge(name: "Processor", value: full > 1 ? "Overloaded" : full > 0.7 ? "Busy" : "Has room", note: nil, fill: min(1, full), bad: full > 1))
         }
         return out
     }

@@ -10,10 +10,12 @@ struct MacHealth: View {
 
     var body: some View {
         if let board {
-            let problems = MacInfo.problems(board.machine, limits: board.limits, maxLoad: maxLoad)
+            // A Mac that sends the person's list has said what's wrong already, above this.
+            let problems = board.told ? [] : MacInfo.problems(board.machine, limits: board.limits, maxLoad: maxLoad)
+            let fine = problems.isEmpty && MacInfo.openAlerts(board.alerts).allSatisfy { $0.level != "urgent" }
             MacCard {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(problems.isEmpty ? "Running fine" : "Needs a look")
+                    Text(fine ? "Running fine" : problems.isEmpty ? "Room on this Mac" : "Needs a look")
                         .font(Typeface.title.weight(.semibold))
                         .foregroundStyle(problems.isEmpty ? Palette.ink : Palette.accent)
                     ForEach(problems, id: \.self) { Text($0).font(Typeface.callout).foregroundStyle(Palette.ink) }
@@ -82,7 +84,7 @@ struct MacAlerts: View {
         let open = MacInfo.openAlerts(alerts).filter { !dismissed.contains($0.id) }
         let past = MacInfo.pastAlerts(alerts)
         if !open.isEmpty || !past.isEmpty {
-            MacHeader(title: open.isEmpty ? "Alerts" : "Alerts (\(open.count))")
+            MacHeader(title: "Problems")
             ForEach(open) { a in MacAlertCard(a: a) { await dismiss(a) } }
             if !past.isEmpty {
                 MacCard {
@@ -125,17 +127,26 @@ private struct MacAlertCard: View {
         MacCard {
             VStack(alignment: .leading, spacing: 6) {
                 HeadLine {
-                    Text(a.title).font(Typeface.headline).foregroundStyle(Palette.ink)
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Circle().fill(a.level == "urgent" ? Palette.accent : a.level == "warn" ? Palette.yellow : Palette.ink3)
+                            .frame(width: 8, height: 8)
+                            .accessibilityLabel(a.level == "urgent" ? "Urgent" : "")
+                        Text(a.title).font(Typeface.headline).foregroundStyle(Palette.ink)
+                    }
                 } trail: {
-                    Text(Format.stamp(a.sinceDate)).font(Typeface.footnote).foregroundStyle(Palette.ink3)
+                    // A line that's waiting says how long itself.
+                    if a.ids == nil || a.cause != "wait" { Text(Format.stamp(a.sinceDate)).font(Typeface.footnote).foregroundStyle(Palette.ink3) }
                 }
                 if let why = a.why { Text(why).font(Typeface.callout).foregroundStyle(Palette.ink2) }
                 Text(a.fix).font(Typeface.callout).foregroundStyle(Palette.ink)
+                // The jobs it holds back.
+                if let detail = a.detail { Text(detail).font(Typeface.callout).foregroundStyle(Palette.ink2) }
             }
             .fixedSize(horizontal: false, vertical: true)
             .accessibilityElement(children: .combine)
             AlertFixButton(alert: a)
-            if store.level.canAct {
+            // Failed jobs stand for no alert of their own to hide.
+            if store.level.canAct, a.ids?.isEmpty != true {
                 Button {
                     busy = true
                     Task {
@@ -150,11 +161,6 @@ private struct MacAlertCard: View {
                 .disabled(busy)
                 .accessibilityHint("Hides it until it happens again")
             }
-        }
-        .overlay(alignment: .leading) {
-            Capsule().fill(a.level == "urgent" ? Palette.accent : a.level == "warn" ? Palette.yellow : Palette.ink3)
-                .frame(width: 4).padding(.vertical, 14)
-                .accessibilityHidden(true)
         }
     }
 }

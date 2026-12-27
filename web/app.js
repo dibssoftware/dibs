@@ -1305,7 +1305,7 @@
     };
     $('alerts').replaceChildren(...mine.flatMap(x => {
       const n = x.jobs?.length;
-      if (x.is === 'failed') return jobs(x, `Failed jobs for ${plural(n, 'agent')} to fix`);
+      if (x.is === 'failed') return jobs(x, `${plural(n, 'agent')} ${n === 1 ? 'has' : 'have'} failed jobs to fix`);
       const card = el('article', 'need card'), head = el('div', 'need-head'), title = el('h3', 'need-title');
       title.append(el('span', `dot ${ALERT_DOT[x.level] || 'idle'}`), ' ', el('b', null, x.title));
       head.append(title);

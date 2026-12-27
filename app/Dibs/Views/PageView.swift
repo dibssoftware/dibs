@@ -18,6 +18,7 @@ final class Page: NSObject {
     @ObservationIgnored var newCode: () async -> String? = { nil }
     @ObservationIgnored var start: () async -> Bool = { false }
     @ObservationIgnored private var started = false
+    @ObservationIgnored private var wanted: Store.Section?
     @ObservationIgnored private var signedAt = Date.distantPast
     @ObservationIgnored private var saved: URL?
 
@@ -39,8 +40,10 @@ final class Page: NSObject {
         web.load(URLRequest(url: Self.address))
     }
 
-    // One of the page's screens, by the name it has in the page's address.
+    // One of the page's screens, by the name it has in the page's address. Asked for while the page is
+    // still coming, as when a notification opens the window, it waits for it.
     func go(_ section: Store.Section) {
+        guard state == .shown else { return wanted = section }
         web.evaluateJavaScript("location.hash = '\(section.rawValue)'")
     }
 
@@ -83,7 +86,15 @@ private final class Ear: NSObject, WKScriptMessageHandler {
 }
 
 extension Page: WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
-    func webView(_ web: WKWebView, didFinish navigation: WKNavigation!) { state = .shown }
+    func webView(_ web: WKWebView, didFinish navigation: WKNavigation!) {
+        state = .shown
+        Task {
+            // Signed out, it's about to load again with a code, which takes the place in the address.
+            guard let section = wanted, (try? await web.evaluateJavaScript("document.getElementById('signin').hidden")) as? Bool == true else { return }
+            wanted = nil
+            go(section)
+        }
+    }
     func webView(_ web: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { Task { await down(error) } }
     func webViewWebContentProcessDidTerminate(_ web: WKWebView) { load() }
 

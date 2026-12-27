@@ -101,8 +101,8 @@ struct MacParts: View {
     var body: some View {
         switch section {
         case .status:
-            MacHealth(board: info.board, maxLoad: info.machines?.maxLoad, pace: info.settings?.pace?.pace ?? info.machines?.pace)
             MacAlerts(alerts: info.board?.alerts ?? store.board?.alerts ?? []) { await info.readBoard(store) }
+            MacHealth(board: info.board, maxLoad: info.machines?.maxLoad, pace: info.settings?.pace?.pace ?? info.machines?.pace)
         case .hold: MacHold()
         case .settings: MacSettings(settings: info.settings, caps: info.board?.caps ?? []) { await info.readSettings(store) }
         case .machines: MacGroup(machines: info.machines)

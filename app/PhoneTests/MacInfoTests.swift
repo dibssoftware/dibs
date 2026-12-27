@@ -20,7 +20,10 @@ struct MacInfoTests {
         #expect(said.count == 4)
         #expect(said[0].hasPrefix("The disk is almost full: 3.0 GB left"))
         #expect(said[1] == "Memory is low: 9% free. New jobs wait until more frees up.")
-        #expect(MacInfo.gauges(bad, limits: nil, maxLoad: 12).allSatisfy { $0.bad })
+        let gauges = MacInfo.gauges(bad, limits: nil, maxLoad: 12)
+        #expect(gauges.map(\.name) == ["Memory", "Disk", "Processor"] && gauges.allSatisfy(\.bad))
+        #expect(gauges[2].value == "Overloaded" && gauges[1].note == "New jobs wait until 5.0 GB is free")
+        #expect(MacInfo.gauges(fine, limits: nil, maxLoad: 12).allSatisfy { $0.note == nil }, "a number that's fine needs no explaining")
     }
 
     @Test func theDiskFloorComesFromTheLimitsLineWhenItNamesOne() {
@@ -72,7 +75,7 @@ struct MacInfoTests {
         #expect(b.alerts[0].kind == .disk && b.alerts[1].kind == .idle)
         #expect(JS.object(b.alerts[0].dismissal).text == #"{"id":"disk","ids":["disk","wait:#4"]}"#)
         #expect(AlertFix.action(b.alerts[1].run)?.job == 7)
-        #expect(MacInfo.openAlerts(b.alerts).count == 2)
+        #expect(MacInfo.openAlerts(b.alerts).count == 2 && b.told)
     }
 
     @Test func aHoldUntilLiftedNeedsAReasonAndATimedOneDoesNot() {

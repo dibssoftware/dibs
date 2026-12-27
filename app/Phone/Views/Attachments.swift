@@ -298,7 +298,6 @@ private struct ReportCard: View {
         .padding(12)
         .frame(width: 260, alignment: .leading)
         .card(radius: 14)
-        .overlay(alignment: .leading) { Capsule().fill(Palette.ink).frame(width: 3).padding(.vertical, 12).accessibilityHidden(true) }
         .accessibilityElement(children: .combine)
         .accessibilityHint("Opens the report")
         .task(id: attachment.id) {

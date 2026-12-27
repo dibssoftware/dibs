@@ -21,7 +21,8 @@ struct RootView: View {
         // Under 760 points the page takes its phone layout, whose menu would sit under the window's buttons.
         .frame(minWidth: 780, minHeight: 520)
         .tint(Palette.accent)
-        .task(id: store.located) { if store.located { store.page.load() } }
+        // Once: a window opened again shows the page as it was left.
+        .task(id: store.located) { if store.located, store.page.state != .shown { store.page.load() } }
         .onChange(of: phase) { _, phase in if phase == .active { store.poke() } }
         .alert("dibs couldn't do that", isPresented: Binding(get: { store.actionError != nil }, set: { if !$0 { store.actionError = nil } })) {
             Button("OK") { store.actionError = nil }

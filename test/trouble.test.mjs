@@ -53,7 +53,7 @@ test("failed jobs come last, one row an agent, and a pile of them isn't a pile o
   const ended = [1, 2, 3].map(i => ({ kind: 'failed', at: T - i * 10 * MIN, id: i, who: i === 3 ? 'ios' : 'api', cmd: `c${i}`, key: `k${i}`, code: 1, prio: 'high', purpose: `try ${i}`, res: ['test'] }));
   const list = seen({ leases: [lease(9)], queue: [waiter(2)] }, { st: { ...blank(), ended } });
   assert.deepEqual(list.map(x => x.is), ['wait', 'failed']);
-  assert.equal(list[1].title, 'Failed jobs of 2 agents');
+  assert.equal(list[1].title, '2 agents have failed jobs');
   assert.deepEqual(list[1].jobs.map(j => [j.who, j.what, j.n]), [['api', 'try 1', 2], ['ios', 'try 3', 1]]);
 });
 

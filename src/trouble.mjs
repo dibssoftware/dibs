@@ -90,7 +90,7 @@ export function trouble(alerts = [], t = now()) {
   // Failed ones by agent, its latest first: a day of work can hold a hundred (2026-12-27: 193).
   const by = new Map();
   for (const a of failed.sort((x, y) => (y.last ?? y.since) - (x.last ?? x.since))) by.set(a.who, by.has(a.who) ? { ...by.get(a.who), n: by.get(a.who).n + 1 } : { ...row(a), at: a.last ?? a.since, n: 1 });
-  if (by.size) out.push({ id: 'failed', is: 'failed', level: 'note', title: `Failed jobs of ${plural(by.size, 'agent')}`, line: by.size === 1 ? "They're its own to fix." : "They're theirs to fix.",
+  if (by.size) out.push({ id: 'failed', is: 'failed', level: 'note', title: `${plural(by.size, 'agent')} ${by.size === 1 ? 'has' : 'have'} failed jobs`, line: 'Theirs to fix. Nothing for you to do.',
     since: Math.min(...failed.map(a => a.since)), who: null, job: null, jobs: [...by.values()], ids: [] });
   return out;
 }

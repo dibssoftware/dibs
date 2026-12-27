@@ -30,16 +30,12 @@ struct UrgentAlertCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HeadLine {
-                Label("Alert", image: .warning)
-                    .font(Typeface.label).tracking(0.4).textCase(.uppercase)
-                    .foregroundStyle(Palette.accent)
-                    .labelStyle(TightLabel())
+                Text(alert.title).font(Typeface.headline).foregroundStyle(Palette.ink)
+                    .fixedSize(horizontal: false, vertical: true)
             } trail: {
                 Text(alert.sinceDate, format: .relative(presentation: .named))
                     .font(Typeface.footnote).foregroundStyle(Palette.ink3)
             }
-            Text(alert.title).font(Typeface.headline).foregroundStyle(Palette.ink)
-                .fixedSize(horizontal: false, vertical: true)
             if let why = alert.why ?? alert.detail {
                 Text(why).font(Typeface.callout).foregroundStyle(Palette.ink2)
                     .fixedSize(horizontal: false, vertical: true)
@@ -48,17 +44,11 @@ struct UrgentAlertCard: View {
                 .font(Typeface.callout).foregroundStyle(Palette.ink)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
-                .padding(10)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Palette.sunken, in: .rect(cornerRadius: 10, style: .continuous))
             buttons
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .card()
-        .overlay(alignment: .leading) {
-            Capsule().fill(Palette.accent).frame(width: 3).padding(.vertical, 16).accessibilityHidden(true)
-        }
         .sheet(item: $job) { j in JobSheet(id: j.id) }
     }
 
