@@ -43,7 +43,8 @@ MIN_NODE=20
 
 VERSION="${DIBS_VERSION:-$DEFAULT_VERSION}"
 BASE="${DIBS_BASE:-$DEFAULT_BASE}"
-REPO="${DIBS_REPO:-}"
+# In a job another computer sent here, DIBS_REPO is dibs's own word for the sender's project (src/worker.mjs).
+[ -n "${DIBS_REMOTE_JOB:-}" ] && REPO= || REPO="${DIBS_REPO:-}"
 PREFIX="${DIBS_PREFIX:-$HOME/.dibs-cli}"
 BIN_DIR="${DIBS_BIN_DIR:-$HOME/.local/bin}"
 LINK="$BIN_DIR/dibs"

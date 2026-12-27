@@ -63,6 +63,14 @@ test('install.sh from a release host checks the .sha256 beside the tarball and i
   assert.equal(fs.readlinkSync(path.join(r.home, 'bin', 'dibs')), path.join(r.home, '.dibs-cli', 'bin', 'dibs.mjs'));
 });
 
+test('install.sh in a job another computer sent installs the release, not from the project the job came from', async t => {
+  const dir = tmp(t, 'install');
+  tarball(dir);
+  const r = await install(dir, { DIBS_BASE: await host(t, dir), DIBS_REMOTE_JOB: 'x-1', DIBS_REPO: '/gone/project' });
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /checksum ok/);
+});
+
 test('install.sh: a tarball that doesn\'t match its sum installs nothing', async t => {
   const dir = tmp(t, 'install');
   const { file } = tarball(dir);
