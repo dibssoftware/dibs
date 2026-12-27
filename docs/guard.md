@@ -16,6 +16,26 @@ It leaves alone `dibs` calls themselves, and commands after a `dibs hold` on the
 dibs guard check "cd app && npm test"   # what it would do with a command, without a session
 ```
 
+## Ending processes
+
+`pkill`, `killall` and `kill $(pgrep ...)` end whatever matches, and on a machine full of agents that's often somebody else's work. On 2026-12-26 an agent ran `pkill -f "cat$" -u $USER -n` to stop its own stuck command. On macOS every word after the pattern is another pattern, so it ended every process with the person's name in its command line: five agents and a three-hour test run.
+
+So the hook looks at what a command like that would really end, and turns it away when the session didn't start all of it. The refusal says how many processes, whose they are, and which are the session's own:
+
+```
+dibs guard: this pkill would end 294 processes, and your session started only 2 of them. The others: 14 agents ("api", "web", "docs" and 11 more); ... Nothing was ended.
+On macOS every word after the pattern is another pattern, so "-u", "sam", "-n" each matched on their own. Options go before the pattern.
+Yours: node (4123), sh (4188). End the one you meant by its number: kill <number>.
+```
+
+- **It asks, and never ends anything.** `pgrep` takes the same words as `pkill` and only lists. For `ps ax | grep server | awk '{print $1}' | xargs kill` it reads the process list and applies the same `grep` and `awk` to it. Ports work the same way (`lsof -ti:3000 | xargs kill`, `npx kill-port 3000`).
+- **A command that only ends the session's own goes through:** anything under its own process, its jobs in dibs, and servers it left running whose environment still names it (macOS shows that for Node and Python, not for `sh`).
+- **`kill 4123` always goes through.** So does `kill $!`, `kill $(cat server.pid)` and `pkill -P $$`.
+- **What it can't follow is turned away** when the list comes from the running processes: a `$NAME` set nowhere, `ps ... | sed ... | xargs kill`. Looking first costs an agent one call.
+- **A job from another computer** is checked on the computer it runs on, before it gets in line (exit 78, nothing ran).
+
+It takes 50 to 200 ms, only for commands that look processes up, and nothing on any other. If `pgrep` or `ps` can't run, the command goes through, like after any other error in the hook. `DIBS_GUARD=off` doesn't skip it, since `kill <number>` always works; `"guard": { "kills": false }` in `~/.dibs/config.json` turns it off. Not on Windows. A `pkill` inside a script file or a program isn't seen.
+
 ## Leased files
 
 The hook also runs before Edit, Write, MultiEdit and NotebookEdit, and before Bash commands that obviously write a file. A write to a path another agent holds a `files:` lease on is denied, with who holds it, why and until when. See [files.md](files.md).

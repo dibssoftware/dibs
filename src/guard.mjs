@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tmpGuard, fileGuard, resList, sharedNudge } from './files.mjs';
+import { KILL_HINT } from './util.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const HOOK_BIN = path.join(ROOT, 'bin', 'dibs-guard.mjs');
@@ -199,7 +200,7 @@ export function split(src) {
         if (j >= src.length) return null;
         if (src[j] === '\\') w.text += src[++j];
         else if (src[j] === '`' || (src[j] === '$' && src[j + 1] === '(')) {
-          const k = src[j] === '`' ? src.indexOf('`', j + 1) : close(src, j + 1);
+          const k = src[j] === '`' ? src.indexOf('`', j + 1) : closing(src, j + 1);
           if (k < 0) return null;
           w.opaque = true; w.text += src.slice(j, k + 1); j = k;
         }
@@ -208,7 +209,7 @@ export function split(src) {
       i = j;
     }
     else if (c === '`' || (c === '$' && d === '(') || ((c === '<' || c === '>') && d === '(')) {
-      const k = c === '`' ? src.indexOf('`', i + 1) : close(src, i + 1);
+      const k = c === '`' ? src.indexOf('`', i + 1) : closing(src, i + 1);
       if (k < 0) return null;
       word(i).opaque = true; w.text += src.slice(i, k + 1); i = k;
     }
@@ -241,7 +242,7 @@ export function split(src) {
 }
 
 // Index of the ")" closing the "(" at i, or -1.
-function close(src, i) {
+export function closing(src, i) {
   for (let depth = 0; i < src.length; i++) {
     const c = src[i];
     if (c === '\\') i++;
@@ -608,6 +609,10 @@ export async function decide(input) {
   try { if (newThread(input)) (await import('./starter.mjs')).noteThread(input.session_id); } catch (e) { logError(e, input); }
   const cmd = input?.tool_name === 'Bash' ? input.tool_input?.command || '' : '';
   const denied = () => out?.hookSpecificOutput?.permissionDecision === 'deny';
+  // A pkill, a killall or a kill with a looked-up list that would end processes this session didn't start.
+  try {
+    if (cmd && KILL_HINT.test(cmd) && !denied() && gcfg().kills !== false) out = (await import('./kills.mjs')).gate(input) || out;
+  } catch (e) { logError(e, input); }
   // A merge into main, or a push to it, with no approving review, where the project asks for one, is turned away
   // before it runs. A call already turned away stays as it is.
   try {
@@ -804,7 +809,9 @@ export async function guard(args) {
     if (verb === 'serve') return import('./guardd.mjs').then(m => m.serveGuard());
     if (verb === 'check') {
       const plan = check(args.slice(1).join(' '), { rules: rulesFrom(guardConfig()) });
-      return reply(plan ? `${plan.hits.map(h => h.res).join(' + ')}: ${plan.command}` : 'leave alone');
+      const cmd = args.slice(1).join(' ');
+      const why = !plan && KILL_HINT.test(cmd) ? (await import('./kills.mjs')).refusal(cmd, { sid: process.env.CLAUDE_CODE_SESSION_ID }) : null;
+      return reply(plan ? `${plan.hits.map(h => h.res).join(' + ')}: ${plan.command}` : why || 'leave alone');
     }
     if (!['install', 'remove', 'status'].includes(verb)) return reply(USAGE, 2);
     const v = await import('./vendors.mjs');

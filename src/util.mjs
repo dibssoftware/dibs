@@ -215,3 +215,6 @@ export const lockHeld = e => e.code === 'EEXIST' || (process.platform === 'win32
 // Giving a mkdir lock back. Windows won't delete a file another process has open,
 // as a waiter reading the lock's pid does, so it's tried a few more times.
 export const unlock = dir => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 10 });
+
+// A command that may end processes: what it would really match is looked at first (src/kills.mjs, loaded only for these).
+export const KILL_HINT = /\bp?kill(all)?\b/;

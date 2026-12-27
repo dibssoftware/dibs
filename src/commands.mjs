@@ -13,7 +13,7 @@ import { acquire, markIdle, tableFirst, idleFor, describeLease, commandKey, hold
 import { rank, rankParts, byRank, forecast, verdict, remaining, used, sum, lent, pausedFor, overLoad, loadWhy, loadAhead, holdingOf, swapping, swapWhy, diskSqueeze, keptFree, BACKGROUND, roomFor, halted, haltUntil, haltBy, fairShare } from './schedule.mjs';
 import { noticeHandler, YIELD_GRACE } from './preempt.mjs';
 import { checkout, checkin, jobSize, shutNamed } from './simpool.mjs';
-import { bytes, dur, gb, clock, die, say, now, ms, sleep, SIGNALS, signalExit, noSpace, inClaudeCode, OFF_LIMITS } from './util.mjs';
+import { bytes, dur, gb, clock, die, say, now, ms, sleep, SIGNALS, signalExit, noSpace, inClaudeCode, OFF_LIMITS, KILL_HINT } from './util.mjs';
 import { jsonLines } from './durable.mjs';
 import { boardOf, boardLines, handedOut, elsewhere, elsewhereLines, elsewherePlain, waitReason, limitsLine } from './board.mjs';
 import { plainBoard, lineParts, headline, startPhrase, whyLines, askFirst, named, andList, minutes, lower, usingText, nextText, ends, freeText, machineHold } from './plain.mjs';
@@ -111,6 +111,11 @@ export async function run(o, cfg) {
     const line = o.cmd.length === 1 && /[\s;&|<>$]/.test(o.cmd[0]);
     die(`couldn't start ${o.cmd[0]}: it isn't on your PATH. Nothing ran (exit 127).`
       + `${line ? ` To run a shell line, use: dibs run ${shellRes(o.res.map(r => short(r)))} -m ${quoted([o.purpose || '...'])} -- sh -c ${quoted(o.cmd)}` : ''}`, 127);
+  }
+  // A job from another computer passed no hook here, and nothing running here is its own (src/kills.mjs).
+  if (process.env.DIBS_REMOTE_JOB && !o.lease && KILL_HINT.test(o.cmd.join(' ')) && cfg.guard?.kills !== false && cfg.guard !== false) {
+    const why = await import('./kills.mjs').then(k => k.refusal(quoted(o.cmd), { own: false })).catch(() => null);
+    if (why) die(why, 78);
   }
   // Inside a dibs run that already has these resources (a script that wraps
   // its own steps in dibs), go straight ahead instead of queueing behind yourself.
