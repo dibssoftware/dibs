@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
+<svg version="1.1" xmlns="http://www.w3.org/2000/svg" width="3300" height="2200">
+<g id="Notes"><rect height="2200" id="artboard" style="fill:white;opacity:1" width="3300" x="0" y="0"/><text id="template-version" style="stroke:none;fill:black;font-family:sans-serif;font-size:13;text-anchor:end;" transform="matrix(1 0 0 1 3036 1933)">Template v.3.0</text></g>
+<g id="Guides">
+<line id="Baseline-S" style="fill:none;stroke:#27AAE1;opacity:1;stroke-width:0.5;" x1="263" x2="3036" y1="696" y2="696"/>
+<line id="Capline-S" style="fill:none;stroke:#27AAE1;opacity:1;stroke-width:0.5;" x1="263" x2="3036" y1="625.54" y2="625.54"/>
+<line id="left-margin-Regular-S" style="fill:none;stroke:#00AEEF;stroke-width:0.5;opacity:1.0;" x1="600" x2="600" y1="601.24" y2="720.3"/>
+<line id="right-margin-Regular-S" style="fill:none;stroke:#00AEEF;stroke-width:0.5;opacity:1.0;" x1="681.56" x2="681.56" y1="601.24" y2="720.3"/>
+<line id="Baseline-M" style="fill:none;stroke:#27AAE1;opacity:1;stroke-width:0.5;" x1="263" x2="3036" y1="1126" y2="1126"/>
+<line id="Capline-M" style="fill:none;stroke:#27AAE1;opacity:1;stroke-width:0.5;" x1="263" x2="3036" y1="1055.54" y2="1055.54"/>
+<line id="left-margin-Regular-M" style="fill:none;stroke:#00AEEF;stroke-width:0.5;opacity:1.0;" x1="600" x2="600" y1="1031.24" y2="1150.3"/>
+<line id="right-margin-Regular-M" style="fill:none;stroke:#00AEEF;stroke-width:0.5;opacity:1.0;" x1="698.73" x2="698.73" y1="1031.24" y2="1150.3"/>
+<line id="Baseline-L" style="fill:none;stroke:#27AAE1;opacity:1;stroke-width:0.5;" x1="263" x2="3036" y1="1556" y2="1556"/>
+<line id="Capline-L" style="fill:none;stroke:#27AAE1;opacity:1;stroke-width:0.5;" x1="263" x2="3036" y1="1485.54" y2="1485.54"/>
+<line id="left-margin-Regular-L" style="fill:none;stroke:#00AEEF;stroke-width:0.5;opacity:1.0;" x1="600" x2="600" y1="1461.24" y2="1580.3"/>
+<line id="right-margin-Regular-L" style="fill:none;stroke:#00AEEF;stroke-width:0.5;opacity:1.0;" x1="721.36" x2="721.36" y1="1461.24" y2="1580.3"/>
+</g>
+<g id="Symbols">
+<g id="Regular-S"><path class="monochrome-0 multicolor-0:tintColor hierarchical-0:primary" d="M665.48 696.22C647.05 697.22 634.51 697.22 616.08 696.22C611.4 695.96 608.35 693.48 608.1 688.91C607.9 685.28 607.99 682.81 608.46 679.2C609.68 669.69 615.28 664.1 624.79 663.43C636.71 662.6 644.85 662.6 656.77 663.43C666.28 664.1 671.88 669.69 673.1 679.2C673.57 682.81 673.66 685.28 673.46 688.91C673.21 693.48 670.16 695.96 665.48 696.22ZM644.5 657.03C641.72 657.22 639.83 657.22 637.06 657.03C629.49 656.5 624.88 652.09 624.46 644.56C624.3 641.67 624.38 639.7 624.75 636.83C625.71 629.38 629.94 624.87 637.35 624.35C639.91 624.17 641.65 624.17 644.21 624.35C651.62 624.87 655.85 629.38 656.81 636.83C657.18 639.7 657.25 641.67 657.1 644.56C656.68 652.09 652.07 656.5 644.5 657.03Z"/></g>
+<g id="Regular-M"><path class="monochrome-0 multicolor-0:tintColor hierarchical-0:primary" d="M680.53 1135.5C657.28 1136.77 641.45 1136.77 618.2 1135.5C612.29 1135.18 608.44 1132.05 608.13 1126.28C607.87 1121.7 607.99 1118.58 608.58 1114.03C610.12 1102.03 617.18 1094.97 629.18 1094.13C644.23 1093.07 654.5 1093.07 669.55 1094.13C681.55 1094.97 688.61 1102.03 690.15 1114.03C690.74 1118.58 690.85 1121.7 690.6 1126.28C690.29 1132.05 686.44 1135.18 680.53 1135.5ZM654.05 1086.05C650.56 1086.29 648.17 1086.29 644.67 1086.05C635.12 1085.38 629.3 1079.81 628.77 1070.31C628.57 1066.67 628.67 1064.18 629.13 1060.56C630.34 1051.16 635.69 1045.47 645.03 1044.81C648.26 1044.59 650.47 1044.59 653.7 1044.81C663.04 1045.47 668.39 1051.16 669.6 1060.56C670.06 1064.18 670.15 1066.67 669.95 1070.31C669.43 1079.81 663.61 1085.38 654.05 1086.05Z"/></g>
+<g id="Regular-L"><path class="monochrome-0 multicolor-0:tintColor hierarchical-0:primary" d="M700.38 1577.74C670.76 1579.35 650.6 1579.35 620.99 1577.74C613.46 1577.33 608.56 1573.34 608.16 1566C607.84 1560.16 607.99 1556.18 608.73 1550.39C610.7 1535.11 619.69 1526.11 634.98 1525.04C654.15 1523.7 667.22 1523.7 686.38 1525.04C701.67 1526.11 710.66 1535.11 712.63 1550.39C713.37 1556.18 713.52 1560.16 713.2 1566C712.8 1573.34 707.9 1577.33 700.38 1577.74ZM666.65 1514.76C662.2 1515.07 659.16 1515.07 654.71 1514.76C642.54 1513.91 635.12 1506.81 634.46 1494.72C634.2 1490.07 634.32 1486.91 634.91 1482.3C636.45 1470.33 643.26 1463.07 655.16 1462.24C659.28 1461.95 662.08 1461.95 666.2 1462.24C678.1 1463.07 684.91 1470.33 686.45 1482.3C687.04 1486.91 687.16 1490.07 686.9 1494.72C686.24 1506.81 678.82 1513.91 666.65 1514.76Z"/></g>
+</g>
+</svg>

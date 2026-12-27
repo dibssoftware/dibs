@@ -50,7 +50,7 @@ struct AgentSheet: View {
             section("Results") {
                 ForEach(Array(a.results.enumerated()), id: \.offset) { _, r in
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Image(systemName: r.ok == false ? "xmark" : "checkmark").font(Typeface.footnote.weight(.bold))
+                        Image(r.ok == false ? .close : .check).font(Typeface.footnote.weight(.bold))
                             .foregroundStyle(r.ok == false ? Palette.accent : Palette.working)
                         VStack(alignment: .leading, spacing: 1) {
                             Text(r.text).font(Typeface.callout).foregroundStyle(Palette.ink).fixedSize(horizontal: false, vertical: true)
@@ -195,7 +195,7 @@ struct BetweenView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(alignment: .firstTextBaseline, spacing: 6) {
                             Text(store.known(s.from ?? "an agent")).fontWeight(.semibold)
-                            Image(systemName: "arrow.right").font(Typeface.label).foregroundStyle(Palette.ink3)
+                            Image(.arrowRight).font(Typeface.label).foregroundStyle(Palette.ink3)
                             Text(store.known(s.to ?? "the person")).fontWeight(.semibold)
                             Spacer()
                             Text(Span.ago(Date.now.timeIntervalSince(s.date))).foregroundStyle(Palette.ink3)
@@ -231,7 +231,7 @@ struct RunView: View {
             VStack(alignment: .leading, spacing: 18) {
                 if let r = run {
                     HStack(alignment: .firstTextBaseline, spacing: 10) {
-                        Image(systemName: r.ok == false ? "xmark" : "checkmark").font(Typeface.headline)
+                        Image(r.ok == false ? .close : .check).font(Typeface.headline)
                             .foregroundStyle(r.ok == false ? Palette.accent : Palette.working)
                         Text(r.outcome ?? r.purpose ?? "Run \(id)").font(Typeface.question).foregroundStyle(Palette.ink)
                             .fixedSize(horizontal: false, vertical: true)

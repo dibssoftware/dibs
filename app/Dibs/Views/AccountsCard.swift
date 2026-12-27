@@ -38,7 +38,7 @@ struct AccountsCard: View {
             ForEach(Array(list.enumerated()), id: \.element.id) { i, w in
                 TimelineView(.periodic(from: .now, by: 1)) { context in
                     HStack(spacing: Space.m) {
-                        Image(systemName: "key.horizontal")
+                        Image(.key)
                             .font(Typeface.glyph)
                             .foregroundStyle(Palette.accentInk)
                             .frame(width: 20)
@@ -69,7 +69,7 @@ struct AccountsCard: View {
 
     private func account(_ a: AccountList.Account, first: Bool) -> some View {
         HStack(spacing: Space.m) {
-            Image(systemName: "person.crop.circle")
+            Image(.user)
                 .font(Typeface.glyph)
                 .foregroundStyle(Palette.ink2)
                 .frame(width: 20)

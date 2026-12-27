@@ -82,10 +82,10 @@ struct MacSwitch: View {
             ForEach(store.macs) { m in
                 Button { store.select(m.id) } label: {
                     HStack {
-                        Image(systemName: "desktopcomputer").foregroundStyle(Palette.ink2).accessibilityHidden(true)
+                        Image(.laptop).foregroundStyle(Palette.ink2).accessibilityHidden(true)
                         Text(m.title).font(Typeface.body).foregroundStyle(Palette.ink)
                         Spacer()
-                        if m.id == store.current?.id { Image(systemName: "checkmark").foregroundStyle(Palette.ink).accessibilityHidden(true) }
+                        if m.id == store.current?.id { Image(.check).foregroundStyle(Palette.ink).accessibilityHidden(true) }
                     }
                     .contentShape(.rect)
                 }
@@ -114,13 +114,13 @@ struct MacSwitch: View {
     @ViewBuilder
     private var buttons: some View {
         Button { pairing = true } label: {
-            Label("Pair another Mac", systemImage: "plus").font(Typeface.callout.weight(.semibold))
+            Label("Pair another Mac", image: .plus).font(Typeface.callout.weight(.semibold))
         }
         .buttonStyle(.dibs)
         .foregroundStyle(Palette.ink)
         if let mac = store.current {
             Button(role: .destructive) { forgetting = mac } label: {
-                Label("Remove", systemImage: "minus.circle").font(Typeface.callout.weight(.semibold))
+                Label("Remove", image: .trash).font(Typeface.callout.weight(.semibold))
             }
             .buttonStyle(.dibs)
             .accessibilityLabel("Remove \(mac.title) from this phone")

@@ -85,7 +85,7 @@ private struct MacLinks: View {
             Text(title).font(Typeface.body).foregroundStyle(Palette.ink)
             Spacer()
             Text(detail).font(Typeface.callout).foregroundStyle(Palette.ink2)
-            Image(systemName: "chevron.right").font(Typeface.footnote.weight(.semibold)).foregroundStyle(Palette.ink3)
+            Image(.chevronRight).font(Typeface.footnote.weight(.semibold)).foregroundStyle(Palette.ink3)
         }
         .padding(.horizontal, 16).padding(.vertical, 13)
         .contentShape(.rect)

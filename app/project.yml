@@ -21,6 +21,8 @@ targets:
     platform: macOS
     sources:
       - path: Dibs
+      # dibs's icons, written from ../icons by icons.mjs.
+      - path: Icons.xcassets
       # The web page's face and logo, the same files the page serves.
       - path: ../web/SchibstedGrotesk.woff2
         buildPhase: resources
@@ -33,7 +35,7 @@ targets:
         # their own settings and never touch the installed app's.
         DIBS_BUNDLE_SUFFIX: ""
         PRODUCT_BUNDLE_IDENTIFIER: cc.dibs.mac$(DIBS_BUNDLE_SUFFIX)
-        MARKETING_VERSION: "0.0.203"
+        MARKETING_VERSION: "0.0.204"
         CURRENT_PROJECT_VERSION: "1"
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: dibs
@@ -75,6 +77,7 @@ targets:
       # Makes and keeps the keys the notification extension opens boxes with.
       - path: Notify/PushBox.swift
       - path: Shared
+      - path: Icons.xcassets
       - path: Dibs/AppIcon.icon
       - path: ../web/SchibstedGrotesk.woff2
         buildPhase: resources
@@ -82,7 +85,7 @@ targets:
       base:
         PRODUCT_NAME: dibs
         PRODUCT_BUNDLE_IDENTIFIER: cc.dibs.phone
-        MARKETING_VERSION: "0.0.203"
+        MARKETING_VERSION: "0.0.204"
         CURRENT_PROJECT_VERSION: "16"
         INFOPLIST_FILE: Phone/Info.plist
         GENERATE_INFOPLIST_FILE: YES
@@ -108,13 +111,14 @@ targets:
         excludes:
           - Info.plist
       - path: Shared
+      - path: Icons.xcassets
       - path: ../web/SchibstedGrotesk.woff2
         buildPhase: resources
     settings:
       base:
         PRODUCT_NAME: DibsPhoneWidgets
         PRODUCT_BUNDLE_IDENTIFIER: cc.dibs.phone.widgets
-        MARKETING_VERSION: "0.0.203"
+        MARKETING_VERSION: "0.0.204"
         CURRENT_PROJECT_VERSION: "16"
         INFOPLIST_FILE: Widgets/Info.plist
         GENERATE_INFOPLIST_FILE: YES
@@ -138,7 +142,7 @@ targets:
       base:
         PRODUCT_NAME: DibsPhoneNotify
         PRODUCT_BUNDLE_IDENTIFIER: cc.dibs.phone.notify
-        MARKETING_VERSION: "0.0.203"
+        MARKETING_VERSION: "0.0.204"
         CURRENT_PROJECT_VERSION: "16"
         INFOPLIST_FILE: Notify/Info.plist
         GENERATE_INFOPLIST_FILE: YES

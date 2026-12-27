@@ -82,7 +82,7 @@ struct QuestionCard: View {
                     .font(Typeface.footnote).foregroundStyle(Palette.ink3)
             }
             if q.waiting {
-                Label("Stopped until you answer", systemImage: "hand.raised.fill")
+                Label("Stopped until you answer", image: .hand)
                     .font(Typeface.label).tracking(0.4).textCase(.uppercase)
                     .foregroundStyle(Palette.accent)
             }

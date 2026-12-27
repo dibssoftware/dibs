@@ -16,20 +16,20 @@ extension Attachment {
 
     var isText: Bool { id.hasPrefix("text-") }
 
-    var icon: String {
+    var icon: ImageResource {
         switch kind {
-        case .image: "photo"
-        case .video: "play.rectangle"
-        case .pdf: "doc.richtext"
-        case .csv: "tablecells"
-        case .report: "doc.text"
-        case .folder: "folder.fill"
+        case .image: .image
+        case .video: .play
+        case .pdf: .file
+        case .csv: .table
+        case .report: .file
+        case .folder: .folder
         case .file:
             switch (name as NSString).pathExtension.lowercased() {
-            case "swift", "js", "mjs", "ts", "py", "go", "rs", "json", "sh": "chevron.left.forwardslash.chevron.right"
-            case "txt", "log": "doc.plaintext"
-            case "zip": "doc.zipper"
-            default: "doc"
+            case "swift", "js", "mjs", "ts", "py", "go", "rs", "json", "sh": .terminal
+            case "txt", "log": .file
+            case "zip": .file
+            default: .file
             }
         }
     }
@@ -125,7 +125,7 @@ private struct Thumb: View {
             .clipped()
             if attachment.kind == .video {
                 ZStack {
-                    Image(systemName: "play.fill").font(.title2).foregroundStyle(.white).shadow(radius: 4)
+                    Image(.play).font(.title2).foregroundStyle(.white).shadow(radius: 4)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 if let s = attachment.seconds {
@@ -170,8 +170,8 @@ struct AttachmentCard: View {
             }
         }
         .contextMenu {
-            if let p = attachment.path { Button("Copy path", systemImage: "doc.on.doc") { UIPasteboard.general.string = p } }
-            if store.level.canAct && !attachment.isText { Button("Show on Mac", systemImage: "macwindow") { Task { _ = await store.reveal(attachment) } } }
+            if let p = attachment.path { Button("Copy path", image: .copy) { UIPasteboard.general.string = p } }
+            if store.level.canAct && !attachment.isText { Button("Show on Mac", image: .laptop) { Task { _ = await store.reveal(attachment) } } }
         }
         .confirmationDialog("Download \(FileWords.size(attachment.size) ?? "it")?", isPresented: $asking, titleVisibility: .visible) {
             Button("Download") { open(attachment) }
@@ -186,7 +186,7 @@ struct AttachmentCard: View {
 
     private var unavailable: some View {
         HStack(spacing: 10) {
-            Image(systemName: attachment.icon).foregroundStyle(Palette.ink3).frame(width: 22)
+            Image(attachment.icon).foregroundStyle(Palette.ink3).frame(width: 22)
             VStack(alignment: .leading, spacing: 2) {
                 Text(attachment.name).font(Typeface.callout).foregroundStyle(Palette.ink3).lineLimit(1)
                 Text(attachment.refused ? "Can't send this file to the phone" : "Moved or deleted on the Mac")
@@ -246,7 +246,7 @@ private struct CSVCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                Image(systemName: "tablecells").foregroundStyle(Palette.working)
+                Image(.table).foregroundStyle(Palette.working)
                 Text(attachment.name).font(Typeface.callout.weight(.semibold)).foregroundStyle(Palette.ink).lineLimit(1)
             }
             if let rows, !rows.isEmpty {
@@ -314,7 +314,7 @@ private struct FileLine: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Image(systemName: attachment.icon).font(.body).foregroundStyle(attachment.kind == .folder ? Palette.yellowInk : Palette.ink2).frame(width: 22)
+            Image(attachment.icon).font(.body).foregroundStyle(attachment.kind == .folder ? Palette.yellowInk : Palette.ink2).frame(width: 22)
             VStack(alignment: .leading, spacing: 1) {
                 Text(attachment.name).font(Typeface.callout.weight(.medium)).foregroundStyle(Palette.ink).lineLimit(1)
                 Text(Fetching.words(store.progress(attachment)) ?? [FileWords.shortPath(attachment.path), FileWords.card(attachment).nilIfEmpty].compactMap { $0 }.joined(separator: " · "))
@@ -409,7 +409,7 @@ struct FolderView: View {
 
     private func entry(_ e: FolderListing.Entry) -> some View {
         HStack(spacing: 12) {
-            Image(systemName: e.isDir ? "folder.fill" : Attachment(id: e.path, kind: Attachment.kind(e.kind ?? "", name: e.name, mime: nil, isDir: false), name: e.name).icon)
+            Image(e.isDir ? .folder : Attachment(id: e.path, kind: Attachment.kind(e.kind ?? "", name: e.name, mime: nil, isDir: false), name: e.name).icon)
                 .foregroundStyle(e.isDir ? Palette.yellowInk : Palette.ink2).frame(width: 24)
             VStack(alignment: .leading, spacing: 2) {
                 Text(e.name).font(Typeface.body).foregroundStyle(Palette.ink).lineLimit(1)

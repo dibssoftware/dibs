@@ -17,12 +17,12 @@ struct MacMenu: ToolbarContent {
                         ForEach(store.macs) { Text($0.title).tag($0.id) }
                     }
                 }
-                Button("Pair another Mac", systemImage: "plus") { pairing = true }
+                Button("Pair another Mac", image: .plus) { pairing = true }
                 if let mac = store.current {
-                    Button("Remove \(mac.title) from this phone", systemImage: "minus.circle", role: .destructive) { forgetting = mac }
+                    Button("Remove \(mac.title) from this phone", image: .trash, role: .destructive) { forgetting = mac }
                 }
             } label: {
-                Label("Macs", systemImage: "ellipsis")
+                Label("Macs", image: .more)
                     .labelStyle(.iconOnly)
             }
             .accessibilityLabel("\(store.current?.title ?? "Mac"), \(store.level.title)")

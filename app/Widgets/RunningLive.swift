@@ -35,11 +35,11 @@ struct RunningLive: Widget {
                     }
                 }
             } compactLeading: {
-                Image(systemName: "ticket.fill").foregroundStyle(RunningInk.ticket)
+                Image(.ticket).foregroundStyle(RunningInk.ticket)
             } compactTrailing: {
                 RunningClock(state: s).font(.system(size: 15, weight: .semibold).monospacedDigit()).foregroundStyle(RunningInk.working).frame(maxWidth: 52)
             } minimal: {
-                Image(systemName: "ticket.fill").foregroundStyle(RunningInk.ticket)
+                Image(.ticket).foregroundStyle(RunningInk.ticket)
             }
             .keylineTint(RunningInk.working)
         }

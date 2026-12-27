@@ -210,7 +210,7 @@ struct PairedList: View {
 
     private func row(_ client: PairedClient, first: Bool) -> some View {
         HStack(spacing: Space.m) {
-            Image(systemName: client.isPage ? "safari" : client.isRemote ? "iphone" : "sparkle")
+            Image(client.isPage ? .globe : client.isRemote ? .phone : .robot)
                 .font(Typeface.glyph)
                 .foregroundStyle(Palette.ink2)
                 .frame(width: 20)

@@ -199,13 +199,13 @@ struct SettingsView: View {
         }
     }
 
-    private static let speedSymbols = ["quiet": "tortoise.fill", "normal": "gauge.with.dots.needle.50percent", "max": "hare.fill", "off": "slider.horizontal.3"]
+    private static let speedSymbols: [String: ImageResource] = ["quiet": .moon, "normal": .gauge, "max": .rocket, "off": .settings]
 
     private func speedCard(_ option: Speed) -> some View {
         let on = option.pace == speed
         return Button { Task { await store.setPace(option.pace) } } label: {
             VStack(alignment: .leading, spacing: Space.s) {
-                Image(systemName: Self.speedSymbols[option.pace] ?? "gauge")
+                Image(Self.speedSymbols[option.pace] ?? .gauge)
                     .font(Typeface.sized(18, .semibold))
                     .foregroundStyle(on ? Palette.onAccent : Palette.ink2)
                     .frame(width: 34, height: 34)

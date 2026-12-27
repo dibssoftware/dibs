@@ -229,7 +229,7 @@ struct Delta: View {
 
     var body: some View {
         HStack(spacing: 3) {
-            Image(systemName: move.up ? "arrow.up" : "arrow.down")
+            Image(move.up ? .arrowUp : .arrowDown)
                 .font(Typeface.sized(9, .bold))
             if let amount = move.amount { Text(amount).monospacedDigit() }
             Text(move.word).opacity(0.8)

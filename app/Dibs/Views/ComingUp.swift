@@ -334,7 +334,7 @@ struct JustFinished: View {
     private func result(_ code: Int?) -> some View {
         if let code {
             HStack(spacing: 4) {
-                Image(systemName: code == 0 ? "checkmark" : "xmark")
+                Image(code == 0 ? .check : .close)
                     .font(Typeface.sized(9, .black))
                 Text(code == 0 ? "Passed" : "Failed")
             }

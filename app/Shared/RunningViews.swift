@@ -24,7 +24,7 @@ struct RunningMark: View {
     var size: CGFloat = 22
 
     var body: some View {
-        Image(systemName: "ticket.fill")
+        Image(.ticket)
             .font(.system(size: size * 0.5, weight: .bold))
             .foregroundStyle(RunningInk.ticket)
             .frame(width: size, height: size)

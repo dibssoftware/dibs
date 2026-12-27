@@ -70,7 +70,7 @@ struct JobRow: View {
             }
             .padding(.vertical, 10).padding(.trailing, 12)
             Spacer(minLength: 0)
-            Image(systemName: "chevron.right").font(Typeface.footnote).foregroundStyle(Palette.ink3).padding(.trailing, 14)
+            Image(.chevronRight).font(Typeface.footnote).foregroundStyle(Palette.ink3).padding(.trailing, 14)
                 .accessibilityHidden(true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -93,7 +93,7 @@ struct JobRow: View {
             }
         } else if job.isPaused {
             VStack(spacing: 2) {
-                Image(systemName: "pause.fill").font(.body).foregroundStyle(Palette.yellowInk)
+                Image(.pause).font(.body).foregroundStyle(Palette.yellowInk)
                 Text("paused").font(Typeface.footnote).foregroundStyle(Palette.ink3)
             }
         } else {
@@ -120,7 +120,7 @@ struct FreeLine: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Image(systemName: "checkmark.circle").foregroundStyle(Palette.working).accessibilityHidden(true)
+            Image(.success).foregroundStyle(Palette.working).accessibilityHidden(true)
             (Text("Free: ").foregroundStyle(Palette.ink2) + Text(Jobs.resources(free)).foregroundStyle(Palette.ink))
                 .font(Typeface.footnote)
                 .fixedSize(horizontal: false, vertical: true)
@@ -137,7 +137,7 @@ struct LockRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
-            Image(systemName: job.waiting ? "lock.badge.clock" : "lock.fill")
+            Image(job.waiting ? .hourglass : .lock)
                 .foregroundStyle(job.waiting ? Palette.yellowInk : Palette.ink2)
                 .frame(width: 22)
                 .padding(.top, 2)
@@ -170,7 +170,7 @@ struct LaterRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
-            Image(systemName: "calendar.badge.clock").foregroundStyle(Palette.ink2).padding(.top, 2).accessibilityHidden(true)
+            Image(.calendar).foregroundStyle(Palette.ink2).padding(.top, 2).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
                 Text(u.next.purpose ?? Jobs.resources(u.next.res)).font(Typeface.callout.weight(.semibold)).foregroundStyle(Palette.ink)
                     .multilineTextAlignment(.leading)

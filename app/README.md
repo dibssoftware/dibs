@@ -23,8 +23,11 @@ Dibs/Models/Plain.swift    the lines and their sentences: dibs 0.8.0's `lines` a
 Dibs/Store/                polling (2s while you look, 15s otherwise), owner actions, notifications
 Dibs/Views/                Chat (every agent, one conversation), Home (what needs you on this Mac), Lines (CounterCard is one line), This Week, Settings, the menu bar
 Dibs/Views/Theme.swift     the design system: palette from the icon, type scale, spacing, the ticket shape
+Icons.xcassets             dibs's own icons, for all three targets: Image(.ticket). Written by icons.mjs, never by hand
 DibsTests/                 decoding and alert rules against Fixtures/*.json
 ```
+
+The icons are drawn in `../icons`, one filled shape on a 1000 by 1000 square each. After adding or changing one, run `node app/icons.mjs` from the repo's root: it writes `Icons.xcassets` and the page's `web/icons.svg`, and `test/icons.test.mjs` fails until you do. In the apps they're symbols, so `.font` sets their size. Apple's own are left for Face ID, the round status dots and the round buttons of a poll with one answer.
 
 Builds for screenshots or testing pass `DIBS_BUNDLE_SUFFIX=.dev` to xcodebuild, which makes the bundle id `cc.dibs.mac.dev`: its own settings, notifications and saved window, so it never changes the installed app.
 

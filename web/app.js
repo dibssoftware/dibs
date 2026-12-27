@@ -186,6 +186,12 @@
     b.addEventListener('click', fn);
     return b;
   }
+  // One of dibs's own icons (web/icons.svg, which app/icons.mjs writes). The words beside it say what it means.
+  function icon(name, cls = '') {
+    const s = svg('svg', { class: `i ${cls}`.trim(), 'aria-hidden': 'true' });
+    s.append(svg('use', { href: `/web/icons.svg#${name}` }));
+    return s;
+  }
   const clock = t => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
   // How far a running job says it is, to lead its times: "40% done, ". Never 100% before it is.
   const doneOf = j => (j.progress ? `${j.progress.pct >= 100 ? 100 : j.progress.pct < 1 ? 'under 1' : Math.floor(j.progress.pct)}% done, ` : '');
@@ -837,7 +843,7 @@
   function folding(key, what, list, now) {
     const open = unfolded.has(key);
     const b = button('home-fold', '', () => { if (!unfolded.delete(key)) unfolded.add(key); home(); });
-    b.append(what);
+    b.append(what, icon('chevron-down', 'chev'));
     b.setAttribute('aria-expanded', String(open));
     b.dataset.k = key;
     if (!open) return [b];
@@ -1250,6 +1256,7 @@
       if (!list.length) return [];
       const shown = alertsShown.has(key);
       const b = button('home-fold', what, () => { if (!alertsShown.delete(key)) alertsShown.add(key); renderView(); });
+      b.append(icon('chevron-down', 'chev'));
       b.setAttribute('aria-expanded', String(shown));
       return [b, ...(shown ? cards(list) : [])];
     };
@@ -1907,7 +1914,11 @@
     fact('Paused', j.paused);
     if (wait && j.moves?.length) {
       const ul = el('ul', 'moves');
-      for (const mv of j.moves) ul.append(el('li', mv.dir === 'up' ? 'up' : 'down', `${mv.dir === 'up' ? 'Up' : 'Back'} ${mv.amount || ''}${mv.reason ? `: ${mv.reason}` : mv.label ? `: ${mv.label}` : ''}`.replace(/ +:/, ':')));
+      for (const mv of j.moves) {
+        const li = el('li', mv.dir === 'up' ? 'up' : 'down', `${mv.dir === 'up' ? 'Up' : 'Back'} ${mv.amount || ''}${mv.reason ? `: ${mv.reason}` : mv.label ? `: ${mv.label}` : ''}`.replace(/ +:/, ':'));
+        li.prepend(icon(mv.dir === 'up' ? 'arrow-up' : 'arrow-down'));
+        ul.append(li);
+      }
       facts.append(el('dt', null, 'Why this place'), el('dd', null));
       facts.lastChild.append(ul);
     }
@@ -2563,7 +2574,7 @@
       const label = a.kind === 'link' ? `${a.name}${a.isDir ? '/' : ''}` : a.name;
       const what = a.kind === 'link' ? (a.isDir ? 'live folder' : 'live file') : a.kind === 'report' ? 'report' : a.kind === 'csv' ? 'table' : a.kind === 'pdf' ? 'PDF' : sizeOf(a.size);
       const chip = button('att-chip', null, () => openViewer(a));
-      chip.append(el('b', null, label), el('span', null, what));
+      chip.append(icon(fileIcon(a.kind === 'link' ? { ...a, kind: kindFor(a.name) } : a)), el('b', null, label), el('span', null, what));
       row.append(chip);
     }
     return row;
@@ -2615,6 +2626,8 @@
   }
   const kindFor = name => (/\.(png|jpe?g|gif|webp|heic|heif|bmp|svg)$/i.test(name) ? 'image' : /\.pdf$/i.test(name) ? 'pdf' : /\.(csv|tsv)$/i.test(name) ? 'csv' : /\.(md|markdown)$/i.test(name) ? 'report' : 'file');
 
+  const fileIcon = f => (f.isDir ? 'folder' : { image: 'image', csv: 'table' }[f.kind] || 'file');
+
   function listingOf(a, dir) {
     const out = [];
     if (dir.path) {
@@ -2625,6 +2638,7 @@
     for (const e of dir.entries) {
       const li = el('li');
       const b = button('linkish', `${e.name}${e.isDir ? '/' : ''}`, () => (e.isDir ? openViewer(a, e.path) : openEntry(a, e)));
+      b.prepend(icon(fileIcon({ isDir: e.isDir, kind: kindFor(e.name) })));
       li.append(b, el('span', 'sec-note', e.isDir ? 'folder' : `${sizeOf(e.size)}, ${ago(Date.now() - e.mtime)}`));
       ul.append(li);
     }

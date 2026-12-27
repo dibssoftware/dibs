@@ -72,7 +72,8 @@ struct PollCard: View {
             if poll.multi { if picked.contains(o) { picked.remove(o) } else { picked.insert(o) } } else { Task { await vote([o]) } }
         } label: {
             HStack(spacing: 10) {
-                Image(systemName: chosen ? (poll.multi ? "checkmark.square.fill" : "checkmark.circle.fill") : (poll.multi ? "square" : "circle"))
+                // Round for one answer, as everywhere on an iPhone; dibs's own squares for any number.
+                Group { if poll.multi { Image(chosen ? .success : .unchecked) } else { Image(systemName: chosen ? "checkmark.circle.fill" : "circle") } }
                     .foregroundStyle(chosen ? Palette.ink : Palette.ink3)
                 Text(o).font(winner ? Typeface.callout.weight(.bold) : Typeface.callout).foregroundStyle(Palette.ink)
                     .multilineTextAlignment(.leading)

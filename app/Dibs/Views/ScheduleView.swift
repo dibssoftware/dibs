@@ -303,7 +303,7 @@ struct ScheduleView: View {
         switch line {
         case .machine(let part):
             HStack(spacing: Space.s) {
-                Image(systemName: part.machine == store.hostName ? "desktopcomputer" : "server.rack")
+                Image(part.machine == store.hostName ? .laptop : .server)
                     .foregroundStyle(Palette.ink2)
                 Text(part.title)
                     .font(Typeface.title)
@@ -489,7 +489,7 @@ struct ScheduleView: View {
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 4) {
                     if p.kind == .past, p.failed > 0 {
-                        Image(systemName: "xmark.circle.fill").foregroundStyle(Palette.accent)
+                        Image(.fail).foregroundStyle(Palette.accent)
                     }
                     Text(store.displayName(p.who)).font(Typeface.sized(12, .semibold))
                 }
@@ -864,7 +864,7 @@ struct ChannelPanel: View {
                                         }
                                     }
                                     Spacer()
-                                    Image(systemName: "chevron.right").font(Typeface.chevron).foregroundStyle(Palette.ink3)
+                                    Image(.chevronRight).font(Typeface.chevron).foregroundStyle(Palette.ink3)
                                 }
                                 .contentShape(.rect)
                             }
@@ -989,7 +989,7 @@ struct PastPanel: View {
                                 Text(Format.clock(r.end)).font(Typeface.time).foregroundStyle(Palette.ink2)
                                 Spacer()
                                 Text(Span.of(r.end.timeIntervalSince(r.start))).font(Typeface.small).foregroundStyle(Palette.ink3)
-                                Image(systemName: (r.code ?? 0) == 0 ? "checkmark.circle.fill" : "xmark.circle.fill")
+                                Image((r.code ?? 0) == 0 ? .success : .fail)
                                     .foregroundStyle((r.code ?? 0) == 0 ? Palette.working : Palette.accent)
                             }
                         }
@@ -1016,7 +1016,7 @@ struct CloseButton: View {
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: "xmark")
+            Image(.close)
                 .font(Typeface.sized(10, .bold))
                 .foregroundStyle(Palette.ink2)
                 .frame(width: 22, height: 22)

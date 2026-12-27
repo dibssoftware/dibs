@@ -36,7 +36,7 @@ struct LivePreview: View {
 
     private func compact(_ s: RunningAttributes.ContentState) -> some View {
         HStack {
-            Image(systemName: "ticket.fill").foregroundStyle(RunningInk.ticket)
+            Image(.ticket).foregroundStyle(RunningInk.ticket)
             Spacer()
             RunningClock(state: s).font(.system(size: 15, weight: .semibold).monospacedDigit()).foregroundStyle(RunningInk.working).frame(maxWidth: 52)
         }

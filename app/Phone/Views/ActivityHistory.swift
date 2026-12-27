@@ -107,7 +107,7 @@ struct HistoryPart: View {
             let list = allChanges ? h.changes : Array(h.changes.prefix(Self.changesFirst))
             ActivityHeader(title: "Changed by hand")
             ActivityCard(items: list) { e in
-                EventRow(title: Activity.change(e) { store.who($0).name }, text: nil, who: nil, at: e.date, icon: "hand.raised", tint: Palette.ink2)
+                EventRow(title: Activity.change(e) { store.who($0).name }, text: nil, who: nil, at: e.date, icon: .hand, tint: Palette.ink2)
             }
             if h.changes.count > Self.changesFirst && !allChanges {
                 Button("Show all \(h.changes.count)") { allChanges = true }
@@ -140,14 +140,14 @@ struct HistoryPart: View {
         }
     }
 
-    private func icon(_ tone: Activity.Tone, _ e: Activity.Event) -> String {
+    private func icon(_ tone: Activity.Tone, _ e: Activity.Event) -> ImageResource {
         switch tone {
-        case .started: "play.fill"
-        case .worked: "checkmark"
-        case .failed: e.kind == "timeout" ? "clock.badge.xmark" : "xmark"
-        case .waited: "hourglass"
-        case .paused: "pause.fill"
-        case .plain: e.kind == "left" ? "arrow.uturn.left" : "stop.fill"
+        case .started: .play
+        case .worked: .check
+        case .failed: e.kind == "timeout" ? .clock : .close
+        case .waited: .hourglass
+        case .paused: .pause
+        case .plain: e.kind == "left" ? .arrowLeft : .stop
         }
     }
 
@@ -168,13 +168,13 @@ private struct EventRow: View {
     let text: String?
     let who: String?
     let at: Date
-    let icon: String
+    let icon: ImageResource
     let tint: Color
     var res: String? = nil
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Image(systemName: icon).font(.footnote.weight(.semibold)).foregroundStyle(tint)
+            Image(icon).font(.footnote.weight(.semibold)).foregroundStyle(tint)
                 .frame(width: 18)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {

@@ -21,7 +21,7 @@ struct FileLocks: View {
                     withAnimation(.easeOut(duration: 0.2)) { collapsed.toggle() }
                 } label: {
                     HStack(spacing: Space.s) {
-                        Image(systemName: "chevron.down")
+                        Image(.chevronDown)
                             .font(Typeface.sized(9, .bold))
                             .foregroundStyle(Palette.ink3)
                             .rotationEffect(.degrees(collapsed ? -90 : 0))

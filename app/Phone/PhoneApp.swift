@@ -198,11 +198,11 @@ struct RootView: View {
         return TabView(selection: $nav.tab) {
             // One word each (the owner's rule, 2026-11-25), and the Mac's tab says Mac whatever the
             // Mac is called.
-            Tab("Inbox", systemImage: "tray", value: Navigator.Tab.inbox) { InboxTab() }
+            Tab("Inbox", image: "inbox", value: Navigator.Tab.inbox) { InboxTab() }
                 .badge(store.needsCount)
             // The dibs ticket, the app's own mark (the owner's pick over person.2).
-            Tab("Agents", image: "TabTicket", value: Navigator.Tab.agents) { AgentsTab() }
-            Tab("Mac", systemImage: "desktopcomputer", value: Navigator.Tab.mac) { MacTab() }
+            Tab("Agents", image: "ticket", value: Navigator.Tab.agents) { AgentsTab() }
+            Tab("Mac", image: "laptop", value: Navigator.Tab.mac) { MacTab() }
                 .badge(store.board?.alertCount ?? 0)
             // The iPad's sidebar lists each live session by what it's for; picking one opens its conversation.
             // Only on an iPad: on a phone the section (even empty) and the sidebar style lost the
@@ -213,7 +213,7 @@ struct RootView: View {
                     Tab(value: Navigator.Tab.agent(a.to)) {
                         NavigationStack { ThreadView(to: a.to).routes() }
                     } label: {
-                        Label { Text(a.forText) } icon: { Image(systemName: a.needsYou ? "exclamationmark.circle.fill" : a.state == .working ? "circle.fill" : "circle") }
+                        Label { Text(a.forText) } icon: { if a.needsYou { Image(.warning) } else { Image(systemName: a.state == .working ? "circle.fill" : "circle") } }
                     }
                     .badge(a.unread)
                     .tabPlacement(.sidebarOnly)

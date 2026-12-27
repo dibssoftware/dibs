@@ -128,6 +128,7 @@ const STATIC = {
   '/web/transport.js': ['transport.js', 'text/javascript; charset=utf-8'],
   '/web/dither.js': ['dither.js', 'text/javascript; charset=utf-8'],
   '/web/threads.js': ['threads.js', 'text/javascript; charset=utf-8'],
+  '/web/icons.svg': ['icons.svg', 'image/svg+xml'],
   '/web/logo.png': ['logo.png', 'image/png'],
   '/web/SchibstedGrotesk.woff2': ['SchibstedGrotesk.woff2', 'font/woff2'],
 };
@@ -1248,7 +1249,7 @@ function handler({ allowed = new Set(), remote = null } = {}) {
 
     if (req.method === 'GET' && STATIC[p]) {
       const [file, type] = STATIC[p];
-      return send(res, 200, fs.readFileSync(path.join(ASSETS, file)), type, p.startsWith('/web/') && !p.endsWith('.js') && !p.endsWith('.css') ? { 'Cache-Control': 'max-age=86400' } : {});
+      return send(res, 200, fs.readFileSync(path.join(ASSETS, file)), type, /\.(png|woff2)$/.test(p) ? { 'Cache-Control': 'max-age=86400' } : {});
     }
 
     // The page.

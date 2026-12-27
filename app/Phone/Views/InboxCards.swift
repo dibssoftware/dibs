@@ -30,7 +30,7 @@ struct UrgentAlertCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HeadLine {
-                Label("Alert", systemImage: "exclamationmark.triangle.fill")
+                Label("Alert", image: .warning)
                     .font(Typeface.label).tracking(0.4).textCase(.uppercase)
                     .foregroundStyle(Palette.accent)
                     .labelStyle(TightLabel())

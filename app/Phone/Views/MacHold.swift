@@ -37,7 +37,7 @@ struct MacHold: View {
                 MacNote("A hold stops new ones from starting while you fix something. Running jobs go on, and every agent is told.")
                 if store.level.canTalk {
                     Button { starting = true } label: {
-                        Label("Hold new jobs", systemImage: "pause.circle").font(Typeface.callout.weight(.semibold))
+                        Label("Hold new jobs", image: .pause).font(Typeface.callout.weight(.semibold))
                     }
                     .buttonStyle(.dibs)
                     .foregroundStyle(Palette.ink)
@@ -73,7 +73,7 @@ private struct MacHoldSheet: View {
                                 HStack {
                                     Text(s.title).font(Typeface.body).foregroundStyle(Palette.ink)
                                     Spacer()
-                                    if span == s { Image(systemName: "checkmark").foregroundStyle(Palette.accent) }
+                                    if span == s { Image(.check).foregroundStyle(Palette.accent) }
                                 }
                                 .padding(.horizontal, 16).padding(.vertical, 13)
                                 .contentShape(.rect)

@@ -43,7 +43,7 @@ struct JobsView: View {
                         HStack {
                             Text("More").font(Typeface.footnote.weight(.semibold)).foregroundStyle(Palette.ink2)
                             Spacer()
-                            Image(systemName: "chevron.right").font(Typeface.footnote.weight(.semibold)).foregroundStyle(Palette.ink3)
+                            Image(.chevronRight).font(Typeface.footnote.weight(.semibold)).foregroundStyle(Palette.ink3)
                                 .rotationEffect(.degrees(more ? 90 : 0))
                         }
                         .padding(.horizontal, 4).padding(.top, 12)
@@ -116,7 +116,7 @@ private struct RecentRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
-            Image(systemName: r.ok ? "checkmark.circle.fill" : "xmark.circle.fill")
+            Image(r.ok ? .success : .fail)
                 .foregroundStyle(r.ok ? Palette.working : Palette.accent)
                 .padding(.top, 2)
                 .accessibilityHidden(true)

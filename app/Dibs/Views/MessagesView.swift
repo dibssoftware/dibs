@@ -588,7 +588,7 @@ struct DecidedLine: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Image(systemName: "checkmark")
+            Image(.check)
                 .font(Typeface.sized(9, .bold))
                 .foregroundStyle(Palette.ink3)
             // What it chose and why; the question it settled is on hover.

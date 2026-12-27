@@ -52,7 +52,7 @@ private struct MacSpeedCard: View {
                             MacNote(sp.line)
                         }
                         Spacer(minLength: 8)
-                        if now == sp.pace { Image(systemName: "checkmark").foregroundStyle(Palette.ink).accessibilityHidden(true) }
+                        if now == sp.pace { Image(.check).foregroundStyle(Palette.ink).accessibilityHidden(true) }
                     }
                     .contentShape(.rect)
                 }

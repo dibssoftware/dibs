@@ -271,13 +271,13 @@ extension View {
 
 // A screen with nothing on it: a picture in a soft circle and one line.
 struct Quiet: View {
-    let symbol: String
+    let symbol: ImageResource
     let title: String
     var detail: String? = nil
 
     var body: some View {
         HStack(spacing: Space.l) {
-            Image(systemName: symbol)
+            Image(symbol)
                 .font(Typeface.sized(18, .semibold))
                 .foregroundStyle(Palette.working)
                 .frame(width: 44, height: 44)

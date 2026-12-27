@@ -310,7 +310,7 @@ struct StaleNote: View {
     var body: some View {
         TimelineView(.periodic(from: .now, by: 5)) { context in
             if let f = store.freshness(now: context.date), f.stale {
-                Label(f.text, systemImage: "exclamationmark.triangle.fill")
+                Label(f.text, image: .warning)
                     .font(Typeface.body.weight(.medium))
                     .foregroundStyle(Palette.accentInk)
                     .fixedSize(horizontal: false, vertical: true)

@@ -28,7 +28,7 @@ struct AgentJobs: View {
                 if let p = j.purpose { Text(p).font(Typeface.footnote).foregroundStyle(Palette.ink2).lineLimit(2) }
             }
             Spacer(minLength: 4)
-            Image(systemName: "chevron.right").font(Typeface.label).foregroundStyle(Palette.ink3).accessibilityHidden(true)
+            Image(.chevronRight).font(Typeface.label).foregroundStyle(Palette.ink3).accessibilityHidden(true)
         }
         .padding(.vertical, 8)
         .contentShape(.rect)

@@ -170,7 +170,7 @@ struct Banner: View {
             // At the accessibility sizes the icon gives its width to the words, and the detail stops
             // at two lines, so the banner never fills the screen above what it's about.
             if !size.isAccessibilitySize {
-                Image(systemName: kind == .hold ? "pause.circle.fill" : "wifi.exclamationmark")
+                Image(kind == .hold ? .pause : .offline)
                     .foregroundStyle(kind == .hold ? Palette.yellowInk : Palette.ink2)
                     .accessibilityHidden(true)
             }

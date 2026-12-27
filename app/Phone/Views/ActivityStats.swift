@@ -52,7 +52,7 @@ struct StatsPart: View {
                             Text(Activity.facts(a)).font(Typeface.footnote).foregroundStyle(Palette.ink2)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
-                        Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Palette.ink3)
+                        Image(.chevronRight).font(.footnote.weight(.semibold)).foregroundStyle(Palette.ink3)
                             .accessibilityHidden(true)
                     }
                     .padding(.horizontal, 14).padding(.vertical, 11)

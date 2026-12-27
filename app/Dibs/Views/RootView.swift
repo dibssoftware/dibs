@@ -159,6 +159,7 @@ struct Sidebar: View {
                     let (count, loud) = badge(section)
                     let selected = (store.section ?? .now) == section
                     row(selected: selected) {
+                        Image(section.icon).font(.system(size: 15)).frame(width: 18).padding(.trailing, 3).accessibilityHidden(true)
                         Text(section.title)
                             .font(Typeface.exact(14.5, selected ? 650 : 560))
                         Spacer(minLength: 0)
@@ -289,6 +290,25 @@ struct Sidebar: View {
     private func row<Label: View>(selected: Bool, @ViewBuilder label: () -> Label, action: @escaping () -> Void) -> some View {
         RailRow(selected: selected, action: action) {
             HStack(spacing: 9) { label() }
+        }
+    }
+}
+
+private extension Store.Section {
+    // The same ones as the page's (web/index.html).
+    var icon: ImageResource {
+        switch self {
+        case .now: .hammer
+        case .questions: .hand
+        case .messages: .message
+        case .progress: .flag
+        case .queues: .queue
+        case .schedule: .calendar
+        case .machines: .laptop
+        case .later: .hourglass
+        case .stats: .gauge
+        case .history: .clock
+        case .settings: .settings
         }
     }
 }

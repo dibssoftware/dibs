@@ -34,7 +34,7 @@ struct CounterCard: View {
                 withAnimation(.easeOut(duration: 0.2)) { collapsed.toggle() }
             } label: {
                 HStack(spacing: Space.s) {
-                    Image(systemName: "chevron.down")
+                    Image(.chevronDown)
                         .font(Typeface.sized(9, .bold))
                         .foregroundStyle(Palette.ink3)
                         .rotationEffect(.degrees(collapsed ? -90 : 0))
@@ -398,7 +398,7 @@ struct RowInspector: View {
                         section(title: "Why this place") {
                             ForEach(row.moves, id: \.self) { move in
                                 HStack(alignment: .firstTextBaseline, spacing: Space.s) {
-                                    Image(systemName: move.up ? "arrow.up" : "arrow.down")
+                                    Image(move.up ? .arrowUp : .arrowDown)
                                         .font(Typeface.small.weight(.semibold))
                                         .foregroundStyle(move.up ? Palette.accentInk : Palette.ink3)
                                     Text(move.sentence)
@@ -444,7 +444,7 @@ struct RowInspector: View {
         .background(Palette.surface)
         .overlay(alignment: .topTrailing) {
             Button(action: onClose) {
-                Image(systemName: "xmark")
+                Image(.close)
                     .font(Typeface.sized(10, .bold))
                     .foregroundStyle(Palette.ink2)
                     .frame(width: 22, height: 22)
@@ -510,7 +510,7 @@ struct MoveChip: View {
 
     var body: some View {
         HStack(spacing: 3) {
-            Image(systemName: move.up ? "arrow.up" : "arrow.down")
+            Image(move.up ? .arrowUp : .arrowDown)
                 .imageScale(.small)
             Text(move.word)
         }

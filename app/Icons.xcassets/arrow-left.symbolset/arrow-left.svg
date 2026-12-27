@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
+<svg version="1.1" xmlns="http://www.w3.org/2000/svg" width="3300" height="2200">
+<g id="Notes"><rect height="2200" id="artboard" style="fill:white;opacity:1" width="3300" x="0" y="0"/><text id="template-version" style="stroke:none;fill:black;font-family:sans-serif;font-size:13;text-anchor:end;" transform="matrix(1 0 0 1 3036 1933)">Template v.3.0</text></g>
+<g id="Guides">
+<line id="Baseline-S" style="fill:none;stroke:#27AAE1;opacity:1;stroke-width:0.5;" x1="263" x2="3036" y1="696" y2="696"/>
+<line id="Capline-S" style="fill:none;stroke:#27AAE1;opacity:1;stroke-width:0.5;" x1="263" x2="3036" y1="625.54" y2="625.54"/>
+<line id="left-margin-Regular-S" style="fill:none;stroke:#00AEEF;stroke-width:0.5;opacity:1.0;" x1="600" x2="600" y1="601.24" y2="720.3"/>
+<line id="right-margin-Regular-S" style="fill:none;stroke:#00AEEF;stroke-width:0.5;opacity:1.0;" x1="689.03" x2="689.03" y1="601.24" y2="720.3"/>
+<line id="Baseline-M" style="fill:none;stroke:#27AAE1;opacity:1;stroke-width:0.5;" x1="263" x2="3036" y1="1126" y2="1126"/>
+<line id="Capline-M" style="fill:none;stroke:#27AAE1;opacity:1;stroke-width:0.5;" x1="263" x2="3036" y1="1055.54" y2="1055.54"/>
+<line id="left-margin-Regular-M" style="fill:none;stroke:#00AEEF;stroke-width:0.5;opacity:1.0;" x1="600" x2="600" y1="1031.24" y2="1150.3"/>
+<line id="right-margin-Regular-M" style="fill:none;stroke:#00AEEF;stroke-width:0.5;opacity:1.0;" x1="708.16" x2="708.16" y1="1031.24" y2="1150.3"/>
+<line id="Baseline-L" style="fill:none;stroke:#27AAE1;opacity:1;stroke-width:0.5;" x1="263" x2="3036" y1="1556" y2="1556"/>
+<line id="Capline-L" style="fill:none;stroke:#27AAE1;opacity:1;stroke-width:0.5;" x1="263" x2="3036" y1="1485.54" y2="1485.54"/>
+<line id="left-margin-Regular-L" style="fill:none;stroke:#00AEEF;stroke-width:0.5;opacity:1.0;" x1="600" x2="600" y1="1461.24" y2="1580.3"/>
+<line id="right-margin-Regular-L" style="fill:none;stroke:#00AEEF;stroke-width:0.5;opacity:1.0;" x1="733.37" x2="733.37" y1="1461.24" y2="1580.3"/>
+</g>
+<g id="Symbols">
+<g id="Regular-S"><path class="monochrome-0 multicolor-0:tintColor hierarchical-0:primary" d="M680.92 657.92C681.07 660.05 681.07 661.49 680.92 663.62C680.61 668.05 678.03 670.77 673.63 671.01C664.56 671.51 657.69 671.45 649.7 670.72C649.1 670.66 648.59 671.13 648.59 671.72L648.59 685.34C648.59 690.78 642.7 693.47 638.58 689.91L610.19 665.34C607.27 662.81 607.27 658.73 610.19 656.2L638.58 631.63C642.7 628.07 648.59 630.76 648.59 636.2L648.59 649.82C648.59 650.41 649.1 650.88 649.7 650.82C657.69 650.09 664.56 650.03 673.63 650.53C678.03 650.78 680.61 653.49 680.92 657.92Z"/></g>
+<g id="Regular-M"><path class="monochrome-0 multicolor-0:tintColor hierarchical-0:primary" d="M700.01 1087.18C700.2 1089.86 700.2 1091.68 700.01 1094.36C699.62 1099.96 696.37 1103.38 690.81 1103.69C679.37 1104.32 670.71 1104.24 660.62 1103.32C659.87 1103.25 659.22 1103.84 659.22 1104.59L659.22 1121.77C659.22 1128.64 651.79 1132.04 646.59 1127.54L610.77 1096.54C607.08 1093.35 607.08 1088.2 610.77 1085L646.59 1054C651.79 1049.5 659.22 1052.9 659.22 1059.77L659.22 1076.95C659.22 1077.7 659.87 1078.29 660.62 1078.22C670.71 1077.3 679.37 1077.22 690.81 1077.85C696.37 1078.16 699.62 1081.58 700.01 1087.18Z"/></g>
+<g id="Regular-L"><path class="monochrome-0 multicolor-0:tintColor hierarchical-0:primary" d="M725.19 1516.2C725.43 1519.61 725.43 1521.93 725.19 1525.34C724.69 1532.48 720.55 1536.83 713.47 1537.22C698.89 1538.03 687.86 1537.93 675.01 1536.75C674.06 1536.67 673.23 1537.41 673.23 1538.37L673.23 1560.26C673.23 1569 663.76 1573.33 657.15 1567.6L611.53 1528.12C606.82 1524.05 606.82 1517.49 611.53 1513.42L657.15 1473.94C663.76 1468.22 673.23 1472.54 673.23 1481.29L673.23 1503.17C673.23 1504.13 674.06 1504.87 675.01 1504.79C687.86 1503.61 698.89 1503.51 713.47 1504.32C720.55 1504.71 724.69 1509.07 725.19 1516.2Z"/></g>
+</g>
+</svg>

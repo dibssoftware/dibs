@@ -125,7 +125,7 @@ private struct CatchUpBanner: View {
             ForEach(summary.lines, id: \.self) { line in
                 Button { open(line.to) } label: {
                     HStack(alignment: .firstTextBaseline, spacing: 10) {
-                        Image(systemName: icon(line.kind)).font(Typeface.footnote.weight(.bold))
+                        Image(icon(line.kind)).font(Typeface.footnote.weight(.bold))
                             .foregroundStyle(tint(line.kind)).frame(width: 14).accessibilityHidden(true)
                         Text(line.text).font(Typeface.callout).foregroundStyle(Palette.ink)
                             .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
@@ -150,11 +150,11 @@ private struct CatchUpBanner: View {
         .accessibilityElement(children: .contain)
     }
 
-    private func icon(_ k: CatchUp.Line.Kind) -> String {
+    private func icon(_ k: CatchUp.Line.Kind) -> ImageResource {
         switch k {
-        case .ok: "checkmark"
-        case .failed: "xmark"
-        case .decided: "arrow.up.right"
+        case .ok: .check
+        case .failed: .close
+        case .decided: .robot
         }
     }
 
@@ -464,7 +464,7 @@ private struct AlertRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
-            Image(systemName: "exclamationmark")
+            Image(.warning)
                 .font(.system(size: 14, weight: .bold))
                 .foregroundStyle(Palette.accent)
                 .frame(width: 30, height: 30)
@@ -518,7 +518,7 @@ private struct HandoffRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
-            Image(systemName: "arrow.right.arrow.left")
+            Image(.swap)
                 .font(.system(size: 12, weight: .bold))
                 .foregroundStyle(Palette.yellowInk)
                 .frame(width: 30, height: 30)
@@ -643,7 +643,7 @@ struct AgentsView: View {
                             Text("Earlier").font(Typeface.callout.weight(.semibold)).foregroundStyle(Palette.ink2)
                             Text("\(earlier.count)").font(Typeface.callout.monospacedDigit()).foregroundStyle(Palette.ink3)
                             Spacer()
-                            Image(systemName: "chevron.right").font(Typeface.footnote.weight(.semibold)).foregroundStyle(Palette.ink3)
+                            Image(.chevronRight).font(Typeface.footnote.weight(.semibold)).foregroundStyle(Palette.ink3)
                                 .rotationEffect(.degrees(earlierOpen || !search.isEmpty ? 90 : 0))
                         }
                         .contentShape(.rect)
@@ -657,7 +657,7 @@ struct AgentsView: View {
                 Section {
                     link(.between, id: "between") {
                         HStack(alignment: .top, spacing: 12) {
-                            Image(systemName: "arrow.left.arrow.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(Palette.ink2)
+                            Image(.swap).font(.system(size: 12, weight: .semibold)).foregroundStyle(Palette.ink2)
                                 .frame(width: 30, height: 30).background(Palette.sunken, in: .rect(cornerRadius: 9, style: .continuous))
                             VStack(alignment: .leading, spacing: 3) {
                                 HStack {
@@ -687,7 +687,7 @@ struct AgentsView: View {
         .searchable(text: $search, isPresented: $nav.searching, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Agents and what they're on")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                Button { nav.composing = true } label: { Image(systemName: "square.and.pencil") }
+                Button { nav.composing = true } label: { Image(.edit) }
                     .accessibilityLabel("New message")
                     .disabled(!store.canTalk)
             }
@@ -703,8 +703,8 @@ struct AgentsView: View {
     private func row(_ a: Picture.Agent) -> some View {
         link(.thread(a.to), id: a.to) { AgentRow(agent: a) }
             .contextMenu {
-                if a.unread > 0 { Button("Mark as read", systemImage: "checkmark") { store.opened(a.to) } }
-                Button("Copy name", systemImage: "doc.on.doc") { UIPasteboard.general.string = a.to }
+                if a.unread > 0 { Button("Mark as read", image: .check) { store.opened(a.to) } }
+                Button("Copy name", image: .copy) { UIPasteboard.general.string = a.to }
             }
     }
 
@@ -767,7 +767,7 @@ struct LineText: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 5) {
             if line.tone == .ok || line.tone == .failed {
-                Image(systemName: line.tone == .ok ? "checkmark" : "xmark")
+                Image(line.tone == .ok ? .check : .close)
                     .font(Typeface.label.weight(.bold))
                     .foregroundStyle(line.tone == .ok ? Palette.working : Palette.accent)
                     .accessibilityHidden(true)

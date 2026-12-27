@@ -126,7 +126,7 @@ struct ThreadView: View {
                     HStack(spacing: 8) {
                         if !decisions.isEmpty {
                             Button { showDecisions = true } label: {
-                                Pill(text: "\(decisions.count) decision\(decisions.count == 1 ? "" : "s") made without you", icon: "arrow.up.right")
+                                Pill(text: "\(decisions.count) decision\(decisions.count == 1 ? "" : "s") made without you", icon: .robot)
                             }
                             .buttonStyle(.plain)
                         }
@@ -275,13 +275,13 @@ extension EnvironmentValues {
 
 private struct Pill: View {
     let text: String
-    let icon: String
+    let icon: ImageResource
 
     var body: some View {
         HStack(spacing: 6) {
-            Image(systemName: icon).font(Typeface.label.weight(.bold)).foregroundStyle(Palette.ink2)
+            Image(icon).font(Typeface.label.weight(.bold)).foregroundStyle(Palette.ink2)
             Text(text).font(Typeface.footnote.weight(.semibold)).foregroundStyle(Palette.ink)
-            Image(systemName: "chevron.right").font(Typeface.label).foregroundStyle(Palette.ink3)
+            Image(.chevronRight).font(Typeface.label).foregroundStyle(Palette.ink3)
         }
         .lineLimit(1)
         .fixedSize()
@@ -311,7 +311,7 @@ private struct Chrome: ViewModifier {
                         VStack(spacing: 1) {
                             Text(picture?.forText ?? to).font(Typeface.headline).foregroundStyle(Palette.ink).lineLimit(1)
                             (Text(under).foregroundStyle(picture?.state == .working || picture?.state == .ready ? Palette.working : Palette.ink3)
-                                + Text(" \(Image(systemName: "chevron.right"))").foregroundStyle(Palette.ink3))
+                                + Text(" \(Image(.chevronRight))").foregroundStyle(Palette.ink3))
                                 .font(Typeface.footnote)
                                 .lineLimit(1)
                         }
@@ -359,7 +359,7 @@ private struct WorkStrip: View {
                         Spacer(minLength: 4)
                         if let p = agent.plan {
                             Text(Picture.progress(p)).font(Typeface.footnote.weight(.semibold).monospacedDigit()).foregroundStyle(Palette.ink2)
-                            Image(systemName: "chevron.down").font(.caption.weight(.semibold)).foregroundStyle(Palette.ink3)
+                            Image(.chevronDown).font(.caption.weight(.semibold)).foregroundStyle(Palette.ink3)
                                 .rotationEffect(.degrees(open ? 180 : 0))
                         }
                     }
@@ -389,7 +389,7 @@ struct PlanList: View {
         VStack(alignment: .leading, spacing: 7) {
             ForEach(Array(plan.items.enumerated()), id: \.offset) { _, item in
                 HStack(alignment: .firstTextBaseline, spacing: 9) {
-                    Image(systemName: item.status == "done" ? "checkmark.circle.fill" : item.status == "doing" ? "circle.inset.filled" : "circle")
+                    Image(item.status == "done" ? .success : item.status == "doing" ? .arrowRight : .unchecked)
                         .font(Typeface.footnote)
                         .foregroundStyle(item.status == "done" ? Palette.working : item.status == "doing" ? Palette.ink : Palette.ink3)
                         .accessibilityHidden(true)
@@ -429,7 +429,7 @@ private struct WorkLog: View {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(log.line).font(Typeface.footnote).foregroundStyle(Palette.ink3).lineLimit(open ? nil : 1)
                     if log.steps.count > 1 {
-                        Image(systemName: "chevron.right").font(Typeface.label).foregroundStyle(Palette.ink3)
+                        Image(.chevronRight).font(Typeface.label).foregroundStyle(Palette.ink3)
                             .rotationEffect(.degrees(open ? 90 : 0))
                     }
                 }
@@ -461,7 +461,7 @@ private struct BlockedLine: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Image(systemName: "exclamationmark.circle.fill").font(.caption.weight(.semibold)).foregroundStyle(Palette.accent)
+            Image(.warning).font(.caption.weight(.semibold)).foregroundStyle(Palette.accent)
             (Text("Blocked: ").fontWeight(.semibold) + Text(post.text))
                 .font(Typeface.footnote).foregroundStyle(Palette.accent)
                 .fixedSize(horizontal: false, vertical: true)
@@ -479,14 +479,14 @@ private struct RunLine: View {
     var body: some View {
         NavigationLink(value: Route.run(run.id)) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Image(systemName: run.ok == false ? "xmark" : "checkmark")
+                Image(run.ok == false ? .close : .check)
                     .font(Typeface.footnote.weight(.bold))
                     .foregroundStyle(run.ok == false ? Palette.accent : Palette.working)
                 (Text(run.text).foregroundStyle(Palette.ink) + Text(run.took.map { " · \($0)" } ?? "").foregroundStyle(Palette.ink3))
                     .font(Typeface.callout)
                     .multilineTextAlignment(.leading)
                 Spacer(minLength: 0)
-                Image(systemName: "chevron.right").font(Typeface.label).foregroundStyle(Palette.ink3)
+                Image(.chevronRight).font(Typeface.label).foregroundStyle(Palette.ink3)
             }
             .padding(.horizontal, 12).padding(.vertical, 9)
             .background(Palette.sunken.opacity(0.6), in: .rect(cornerRadius: 12, style: .continuous))
@@ -543,7 +543,7 @@ private struct BetweenLine: View {
     var body: some View {
         Button { withAnimation(.snappy) { whole.toggle() } } label: {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Image(systemName: out ? "arrow.right" : "arrow.left").font(Typeface.label.weight(.bold)).foregroundStyle(Palette.ink3)
+                Image(out ? .arrowRight : .arrowLeft).font(Typeface.label.weight(.bold)).foregroundStyle(Palette.ink3)
                 (Text("\(store.known((out ? item.to : item.from) ?? "an agent")): ").fontWeight(.semibold) + Text(item.text))
                     .font(Typeface.footnote).foregroundStyle(Palette.ink2)
                     .lineLimit(whole ? nil : 1)
@@ -609,7 +609,7 @@ private struct Bubble: View {
         VStack(alignment: .trailing, spacing: 4) {
             HStack(alignment: .center, spacing: 8) {
                 if failed != nil {
-                    Image(systemName: "exclamationmark.circle.fill")
+                    Image(.warning)
                         .font(.body).foregroundStyle(Palette.accent)
                         .accessibilityHidden(true)
                 }
@@ -683,7 +683,7 @@ private struct Bubble: View {
     private var textBubble: some View {
         VStack(alignment: .leading, spacing: 4) {
             if item.badge == "done" {
-                Label("Done", systemImage: "checkmark").font(Typeface.footnote.weight(.semibold)).foregroundStyle(Palette.working).labelStyle(TightLabel())
+                Label("Done", image: .check).font(Typeface.footnote.weight(.semibold)).foregroundStyle(Palette.working).labelStyle(TightLabel())
             } else if item.badge == "needs-you" {
                 Text("Needs you").font(Typeface.footnote.weight(.semibold)).foregroundStyle(Palette.accent)
             }
@@ -708,9 +708,9 @@ private struct Bubble: View {
     @ViewBuilder private func unfold(_ summary: String, body: String) -> some View {
         let label = Group {
             if body.count > Timeline.longBody {
-                Label("Read all of it", systemImage: "chevron.right")
+                Label("Read all of it", image: .chevronRight)
             } else {
-                Label(more ? "Show less" : "Show all of it", systemImage: more ? "chevron.up" : "chevron.down")
+                Label(more ? "Show less" : "Show all of it", image: more ? .chevronUp : .chevronDown)
             }
         }
         .font(Typeface.callout.weight(.semibold))
@@ -733,7 +733,7 @@ private struct Bubble: View {
     // Answers that came with this message: each one tap (and Face ID), until one is picked.
     @ViewBuilder private var options: some View {
         if let picked = Timeline.answered(item, in: all) {
-            Label("You answered \(picked)", systemImage: "arrowshape.turn.up.left.fill")
+            Label("You answered \(picked)", image: .reply)
                 .font(Typeface.footnote).foregroundStyle(Palette.ink2).padding(.leading, 6)
         } else if store.canTalk {
             ViewThatFits(in: .horizontal) {
@@ -755,7 +755,7 @@ private struct Bubble: View {
     @ViewBuilder private func closedQuestion(_ q: ChatQuestion) -> some View {
         Group {
             if let answer = q.answer {
-                Label("You answered \(answer)", systemImage: "arrowshape.turn.up.left.fill").foregroundStyle(Palette.ink2)
+                Label("You answered \(answer)", image: .reply).foregroundStyle(Palette.ink2)
             } else {
                 Text(q.state == "dismissed" ? "Closed without an answer." : "No answer came.").foregroundStyle(Palette.ink3)
             }
@@ -765,7 +765,7 @@ private struct Bubble: View {
     }
 
     private var copy: some View {
-        Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = item.text }
+        Button("Copy", image: .copy) { UIPasteboard.general.string = item.text }
     }
 }
 
@@ -843,7 +843,7 @@ private struct Composer: View {
                     .padding(.vertical, 10)
                 if !empty {
                     Button { send() } label: {
-                        Image(systemName: "arrow.up")
+                        Image(.arrowUp)
                             .font(.callout.weight(.bold))
                             .foregroundStyle(.white)
                             .frame(width: 32, height: 32)

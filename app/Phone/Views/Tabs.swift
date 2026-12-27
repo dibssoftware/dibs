@@ -101,16 +101,16 @@ enum MacSection: String, CaseIterable, Identifiable, Hashable {
         }
     }
 
-    var icon: String {
+    var icon: ImageResource {
         switch self {
-        case .status: "gauge.with.dots.needle.33percent"
-        case .queue: "list.number"
-        case .hold: "pause.circle"
-        case .history: "clock"
-        case .settings: "slider.horizontal.3"
-        case .machines: "server.rack"
-        case .devices: "iphone"
-        case .macs: "desktopcomputer"
+        case .status: .gauge
+        case .queue: .queue
+        case .hold: .pause
+        case .history: .clock
+        case .settings: .settings
+        case .machines: .server
+        case .devices: .phone
+        case .macs: .laptop
         }
     }
 }
@@ -126,7 +126,7 @@ struct MacTab: View {
         if width == .regular {
             NavigationSplitView {
                 List(MacSection.allCases, selection: $nav.macPick) { s in
-                    Label(s.title, systemImage: s.icon).font(Typeface.body).tag(s)
+                    Label(s.title, image: s.icon).font(Typeface.body).tag(s)
                 }
                 .navigationTitle("Mac")
                 .navigationSplitViewColumnWidth(min: 260, ideal: 300, max: 360)
