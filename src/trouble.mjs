@@ -25,10 +25,14 @@ const DOWN = {
 
 const behind = n => (n ? `, and ${plural(n, 'job')} wait${n === 1 ? 's' : ''} behind it` : '');
 
-// One alert in the person's words: { title, line }. f: the facts src/alerts.mjs noted beside its own words.
-// An alert from before there were facts, on another computer's older dibs, keeps its own title and fix.
+// The facts src/alerts.mjs noted beside its own words. An alert written by an older dibs has none (its watcher
+// can still run after an update, service.mjs renew): what the kinds that come in dozens need is in its id and title.
+const factsOf = a => a.facts || (a.id === 'disk' ? { is: 'disk', free: null }
+  : /^(wait|failed):/.test(a.id || '') ? { is: a.id.split(':')[0], what: /"(.+)"/.exec(a.title || '')?.[1].trim() || 'A job', on: 'turn' } : null);
+
+// One alert in the person's words: { title, line }. One without facts keeps its own title and fix.
 export function inPlainWords(a) {
-  const f = a.facts;
+  const f = factsOf(a);
   if (!f) return { title: a.title, line: a.fix || '' };
   switch (f.is) {
     case 'disk': return { title: FULL, line: fullLine(f.free) };
@@ -63,7 +67,7 @@ const RANK = { urgent: 0, warn: 1, note: 2 };
 // are failed ones. Each: { id, is, level, title, line, since, who?, job?, jobs?: [{ who, what, at }], ids }.
 // ids: the alerts under it, for clearing it. A failed one's n: how many that agent has.
 export function trouble(alerts = [], t = now()) {
-  const out = [], open = alerts.filter(a => !a.resolvedAt && !a.dismissed);
+  const out = [], open = alerts.filter(a => !a.resolvedAt && !a.dismissed).map(a => ({ ...a, facts: factsOf(a) }));
   const waits = open.filter(a => a.facts?.is === 'wait'), failed = open.filter(a => a.facts?.is === 'failed');
   const row = a => ({ who: a.who, what: a.facts.what, at: a.since });
   for (const a of open) {

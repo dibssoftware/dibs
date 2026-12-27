@@ -20,6 +20,7 @@ import { Worker } from 'node:worker_threads';
 import { fileURLToPath } from 'node:url';
 import { HOME } from './config.mjs';
 import { singleInstance } from './proc.mjs';
+import { renew } from './service.mjs';
 import { log } from './util.mjs';
 import { earServer } from './ears.mjs';
 import { besideThreads } from './lock.mjs';
@@ -122,4 +123,5 @@ export async function serveGuard() {
   });
   const stop = () => { clearInterval(offers); ears.close(); server.close(); try { fs.unlinkSync(GUARD_SOCK); } catch {} try { fs.rmSync(PIDFILE); } catch {} process.exit(0); };
   process.on('SIGINT', stop); process.on('SIGTERM', stop);
+  renew('guard', stop);
 }

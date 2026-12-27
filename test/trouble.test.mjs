@@ -57,6 +57,16 @@ test("failed jobs come last, one row an agent, and a pile of them isn't a pile o
   assert.deepEqual(list[1].jobs.map(j => [j.who, j.what, j.n]), [['api', 'try 1', 2], ['ios', 'try 3', 1]]);
 });
 
+test("alerts an older dibs wrote are still the person's few entries, not one each", () => {
+  const old = (id, title) => ({ id, cause: id.split(':')[0], level: 'warn', title, fix: 'x is the one to fix it', who: id.includes('9') ? 'ios' : 'api', since: T - 20 * MIN, resolvedAt: null });
+  const list = trouble([{ ...old('disk', 'Free disk is 4.9 GB, and dibs keeps 5.0 GB free, 8.0 GB while the machine swaps'), level: 'urgent' },
+    ...Array.from({ length: 87 }, (_, i) => old(`failed:#${i}`, `api's "Try ${i} of the login tests" failed at 05:16 PM (exit 1), and it was high`)), old('wait:#200', 'api\'s "Ship it" has waited 44 min')], T);
+  assert.deepEqual(list.map(x => x.title), ['This computer is almost full', 'A job has been waiting 20 min', '2 agents have failed jobs']);
+  assert.equal(list[0].line, "Free up some space so your agents' big jobs don't have to wait.");
+  assert.equal(list[1].jobs[0].what, 'Ship it');
+  assert.match(list[2].jobs[0].what, /^Try \d+ of the login tests$/);
+});
+
 test('everything dibs can report has words for the person, with nothing in them only an agent could use', () => {
   const found = [];
   const add = (s, o) => found.push(...seen(s, o));

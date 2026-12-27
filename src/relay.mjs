@@ -38,6 +38,7 @@ import { remoteAccess, talkRoute, LOCAL_ONLY_TEXT, lookOnlyText, talkText, remot
 import { pusher } from './push.mjs';
 import { giveDevice } from './people.mjs';
 import { readJSON } from './durable.mjs';
+import { renew } from './service.mjs';
 import { PAGE, p256, bodyBytes, signatureOk, proofOf } from './signed.mjs';
 
 export { PAGE, bodyBytes, talkDigest } from './signed.mjs';
@@ -899,6 +900,7 @@ export async function relay(args) {
   const { api } = await import('./web.mjs');
   log(`dibs relay: machine ${k.mid}, fingerprint ${k.fp.slice(0, 16)}...; pair a browser with dibs pair --remote`);
   const links = await (await import('./link.mjs')).run({ base: url, hosted: () => devices().filter(d => d.computer), rename: nameComputer, off: did => revoke(did), prove: (mid, did) => linkProof(k, mid, did), proven: (did, b) => provenComputer(k, did, b) });
+  renew('relay');
   let wait = BACKOFF_MIN;
   for (;;) {
     const began = now();

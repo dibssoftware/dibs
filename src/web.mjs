@@ -60,7 +60,7 @@ import { laterJson } from './later.mjs';
 import { envsJson } from './envs.mjs';
 import { described, declared } from './declare.mjs';
 import { guardJson } from './guard.mjs';
-import { servicesJson } from './service.mjs';
+import { servicesJson, renew } from './service.mjs';
 import { poolJson } from './simpool.mjs';
 import { elsewhere } from './board.mjs';
 import { remoteConf } from './remote.mjs';
@@ -1439,6 +1439,8 @@ export function web(args) {
   if (bind === '0.0.0.0' || bind === '::') die('--bind takes the one address to answer on, like this machine\'s Tailscale address, not every address');
   const s = makeWeb({ port, hosts: bind === '127.0.0.1' || bind === 'localhost' ? [] : [bind] });
   s.on('error', e => die(e.code === 'EADDRINUSE' ? `port ${port} is taken. Is dibs web already running? (dibs service status web)` : e.message));
+  // What someone is in the middle of finishes first.
+  renew('web', () => { s.close(() => process.exit(0)); s.closeIdleConnections(); setTimeout(() => process.exit(0), 3000).unref(); });
   s.listen(port, bind, () => {
     const at = `http://${bind}:${port}`;
     log(`dibs web on ${at}  (the page; MCP at ${at}/mcp). Sign in with a code from dibs pair.`);

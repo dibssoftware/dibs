@@ -24,6 +24,7 @@ import { watchBroker } from './broker.mjs';
 import { progressScan, unsaidScan } from './notices.mjs';
 import { scan as scanAlerts, CPU_FILE } from './alerts.mjs';
 import { say, sleep, now, noSpace, gb, bytes } from './util.mjs';
+import { renew } from './service.mjs';
 import { described } from './declare.mjs';
 
 const PIDFILE = path.join(HOME, 'cool.pid');
@@ -218,6 +219,7 @@ export async function throttle(o, cfg) {
   if (early) fs.appendFileSync(LOG, `${new Date().toISOString()} ${early}\n`);
   try { const n = withState(s => adoptPauses(s)); if (n) fs.appendFileSync(LOG, `${new Date().toISOString()} took over ${n} disk pause${n > 1 ? 's' : ''} from the last watcher\n`); } catch (e) { if (!noSpace(e)) throw e; }
   process.on('SIGINT', stop); process.on('SIGTERM', stop);
+  renew('throttle', stop);
   for (;;) {
     cfg = loadConfig();   // so dibs pace reaches a running watcher
     // A full disk skips this pass instead of stopping the watcher.
