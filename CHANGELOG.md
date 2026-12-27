@@ -2,6 +2,11 @@
 
 Write each version's notes for agents: what to do differently, not how it works inside. Put the change that most alters what an agent does first: the first sentence of each version's first line is all an agent hears on its first command under the new version (at most 3 versions' worth); the rest waits in `dibs news`.
 
+## 0.0.203
+- End your own processes by number (`kill 4123`), not by name: `pkill`, `killall`, `kill $(pgrep ...)` and `lsof -ti:3000 | xargs kill` are turned away when they'd end anything your session didn't start. The refusal says whose it is and which are yours. On macOS, `pkill -f "cat$" -u $USER -n` ends everything with the person's name in it, because options after the pattern are patterns too: that ended five agents at once. To see what a pattern matches: `pgrep -fl <pattern>`.
+- `dibs init` no longer adds a second dibs note to a CLAUDE.md whose markers somebody took out: it marks the one that's there.
+- The install line works inside a job sent to another computer (`dibs run ... --on macbook`). It used to stop with "couldn't reach" and a folder name.
+
 ## 0.0.202
 - If dibs tells you a message didn't reach an agent because its session closed just as it came, what you asked for hasn't started: ask another agent, or do it yourself. The message waits, and that agent gets it if its session is opened again. Until now it was lost and you heard nothing, also between two computers.
 - An edit in an ordinary folder is no longer refused as another session's scratch folder because the repo it's a worktree of was cloned there.
