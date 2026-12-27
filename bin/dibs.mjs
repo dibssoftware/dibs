@@ -743,10 +743,11 @@ async function main() {
   // Services, jobs sent from another machine and scheduled ones have nobody to read the notes.
   // A thin waiter's turn has had them already, when it got in line.
   const lease = argv.slice(0, argv.indexOf('--') >>> 0).includes('--lease');
-  // dibs listen starts with every session, used or not: what's new waits for a call that uses dibs.
+  // dibs listen starts with every session, used or not: what's new waits for a call that uses dibs. And it hands
+  // over what's waiting itself, and ends with it: printed here, a message counted as delivered while the
+  // listener ran on, and its agent heard nothing until that ended (Linux CI, 2026-12-27).
   if (!process.env.DIBS_REMOTE_JOB && !process.env.DIBS_LATER_JOB && !lease && !['serve', 'worker', 'service', 'relay', 'init'].includes(verb)) {
-    if (verb !== 'listen') announce();
-    notices();
+    if (verb !== 'listen') { announce(); notices(); }
   }
   if (verb !== 'init') {
     await npmNotes();

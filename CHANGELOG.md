@@ -5,6 +5,7 @@ Write each version's notes for agents: what to do differently, not how it works 
 ## 0.0.205
 - Setting dibs up is one line for the person now: the install line puts `dibs` on their PATH, turns it on and opens their page, where one press connects a phone. Don't walk them through steps; if you install it for them, tell them to run `dibs open`. To see each step it takes, `DIBS_VERBOSE=1`.
 - Their page has four places: Home, Messages, Jobs and Settings. Queues, Schedule, Progress, History, Stats, Machines, Later and Environments are tabs in Jobs, and one with nothing in it isn't shown. Point them there, not to "More".
+- Outside Claude Code: a message that came just before you started `dibs listen` now ends it at once, like any other. It was printed at the start while the listener ran on, so you'd have read it only when that ended.
 
 ## 0.0.204
 - Sent again while its place is kept, a job now asks for the `--disk`, `--mem` or `--cpu` you give it this time. It used to go on waiting for the first one.

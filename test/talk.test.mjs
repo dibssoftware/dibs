@@ -270,6 +270,17 @@ test('outside Claude Code, a notice comes with the next dibs command, on stderr,
 
 // 2026-11-03: an idle Shop session held two of the owner's messages for hours, while
 // dibs tell had said "it gets it with its next tool call".
+test('a message that came just before dibs listen starts wakes its agent at once, like one that comes later', t => {
+  const h = tmp(t);
+  assert.equal(sync(h, ['say', 'starting on the port'], { agent: 'api' }).code, 0);
+  assert.equal(sync(h, ['tell', 'api', 'which port?'], { agent: 'web' }).code, 0);
+  const t0 = Date.now(), r = sync(h, ['listen', '--for', '15s'], { agent: 'api' });
+  assert.equal(r.code, 0, r.err);
+  assert.match(r.out, /which port\?/);
+  assert.ok(Date.now() - t0 < 10e3, `ended after ${Date.now() - t0} ms`);
+  assert.doesNotMatch(r.err, /which port/);
+});
+
 test('dibs tell says when the agent is idle and not listening, so nothing will hand the message over yet', t => {
   const w = setup(t, [{ pid: process.pid, sessionId: 'sess-idle', name: 'quiet-one', status: 'idle' }]);
   const r = tell(w, 'quiet-one', 'are you there?');
