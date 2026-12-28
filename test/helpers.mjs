@@ -58,13 +58,15 @@ const groupStates = pgid => (pgid ? spawnSync('ps', ['-o', 'stat=', '-g', String
 // not imported here: no src module may load before this file has set DIBS_HOME).
 export const allStopped = pgid => { const s = groupStates(pgid); return s.some(x => x.includes('T')) && s.every(x => /[TZDU]/.test(x)); };
 export const noneStopped = pgid => groupStates(pgid).every(x => !x.includes('T'));
-// Every process in the group at background priority (background QoS on macOS, ps pri 4; nice 10
+// Every process in the group at background priority (background QoS on macOS, ps pri 4 and under; nice 10
 // on Linux), or none of them. A group that's gone is neither.
 // A zombie (an exited child its parent hasn't reaped yet, which at background priority under
 // load can take seconds) has no priority left to read, and counts as neither.
 const priorities = pgid => (pgid ? spawnSync('ps', ['-o', 'pri=,nice=,stat=', '-g', String(pgid)], { encoding: 'utf8' }).stdout.split('\n').map(x => x.trim().split(/\s+/))
   .filter(([, , stat]) => stat && !stat.startsWith('Z')).map(([pri, ni]) => [Number(pri), Number(ni)]) : []);
-const isLow = ([pri, ni]) => (process.platform === 'darwin' ? pri === 4 : ni >= 10);
+// 4 and under on macOS, as src/platform.mjs has it: a low job that's using the CPU on a busy Mac reads 3, 2 or 0
+// now and then (1 look in 20 at load 37, 2026-12-27).
+const isLow = ([pri, ni]) => (process.platform === 'darwin' ? pri <= 4 : ni >= 10);
 export const allLow = pgid => { const p = priorities(pgid); return p.length > 0 && p.every(isLow); };
 export const noneLow = pgid => { const p = priorities(pgid); return p.length > 0 && !p.some(isLow); };
 export const groupTree = pgid => spawnSync('ps', ['-o', 'pid=,stat=,command=', '-g', String(pgid)], { encoding: 'utf8' }).stdout;
