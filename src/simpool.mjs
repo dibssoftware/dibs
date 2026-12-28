@@ -206,8 +206,11 @@ export async function checkout(lease, cfg, ctl = simctl()) {
       else { say(`${res}: creating ${c.dev.name} (${sp.typeName}, ${sp.runtimeName})`); udid = ctl.create(c.dev.name, sp.type, sp.runtime); noteMade(udid); }
       save({ udid });
     }
-    if (erase) {
-      say(`${res}: erasing ${c.dev.name}, last used by another agent`);
+    // Here nobody holds it: claimed just now, and not booted yet.
+    const held = devs.find(d => d.udid === udid)?.size || 0, big = !erase && pool.erase !== 'never' && held > bytes(pool.maxSize);
+    if (erase || big) {
+      say(big ? `${res}: erasing ${c.dev.name}, which had grown to ${gb(held).replace(/G$/, ' GB')} (over pool.maxSize, ${pool.maxSize}). Your app isn't on it anymore: install it again`
+        : `${res}: erasing ${c.dev.name}, last used by another agent`);
       ctl.shutdown(udid);
       ctl.erase(udid);
     }

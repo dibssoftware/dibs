@@ -20,8 +20,10 @@ export const paths = {
 
 // A pool resource's settings when its config leaves them out. perSim: memory
 // one booted simulator costs. erase: when a device is wiped before the next
-// lease: other-agent (the last user was someone else), always, never.
-export const POOL_DEFAULTS = { deviceType: null, runtime: null, perSim: '2G', erase: 'other-agent' };
+// lease: other-agent (the last user was someone else), always, never. maxSize: and its own agent's too, once
+// it takes more disk than this. Each boot leaves about 158 MB of Apple's wallpapers behind, and one agent's
+// device is otherwise never wiped: four of them held 62 GB on the MacBook (2026-12-27).
+export const POOL_DEFAULTS = { deviceType: null, runtime: null, perSim: '2G', erase: 'other-agent', maxSize: '8G' };
 
 // The stock budget and cores, from this machine. A 16 GB, 10-core Mac running a dozen agents was
 // retuned by hand from 8G and 6 to 11G and 10 within a day of install (2026-10-13), and kept there:

@@ -50,6 +50,32 @@ test('new devices get the newest iOS runtime and an iPhone 17, unless the config
   assert.equal(old.type, 'com.apple.CoreSimulator.SimDeviceType.iPhone-16');
 });
 
+test("an agent's own device is wiped between two leases once it has grown past maxSize, and not before", async t => {
+  const w = world(shared(), {}, SIMCTL), small = { ...cfg, resources: { ...cfg.resources, 'sim-own': { ...cfg.resources['sim-own'], pool: { ...POOL, maxSize: '3G' } } } };
+  const turn = async (id, c = small) => {
+    const lease = { id, who: 'ann', kind: 'run', res: ['sim-own'], pid: process.pid, start: Date.now() };
+    withState(s => { s.leases.push(lease); });
+    const d = await checkout(lease, c);
+    checkin(lease);
+    withState(s => { s.leases = s.leases.filter(l => l.id !== id); });
+    return d.udid;
+  };
+  t.after(() => { withState(s => { s.pool = []; }); world(shared(), {}, SIMCTL); });
+  // The fake adds 1 GB a boot, so the fourth lease finds just over 3 GB.
+  const first = await turn(901);
+  for (const id of [902, 903]) assert.equal(await turn(id), first);
+  const erased = () => w.read().log.filter(x => JSON.stringify(x).includes('erase')).length;
+  assert.equal(erased(), 0, 'its app stays while the device is a normal size');
+  assert.equal(await turn(904), first, 'the same device, wiped');
+  assert.equal(erased(), 1);
+  await turn(905);
+  assert.equal(erased(), 1, 'small again, so left alone');
+  // erase: never means never.
+  const never = { ...small, resources: { ...small.resources, 'sim-own': { ...small.resources['sim-own'], pool: { ...POOL, maxSize: '1G', erase: 'never' } } } };
+  await turn(906, never);
+  assert.equal(erased(), 1);
+});
+
 test('new devices are named dibs-pool-N, and a free one goes back to the agent that used it last', () => {
   const s = { leases: [], queue: [] };
   const a = claim(s, { id: 1, who: 'ann' }, 'sim-own', SPEC);
