@@ -213,7 +213,8 @@ export function lift(moves) {
     const groups = [...groupsOf(m)];
     const move = pid => (m.bg ? lower(pid) : raise(pid));
     // Windows keeps the change it's given and has no groups, only pids: once is enough. The rounds are for
-    // macOS, and each read the whole process table, seconds there: urgent work behind two low jobs lost 50 s.
+    // macOS, and each read the whole process table, seconds there: a test with two low jobs took 54 s with
+    // them and 26 without (CI, 2026-12-27).
     if (OS === 'windows') groups.forEach(move);
     else for (let i = 0; i <= CATCH_UP; i++) {
       if (i) sleepSync(CATCH_GAP);

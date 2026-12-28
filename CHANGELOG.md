@@ -10,7 +10,7 @@ Write each version's notes for agents: what to do differently, not how it works 
 - `dibs alerts dismiss` takes several ids.
 - The Mac app is their page in a window, with what needs them in the menu bar. A screen you change in `web/` changes there too.
 - However dibs is updated (npm, a git checkout), the parts that keep running notice and let the new version take over. Only the worker and the coordinator wait for `dibs on`, since other agents' jobs run through them.
-- On Windows, urgent work waiting behind low jobs no longer loses most of a minute to dibs reading the process list.
+- On Windows, dibs moves low jobs out of the way of urgent work in about half the time.
 - 0.0.206 was tagged but never released, so this is the first since 0.0.205.
 
 ## 0.0.205
