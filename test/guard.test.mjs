@@ -55,6 +55,12 @@ const CAUGHT = [
   ['npm run typecheck', w('test', 'guard: npm run typecheck', 'npm run typecheck')],
   ['bun test', w('test', 'guard: bun test', 'bun test')],
   ['node --test test/*.test.mjs', w('test', 'guard: node --test test/.test.mjs', 'node --test test/*.test.mjs')],
+  // A file's tests run without --test too, and through what agents put in front to be kind to the machine.
+  ['node --test-only a.test.mjs', w('test', 'guard: node --test-only a.test.mjs', 'node --test-only a.test.mjs')],
+  ['node --test-name-pattern=deal a.test.mjs', w('test', 'guard: node --test-name-pattern=deal a.test.mjs', 'node --test-name-pattern=deal a.test.mjs')],
+  ['nice -n 15 node --test a.test.mjs', w('test', 'guard: node --test a.test.mjs', 'nice -n 15 node --test a.test.mjs')],
+  ['taskpolicy -c utility npm test', w('test', 'guard: npm test', 'taskpolicy -c utility npm test')],
+  ['ls test/*.mjs | xargs -n 1 -P 4 node --test', `ls test/*.mjs | ${w('test', 'guard: node --test', 'xargs -n 1 -P 4 node --test')}`],
   ['npx wrangler deploy', w('deploy', 'guard: wrangler deploy', 'npx wrangler deploy')],
   ['wrangler pages deploy dist', w('deploy', 'guard: wrangler pages deploy', 'wrangler pages deploy dist')],
   ['vercel deploy --prod', w('deploy', 'guard: vercel deploy --prod', 'vercel deploy --prod')],
@@ -89,6 +95,9 @@ const CAUGHT = [
 ];
 
 const LEFT_ALONE = [
+  'taskpolicy -b -p 123',
+  'ls | xargs rm',
+  'node build.mjs --tests',
   'xcodebuild -version',
   'xcodebuild -showsdks',
   'xcodebuild -list -project App.xcodeproj',

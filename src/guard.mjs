@@ -97,7 +97,8 @@ const RULES = {
   jest: { match: ['jest', 'pnpm jest', 'yarn jest'], res: 'test', unless: ['--version', '-v', '--help', '-h', '--listTests', '--showConfig'] },
   'npm-test': { match: ['npm test', 'npm t', 'npm run test*', 'npm run-script test*', 'pnpm test', 'pnpm t', 'pnpm run test*',
     'yarn test', 'yarn run test*', 'bun test', 'bun run test*'], res: 'test' },
-  'node-test': { match: 'node', with: ['--test'], res: 'test' },
+  // --test-only and --test-name-pattern run a file's tests without --test too.
+  'node-test': { match: 'node', with: ['--test', '--test-*'], res: 'test' },
   // A type check of a big app takes 1.5 GB: on 2026-10-22 six at once, outside
   // dibs, put 9 GB into swap and took free disk to 1.4 GB. Not --watch, which
   // never ends, and not the quick ones.
@@ -128,6 +129,8 @@ const PREFIX = {
   env: (w, i) => { let j = flags(w, i + 1, ['-u', '--unset', '-C', '--chdir']); while (ASSIGN.test(w[j] || '')) j++; return j; },
   nice: (w, i) => flags(w, i + 1, ['-n']),
   caffeinate: (w, i) => flags(w, i + 1, ['-t', '-w']),
+  taskpolicy: (w, i) => flags(w, i + 1, ['-c', '-d', '-g', '-t', '-l', '-m', '-p']),
+  xargs: (w, i) => flags(w, i + 1, ['-n', '-P', '-I', '-L', '-s', '-E', '-J', '-R', '-S', '-a', '-d']),
   timeout: (w, i) => flags(w, i + 1, ['-s', '-k', '--signal', '--kill-after']) + 1,
   gtimeout: (w, i) => PREFIX.timeout(w, i),
   nohup: (w, i) => i + 1,
@@ -323,7 +326,7 @@ function resourceFor(argv, rules) {
     const rest = [].concat(rule.match).map(p => after(p, argv)).find(Boolean);
     if (!rest) continue;
     if (rule.unless?.some(u => rest.includes(u)) || rule.reads?.(rest)) continue;
-    if (rule.with && !rule.with.some(a => argv.includes(a))) continue;
+    if (rule.with && !rule.with.some(a => argv.some(x => glob(a).test(x)))) continue;
     return typeof rule.res === 'function' ? rule.res(argv) : String(rule.res);
   }
   return null;
