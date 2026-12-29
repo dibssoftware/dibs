@@ -63,6 +63,16 @@ test('while nobody is at a plugged-in Mac, normal gives jobs every core and 70% 
   assert.deepEqual(read({ ...normal, cores: 3 }, gone), [3, '11G', 10], "the person's own number stays");
 });
 
+test('dibs pace says what jobs may use while nobody is at the Mac, but not when both numbers are set by hand', { skip: process.platform !== 'darwin' }, t => {
+  const h = tmp(t), env = { DIBS_FAKE_MACHINE: JSON.stringify({ ...MACHINE, cores: 10, memTotal: 16 * G, presence: { idle: 36e5, plugged: true, watching: false } }) };
+  config(h, { pace: 'normal' });
+  assert.match(flat(sync(h, ['pace'], { env }).out), /Nobody is at this Mac right now, so jobs may use more: 10 cores and 11 GB\./);
+  config(h, { pace: 'normal', cores: 8 });
+  assert.match(flat(sync(h, ['pace'], { env }).out), /jobs may use more: 8 cores and 11 GB\./);
+  config(h, { pace: 'normal', cores: 9, budget: '10G' });
+  assert.doesNotMatch(flat(sync(h, ['pace'], { env }).out), /jobs may use more|nobody is at/i);
+});
+
 test('a job too big beside the others starts once nobody is at the Mac, and waits again when somebody is', () => {
   fs.writeFileSync(paths.config, JSON.stringify({ pace: 'normal' }));
   const me = q({ res: ['test'], mem: 3 * G }), s = { leases: [{ id: ++n, res: ['heavy'], mem: 7 * G, cpu: 1, kind: 'run', pid: 1, who: 'h', start: Date.now() - 6e5, key: 'k' }], queue: [me] };

@@ -766,7 +766,8 @@ export function pace(args) {
   const machineIs = `this machine (${hw.cores} cores, ${gb(hw.mem).replace(/G$/, ' GB')})`;
   console.log(bold(cfg.pace ? `Speed: ${cfg.pace}, on ${machineIs}.` : 'Speed: not set. dibs uses the numbers in config.json, with no limit on how busy the machine gets.'));
   console.log(wrap(`Side by side: ${sideBySide(cfg)}${file.overlap != null && cfg.pace ? ' (set in config.json, which wins over the speed)' : ''}`));
-  if (OS === 'macos' && cfg.pace === 'normal') {
+  // With both numbers set by hand there's nothing more to give.
+  if (OS === 'macos' && cfg.pace === 'normal' && !['cores', 'budget'].every(k => pinned.includes(k))) {
     const a = paced(file, hw, true).knobs, more = `${a.cores ?? cfg.cores} cores and ${(a.budget ?? cfg.budget).replace(/G$/, ' GB')}`;
     console.log(wrap(cfg.away === false ? 'Jobs get no more than that while nobody is at this Mac. To give them more then: dibs pace --away on'
       : nobodyHere(cfg) ? `Nobody is at this Mac right now, so jobs may use more: ${more}. That ends when somebody uses it.`
