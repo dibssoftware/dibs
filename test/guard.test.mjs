@@ -216,6 +216,14 @@ test('in every session, bypassPermissions too, a heavy command is turned away wi
   assert.equal(decide(input('npm test', 'default'), { rewrite: 'always' }).permissionDecision, 'deny', 'guard.rewrite is no longer read');
 });
 
+// 555 test runs in two days went around the line with DIBS_GUARD=off, most of them a test of a few seconds: the
+// refusal only told agents about that way past, not about --quick (2026-12-29).
+test('a refusal tells an agent with a short job about --quick before it tells it how to switch the guard off', () => {
+  const why = respond({ tool_name: 'Bash', tool_input: { command: 'nice -n 15 node --test a.test.mjs' } }).hookSpecificOutput.permissionDecisionReason;
+  assert.match(why, /under 15 seconds.*starts at once, past the line: dibs run test --quick -m/);
+  assert.ok(why.indexOf('--quick') < why.indexOf('DIBS_GUARD=off'));
+});
+
 test("the line the guard hands back is refused as it stands: its placeholder isn't words", t => {
   const home = tmp(t);
   const r = spawnSync(process.execPath, [BIN, 'run', 'test', '-m', ASK, '--', 'true'], { encoding: 'utf8', env: { ...process.env, DIBS_HOME: home } });

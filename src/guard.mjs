@@ -451,7 +451,8 @@ export function respond(input, guardCfg = {}, dibs = 'dibs') {
     permissionDecisionReason: `dibs guard: ${what} has to take its turn through dibs, or it collides with other agents. Run it through dibs, with -m in your own plain words`
       + ` saying what it does and why (the person reads them; "run the login tests after fixing the redirect", not "npm test"):\n  ${plan.command}\n`
       + 'Put the same words in the tool call\'s description: if the person is asked to approve this, that\'s what tells them what it is.\n'
-      + 'If it really is a quick read that builds, boots, tests and deploys nothing, put DIBS_GUARD=off in front of it.',
+      + `If it takes under 15 seconds, say so and it starts at once, past the line: dibs run ${plan.hits[0].res} --quick -m ...\n`
+      + 'DIBS_GUARD=off in front is for a quick read that builds, boots, tests and deploys nothing. A short test goes with --quick instead.',
   } };
 }
 

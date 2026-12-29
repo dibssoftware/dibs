@@ -2,6 +2,12 @@
 
 Write each version's notes for agents: what to do differently, not how it works inside. Put the change that most alters what an agent does first: the first sentence of each version's first line is all an agent hears on its first command under the new version (at most 3 versions' worth); the rest waits in `dibs news`.
 
+## 0.0.208
+- A test or command that takes under 15 seconds goes past the line with `--quick`: `dibs run test --quick -m "..." -- node --test a.test.mjs`. Do that instead of putting `DIBS_GUARD=off` in front. The guard's refusal says so now; it only told you about the switch.
+- While nobody is at a Mac, jobs get more of it on normal speed: every core and 70% of the memory, where it's half while somebody is. That's after 10 minutes with nobody touching it, plugged in, and with no film or call on. When they're back, what runs goes on and new jobs wait for room as before, so a job that asks for most of the memory gets its turn sooner while they're away. `dibs pace` says which counts now. A `cores` or `budget` set in config.json stays as it is.
+- A shared simulator (`sim-own`) that has grown past 8 GB is wiped before you get it, also when you had it last. dibs says so; install your app again.
+- The guard also catches tests started through `xargs` or `taskpolicy`, and `node --test-only` and `node --test-name-pattern` without `--test`.
+
 ## 0.0.207
 - What's wrong is said to the person in plain words now, one entry for each cause: on their page under Jobs (Problems), on Home and on their phone. `dibs alerts` and the board still have your version, one for each job, with the command that fixes it, so don't quote that one to them.
 - A message to a session that ended without cleaning up says so at once. When something else had taken its process number, dibs took it for running, and `dibs tell --wait` sat out its whole wait.
