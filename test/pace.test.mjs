@@ -6,6 +6,7 @@ import path from 'node:path';
 // helpers first: it points DIBS_HOME at a temp folder and fakes the machine before any src module loads.
 import { G, MACHINE, tmp, sync, bg, until, board, wait, flat } from './helpers.mjs';
 import { DEFAULT_CONFIG, paceKnobs, loadConfig, paths } from '../src/config.mjs';
+import { watching } from '../src/platform.mjs';
 import { verdict } from '../src/schedule.mjs';
 
 // Switching the pace is the person's call (src/owner.mjs).
@@ -44,6 +45,43 @@ test('a pace sets the knobs, and a knob someone changed in config.json wins over
   const mine = withMachine({ cores: 10, memTotal: 16 * G }, loadConfig);
   assert.deepEqual([mine.budget, mine.cores], ['11G', 10], 'kept over max pace\'s 12G and 15');
   fs.rmSync(paths.config);
+});
+
+test('while nobody is at a plugged-in Mac, normal gives jobs every core and 70% of the memory; quiet, max and numbers set by hand stay', () => {
+  const MIN = 6e4, hw = { cores: 10, memTotal: 16 * G };
+  const read = (c, presence) => { fs.writeFileSync(paths.config, JSON.stringify(c)); try { const { cores, budget, maxLoad } = withMachine({ ...hw, presence }, loadConfig); return [cores, budget, maxLoad]; } finally { fs.rmSync(paths.config); } };
+  const gone = { idle: 11 * MIN, plugged: true, watching: false }, normal = { pace: 'normal' };
+  assert.deepEqual(read(normal, gone), [10, '11G', 10]);
+  const usual = [6, '8G', 10];
+  assert.deepEqual(read(normal, { ...gone, idle: 9 * MIN }), usual, 'touched 9 minutes ago');
+  assert.deepEqual(read(normal, { ...gone, plugged: false }), usual, 'on battery');
+  assert.deepEqual(read(normal, { ...gone, watching: true }), usual, 'a film is on');
+  assert.deepEqual(read(normal, null), usual, "the OS doesn't say");
+  assert.deepEqual(read({ ...normal, away: false }, gone), usual, 'turned off');
+  for (const pace of ['quiet', 'max']) assert.deepEqual(read({ pace }, gone), read({ pace }, null), pace);
+  assert.deepEqual(read({}, gone), read({}, null), 'no pace');
+  assert.deepEqual(read({ ...normal, cores: 3 }, gone), [3, '11G', 10], "the person's own number stays");
+});
+
+test('a job too big beside the others starts once nobody is at the Mac, and waits again when somebody is', () => {
+  fs.writeFileSync(paths.config, JSON.stringify({ pace: 'normal' }));
+  const me = q({ res: ['test'], mem: 3 * G }), s = { leases: [{ id: ++n, res: ['heavy'], mem: 7 * G, cpu: 1, kind: 'run', pid: 1, who: 'h', start: Date.now() - 6e5, key: 'k' }], queue: [me] };
+  const at = idle => withMachine({ cores: 10, memTotal: 16 * G, memFree: 30, load: 2, swapGrowth: 0, diskDrain: 0, presence: { idle, plugged: true, watching: false } }, () => verdict(s, me, loadConfig(), []));
+  assert.equal(at(1000).rule, 'memory');
+  assert.equal(at(36e5).ok, true);
+  assert.equal(at(1000).rule, 'memory');
+  fs.rmSync(paths.config);
+});
+
+test('a player, a call or a slide show means somebody is watching; tools that only keep the Mac awake do not', () => {
+  const line = (app, what, name) => `   pid 401(${app}): [0x0000d8b400018189] 00:31:02 ${what} named: "${name}"  \n`;
+  const tools = line('caffeinate', 'PreventUserIdleDisplaySleep', 'caffeinate command-line tool') + line('Amphetamine', 'PreventUserIdleDisplaySleep', 'Amphetamine (Display)')
+    + line('powerd', 'InternalPreventDisplaySleep', 'com.apple.powermanagement.delayDisplayOff') + line('coreaudiod', 'PreventUserIdleSystemSleep', 'music');
+  assert.equal(watching(tools), false);
+  assert.equal(watching('   PreventUserIdleDisplaySleep    1\n'), false, 'the summary at the top says how many, not who');
+  assert.equal(watching(tools + line('Google Chrome', 'PreventUserIdleDisplaySleep', 'Video Wake Lock')), true);
+  assert.equal(watching(line('zoom.us', 'NoDisplaySleepAssertion', 'call')), true);
+  assert.equal(watching(''), false);
 });
 
 test('without a pace or maxLoad, a loaded machine starts work as before', () => {
@@ -143,11 +181,15 @@ test('dibs pace --json: the pace, the knobs in force and what each pace sets, fo
   assert.equal(read().pace, null);
   assert.equal(sync(h, ['pace', 'quiet'], OWNER).code, 0);
   const j = read();
-  assert.deepEqual(Object.keys(j), ['pace', 'hardware', 'knobs', 'pinned', 'paces', 'overlap']);
+  assert.deepEqual(Object.keys(j), ['pace', 'hardware', 'knobs', 'pinned', 'paces', 'overlap', 'away']);
   assert.equal(j.pace, 'quiet');
   assert.equal(j.knobs.maxLoad, 4);   // the fake machine has 8 cores
   assert.deepEqual(Object.keys(j.paces), ['quiet', 'normal', 'max']);
   assert.deepEqual(j.paces.quiet, paceKnobs('quiet', j.hardware));
+  assert.deepEqual([j.away.on, j.away.now], [true, false]);
+  assert.equal(sync(h, ['pace', '--away', 'off'], OWNER).code, 0);
+  assert.deepEqual([read().away.on, read().pace], [false, 'quiet'], 'the pace stays');
+  assert.equal(sync(h, ['pace', '--away', 'maybe'], OWNER).code, 2);
   assert.deepEqual(j.pinned, []);
 });
 

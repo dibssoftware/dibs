@@ -46,6 +46,7 @@ dibs why                # where you are, when you start, what you're waiting for
 dibs mine sim           # exit 0 if you hold it, 1 if not
 dibs yield web-app      # let another agent go first
 dibs pace quiet         # how hard dibs drives this machine: quiet, normal or max
+dibs pace --away off    # normal gives jobs more of a Mac while nobody's at it: this turns that off
 dibs sims               # the private simulator pool
 dibs setup scratch      # the admin commands for a capped scratch volume for build output (macOS)
 dibs changes            # what changed in recent versions

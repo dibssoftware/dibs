@@ -508,6 +508,19 @@ export function vmAvail(text) {
   return (pages('free') + pages('inactive') + pages('speculative') + pages('purgeable')) * size;
 }
 
+// Whether anybody is using this computer: ms since the last key, click or touch, whether it's plugged
+// in, and whether an app keeps the screen on, which players, calls and slide shows do for somebody
+// watching. Tools that only keep the Mac awake do it day and night, so they say nothing about anyone.
+// Null where the OS isn't asked (Linux, Windows) or didn't answer: then nobody knows, and dibs acts as if somebody's there.
+const KEEPS_AWAKE = /^(caffeinate|powerd|Amphetamine|KeepingYouAwake|Lungo|Theine|Jolt of Caffeine|Caffeine|Sleep Aid|coconutBattery)$/i;
+export function presence() {
+  if (OS !== 'macos') return null;
+  const idle = run('ioreg', ['-c', 'IOHIDSystem', '-r', '-d', '1', '-k', 'HIDIdleTime']).match(/"HIDIdleTime" = (\d+)/);
+  if (!idle) return null;
+  return { idle: Number(idle[1]) / 1e6, plugged: /'AC Power'/.test(run('pmset', ['-g', 'ps'])), watching: watching(run('pmset', ['-g', 'assertions'])) };
+}
+export const watching = text => [...String(text).matchAll(/^\s*pid \d+\((.+?)\): .*? (?:PreventUserIdleDisplaySleep|NoDisplaySleepAssertion) named:/gm)].some(m => !KEEPS_AWAKE.test(m[1]));
+
 // Memory pressure: 0 normal, 1 warning, 2 critical (swapping hard), or null
 // when the OS doesn't say. One sysctl on macOS; PSI on Linux, where a tenth of
 // the last 10s fully stalled on memory counts as critical. Windows: null.

@@ -4,7 +4,7 @@ import net from 'node:net';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { resCfg, machine, HOME, paths, PACES, PACE_OVERLAP, paced, paceKnobs, hardware, writePace, loadConfig, readConfig } from './config.mjs';
+import { resCfg, machine, HOME, paths, PACES, PACE_OVERLAP, paced, paceKnobs, hardware, writePace, writeAway, nobodyHere, loadConfig, readConfig } from './config.mjs';
 import { logChange, actor } from './owner.mjs';
 import { identity, isMine, tag, makeAlive } from './proc.mjs';
 import { launch, stopTree, processes, descendants, which, starts, scoped, watchdog, OS } from './platform.mjs';
@@ -734,7 +734,7 @@ export function requests(o) {
   for (const r of list.slice(-30)) console.log(`${new Date(r.at).toLocaleString()}  ${r.who}: ${r.text}`);
 }
 
-// dibs pace [quiet|normal|max|off] [--json]: show or switch how hard dibs drives this machine.
+// dibs pace [quiet|normal|max|off] [--away on|off] [--json]: show or switch how hard dibs drives this machine.
 const KNOBS = ['cores', 'budget', 'maxLoad', 'coolLoad', 'roomyLoad', 'roomyMemFree'];
 // What `dibs pace --json` prints, for dibs web too.
 export function paceJson() {
@@ -742,10 +742,19 @@ export function paceJson() {
   const file = readConfig();
   const hw = hardware();
   return { pace: cfg.pace || null, hardware: { cores: hw.cores, mem: hw.mem }, knobs: Object.fromEntries(KNOBS.map(k => [k, cfg[k] ?? null])),
-    pinned: cfg.pace ? paced(file).pinned : [], paces: Object.fromEntries(Object.keys(PACES).map(p => [p, paceKnobs(p, hw)])), overlap: cfg.overlap };
+    pinned: cfg.pace ? paced(file).pinned : [], paces: Object.fromEntries(Object.keys(PACES).map(p => [p, paceKnobs(p, hw)])), overlap: cfg.overlap,
+    // What jobs may use while nobody's at it, whether that's on, and whether it's so now.
+    away: { on: cfg.away !== false, now: nobodyHere(cfg), ...paceKnobs('normal', hw, true) } };
 }
 
 export function pace(args) {
+  const at = args.indexOf('--away');
+  if (at >= 0) {
+    if (!['on', 'off'].includes(args[at + 1])) die('dibs pace --away takes on or off');
+    writeAway(args[at + 1] === 'on');
+    logChange('pace', { away: args[at + 1] });
+    args = args.filter((a, i) => i !== at && i !== at + 1);
+  }
   const word = args.find(a => !a.startsWith('-'));
   if (word && word !== 'off' && !PACES[word]) die(`pace is one of ${Object.keys(PACES).join(', ')}, or off. See them: dibs pace`);
   if (word) { writePace(word === 'off' ? null : word); logChange('pace', { pace: word }); }
@@ -757,7 +766,13 @@ export function pace(args) {
   const machineIs = `this machine (${hw.cores} cores, ${gb(hw.mem).replace(/G$/, ' GB')})`;
   console.log(bold(cfg.pace ? `Speed: ${cfg.pace}, on ${machineIs}.` : 'Speed: not set. dibs uses the numbers in config.json, with no limit on how busy the machine gets.'));
   console.log(wrap(`Side by side: ${sideBySide(cfg)}${file.overlap != null && cfg.pace ? ' (set in config.json, which wins over the speed)' : ''}`));
-  if (word) return;
+  if (OS === 'macos' && cfg.pace === 'normal') {
+    const a = paced(file, hw, true).knobs, more = `${a.cores ?? cfg.cores} cores and ${(a.budget ?? cfg.budget).replace(/G$/, ' GB')}`;
+    console.log(wrap(cfg.away === false ? 'Jobs get no more than that while nobody is at this Mac. To give them more then: dibs pace --away on'
+      : nobodyHere(cfg) ? `Nobody is at this Mac right now, so jobs may use more: ${more}. That ends when somebody uses it.`
+        : `While nobody is at this Mac (10 minutes untouched, plugged in, no film or call on), jobs may use more: ${more}. To turn that off: dibs pace --away off`));
+  }
+  if (word || at >= 0) return;
   const WHAT = { quiet: "the fan stays calm; you won't feel it at the Mac", normal: 'the usual numbers, with a limit at 1 job per core', max: 'finish fast: three quarters of memory' };
   const TOGETHER = { off: 'no', fit: 'if they fit', squeeze: 'squeeze in' };
   console.log(`\n${' '.repeat(11)}${'cores'.padEnd(7)}${'memory'.padEnd(8)}${'busy limit'.padEnd(12)}together`);

@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { pressure, dibsMem } from './platform.mjs';
+import { pressure, dibsMem, presence } from './platform.mjs';
 import { isFiles, FILES_COST } from './files.mjs';
 import { die, ms, now, bytes, say } from './util.mjs';
 import { parsed, lastGood, bakOf, writeWhole, note } from './durable.mjs';
@@ -59,6 +59,7 @@ export const DEFAULT_CONFIG = {
   // on top of minDisk, for swap to grow into. macOS adds swap files on the startup disk as it pages and
   // keeps them; on 2026-10-15 swap took free disk from 15 GB to 0.4 GB in ten minutes. null: off.
   swapRoom: '3G',
+  away: true,            // on normal pace, jobs may use more of the machine while nobody's at it (nobodyHere, below). false: always the same
   pace: null,            // quiet, normal or max: sets cores, budget, maxLoad, coolLoad and the roomy rule for this machine (dibs pace)
   overlap: null,         // off, fit or squeeze: whether a job may start on top of a full resource when the machine has room (src/overlap.mjs). null: the pace decides
   squeezeUnder: '60s',   // with overlap squeeze, jobs that usually take less than this may squeeze in whatever the load
@@ -147,7 +148,7 @@ export function loadConfig() {
   }
   if (merged.quickUnder != null && !(ms(merged.quickUnder) >= 0)) die(`quickUnder in ${paths.config} is a duration like 15s, or null for no quick lane`);
   merged.profiles = checkProfiles(c.profiles, merged.resources);
-  if (c.pace) Object.assign(merged, paced(c).knobs);
+  if (c.pace) Object.assign(merged, paced(c, hardware(), nobodyHere(merged)).knobs);
   // The person's own word wins; else the pace's; else one job per slot.
   merged.overlap = c.overlap ?? PACE_OVERLAP[c.pace] ?? 'off';
   return merged;
@@ -227,6 +228,33 @@ export const PACES = {
   max:    { cores: 1.5, budget: 0.75, maxLoad: 1.5, coolLoad: 1.2, roomyLoad: 0,   roomyMemFree: 25 },
 };
 
+// normal keeps half the machine for the person. While nobody's there, that half helps nobody: on
+// 2026-12-29 the MacBook hadn't been touched for 62 hours, and jobs waited up to two hours in line for
+// its memory. So then jobs get the stock share (BUDGET_SHARE) and every core, still at one job per core. In a replay of
+// its two busiest stretches the average wait went from 26 to 14 minutes, and from 16 to 5. quiet stays quiet
+// (it's the fan they asked about, wherever they are) and max already goes further.
+const AWAY = { cores: 1, budget: BUDGET_SHARE };
+export const AWAY_AFTER = 10 * 6e4;
+// Nobody has touched it for AWAY_AFTER, it's plugged in, and no film or call is on (src/platform.mjs presence).
+// Asked at most every PRESENCE_FRESH, by one dibs for all of them: three small commands, 40 ms together.
+const PRESENCE_FILE = path.join(HOME, 'presence.json');
+const PRESENCE_FRESH = 30e3;
+export function nobodyHere(c) {
+  if (c.pace !== 'normal' || c.away === false) return false;
+  const p = lastPresence();
+  return !!p && p.idle >= AWAY_AFTER && p.plugged === true && !p.watching;
+}
+function lastPresence() {
+  if (process.env.DIBS_FAKE_MACHINE) return JSON.parse(process.env.DIBS_FAKE_MACHINE).presence ?? null;
+  let p = null;
+  try { p = JSON.parse(fs.readFileSync(PRESENCE_FILE, 'utf8')); } catch {}
+  if (p && now() - p.at < PRESENCE_FRESH && p.at <= now()) return p;
+  p = { at: now(), ...presence() };
+  const tmp = `${PRESENCE_FILE}.${process.pid}`;
+  try { fs.writeFileSync(tmp, JSON.stringify(p)); fs.renameSync(tmp, PRESENCE_FILE); } catch { try { fs.rmSync(tmp, { force: true }); } catch {} }
+  return p;
+}
+
 // Whether jobs may run on top of a full resource (src/overlap.mjs), by pace.
 // quiet promises the person never feels dibs, so it keeps one job per slot.
 // normal lets one on top when it fits. max also takes the load hit of quick
@@ -241,8 +269,8 @@ export function hardware() {
 }
 
 const half = x => Math.round(x * 2) / 2;
-export function paceKnobs(pace, hw = hardware()) {
-  const p = PACES[pace];
+export function paceKnobs(pace, hw = hardware(), away = false) {
+  const p = { ...PACES[pace], ...(away && pace === 'normal' && AWAY) };
   return {
     cores: Math.max(1, Math.round(hw.cores * p.cores)), budget: `${half(hw.mem * p.budget / 1024 ** 3)}G`,
     maxLoad: half(hw.cores * p.maxLoad), coolLoad: half(hw.cores * p.coolLoad), roomyLoad: p.roomyLoad, roomyMemFree: p.roomyMemFree,
@@ -252,8 +280,8 @@ export function paceKnobs(pace, hw = hardware()) {
 // What a pace sets, and which of its knobs the user's file pins instead. Every
 // config.json dibs wrote holds the stock values, so a knob still at its stock
 // value counts as unset: only one someone changed wins over the pace.
-export function paced(c, hw = hardware()) {
-  const knobs = paceKnobs(c.pace, hw);
+export function paced(c, hw = hardware(), away = false) {
+  const knobs = paceKnobs(c.pace, hw, away);
   const pinned = Object.keys(knobs).filter(k => c[k] != null && c[k] !== (k in OLD_STOCK ? OLD_STOCK[k] : DEFAULT_CONFIG[k]));
   for (const k of pinned) delete knobs[k];
   return { knobs, pinned };
@@ -298,6 +326,12 @@ export function writePace(pace) {
   loadConfig();
   const c = parsed(fs.readFileSync(paths.config, 'utf8')) || die(`${paths.config} isn't valid JSON. Fix it first, then set the pace.`);
   c.pace = pace;
+  writeWhole(paths.config, JSON.stringify(c, null, 2) + '\n');
+}
+export function writeAway(on) {
+  loadConfig();
+  const c = parsed(fs.readFileSync(paths.config, 'utf8')) || die(`${paths.config} isn't valid JSON. Fix it first, then change this.`);
+  c.away = on;
   writeWhole(paths.config, JSON.stringify(c, null, 2) + '\n');
 }
 

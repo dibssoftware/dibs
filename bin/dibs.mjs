@@ -454,6 +454,7 @@ other
   dibs port                                print a free port
   dibs sims [prune]                        the simulators behind sim-own; prune deletes the idle ones
   dibs pace [quiet|normal|max|off]         how hard dibs drives this machine: quiet keeps the fan calm, max finishes fast
+            [--away on|off]                on normal, jobs may use more of a Mac while nobody's at it (on unless you say)
   dibs throttle [--watch]                  move CPU hogs running outside dibs to background priority when the machine is hot
   dibs setup scratch [--size 40G]          print the one-time commands for a capped volume for build output (--check: how full)
   dibs changes                             what changed in recent versions

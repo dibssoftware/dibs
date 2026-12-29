@@ -3556,7 +3556,8 @@
       b.setAttribute('aria-pressed', String((s.pace.pace || 'off') === p));
       b.disabled = busy.has('pace') || !canAct();
       b.append(el('b', null, NAMES[p]), el('span', null, p === 'off' ? 'config.json decides, with no limit on load.' : KNOWN[p]));
-      if (k) b.append(el('span', 'pace-k', `${k.cores} cores, ${k.budget} for jobs, new work waits past load ${k.maxLoad}`));
+      const away = p === 'normal' && s.pace.away?.on ? ` With nobody at it: ${s.pace.away.cores} cores, ${s.pace.away.budget}.` : '';
+      if (k) b.append(el('span', 'pace-k', `${k.cores} cores, ${k.budget} for jobs, new work waits past load ${k.maxLoad}.${away}`));
       seg.append(b);
     }
     out.push(section('Speed', s.pace.pinned?.length ? `config.json sets ${s.pace.pinned.join(' and ')}, which win over the speed` : 'How hard agents can work this Mac', seg, ...(canAct() ? [] : [el('p', 'prose sub', LOOK_ONLY)])));
