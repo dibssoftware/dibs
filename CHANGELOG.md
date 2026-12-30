@@ -7,6 +7,7 @@ Write each version's notes for agents: what to do differently, not how it works 
 - One simulator starts at a time on a Mac, and the next when the machine has settled, at most 5 minutes later. `dibs why` says so while you wait. If yours is still up, you don't wait for that.
 - With plenty of disk free (100 GB) you keep a simulator of your own, so it's wiped less often and your app is still on it.
 - Apple's photo scanner is off in dibs's simulators. If your job tests photo search, people or memories, add `--photos`.
+- When your job is paused for urgent work and goes on again before its dibs got to look, it tells you both now. On a busy Mac a short pause went by without a word.
 - `dibs pace` doesn't promise more of the machine when its cores and memory are both set by hand.
 
 ## 0.0.208

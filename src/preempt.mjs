@@ -177,6 +177,7 @@ function sync(l) {
     }
     l.stopped = [...groups];
     l.pausedAt = now();
+    l.lastPause = { at: l.pausedAt, pauses: l.pauses.map(p => ({ ...p })) };   // for a dibs run that only gets to look once it's over (noticeHandler)
     // A stop lands when the process next runs, and a low job at background priority on a loaded
     // Mac can go 45 s without a core, or with its writes throttled behind others' (U): the urgent
     // job got the slot, but the low one read as running all that time (preempt.test, full suite,
@@ -224,6 +225,7 @@ function sync(l) {
     });
     delete l.raisedToStop;
     l.pausedMs = (l.pausedMs || 0) + now() - l.pausedAt;
+    if (l.lastPause) l.lastPause.until = now();
     delete l.pausedAt; delete l.stopped; delete l.pauses;
     tell(l);
   } else if (l.pauses && !l.pauses.length) delete l.pauses;
@@ -567,30 +569,35 @@ export function pauseLabel(l) {
 }
 
 // The SIGUSR2 handler for the owner's `dibs run`: say on its stderr that the
-// job was paused or resumed. `read` returns the lease from the state file.
+// job was paused or resumed. `read` returns the lease from the state file. On a busy
+// machine it may first get to look when a short pause is already over: then it says both.
 export function noticeHandler(read) {
-  let since = null;
+  let since = null, told = null;
+  const paused = l => {
+    const p = (l.pauses || []).find(x => x.lease != null);
+    const by = pausedBy(l);
+    const why = l.pauses.find(x => x.owner)?.reason;
+    say(by ? `${by === 'owner' ? 'the owner (the person at this machine)' : by} paused your job (dibs pause ${l.id})${why ? `: "${why}"` : ''}. It keeps its lease and its place; dibs resume ${l.id} continues it.`
+        + ' Its processes were stopped (SIGSTOP) and continue where they were when it resumes. Anything waiting on a server meanwhile (an HTTP request, an upload) may have timed out on the far side: check its output for timeouts.'
+      : p
+      ? `paused your job for ${p.who} (${p.prio}${p.purpose ? `: "${p.purpose}"` : ''}), who needed ${p.res.join(', ')}.`
+        + ' It keeps its lease and its place, and resumes when their job ends.' + ' Its processes were stopped (SIGSTOP) and continue where they were when it resumes. Anything waiting on a server meanwhile (an HTTP request, an upload) may have timed out on the far side: check its output for timeouts.'
+      : l.pauses?.some(x => x.disk)
+      ? `paused your job: free disk is low and ${l.pauses.some(x => x.swap) ? 'swap is still growing on it' : 'still falling'}. It keeps its lease and its place, and resumes once there's room again.`
+        + ' If it stays paused, free some disk space.' + ' Its processes were stopped (SIGSTOP) and continue where they were when it resumes. Anything waiting on a server meanwhile (an HTTP request, an upload) may have timed out on the far side: check its output for timeouts.'
+      : l.alongside ? pausedLine()
+      : `paused your ${l.prio} job: the machine is short on memory. It keeps its lease and resumes when memory pressure eases.`);
+  };
   return () => {
     const l = read();
     if (!l) return;
     tellOverAsk(l);
-    if (l.pausedAt && !since) {
-      since = l.pausedAt;
-      const p = (l.pauses || []).find(x => x.lease != null);
-      const by = pausedBy(l);
-      const why = l.pauses.find(x => x.owner)?.reason;
-      say(by ? `${by === 'owner' ? 'the owner (the person at this machine)' : by} paused your job (dibs pause ${l.id})${why ? `: "${why}"` : ''}. It keeps its lease and its place; dibs resume ${l.id} continues it.`
-          + ' Its processes were stopped (SIGSTOP) and continue where they were when it resumes. Anything waiting on a server meanwhile (an HTTP request, an upload) may have timed out on the far side: check its output for timeouts.'
-        : p
-        ? `paused your job for ${p.who} (${p.prio}${p.purpose ? `: "${p.purpose}"` : ''}), who needed ${p.res.join(', ')}.`
-          + ' It keeps its lease and its place, and resumes when their job ends.' + ' Its processes were stopped (SIGSTOP) and continue where they were when it resumes. Anything waiting on a server meanwhile (an HTTP request, an upload) may have timed out on the far side: check its output for timeouts.'
-        : l.pauses?.some(x => x.disk)
-        ? `paused your job: free disk is low and ${l.pauses.some(x => x.swap) ? 'swap is still growing on it' : 'still falling'}. It keeps its lease and its place, and resumes once there's room again.`
-          + ' If it stays paused, free some disk space.' + ' Its processes were stopped (SIGSTOP) and continue where they were when it resumes. Anything waiting on a server meanwhile (an HTTP request, an upload) may have timed out on the far side: check its output for timeouts.'
-        : l.alongside ? pausedLine()
-        : `paused your ${l.prio} job: the machine is short on memory. It keeps its lease and resumes when memory pressure eases.`);
-    } else if (!l.pausedAt && since) {
-      say(`resumed your job after ${dur(now() - since)} paused${l.resumeReason ? `: "${l.resumeReason}"` : ''}.`);
+    const last = l.lastPause;
+    if (l.pausedAt && !since) { since = l.pausedAt; paused(l); }
+    else if (!l.pausedAt) {
+      if (!since && last && last.at !== told) { since = last.at; paused({ ...l, pauses: last.pauses }); }
+      if (since) say(`resumed your job after ${dur((last?.until ?? now()) - since)} paused${l.resumeReason ? `: "${l.resumeReason}"` : ''}.`);
+      if (since) told = last?.at ?? since;
       since = null;
     }
   };

@@ -220,6 +220,26 @@ test('an urgent waiter pauses a low job, borrows its slot, and resumes it when d
   assert.match(low.err, /paused your job for boss \(urgent: "prod is down"\)/);
 });
 
+// On a busy Mac a job's own dibs may get to look only once the pause is over: it saw a job running as before, and
+// its agent never heard that it had stood still (the MacBook, 2026-12-30).
+test('a job whose dibs was too slow to see the pause still hears of it, who it was for and that it goes on', { skip: posixOnly("pausing needs SIGSTOP, which Windows doesn't have") }, async t => {
+  const h = home(tmp(t));
+  const low = counter(t, h, 'lo', 't');
+  await until(() => low.lease()?.pgid);
+  const mine = low.lease().pid;
+  process.kill(mine, 'SIGSTOP');
+  t.after(() => { try { process.kill(mine, 'SIGCONT'); } catch {} });
+  assert.equal(await spawnDibs(t, h, ['t', '-p', 'urgent', '-m', 'prod is down', '--', 'true'], { agent: 'boss' }).done, 0);
+  await until(() => low.lease() && !low.lease().pausedAt && low.lease().pausedMs > 0);
+  process.kill(mine, 'SIGCONT');
+  await until(() => /resumed your job after/.test(low.err));
+  assert.match(low.err, /paused your job for boss \(urgent: "prod is down"\)[^]*resumed your job after/);
+  // Said once, whatever else it's signalled for.
+  process.kill(mine, 'SIGUSR2');
+  await runs(low);
+  assert.equal(low.err.match(/resumed your job/g).length, 1);
+});
+
 test('the low job resumes when the urgent job crashes, on the next state read', { skip: posixOnly("pausing needs SIGSTOP, which Windows doesn't have") }, async t => {
   const h = home(tmp(t));
   const low = counter(t, h, 'lo', 't', 'idle');
