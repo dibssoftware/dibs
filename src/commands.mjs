@@ -136,7 +136,8 @@ export async function run(o, cfg) {
   // --pausable: the signal that asks this job to save its progress and exit 0 (src/preempt.mjs yieldFor).
   if (lease.pausable) Object.assign(env, { DIBS_PAUSABLE: '1', DIBS_CHECKPOINT_SIGNAL: 'USR1' });
   const sim = await simFor(lease, cfg, o);
-  if (sim) { Object.assign(env, { SIM: sim.udid, SIM_NAME: sim.name }); say(`SIM=${sim.udid} SIM_NAME=${sim.name}`); }
+  if (sim?.none) noSimIn(env);
+  else if (sim) { Object.assign(env, { SIM: sim.udid, SIM_NAME: sim.name }); say(`SIM=${sim.udid} SIM_NAME=${sim.name}`); }
   await addPorts(env, o.ports);
   const child = launch(cfg.enforce ? scoped(o.cmd, lease) : o.cmd, { env, background: BACKGROUND.has(lease.prio) || !!lease.loadPast, gate: true });
   // Children that split off into their own process group still belong to the
@@ -389,6 +390,9 @@ function edits(a, b) {
 }
 export const nearest = (word, list) => list.find(k => edits(word, k) <= (word.length >= 5 ? 2 : 1)) || null;
 
+// --no-sim: a $SIM from the shell around it is somebody else's, and a script that shuts "$SIM" down would hit that one.
+const noSimIn = env => { delete env.SIM; delete env.SIM_NAME; };
+
 // A pool lease's own simulator, booted. If it can't be had, the lease is given back.
 async function simFor(lease, cfg, o) {
   try { return await checkout(lease, cfg, undefined, { photos: !!o.photos, fresh: !!o.fresh, sim: o.sim, noSim: !!o.noSim }); } catch (e) {
@@ -402,6 +406,7 @@ async function simFor(lease, cfg, o) {
 async function runNested(o) {
   started = true;
   const env = { ...process.env };
+  if (o.noSim) noSimIn(env);
   await addPorts(env, o.ports);
   const child = launch(o.cmd, { env, background: false });
   const stop = sig => stopTree(child.pid, sig);
@@ -471,7 +476,7 @@ export async function hold(o, cfg) {
   console.log(wrap(bold(`Reserved for you until ${clock(lease.expires)}: ${andList(lease.res.map(r => named(cfg, r).the))}.`) + capped
     + (lease.pid ? ` It also ends when your session does.` : ' No agent session found, so it ends at that time or when you run dibs release.')
     + (lease.label ? ` (held as ${tag(lease)})` : ''), '  '));
-  if (sim) console.log(`  Your simulator: ${sim.name}, udid ${sim.udid}. Runs under this hold get SIM and SIM_NAME.`);
+  if (sim?.udid) console.log(`  Your simulator: ${sim.name}, udid ${sim.udid}. Runs under this hold get SIM and SIM_NAME.`);
   if (lease.res.some(isFiles)) console.log("  Other agents' edits there are turned away (with dibs guard installed). Yours go through.");
   for (const line of briefing(lease)) console.log(wrap(`  ${line}`, '    '));
   console.log(`  Run things on it, no waiting: dibs run ${names} -m "..." -- <command>`);

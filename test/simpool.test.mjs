@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 // helpers first: it points DIBS_HOME at a temp folder before any src module loads.
-import { HOME, SIMCTL, G, MACHINE, tmp, shared, sync as dibs, bg as spawnDibs, until } from './helpers.mjs';
+import { HOME, SIMCTL, G, MACHINE, tmp, shared, sync as dibs, bg as spawnDibs, until, BIN } from './helpers.mjs';
 import { inProcess } from '../src/util.mjs';
 import { spec, wanted, claim, reapPool, dropKept, shortOf, poolRoom, poolBlock, simMem, checkout, checkin, noteStart, SETTLE, PREFIX } from '../src/simpool.mjs';
 import { simctl, stopScans, openApps } from '../src/simctl.mjs';
@@ -173,6 +173,18 @@ test('a run under its own sim-own hold gets the held device, which stays booted 
   } finally { drop(201, 202); }
 });
 
+test('a run under its own sim-own hold without a simulator gets none either', async () => {
+  const add = l => withState(s => { s.leases.push(l); return l; });
+  const starts = unit.read().log.length;
+  try {
+    assert.deepEqual(await checkout(add({ id: 211, res: ['sim-own'], who: 'ann', kind: 'hold', noSim: true, pid: process.pid, start: Date.now(), expires: Date.now() + 6e5 }), cfg, undefined, { noSim: true }), { none: true });
+    const run = add({ id: 212, res: ['sim-own'], who: 'ann', kind: 'run', pid: process.pid, spid: process.pid, covered: ['sim-own'], start: Date.now() });
+    assert.deepEqual(await checkout(run, cfg), { none: true });
+    await assert.rejects(checkout(run, cfg, undefined, { fresh: true }), /your hold is one without a simulator/);
+    assert.equal(unit.read().log.length, starts);
+  } finally { withState(s => { s.leases = s.leases.filter(l => ![211, 212].includes(l.id)); }); }
+});
+
 test('a device whose lease died is freed and shut down on the next state read', async () => {
   const udid = unit.read().devices.find(d => d.name === `${PREFIX}1`).udid;
   await simctl().boot(udid);
@@ -333,6 +345,14 @@ test('--no-sim: a turn and no simulator, for a script that makes its own; the ne
   assert.equal(r.out, '[]\n');
   assert.deepEqual(w.read().log, []);
   assert.ok(JSON.parse(fs.readFileSync(path.join(w.home, 'state.json'), 'utf8')).simStart.at > Date.now() - 6e4);
+  // A $SIM already set, by a shell or by the run around it, is another job's: the Macs lead's test, 2026-12-30.
+  const show = 'echo "[${SIM-unset}|${SIM_NAME-unset}]"', no = ['run', '-m', 'check how dibs handles this', 'sim-own', '--no-sim', '--', 'sh', '-c', show];
+  const other = { ...opts(w, 'ann'), env: { ...opts(w, 'ann').env, SIM: THEIRS.udid, SIM_NAME: THEIRS.name } };
+  assert.equal(dibs(w.home, no, other).out, '[unset|unset]\n');
+  const inside = sync(w, 'ann', ['run', '-m', 'a script with one step of its own', 'sim-own', '--', process.execPath, BIN, ...no]);
+  assert.equal(inside.out, '[unset|unset]\n', inside.err);
+  const kind = sync(w, 'ann', [...no.slice(0, 6), process.execPath, BIN, 'run', '-m', 'one step of its own', 'sim-own', '--ios', '18.6', '--', 'true']);
+  assert.match(kind.err, /the dibs run this is inside has no simulator \(--no-sim\)/);
   // It waits its turn like a start, and holds nobody as one that never comes up.
   const T = Date.now(), one = { id: 1, res: ['sim-own'], who: 'bob', kind: 'run', pid: 1, start: T - 2e4 }, me = { id: 2, res: ['sim-own'], who: 'ann', noSim: true, newSim: true };
   const m = { ...BIG_MAC, memFree: 80 }, ask = l => poolBlock({ leases: [l], queue: [], pool: [] }, me, cfg, new Set(), m, T);

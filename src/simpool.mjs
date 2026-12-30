@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { resCfg, machine, hardware, paths, HOME, POOL_DEFAULTS } from './config.mjs';
-import { withState } from './state.mjs';
+import { withState, peek } from './state.mjs';
 import { simctl } from './simctl.mjs';
 import { bytes, gb, size, dur, ms, clock, die, say, now } from './util.mjs';
 import { event } from './events.mjs';
@@ -84,6 +84,7 @@ const kindOf = sp => `${sp.type}|${sp.runtime}`;
 
 // Why a run inside another can't have the simulator it asks for, or null: it gets the outer one's.
 export function otherKind(s, outer, o) {
+  if (o.sim && s.leases.find(l => l.id === outer.id)?.noSim) return 'the dibs run this is inside has no simulator (--no-sim). Put --ios and --device there instead, or run this one on its own';
   const d = o.sim && (s.pool || []).find(x => x.lease === outer.id);
   return d && kindOf(d) !== o.simKind ? `the dibs run this is inside has ${d.name}, ${d.what || 'another kind'}, and this asks for ${o.sim.typeName}, ${o.sim.runtimeName}. Put --ios and --device on the outer dibs run, or run this one on its own` : null;
 }
@@ -283,15 +284,17 @@ export function jobSize(cfg, res, o = {}) {
 }
 
 // Give a lease its simulator: claim one, create or erase it if needed, boot
-// it. Returns { udid, name } or null when the lease has no pool resource. A
-// run covered by its own session's hold uses the hold's device.
+// it. Returns { udid, name }, { none: true } for a job that makes its own (--no-sim), or
+// null when the lease has no pool resource. A run covered by its own session's hold uses the hold's device.
 // photos: leave Apple's photo scanner on. fresh: a simulator as new, whoever used it last.
 const SPARE_DISK = 100 * 1024 ** 3;   // with this much free, an agent gets a simulator of its own before anybody's is wiped, up to twice the slots
 export async function checkout(lease, cfg, ctl = simctl(), { photos = false, fresh = false, sim = null, noSim = false } = {}) {
   const res = lease.res.find(r => resCfg(cfg, r).pool);
   if (!res) return null;
+  const bare = !noSim && lease.covered?.includes(res) && peek().leases.some(l => l.kind === 'hold' && l.noSim && l.pid === lease.spid && l.res.includes(res));
+  if (bare && (sim || fresh || photos)) throw new Error(`your hold is one without a simulator (--no-sim). Give it back first (dibs release ${res})`);
   // --no-sim: the job starts its own, right about now, so the next start waits for that one to settle.
-  if (noSim) { const m = machine(); if (!lease.covered?.includes(res)) withState(s => { s.simStart = noteStart(s.simStart, m); }); return null; }
+  if (noSim || bare) { const m = machine(); withState(s => { s.simStart = noteStart(s.simStart, m); }); return { none: true }; }
   if (lease.covered?.includes(res)) {
     const d = withState(s => (s.pool || []).find(d => d.res === res && d.lease && s.leases.some(l => l.id === d.lease && l.kind === 'hold' && l.pid === lease.spid)));
     if (d?.udid && sim && kindOf(d) !== kindOf(sim)) throw new Error(`your hold has ${d.name}, ${d.what || 'another kind'}, and this asks for ${sim.typeName}, ${sim.runtimeName}. Give the hold back first (dibs release ${res})`);
