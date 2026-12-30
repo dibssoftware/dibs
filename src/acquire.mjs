@@ -463,6 +463,7 @@ function judge(s, w) {
   if (v.alongside) lease.alongside = v.alongside;
   if (v.trial) lease.trial = true;
   if (v.eased) lease.eased = true;   // let through warning pressure: the next one waits until its memory holds steady (src/schedule.mjs easesPast)
+  if (cur.noSim) lease.noSim = true;   // it makes its own simulator: none of the pool's is starting for it
   if (cur.pausable) lease.pausable = true;   // safe to pause or stop at a checkpoint (src/preempt.mjs, the yield protocol)
   if (v.quick) lease.quick = true;
   if (cur.repo) lease.repo = cur.repo;
@@ -804,7 +805,9 @@ export async function acquire(o, kind, cfg) {
     capWaiter(s, q);
     if (o.by) q.by = o.by;
     if (o.est) q.est = o.est;
-    if (o.fresh || o.photos) q.newSim = true;   // a simulator kept up from the last job won't do (src/simpool.mjs poolBlock)
+    if (o.simKind) q.simKind = o.simKind;
+    if (o.noSim) q.noSim = true;
+    if (o.fresh || o.photos || o.noSim) q.newSim = true;   // a simulator kept up from the last job won't do (src/simpool.mjs poolBlock)
     if (o.quick) q.quick = true;   // trusted the first time; its runs decide after (quickPass)
     if (o.pausable && kind === 'run') q.pausable = true;   // safe to pause, or to checkpoint and step aside (src/preempt.mjs yieldFor)
     if (o.cost != null) q.cost = o.cost;

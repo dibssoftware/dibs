@@ -6,10 +6,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 // helpers first: it points DIBS_HOME at a temp folder before any src module loads.
 import { HOME, SIMCTL, G, MACHINE, tmp, shared, sync as dibs, bg as spawnDibs, until } from './helpers.mjs';
-import { spec, claim, reapPool, dropKept, shortOf, poolRoom, poolBlock, simMem, checkout, checkin, noteStart, SETTLE, PREFIX } from '../src/simpool.mjs';
+import { inProcess } from '../src/util.mjs';
+import { spec, wanted, claim, reapPool, dropKept, shortOf, poolRoom, poolBlock, simMem, checkout, checkin, noteStart, SETTLE, PREFIX } from '../src/simpool.mjs';
 import { simctl, stopScans, openApps } from '../src/simctl.mjs';
 import { DEFAULT_CONFIG } from '../src/config.mjs';
 import { withState } from '../src/state.mjs';
+import { runArgs } from '../src/later.mjs';
 import { verdict } from '../src/schedule.mjs';
 
 const BIG_MAC = { ...MACHINE, memTotal: 16 * G };
@@ -289,6 +291,66 @@ test('a command that shuts its own simulator down hears to leave it running, and
   assert.doesNotMatch(run('true').err, /Leave it running/);
 });
 
+// The MacBook, 2026-12-30: jobs that needed another iPhone or iOS version set the lent simulator aside and started their own.
+test('--ios and --device: a job gets the kind it asks for, kept up for the next that asks for the same, and never for another', t => {
+  const w = world(t, { keepUp: '10m' }), run = (...flags) => sync(w, 'ann', ['run', '-m', 'check how dibs handles this', 'sim-own', ...flags, '--', 'sh', '-c', 'echo $SIM_NAME']);
+  const got = (...flags) => { const r = run(...flags); assert.equal(r.code, 0, r.err); const d = w.read().devices.find(x => x.name === r.out.trim()); return [d.name, d.type.split('.').pop(), d.runtime.split('.').pop()]; };
+  const starts = () => w.read().log.filter(l => l.startsWith('boot')).length;
+  const own = got(), old = got('--ios', '18.6'), pad = got('--device', 'ipad air');
+  assert.deepEqual([own.slice(1), old.slice(1), pad.slice(1)], [['iPhone-17', 'iOS-26-5'], ['iPhone-16', 'iOS-18-6'], ['iPad-Air-11-inch-M3', 'iOS-26-5']]);
+  assert.deepEqual([starts(), new Set([own[0], old[0], pad[0]]).size], [3, 3]);
+  assert.deepEqual([got('--ios', '18.6'), got(), got('--device', 'iPad Air 11-inch (M3)'), got('--ios', 'iOS 26.5', '--device', 'iPhone 17')], [old, own, pad, own], 'each still up');
+  assert.equal(starts(), 3);
+  assert.match(sync(w, 'viewer', ['sims']).out, /iPhone 16, iOS 18\.6; idle .* kept up for ann/);
+  // A kind there isn't is said at once, with what there is, before any line.
+  for (const [flags, why] of [[['--ios', '19'], /no iOS 19 simulators here\. Installed: iOS 26\.5, iOS 18\.6/], [['--device', 'iPhone SE'], /iOS 26\.5 has no simulator called "iPhone SE"\. It has: iPhone 17 Pro, iPhone 17, iPad Air/],
+    [['--device', 'iPhone'], /has 2 simulators whose name starts with "iPhone"/], [['--no-sim', '--fresh'], /--no-sim starts no simulator, so --fresh has nothing to go with/], [['--ios', '18.6', '--on', 'mini'], /--ios works for a job on this machine only/]]) {
+    const r = run(...flags); assert.equal(r.code, 2, r.err); assert.match(r.err, why);
+  }
+  // Scheduled, it asks for the same, and a kind there isn't is said when it's scheduled.
+  const later = v => sync(w, 'ann', ['later', 'sim-own', '--in', '2h', '--ios', v, '--device', 'iPhone 16', '-m', 'check how dibs handles this', '--', 'true']);
+  assert.match(later('19').err, /no iOS 19 simulators here/);
+  assert.equal(later('18.6').code, 0);
+  const all = JSON.parse(fs.readFileSync(path.join(w.home, 'later', 'jobs.json'), 'utf8')), j = Object.values(all.jobs || all).find(x => x.ios);
+  assert.match(runArgs(j).join(' '), /--ios 18\.6 --device iPhone 16/);
+  assert.equal(sync(w, 'ann', ['later', 'cancel', j.id]).code, 0);
+  assert.match(sync(w, 'ann', ['run', '-m', 'check how dibs handles this', 'test', '--ios', '18.6', '--', 'true']).err, /--ios is about the simulator dibs lends a job: it goes with sim-own, like dibs run sim-own --ios 18\.6/);
+});
+
+test('--device without its generation is the newest one; a name that fits different models is not guessed', () => {
+  const types = ['iPhone 17', 'iPhone 17 Pro', 'iPhone SE (2nd generation)', 'iPhone SE (3rd generation)', 'iPad mini (6th generation)', 'iPad mini (A17 Pro)', 'iPad Air (5th generation)', 'iPad Air 11-inch (M3)', 'iPad Air 11-inch (M4)', 'iPad Pro 13-inch (M5) (16GB)', 'iPad Pro 13-inch (M5)']
+    .map(name => ({ name, identifier: name, productFamily: name.split(' ')[0] }));
+  const ctl = { runtimes: () => [{ identifier: 'r27', name: 'iOS 27.3', version: '27.3', supportedDeviceTypes: types }] };
+  const pick = device => wanted({ device }, {}, ctl).typeName;
+  assert.deepEqual(['iPhone SE', 'ipad mini', 'iPad Air 11-inch', 'iPad Pro 13-inch', 'iPhone 17'].map(pick), ['iPhone SE (3rd generation)', 'iPad mini (A17 Pro)', 'iPad Air 11-inch (M4)', 'iPad Pro 13-inch (M5)', 'iPhone 17']);
+  for (const d of ['iPhone', 'iPad Air', 'iPhone 1']) assert.throws(() => inProcess(() => pick(d)), /simulators whose name starts with/);
+});
+
+test('--no-sim: a turn and no simulator, for a script that makes its own; the next start waits for it to settle', t => {
+  const w = world(t, { keepUp: '10m' });
+  const r = sync(w, 'ann', ['run', '-m', 'check how dibs handles this', 'sim-own', '--no-sim', '--', 'sh', '-c', 'echo "[$SIM$SIM_NAME]"']);
+  assert.equal(r.code, 0, r.err);
+  assert.equal(r.out, '[]\n');
+  assert.deepEqual(w.read().log, []);
+  assert.ok(JSON.parse(fs.readFileSync(path.join(w.home, 'state.json'), 'utf8')).simStart.at > Date.now() - 6e4);
+  // It waits its turn like a start, and holds nobody as one that never comes up.
+  const T = Date.now(), one = { id: 1, res: ['sim-own'], who: 'bob', kind: 'run', pid: 1, start: T - 2e4 }, me = { id: 2, res: ['sim-own'], who: 'ann', noSim: true, newSim: true };
+  const m = { ...BIG_MAC, memFree: 80 }, ask = l => poolBlock({ leases: [l], queue: [], pool: [] }, me, cfg, new Set(), m, T);
+  assert.equal(ask(one).rule, 'simstart');
+  assert.equal(ask({ ...one, noSim: true }), null);
+});
+
+test('past as many simulators as there may be, a new kind takes the place of the one idle longest, never one in use or kept up', t => {
+  const w = world(t), dev = (n, o) => ({ name: `${PREFIX}${n}`, udid: `U${n}`, res: 'sim-own', type: 'T', runtime: 'R', what: `Kind ${n}`, lease: null, lastWho: 'x', lastUsed: n * 1000, booted: false, ...o });
+  const pool = [1, 2, 3, 4, 5, 6, 7, 8].map(n => dev(n, n === 1 ? { booted: true, upUntil: Date.now() + 6e5 } : {}));
+  fs.writeFileSync(path.join(w.home, 'state.json'), JSON.stringify({ seq: 20, leases: [], queue: [], pool }));
+  const raw = w.read(); raw.devices.push(...pool.map(d => ({ udid: d.udid, name: d.name, state: d.booted ? 'Booted' : 'Shutdown', runtime: 'R', type: 'T', size: G }))); fs.writeFileSync(w.file, JSON.stringify(raw));
+  const r = sync(w, 'ann', ['run', '-m', 'check how dibs handles this', 'sim-own', '--ios', '18.6', '--', 'true']);
+  assert.equal(r.code, 0, r.err);
+  assert.match(r.err, /deleting dibs-pool-2 \(Kind 2\), idle the longest, to make room/);
+  assert.deepEqual(w.read().log.filter(l => l.startsWith('delete')), ['delete U2']);
+});
+
 test("a build that names a kept simulator leaves it up; one that started it itself still has it shut down", t => {
   const w = world(t, { keepUp: '10m' }), dev = () => w.read().devices.find(d => d.name === `${PREFIX}1`);
   assert.equal(sync(w, 'ann', ['run', '-m', 'check how dibs handles this', 'sim-own', '--', 'true']).code, 0);
@@ -343,6 +405,7 @@ test('simulators start one at a time, the next once the machine has settled; one
   const kept = { leases: [job(1)], pool: [{ name: 'b', udid: 'B', res: 'sim-own', lease: null, booted: true, upUntil: T + 6e4, lastWho: 'ann' }] };
   assert.equal(ask(kept), null);
   assert.equal(ask(kept, { ...me, who: 'bob' }).rule, 'simstart');
+  assert.equal(ask(kept, { ...me, simKind: 'T|R' }).rule, 'simstart', 'another kind than the one that is up');
   assert.equal(ask(kept, { ...me, newSim: true }).rule, 'simstart', '--fresh starts it again');
   // Two jobs of hers at once: only the first has it. The second started another 90 s after the last (the MacBook, 2026-12-30).
   const taken = { ...kept, leases: [job(2, { who: 'ann' })] };

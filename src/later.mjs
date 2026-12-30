@@ -13,6 +13,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { simFlags } from './simpool.mjs';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { HOME, paths } from './config.mjs';
@@ -248,6 +249,8 @@ export function runArgs(j) {
   if (j.cpu != null) args.push('--cpu', String(j.cpu));
   if (j.disk) args.push('--disk', String(j.disk));
   for (const p of j.ports || []) args.push('--port', p);
+  for (const [k, f] of [['ios', '--ios'], ['device', '--device']]) if (j[k]) args.push(f, j[k]);
+  for (const [k, f] of [['fresh', '--fresh'], ['photos', '--photos'], ['noSim', '--no-sim']]) if (j[k]) args.push(f);
   if (j.anywhere) args.push('--anywhere');
   if (j.on) args.push('--on', j.on);
   for (const b of j.bring || []) args.push('--bring', b);
@@ -350,14 +353,14 @@ export async function later(argv, cfg, parse) {
     if (sub === 'list' || sub === 'ls') return list(parse(rest), cfg);
     if (sub === 'cancel') return cancel(rest);
     if (sub === 'run') return runLater({ idleExit: rest.includes('--idle-exit') });
-    return schedule(argv, parse);
+    return schedule(argv, parse, cfg);
   } catch (e) {
     if (e.exit) die(e.message, e.exit);
     throw e;
   }
 }
 
-function schedule(argv, parse) {
+function schedule(argv, parse, cfg) {
   const dd = argv.indexOf('--');
   const own = {}, pass = [];
   for (let i = 0; i < (dd < 0 ? argv.length : dd); i++) {
@@ -398,6 +401,7 @@ function schedule(argv, parse) {
     else if (process.env[k] != null) job.env[k] = process.env[k];
     else die(`--env ${k}: it isn't set here. Set it, or pass ${k}=value`);
   }
+  simFlags(o, cfg);   // an iPhone or iOS version there isn't is said now, not at night
   if (!o.anywhere && !o.on && !which(o.cmd[0], job.env)) die(`couldn't find ${o.cmd[0]} on the PATH it would run with. Nothing was scheduled`, 127);
   const id = identity(o);
   // An agent's run stays the agent's when it starts (byAgent, below).
@@ -406,7 +410,7 @@ function schedule(argv, parse) {
   const session = process.env.CLAUDE_CODE_SESSION_ID || sessionFiles().find(f => f.pid === id.spid)?.sessionId;
   const by = session ? takeAgent('later', [], talkKey('later', dd < 0 ? argv : argv.slice(0, dd))) : null;
   Object.assign(job, { session, agentId: by?.agentId, who: id.who, agent: id.agent, label: id.label || by?.agentType, spid: id.spid, sstart: id.sstart, byAgent: byAgent || undefined, purpose: o.purpose || '', prio: o.prio, est: o.est, mem: o.mem,
-    cpu: o.cpu, disk: o.disk, ports: o.ports, anywhere: o.anywhere, on: o.on, bring: o.bring });
+    cpu: o.cpu, disk: o.disk, ports: o.ports, anywhere: o.anywhere, on: o.on, bring: o.bring, ios: o.ios, device: o.device, fresh: o.fresh, photos: o.photos, noSim: o.noSim });
   for (const k of Object.keys(job)) if (job[k] === undefined || (Array.isArray(job[k]) && !job[k].length && k !== 'cmd' && k !== 'res')) delete job[k];
   const saved = locked(s => {
     if (job.after?.later && !s.jobs.some(j => j.id === job.after.later)) return null;

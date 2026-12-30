@@ -12,7 +12,7 @@ import { withState, withStateIfRoom, history, record, peakOf, peek, pidsOf, KEEP
 import { acquire, markIdle, tableFirst, idleFor, describeLease, commandKey, holdUntil, outerLease, defaultMaxWait, HOLD_CAP } from './acquire.mjs';
 import { rank, rankParts, byRank, forecast, verdict, remaining, used, sum, lent, pausedFor, overLoad, loadWhy, loadAhead, holdingOf, swapping, swapWhy, diskSqueeze, keptFree, BACKGROUND, roomFor, halted, haltUntil, haltBy, fairShare } from './schedule.mjs';
 import { noticeHandler, YIELD_GRACE } from './preempt.mjs';
-import { checkout, checkin, jobSize, shutNamed } from './simpool.mjs';
+import { checkout, checkin, jobSize, shutNamed, otherKind } from './simpool.mjs';
 import { bytes, dur, gb, clock, die, say, now, ms, sleep, SIGNALS, signalExit, noSpace, inClaudeCode, OFF_LIMITS, KILL_HINT } from './util.mjs';
 import { jsonLines } from './durable.mjs';
 import { boardOf, boardLines, handedOut, elsewhere, elsewhereLines, elsewherePlain, waitReason, limitsLine } from './board.mjs';
@@ -123,6 +123,7 @@ export async function run(o, cfg) {
   // A quota is never "had": each call pays its tokens, or a script looping
   // over an API inside one run would make every call for free.
   const outer = o.lease ? null : outerLease();
+  if (outer && o.sim) { const no = otherKind(peek(), outer, o); if (no) die(no); }
   if (outer && o.res.every(r => !isQuota(r) && outer.res.includes(r))) return o.thin && !o.thin.inline ? o.thin.fat() : runNested(o);
   // A one-way environment (env:prod) needs the person's yes before the line, not after the wait.
   if (!o.lease) await door(o, cfg);
@@ -390,7 +391,7 @@ export const nearest = (word, list) => list.find(k => edits(word, k) <= (word.le
 
 // A pool lease's own simulator, booted. If it can't be had, the lease is given back.
 async function simFor(lease, cfg, o) {
-  try { return await checkout(lease, cfg, undefined, { photos: !!o.photos, fresh: !!o.fresh }); } catch (e) {
+  try { return await checkout(lease, cfg, undefined, { photos: !!o.photos, fresh: !!o.fresh, sim: o.sim, noSim: !!o.noSim }); } catch (e) {
     withState(s => { s.leases = s.leases.filter(x => x.id !== lease.id); });
     die(`${e.message}. Your command did not run.`, 1);
   }

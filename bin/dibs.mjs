@@ -19,7 +19,7 @@ import { PRIORITY_SHIFT, PRIORITIES, priority } from '../src/schedule.mjs';
 import { VERSION } from '../src/version.mjs';
 import { run, notifyOnExit, hold, release, when, why, mine, jobs, who, yieldTo, ask, requests, status, freePort, pace, checkNames, nearest } from '../src/commands.mjs';
 import { remoteRun, join, machines } from '../src/remote.mjs';
-import { sims } from '../src/simpool.mjs';
+import { sims, simFlags } from '../src/simpool.mjs';
 import { question, questions, answer, hoursCmd, attentionCmd } from '../src/questions.mjs';
 import { say, tell, threads, noticesFor, listen, project, poll, pending } from '../src/talk.mjs';
 import { bytes, ms, deadline, die, noSpace, fullDisk, setCaller, lastDie, lastDieCode, lastDieAt } from '../src/util.mjs';
@@ -491,6 +491,10 @@ flags
                     or work that has waited 20 min, may pause it for a slot (it resumes after), or for memory send
                     it SIGUSR1 ($DIBS_CHECKPOINT_SIGNAL): save your progress and exit 0, and dibs runs the same
                     command again behind that job. Not out in 2 min, it's ended. Never done to a job without it
+  --ios 26.5        sim-own: a simulator on that iOS version, instead of the newest one installed
+  --device "iPhone SE"   sim-own: that model, instead of an iPhone 17. Use these rather than making a simulator
+                    yourself: dibs starts them one at a time and keeps yours up for your next job
+  --no-sim          sim-own: your turn and its memory, but no simulator, for a script that has to make its own
   --fresh           sim-own: a simulator as new, erased first. Otherwise yours from the last job, with its app, still up
                     if that job ended under 10 min ago
   --photos          sim-own: leave Apple's photo scanner running in the simulator, for a job that tests photo search,
@@ -591,6 +595,9 @@ function parse(argv) {
     else if (a === '--pausable') o.pausable = true;
     else if (a === '--photos') o.photos = true;
     else if (a === '--fresh') o.fresh = true;
+    else if (a === '--ios') o.ios = next();
+    else if (a === '--device') o.device = next();
+    else if (a === '--no-sim') o.noSim = true;
     else if (a === '--cost') { o.cost = Number(next()); if (!(o.cost > 0)) die('--cost takes a number of tokens above 0'); }
     else if (a === '--mem') o.mem = bytes(next());
     else if (a === '--cpu') { o.cpu = Number(next()); if (!(o.cpu >= 0)) die('--cpu takes a number of cores'); }
@@ -787,6 +794,7 @@ async function main() {
       if ((o.anywhere || o.on) && o.res.some(isEnv)) die(`${o.res.filter(isEnv).join(', ')} is leased on this machine, where its history is, so it can't go with a job to another. Run it here: dibs run ${o.res.join(',')} -- <command>`);
       if (o.after && (o.anywhere || o.on)) die('--after works for a run on this machine; for another, use dibs later --after');
       checkNames(o.res, cfg);
+      simFlags(o, cfg);
       const shards = await shardsFor(o, cfg);
       // Paths thin waits don't cover: a shell's Node hands back to it to wait in Node; one already
       // the shell's own Node (src/broker.mjs inlineCall) just goes on here.
@@ -812,6 +820,7 @@ async function main() {
       const o = profiled(parse(rest), cfg); o.typed = ['hold', ...rest];
       if (o.notify) die('--notify works with dibs run');
       checkNames(o.res, cfg);
+      simFlags(o, cfg);
       // --after waits outside the line, in Node.
       if (o.after && thin) { if (thin.inline) thin = null; else return thin.fat(); }
       o.thin = thin;
