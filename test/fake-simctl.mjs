@@ -29,10 +29,10 @@ export function fakeSimctl(file) {
       w.log.push(`create ${name}`);
       return udid;
     }),
-    boot: async udid => {
+    boot: async (udid, { photos = false } = {}) => {
       const w = change(x => x);
       if (w.bootMs) await sleep(w.bootMs);
-      op('boot', udid, (x, d) => { if (x.failBoot) throw new Error('Unable to boot device'); d.state = 'Booted'; d.size += 1024 ** 3; });
+      op('boot', udid, (x, d) => { if (x.failBoot) throw new Error('Unable to boot device'); d.state = 'Booted'; d.size += 1024 ** 3; d.scans = photos; });
     },
     shutdown: udid => op('shutdown', udid, (x, d) => { d.state = 'Shutdown'; return true; }),
     shutdownLater: udid => { try { op('shutdown', udid, (x, d) => { d.state = 'Shutdown'; }); } catch {} },

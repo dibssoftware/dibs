@@ -7,7 +7,7 @@ import path from 'node:path';
 // helpers first: it points DIBS_HOME at a temp folder before any src module loads.
 import { HOME, SIMCTL, G, MACHINE, tmp, shared, sync as dibs, bg as spawnDibs, until } from './helpers.mjs';
 import { spec, claim, reapPool, poolRoom, poolBlock, simMem, checkout, checkin, PREFIX } from '../src/simpool.mjs';
-import { simctl } from '../src/simctl.mjs';
+import { simctl, stopScans } from '../src/simctl.mjs';
 import { DEFAULT_CONFIG } from '../src/config.mjs';
 import { withState } from '../src/state.mjs';
 import { verdict } from '../src/schedule.mjs';
@@ -199,6 +199,23 @@ test('dibs run sim-own puts a private booted simulator in $SIM and shuts it down
   const p = pool(w);
   assert.equal(p.devices[0].lastWho, 'ann');
   assert.equal(p.devices[0].lease, null);
+});
+
+test("Apple's photo scanner is stopped in a pool simulator unless the job says --photos, run or hold, whichever came before", t => {
+  const w = world(t), scans = () => w.read().devices.find(d => d.name === `${PREFIX}1`).scans;
+  const run = (...flags) => { const r = sync(w, 'ann', ['run', '-m', 'check how dibs handles this', 'sim-own', ...flags, '--', 'true']); assert.equal(r.code, 0, r.err); return scans(); };
+  assert.equal(run(), false);
+  assert.equal(run('--photos'), true);
+  assert.equal(run(), false, 'the next job gets it quiet again');
+  assert.equal(sync(w, 'ann', ['hold', '-m', 'check how dibs handles this', 'sim-own', '--for', '5m', '--photos']).code, 0);
+  assert.equal(scans(), true);
+  assert.equal(sync(w, 'ann', ['release', 'sim-own']).code, 0);
+});
+
+test("stopping the scanner only ever runs inside that simulator: the Mac's own looks after the person's photos", () => {
+  const all = stopScans('ABC-1');
+  assert.deepEqual(all.map(a => a.at(-1)), ['system/com.apple.mediaanalysisd', 'system/com.apple.photoanalysisd']);
+  for (const a of all) assert.deepEqual(a.slice(0, 4), ['spawn', 'ABC-1', 'launchctl', 'bootout']);
 });
 
 test('two runs at once get two devices', async t => {

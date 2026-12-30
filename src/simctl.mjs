@@ -13,19 +13,38 @@ const quiet = args => { try { xc(args); return true; } catch { return false; } }
 const flat = byRuntime => Object.entries(byRuntime).flatMap(([runtime, list]) => list.map(d =>
   ({ udid: d.udid, name: d.name, state: d.state, runtime, type: d.deviceTypeIdentifier, size: d.dataPathSize ?? null })));
 
+const started = udid => new Promise((res, rej) => {
+  const p = spawn('xcrun', ['simctl', 'bootstatus', udid, '-b'], { stdio: ['ignore', 'ignore', 'pipe'] });
+  let err = '';
+  p.stderr.on('data', d => (err += d));
+  const t = setTimeout(() => p.kill('SIGKILL'), BOOT_LIMIT);
+  p.on('error', e => { clearTimeout(t); rej(e); });
+  p.on('exit', code => { clearTimeout(t); code === 0 ? res() : rej(new Error(err.trim().split('\n').pop() || `simctl bootstatus exited ${code}`)); });
+});
+
+// A new or erased simulator sets Apple's photo scanner on its sample pictures: on 2026-12-30 one iOS 26.5
+// simulator kept about 6 of the MacBook's 12 cores busy with it. No job but one that tests photos needs it, so
+// it's stopped once the simulator is up. bootout, not disable: that would be remembered, and the next job that
+// does want it would find it off. It runs inside the simulator (simctl spawn <udid>), never on the Mac, whose own
+// mediaanalysisd looks after the person's photos.
+const SCANNERS = ['com.apple.mediaanalysisd', 'com.apple.photoanalysisd'];
+const SCAN_LIMIT = 10e3;
+export const stopScans = udid => SCANNERS.map(s => ['spawn', udid, 'launchctl', 'bootout', `system/${s}`]);
+// It answers with an error when there's nothing to stop. Whatever happens, the job starts.
+const calm = udid => Promise.all(stopScans(udid).map(args => new Promise(res => {
+  const p = spawn('xcrun', ['simctl', ...args], { stdio: 'ignore', timeout: SCAN_LIMIT, killSignal: 'SIGKILL' });
+  p.on('error', res); p.on('exit', res);
+})));
+
 const real = {
   runtimes: () => JSON.parse(xc(['list', '-j', 'runtimes'])).runtimes,
   devices: () => flat(JSON.parse(xc(['list', '-j', 'devices'])).devices),
   create: (name, type, runtime) => xc(['create', name, type, runtime]).trim(),
-  // Boot and wait until the device is usable. Already booted is fine.
-  boot: udid => new Promise((res, rej) => {
-    const p = spawn('xcrun', ['simctl', 'bootstatus', udid, '-b'], { stdio: ['ignore', 'ignore', 'pipe'] });
-    let err = '';
-    p.stderr.on('data', d => (err += d));
-    const t = setTimeout(() => p.kill('SIGKILL'), BOOT_LIMIT);
-    p.on('error', e => { clearTimeout(t); rej(e); });
-    p.on('exit', code => { clearTimeout(t); code === 0 ? res() : rej(new Error(err.trim().split('\n').pop() || `simctl bootstatus exited ${code}`)); });
-  }),
+  // Boot and wait until the device is usable. Already booted is fine. photos: leave Apple's photo scanner on.
+  boot: async (udid, { photos = false } = {}) => {
+    await started(udid);
+    if (!photos) await calm(udid);
+  },
   // True once the device is shut down, including when it already was.
   shutdown: udid => quiet(['shutdown', udid]) || devState(real, udid) !== 'Booted',
   // For cleanup inside the state lock: start the shutdown and don't wait.

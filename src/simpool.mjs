@@ -183,7 +183,7 @@ export function jobSize(cfg, res, o = {}) {
 // Give a lease its simulator: claim one, create or erase it if needed, boot
 // it. Returns { udid, name } or null when the lease has no pool resource. A
 // run covered by its own session's hold uses the hold's device.
-export async function checkout(lease, cfg, ctl = simctl()) {
+export async function checkout(lease, cfg, ctl = simctl(), { photos = false } = {}) {
   const res = lease.res.find(r => resCfg(cfg, r).pool);
   if (!res) return null;
   if (lease.covered?.includes(res)) {
@@ -215,7 +215,7 @@ export async function checkout(lease, cfg, ctl = simctl()) {
       ctl.erase(udid);
     }
     const t = now();
-    await ctl.boot(udid);
+    await ctl.boot(udid, { photos });
     if (now() - t > 3000) say(`${res}: booted ${c.dev.name} in ${dur(now() - t)}`);
     save({ booted: true });
     return { udid, name: c.dev.name };

@@ -491,6 +491,8 @@ flags
                     or work that has waited 20 min, may pause it for a slot (it resumes after), or for memory send
                     it SIGUSR1 ($DIBS_CHECKPOINT_SIGNAL): save your progress and exit 0, and dibs runs the same
                     command again behind that job. Not out in 2 min, it's ended. Never done to a job without it
+  --photos          sim-own: leave Apple's photo scanner running in the simulator, for a job that tests photo search,
+                    people or memories. Otherwise dibs stops it, since it can keep half the cores busy for minutes
   --cpu 2           cores the job keeps busy (default from the resource)
   --disk 10G        free disk the job needs
   --port NAME       put a free port in env NAME for the command (repeatable)
@@ -585,6 +587,7 @@ function parse(argv) {
     else if (a === '--est') o.est = ms(next());
     else if (a === '--quick') o.quick = true;
     else if (a === '--pausable') o.pausable = true;
+    else if (a === '--photos') o.photos = true;
     else if (a === '--cost') { o.cost = Number(next()); if (!(o.cost > 0)) die('--cost takes a number of tokens above 0'); }
     else if (a === '--mem') o.mem = bytes(next());
     else if (a === '--cpu') { o.cpu = Number(next()); if (!(o.cpu >= 0)) die('--cpu takes a number of cores'); }

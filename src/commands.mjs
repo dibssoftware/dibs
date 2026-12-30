@@ -134,7 +134,7 @@ export async function run(o, cfg) {
   const env = { ...process.env, DIBS_LEASE: String(lease.id) };
   // --pausable: the signal that asks this job to save its progress and exit 0 (src/preempt.mjs yieldFor).
   if (lease.pausable) Object.assign(env, { DIBS_PAUSABLE: '1', DIBS_CHECKPOINT_SIGNAL: 'USR1' });
-  const sim = await simFor(lease, cfg);
+  const sim = await simFor(lease, cfg, o);
   if (sim) { Object.assign(env, { SIM: sim.udid, SIM_NAME: sim.name }); say(`SIM=${sim.udid} SIM_NAME=${sim.name}`); }
   await addPorts(env, o.ports);
   const child = launch(cfg.enforce ? scoped(o.cmd, lease) : o.cmd, { env, background: BACKGROUND.has(lease.prio) || !!lease.loadPast, gate: true });
@@ -389,8 +389,8 @@ function edits(a, b) {
 export const nearest = (word, list) => list.find(k => edits(word, k) <= (word.length >= 5 ? 2 : 1)) || null;
 
 // A pool lease's own simulator, booted. If it can't be had, the lease is given back.
-async function simFor(lease, cfg) {
-  try { return await checkout(lease, cfg); } catch (e) {
+async function simFor(lease, cfg, o) {
+  try { return await checkout(lease, cfg, undefined, { photos: !!o.photos }); } catch (e) {
     withState(s => { s.leases = s.leases.filter(x => x.id !== lease.id); });
     die(`${e.message}. Your command did not run.`, 1);
   }
@@ -465,7 +465,7 @@ export async function hold(o, cfg) {
   const lease = await acquire(asked, 'hold', cfg);
   const head = lease.res.some(isEnv) ? gitHead(process.cwd()) : null;
   if (head) withStateIfRoom(s => { const l = s.leases.find(x => x.id === lease.id); if (l) l.head = head; });
-  const sim = await simFor(lease, cfg);
+  const sim = await simFor(lease, cfg, o);
   const names = shellRes(lease.res.map(r => short(r)));
   console.log(wrap(bold(`Reserved for you until ${clock(lease.expires)}: ${andList(lease.res.map(r => named(cfg, r).the))}.`) + capped
     + (lease.pid ? ` It also ends when your session does.` : ' No agent session found, so it ends at that time or when you run dibs release.')
