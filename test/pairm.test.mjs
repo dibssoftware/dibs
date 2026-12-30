@@ -14,16 +14,25 @@ import { tmp, sync, bg, port, answers, until, gitProject, SERVE_START, machinesO
 // The UDP lookup goes to the coordinator's port, and never to a real tailnet.
 const NET = p => ({ env: { DIBS_PAIR_PORT: String(p), DIBS_TAILSCALE: 'none' } });
 
+// Lookups are answered on UDP under the coordinator's own number: one free for TCP can be taken or set aside there.
+async function bothFree() {
+  for (;;) {
+    const p = await port(), s = dgram.createSocket('udp4');
+    const ok = await new Promise(r => { s.on('error', () => r(false)); s.bind(p, () => s.close(() => r(true))); });
+    if (ok) return p;
+  }
+}
+
 async function coordinator(t) {
-  const h0 = tmp(t, 'coord'), p = await port();
-  bg(t, h0, ['serve', '--listen', String(p), '--bind', '127.0.0.1']);
+  const h0 = tmp(t, 'coord'), p = await bothFree();
+  const serve = bg(t, h0, ['serve', '--listen', String(p), '--bind', '127.0.0.1']);
   await until(async () => fs.existsSync(path.join(h0, 'remote.json')) && await answers(p), SERVE_START);
   const code = (...args) => {
     const r = sync(h0, ['pair', '--machine', '--json', ...args]);
     assert.equal(r.code, 0, r.err);
     return JSON.parse(r.out);
   };
-  return { h0, p, code };
+  return { h0, p, code, serve };
 }
 
 test('a code from dibs pair --machine joins a new machine in one step; it takes jobs, and the code works once', async t => {
@@ -58,7 +67,7 @@ test('dibs join <code> finds the coordinator on the network with no address give
   const c = await coordinator(t);
   const { code } = c.code();
   const j = sync(tmp(t, 'found'), ['join', code, '--name', 'found'], NET(c.p));
-  assert.equal(j.code, 0, j.err);
+  assert.equal(j.code, 0, `${j.err}\nthe coordinator said:\n${c.serve.out}${c.serve.err}`);
   assert.ok(machinesOf(c.h0).invited.some(m => m.name === 'found' && m.paired));
 });
 
