@@ -304,7 +304,7 @@ export async function checkout(lease, cfg, ctl = simctl(), { photos = false, fre
   const bare = !noSim && lease.covered?.includes(res) && peek().leases.some(l => l.kind === 'hold' && l.noSim && l.pid === lease.spid && l.res.includes(res));
   if (bare && (sim || fresh || photos)) throw new Error(`your hold is one without a simulator (--no-sim). Give it back first (dibs release ${res})`);
   // --no-sim: the job starts its own, right about now, so the next start waits for that one to settle.
-  if (noSim || bare) { const m = machine(); withState(s => { s.simStart = noteStart(s.simStart, m); }); return { none: true }; }
+  if (noSim || bare) { const m = machine(); withState(s => { s.simStart = noteStart(s.simStart, m); }); event({ kind: 'sim', act: 'own', id: lease.id }); return { none: true }; }
   if (lease.covered?.includes(res)) {
     const d = withState(s => (s.pool || []).find(d => d.res === res && d.lease && s.leases.some(l => l.id === d.lease && l.kind === 'hold' && l.pid === lease.spid)));
     if (d?.udid && sim && kindOf(d) !== kindOf(sim)) throw new Error(`your hold has ${d.name}, ${d.what || 'another kind'}, and this asks for ${sim.typeName}, ${sim.runtimeName}. Give the hold back first (dibs release ${res})`);
@@ -356,7 +356,7 @@ export async function checkout(lease, cfg, ctl = simctl(), { photos = false, fre
     if (now() - t > 3000) say(`${res}: booted ${c.dev.name} in ${dur(now() - t)}`);
     save({ booted: true, photos, keepUp: ms(pool.keepUp || 0) });
     withState(s => { s.simStart = noteStart(s.simStart, before); });
-    event({ kind: 'sim', act: 'start', id: lease.id, name: c.dev.name, ms: now() - t, load: before.load });
+    event({ kind: 'sim', act: 'start', id: lease.id, name: c.dev.name, what: c.dev.what, fresh: fresh || undefined, ms: now() - t, load: before.load });
     return { udid, name: c.dev.name };
   } catch (e) {
     // Let it go; reapPool shuts it down if it got as far as booting.
