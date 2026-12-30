@@ -20,7 +20,7 @@ dibs run test -m "build, then run the unit tests after the date fix" -- sh -c 'n
 
 - `-m` is required on every `dibs run`, `dibs hold` and `dibs later`: what this does and why, in plain words. The person reads it on the board and their phone in place of your command, and doesn't think in commands. At least 3 words, and not the command again: `-m "run the login tests after fixing the redirect"`, never `-m "npm test"` or `-m "tests"`. Without it dibs exits 2 before anything gets in line, and prints your command back with `-m "..."` to fill in. Asking again for a hold you already have needs no `-m`.
 
-- `sim` is the one shared booted simulator. `sim-own` gives your command a private one (its udid in `$SIM`). It stays up for 10 minutes after, so your next job on it starts at once; `--fresh` if it has to be as new.
+- `sim` is the one shared booted simulator. `sim-own` gives your command a private one (its udid in `$SIM`). Don't shut it down yourself: it stays up for 10 minutes after, so your next job on it starts at once; `--fresh` if it has to be as new.
 - `$SIM` and `--port` variables are set inside the run, so put them in single-quoted `sh -c '...'`. Use `$WEB` (or whatever you named the port), never a fixed port.
 - Need two resources? Ask for both in one `dibs run a,b`. Never hold one while waiting for another.
 - The turn lasts exactly as long as the command: when it exits or crashes, the turn is given back and its whole process tree is killed. Don't add keepalives, `timeout` wrappers or lock files of your own.

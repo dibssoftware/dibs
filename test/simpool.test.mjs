@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 // helpers first: it points DIBS_HOME at a temp folder before any src module loads.
 import { HOME, SIMCTL, G, MACHINE, tmp, shared, sync as dibs, bg as spawnDibs, until } from './helpers.mjs';
-import { spec, claim, reapPool, dropKept, poolRoom, poolBlock, simMem, checkout, checkin, noteStart, SETTLE, PREFIX } from '../src/simpool.mjs';
+import { spec, claim, reapPool, dropKept, shortOf, poolRoom, poolBlock, simMem, checkout, checkin, noteStart, SETTLE, PREFIX } from '../src/simpool.mjs';
 import { simctl, stopScans, openApps } from '../src/simctl.mjs';
 import { DEFAULT_CONFIG } from '../src/config.mjs';
 import { withState } from '../src/state.mjs';
@@ -124,6 +124,7 @@ test("a sim-own run waits when free memory can't fit another simulator", () => {
     assert.equal(v.ok, false);
     assert.equal(v.rule, 'ram');
     assert.match(v.why, /sim-own: .* another simulator needs 2\.0G/);
+    assert.ok(Math.abs(shortOf(v) - 1.2 * G) < 0.05 * G, 'it lacks 1.2 GB: 3.2 free, 2.4 kept free, 2 for itself');
   } finally { process.env.DIBS_FAKE_MACHINE = JSON.stringify(BIG_MAC); }
 });
 
@@ -254,7 +255,9 @@ test('a kept simulator goes down when its time is over, when memory is short, an
   const still = s({ upUntil: Date.now() + 6e4 });
   reapPool(still, ctl);
   assert.deepEqual([downs.length, still.pool[0].booted], [0, true]);
-  assert.equal(dropKept(still, ctl), 1, 'somebody waits for memory');
+  assert.equal(dropKept(still, ctl, 8 * G), 0, 'a job that lacks 8 GB gets nowhere with the 2 it holds');
+  assert.equal(still.pool[0].booted, true);
+  assert.equal(dropKept(still, ctl, 1.5 * G), 1, 'somebody waits for memory, and this is enough');
   assert.deepEqual([downs.length, still.pool[0].booted], [1, false]);
   reapPool(s({ upUntil: Date.now() - 1 }), ctl);
   assert.equal(downs.length, 2);
@@ -267,6 +270,30 @@ test('a kept simulator goes down when its time is over, when memory is short, an
   await new Promise(r => setTimeout(r, 1100));
   assert.equal(sync(w, 'ann', ['_reap']).code, 0);
   assert.equal(w.read().devices.find(d => d.name === `${PREFIX}1`).state, 'Shutdown');
+});
+
+// 2026-12-30: under 0.0.210 one job in 21 got a simulator that was still up. The agents' scripts shut theirs down as
+// their last step, and a build that only named one had dibs shut it down after.
+const SHUT = `const fs=require('fs');const w=JSON.parse(fs.readFileSync(process.argv[1]));w.devices.find(d=>d.udid===process.env.SIM).state='Shutdown';fs.writeFileSync(process.argv[1],JSON.stringify(w))`;
+test('a command that shuts its own simulator down hears to leave it running, and the event log says why it was gone', t => {
+  const w = world(t, { keepUp: '10m' }), run = (...cmd) => sync(w, 'ann', ['run', '-m', 'check how dibs handles this', 'sim-own', '--', ...cmd]);
+  const r = run(process.execPath, '-e', SHUT, w.file);
+  assert.equal(r.code, 0, r.err);
+  assert.match(r.err, /your command shut dibs-pool-1 down itself\. Leave it running: dibs closes its apps and keeps it up for 10 min, so your next job on it starts at once/);
+  const sims = () => fs.readFileSync(path.join(w.home, 'events.jsonl'), 'utf8').trim().split('\n').map(l => JSON.parse(l)).filter(e => e.kind === 'sim').map(e => e.why || e.act);
+  assert.deepEqual(sims(), ['start', 'its job shut it down']);
+  assert.doesNotMatch(run('true').err, /Leave it running/);
+  assert.deepEqual(sims().slice(2), ['start']);
+  // simctl not answering is no reason to blame the command.
+  fs.writeFileSync(w.file, JSON.stringify({ ...w.read(), mute: true }));
+  assert.doesNotMatch(run('true').err, /Leave it running/);
+});
+
+test("a build that names a kept simulator leaves it up; one that started it itself still has it shut down", t => {
+  const w = world(t, { keepUp: '10m' }), dev = () => w.read().devices.find(d => d.name === `${PREFIX}1`);
+  assert.equal(sync(w, 'ann', ['run', '-m', 'check how dibs handles this', 'sim-own', '--', 'true']).code, 0);
+  assert.equal(sync(w, 'ann', ['run', '-m', 'build for the simulator', 'xcode-build', '--', 'true', `id=${dev().udid}`]).code, 0);
+  assert.equal(dev().state, 'Booted');
 });
 
 test('with little memory free a simulator is shut down after its job as before', async () => {

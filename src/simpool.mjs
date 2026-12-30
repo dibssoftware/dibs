@@ -97,16 +97,27 @@ export function reapPool(s, ctl = null) {
       Object.assign(d, { lease: null, lastWho: d.who, lastUsed: now() });
       if (d.udid) d.booted = true;   // it may have booted before its lease died
     }
-    if (!d.lease && d.booted && d.udid && !(d.upUntil > now())) { (ctl ||= simctl()).shutdownLater(d.udid); d.booted = false; delete d.upUntil; }
+    if (!d.lease && d.booted && d.udid && !(d.upUntil > now())) {
+      (ctl ||= simctl()).shutdownLater(d.udid);
+      if (d.keepUp) went(d, d.dropped ? 'memory' : d.upUntil ? 'time' : 'its job died');
+      d.booted = false; delete d.upUntil; delete d.dropped;
+    }
   }
 }
-// The machine is short of memory and somebody waits for it: simulators only kept up for later go now.
-export function dropKept(s, ctl = null) {
-  const kept = (s.pool || []).filter(d => !d.lease && d.booted && d.upUntil);
-  for (const d of kept) delete d.upUntil;
+// Why a simulator wasn't there for its agent's next job, in the event log: on 2026-12-30 one job in 21 got one
+// that was still up, and it took the Mac's own log to see that the agents' scripts had shut the others down.
+const went = (d, why) => event({ kind: 'sim', act: 'down', name: d.name, why });
+// The machine is short of memory and somebody waits for it: simulators only kept up for later go now, if that
+// gives the waiter enough. Going for a 14 GB job that lacks 8 frees nothing for it and costs the next start.
+// short: the bytes it lacks (shortOf); 0 when only the machine's own pressure counts.
+export function dropKept(s, ctl = null, short = 0, cfg = null) {
+  const kept = (s.pool || []).filter(d => !d.lease && d.booted && d.upUntil > now());
+  if (short > kept.reduce((a, d) => a + bytes((cfg && poolOf(cfg, d.res) || POOL_DEFAULTS).perSim), 0)) return 0;
+  for (const d of kept) { d.upUntil = 1; d.dropped = true; }
   if (kept.length) reapPool(s, ctl);
   return kept.length;
 }
+export const shortOf = v => (v.need != null && v.free != null ? v.need + (v.reserve || 0) + (v.untouched || 0) - v.free : 0);
 
 // Free pool devices a lease's command names outright (xcodebuild -destination
 // name=dibs-pool-1, simctl boot <udid>) that no other live lease's command names.
@@ -120,7 +131,8 @@ export function namedFree(s, lease) {
   const text = cmdText(lease);
   if (!text.includes(PREFIX) && !(s.pool || []).some(d => d.udid && text.includes(d.udid))) return [];
   const others = (s.leases || []).filter(l => l.id !== lease.id).map(cmdText);
-  return (s.pool || []).filter(d => !d.lease && d.udid && names(text, d) && !others.some(o => names(o, d)));
+  // One kept up for its agent's next job was up before this one, which may only build for it.
+  return (s.pool || []).filter(d => !d.lease && d.udid && !(d.booted && d.upUntil > now()) && names(text, d) && !others.some(o => names(o, d)));
 }
 // When such a run ends: shut down the pool devices it named. Called inside withState, so it only starts the shutdowns.
 export function shutNamed(s, lease, ctl = null) {
@@ -294,7 +306,11 @@ const KEEP_MEM = 25;   // % of memory free to keep one up
 export function checkin(lease, ctl = simctl(), m = machine()) {
   const d = withState(s => (s.pool || []).find(x => x.lease === lease.id));
   if (!d) return;
-  const up = !!d.udid && d.booted && d.keepUp > 0 && m.memFree >= KEEP_MEM && !(m.vmPressure >= 1) && ctl.tidy(d.udid);
+  const want = !!d.udid && d.booted && d.keepUp > 0, room = m.memFree >= KEEP_MEM && !(m.vmPressure >= 1);
+  const off = want && ctl.state(d.udid) === 'Shutdown';
+  if (off) say(`your command shut ${d.name} down itself. Leave it running: dibs closes its apps and keeps it up for ${Math.max(1, Math.round(d.keepUp / 6e4))} min, so your next job on it starts at once, and shuts it down after that.`);
+  const up = want && room && !off && ctl.tidy(d.udid);
+  if (want && !up) went(d, off ? 'its job shut it down' : !room ? 'memory' : 'its apps could not be closed');
   const down = !up && (!d.udid || ctl.shutdown(d.udid));
   withState(s => {
     const x = (s.pool || []).find(y => y.name === d.name);

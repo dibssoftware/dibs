@@ -63,6 +63,7 @@ const real = {
   // For cleanup inside the state lock: start the shutdown and don't wait.
   shutdownLater: udid => { try { spawn('xcrun', ['simctl', 'shutdown', udid], { stdio: 'ignore', detached: true }).unref(); } catch {} },
   tidy,
+  state: udid => devState(real, udid),   // null when simctl doesn't say
   // One look at the state once a kept simulator's time is up, which shuts it down (src/simpool.mjs reapPool):
   // on a Mac with nothing else going, no other dibs would come by. A sleeping sh, not a node, for those minutes.
   later: wait => { try { spawn('sh', ['-c', 'sleep "$1"; exec "$2" "$3" _reap', 'sh', String(Math.ceil(wait / 1000)), process.execPath, DIBS], { stdio: 'ignore', detached: true }).unref(); } catch {} },

@@ -34,6 +34,7 @@ export function fakeSimctl(file) {
       if (w.bootMs) await sleep(w.bootMs);
       op('boot', udid, (x, d) => { if (x.failBoot) throw new Error('Unable to boot device'); d.state = 'Booted'; d.size += 1024 ** 3; d.scans = photos; });
     },
+    state: udid => change(w => (w.mute ? null : w.devices.find(d => d.udid === udid)?.state ?? null)),
     tidy: udid => op('tidy', udid, (x, d) => d.state === 'Booted'),
     later: wait => change(w => { w.log.push(`later ${wait}`); }),
     shutdown: udid => op('shutdown', udid, (x, d) => { d.state = 'Shutdown'; return true; }),

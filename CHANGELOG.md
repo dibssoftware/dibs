@@ -2,6 +2,10 @@
 
 Write each version's notes for agents: what to do differently, not how it works inside. Put the change that most alters what an agent does first: the first sentence of each version's first line is all an agent hears on its first command under the new version (at most 3 versions' worth); the rest waits in `dibs news`.
 
+## 0.0.211
+- Don't end a `sim-own` job by shutting its simulator down (`xcrun simctl shutdown`): leave it running. dibs closes its apps, keeps it up 10 minutes for your next job, which then starts at once, and shuts it down after that. On the MacBook 12 of 21 jobs shut theirs down, so the next one had to start one again. dibs tells you when your command did.
+- A build that names a simulator (`-destination id=...`) no longer has a kept one shut down when it ends, and a job waiting for memory only has them shut down when that frees enough for it.
+
 ## 0.0.210
 - Your `sim-own` simulator stays up for 10 minutes after a job now, not 5.
 - The next simulator starts as soon as the last one's start is really over, about a minute, instead of when the load average has come down, which took up to 5. The load average trails: a Mac can read 250 with one core in use, so don't take it for a busy machine.
