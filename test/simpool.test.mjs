@@ -335,6 +335,9 @@ test('--device without its generation is the newest one; a name that fits differ
   const ctl = { runtimes: () => [{ identifier: 'r27', name: 'iOS 27.3', version: '27.3', supportedDeviceTypes: types }] };
   const pick = device => wanted({ device }, {}, ctl).typeName;
   assert.deepEqual(['iPhone SE', 'ipad mini', 'iPad Air 11-inch', 'iPad Pro 13-inch', 'iPhone 17'].map(pick), ['iPhone SE (3rd generation)', 'iPad mini (A17 Pro)', 'iPad Air 11-inch (M4)', 'iPad Pro 13-inch (M5)', 'iPhone 17']);
+  // The config's own version gone, as after an Xcode update: one that's here is still lent.
+  assert.equal(wanted({ ios: '27' }, { runtime: 'iOS 27.0' }, ctl).runtimeName, 'iOS 27.3');
+  for (const p of [{}, { runtime: 'iOS 27.0' }]) assert.throws(() => inProcess(() => wanted({ ios: '26.5' }, p, ctl)), /no iOS 26\.5 simulators here\. Installed: iOS 27\.3/);
   for (const d of ['iPhone', 'iPad Air', 'iPhone 1']) assert.throws(() => inProcess(() => pick(d)), /simulators whose name starts with/);
 });
 

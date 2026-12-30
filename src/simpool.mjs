@@ -65,12 +65,14 @@ export function spec(pool, ctl = simctl()) {
 // iPhone or iOS version set the lent one aside and started one themselves: two starts a job, the second past every
 // rule here (the MacBook, 2026-12-30). std: it's what a job that doesn't say gets.
 export function wanted(o, pool, ctl = simctl()) {
-  const own = spec(pool, ctl);
-  if (!o.ios && !o.device) return { ...own, std: true };
+  if (!o.ios && !o.device) return { ...spec(pool, ctl), std: true };
   const rts = ctl.runtimes().filter(r => r.isAvailable !== false && isIOS(r)).sort((a, b) => newer(b.version, a.version));
   const v = String(o.ios || '').replace(/^ios\s*/i, '');
-  const rt = o.ios ? rts.find(r => r.version === v || r.name === `iOS ${v}`) || rts.find(r => r.version.startsWith(`${v}.`)) : rts.find(r => r.identifier === own.runtime);
-  if (!rt) die(`no iOS ${v} simulators here. Installed: ${rts.map(r => r.name).join(', ') || 'none'}`);
+  const asked = o.ios && (rts.find(r => r.version === v || r.name === `iOS ${v}`) || rts.find(r => r.version.startsWith(`${v}.`)));
+  if (o.ios && !asked) die(`no iOS ${v} simulators here. Installed: ${rts.map(r => r.name).join(', ') || 'none'}`);
+  // The version the config names may be gone since an Xcode update: no reason to refuse one that's here.
+  const gone = asked && pool.runtime && !rts.some(r => [r.identifier, r.name, r.version].includes(pool.runtime));
+  const own = spec(gone ? { ...pool, runtime: null } : pool, ctl), rt = asked || rts.find(r => r.identifier === own.runtime);
   const types = rt.supportedDeviceTypes || [], name = String(o.device || '').toLowerCase();
   const near = types.filter(t => t.name.toLowerCase().startsWith(name));
   // "iPhone SE" is the newest of them: Apple tells those apart in brackets, "(3rd generation)" or "(M4)".
