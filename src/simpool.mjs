@@ -163,16 +163,17 @@ export function poolRoom(s, cfg, r, m = machine()) {
 }
 
 // For verdict(): a pool resource waits while booting another simulator would
-// push the machine under minFreeMem. Like the ram rule, it doesn't apply when
-// nothing else holds anything, since then waiting can't free memory.
+// push the machine under minFreeMem. Like the ram rule, that doesn't apply when
+// nothing else holds anything, since then waiting can't free memory. Settling after
+// a start does: on 2026-12-30 one began at load 402, 16 s after the last was up, because no job was running.
 export function poolBlock(s, me, cfg, mine, m = machine(), t = now()) {
-  if (!s.leases.length) return null;
   for (const r of me.res) {
     if (!resCfg(cfg, r).pool || mine.has(r)) continue;
     // Its own is still up: nothing to start, and its memory is already in the reading.
     if (!me.newSim && (s.pool || []).some(d => d.res === r && !d.lease && d.booted && d.upUntil > t && d.lastWho === me.who)) continue;
     const wait = startBlock(s, me, cfg, m, t);
     if (wait) return { ...wait, on: r };
+    if (!s.leases.length) continue;
     const room = poolRoom(s, cfg, r, m);
     if (room.fits < 1)
       return { rule: 'ram', why: `${r}: ${gb(Math.max(room.free, 0))} memory free${room.booting ? ` (${room.booting} still booting)` : ''}, another simulator needs ${gb(room.per)} plus the ${gb(room.keep)} kept free`, on: r,
@@ -184,13 +185,18 @@ export function poolBlock(s, me, cfg, mine, m = machine(), t = now()) {
 // One simulator starts at a time, and the next once the machine has settled: the load is back under twice
 // the cores, or where it was before the start on a Mac that was busier than that. At most SETTLE, so a
 // machine that stays busy with other work holds nobody for good. Urgent work doesn't wait for the settling.
-export const SETTLE = 3 * 6e4;
+// Two starts put a 12-core Mac at 402 and 714, and 2.5 minutes after them it was still at 135.
+export const SETTLE = 5 * 6e4;
+const calmAt = (last, m) => Math.max(2 * (m.cores || hardware().cores), last?.load || 0);
+// What to remember of a start: when it was up, and the load to come back to. One that began before the machine
+// had settled from the last keeps that one's load, or each start in a row would raise the bar for the next.
+export const noteStart = (last, before, t = now()) => ({ at: t, load: last && t - last.at < 2 * SETTLE && before.load > calmAt(last, before) ? last.load : before.load });
 const START_LIMIT = 6 * 6e4;   // a start is given up at 5 minutes (src/simctl.mjs BOOT_LIMIT)
 function startBlock(s, me, cfg, m, t) {
   const starting = s.leases.find(l => l.id !== me.id && t - l.start < START_LIMIT && l.res.some(r => cfg.resources[r]?.pool && !l.covered?.includes(r))
     && !(s.pool || []).some(d => d.lease === l.id && d.booted));
   if (starting) return { rule: 'simstart', why: `one simulator starts at a time, and #${starting.id}'s is starting`, ahead: starting };
-  const last = s.simStart, calm = Math.max(2 * (m.cores || hardware().cores), last?.load || 0);
+  const last = s.simStart, calm = calmAt(last, m);
   if (last && me.prio !== 'urgent' && t - last.at < SETTLE && m.load > calm)
     return { rule: 'simstart', why: `the machine is settling after a simulator started (load ${m.load.toFixed(1)}, over ${calm.toFixed(0)}); the next one starts by ${clock(last.at + SETTLE)}`, load: m.load, by: last.at + SETTLE };
   return null;
@@ -260,7 +266,7 @@ export async function checkout(lease, cfg, ctl = simctl(), { photos = false, fre
     await ctl.boot(udid, { photos });
     if (now() - t > 3000) say(`${res}: booted ${c.dev.name} in ${dur(now() - t)}`);
     save({ booted: true, photos, keepUp: ms(pool.keepUp || 0) });
-    withState(s => { s.simStart = { at: now(), load: before.load }; });
+    withState(s => { s.simStart = noteStart(s.simStart, before); });
     event({ kind: 'sim', act: 'start', id: lease.id, name: c.dev.name, ms: now() - t, load: before.load });
     return { udid, name: c.dev.name };
   } catch (e) {

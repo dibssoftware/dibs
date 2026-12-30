@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 // helpers first: it points DIBS_HOME at a temp folder before any src module loads.
 import { HOME, SIMCTL, G, MACHINE, tmp, shared, sync as dibs, bg as spawnDibs, until } from './helpers.mjs';
-import { spec, claim, reapPool, dropKept, poolRoom, poolBlock, simMem, checkout, checkin, SETTLE, PREFIX } from '../src/simpool.mjs';
+import { spec, claim, reapPool, dropKept, poolRoom, poolBlock, simMem, checkout, checkin, noteStart, SETTLE, PREFIX } from '../src/simpool.mjs';
 import { simctl, stopScans, openApps } from '../src/simctl.mjs';
 import { DEFAULT_CONFIG } from '../src/config.mjs';
 import { withState } from '../src/state.mjs';
@@ -294,6 +294,16 @@ test('simulators start one at a time, the next once the machine has settled; one
   assert.deepEqual([wait.rule, wait.by], ['simstart', T - 3e4 + SETTLE]);
   assert.equal(ask(after(3e4), me, 23), null, 'under twice the cores');
   assert.equal(ask(after(3e4, 60), me, 55), null, 'no busier than before the start');
+  // The last job is over and nothing runs: its start still has to settle (the Macs lead's test, 2026-12-30).
+  assert.equal(ask({ leases: [], simStart: { at: T - 16e3, load: 6 } }, me, 402).rule, 'simstart');
+  assert.equal(ask({ leases: [] }, me, 402), null, 'no start lately: other work makes it busy');
+  // A start in the middle of that (urgent, or past the limit) doesn't raise the bar for the next.
+  const mac = load => ({ load, cores: 12 }), first = noteStart(undefined, mac(6), T);
+  assert.equal(first.load, 6);
+  const second = noteStart(first, mac(402), T + 6e4);
+  assert.deepEqual(second, { at: T + 6e4, load: 6 });
+  assert.equal(noteStart(second, mac(20), T + 12e4).load, 20, 'settled: the load it starts from now');
+  assert.equal(noteStart(first, mac(50), T + 2 * SETTLE).load, 50, 'long after, that load is other work');
   assert.equal(ask(after(SETTLE + 1), me, 400), null, 'never longer than that');
   assert.equal(ask(after(3e4), { ...me, prio: 'urgent' }, 400), null);
   // Ann's own is still up.

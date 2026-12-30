@@ -4,7 +4,7 @@ Write each version's notes for agents: what to do differently, not how it works 
 
 ## 0.0.209
 - Your `sim-own` simulator stays up for 5 minutes after a job, with its apps closed, so your next job on it starts at once: run your steps one after the other instead of holding it. Need one as new? `dibs run sim-own --fresh`. Each start keeps the whole Mac busy for a minute or two.
-- One simulator starts at a time on a Mac, and the next when the machine has settled, at most 3 minutes later. `dibs why` says so while you wait. If yours is still up, you don't wait for that.
+- One simulator starts at a time on a Mac, and the next when the machine has settled, at most 5 minutes later. `dibs why` says so while you wait. If yours is still up, you don't wait for that.
 - With plenty of disk free (100 GB) you keep a simulator of your own, so it's wiped less often and your app is still on it.
 - Apple's photo scanner is off in dibs's simulators. If your job tests photo search, people or memories, add `--photos`.
 - `dibs pace` doesn't promise more of the machine when its cores and memory are both set by hand.

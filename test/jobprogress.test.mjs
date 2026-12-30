@@ -139,9 +139,14 @@ test('a job getting a sixth of the CPU its own runs usually get: the board, dibs
 
 test("a run's CPU time goes into its history, so the next run of the command is judged against its own", async t => {
   const h = tmp(t);
-  // Long enough for two of the run's measuring ticks (every 3 s): CPU time adds up between them.
-  const busy = `const t = Date.now(); while (Date.now() - t < 8000) {}`;
-  const r = await bg(t, h, ['run', 'test', '-m', 'spin the CPU for eight seconds', '--', NODE, '-e', busy], { env: { DIBS_SAMPLE_MS: '300' } }).done;
+  // It spins until dibs has added up half a second between two of its looks, however late those come: at a load
+  // of 700 an 8-second spin got only one (the MacBook, 2026-12-30).
+  const gate = path.join(h, 'gate'), busy = `const fs = require('fs'); while (!fs.existsSync(${JSON.stringify(gate)})) for (const t = Date.now(); Date.now() - t < 50;);`;
+  const job = bg(t, h, ['run', 'test', '-m', 'spin the CPU until it has been measured', '--', NODE, '-e', busy], { env: { DIBS_SAMPLE_MS: '300' } });
+  const spent = () => { try { return JSON.parse(fs.readFileSync(path.join(h, 'state.json'), 'utf8')).leases[0]?.cpuMs || 0; } catch { return 0; } };
+  await until(() => spent() > 500, 90e3);
+  fs.writeFileSync(gate, '');
+  const r = await job.done;
   assert.equal(r, 0);
   const runs = fs.readFileSync(path.join(h, 'history.jsonl'), 'utf8').trim().split('\n').map(x => JSON.parse(x));
   assert.ok(runs.at(-1).cpuMs > 500, JSON.stringify(runs.at(-1)));
