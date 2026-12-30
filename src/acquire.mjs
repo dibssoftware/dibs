@@ -9,7 +9,7 @@ import { processes, parent, OS } from './platform.mjs';
 import { withState, peek, history, setLockDeadline, KEEP_PLACE } from './state.mjs';
 import { preempt, yieldFor } from './preempt.mjs';
 import { isFiles, short, shellRes, projectKey } from './files.mjs';
-import { jobSize } from './simpool.mjs';
+import { jobSize, dropKept } from './simpool.mjs';
 import { sized, grewLine, grewPlain, treeOf } from './measure.mjs';
 import { isQuota, quotaProblem, quotaBlock, takeQuota } from './quota.mjs';
 import { capWaiter, inversions, lift } from './override.mjs';
@@ -424,6 +424,8 @@ function judge(s, w) {
   // 3 minutes with 11 GB of disk free, and the log said only that it waited.
   heldFor(cur, v.ok ? null : v.rule || 'other', looked);
   // For the stall breaker (schedule.mjs): whether the machine, not the line, holds this one back.
+  // Simulators kept up for later give their memory back to a job that waits for it.
+  if (!v.ok && (MEMORY_REAL.has(v.rule) || (v.rule === 'memory' && (v.real || v.pressure)))) dropKept(s);
   if (!v.ok && v.machine) cur.machineHeld = true; else delete cur.machineHeld;
   // When the load ceiling alone started holding it: after LOAD_STARVE it starts anyway (schedule.mjs).
   if (!v.ok && v.rule === 'load') cur.loadSince ??= v.since; else if (!v.ok) delete cur.loadSince;
@@ -615,6 +617,8 @@ const HELD_BY = {
 // The waits on memory: those may also go to a VM made beside a full boat-1.
 // The rest go to boat-1 only when it has room.
 const MEMORY_HELD = new Set(['memory', 'ram', 'oversize', 'pressure', 'swap']);
+// Of those, the machine's own memory, not what dibs has booked.
+const MEMORY_REAL = new Set(['ram', 'oversize', 'pressure', 'swap']);
 // Its reason, when the machine is what holds it, else null.
 const machineHold = v => (v.ok ? null : v.rule === 'ahead' ? (v.starved ? 'ahead' : null) : HELD_BY[v.rule] ? v.rule : null);
 // Give up this place and run the same command with --on <machine>, as this
@@ -800,6 +804,7 @@ export async function acquire(o, kind, cfg) {
     capWaiter(s, q);
     if (o.by) q.by = o.by;
     if (o.est) q.est = o.est;
+    if (o.fresh || o.photos) q.newSim = true;   // a simulator kept up from the last job won't do (src/simpool.mjs poolBlock)
     if (o.quick) q.quick = true;   // trusted the first time; its runs decide after (quickPass)
     if (o.pausable && kind === 'run') q.pausable = true;   // safe to pause, or to checkpoint and step aside (src/preempt.mjs yieldFor)
     if (o.cost != null) q.cost = o.cost;

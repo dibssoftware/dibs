@@ -1,13 +1,14 @@
 // The few simctl calls the simulator pool makes, behind one small interface so
 // tests can swap in a fake.
 import { spawn, execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 
 const BOOT_LIMIT = 5 * 6e4;   // a boot that hasn't finished by now isn't going to
 
 function xc(args, timeout = 6e4) {
   return execFileSync('xcrun', ['simctl', ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout, maxBuffer: 64 * 1024 ** 2 });
 }
-const quiet = args => { try { xc(args); return true; } catch { return false; } };
+const quiet = (args, timeout) => { try { xc(args, timeout); return true; } catch { return false; } };
 
 // Devices from `simctl list -j devices`, flattened: { udid, name, state, runtime, type, size }.
 const flat = byRuntime => Object.entries(byRuntime).flatMap(([runtime, list]) => list.map(d =>
@@ -36,6 +37,18 @@ const calm = udid => Promise.all(stopScans(udid).map(args => new Promise(res => 
   p.on('error', res); p.on('exit', res);
 })));
 
+// What a restart would have ended, for a simulator that stays up between two jobs: the apps still open and a made-up
+// status bar. False when it can't be done, and then it's shut down as before.
+const APP = /UIKitApplication:([\w.-]+)/g;
+export const openApps = list => [...new Set([...String(list).matchAll(APP)].map(m => m[1]))];
+const DIBS = fileURLToPath(new URL('../bin/dibs.mjs', import.meta.url));
+function tidy(udid) {
+  try {
+    for (const app of openApps(xc(['spawn', udid, 'launchctl', 'list'], SCAN_LIMIT))) quiet(['terminate', udid, app], SCAN_LIMIT);
+    return quiet(['status_bar', udid, 'clear'], SCAN_LIMIT);
+  } catch { return false; }
+}
+
 const real = {
   runtimes: () => JSON.parse(xc(['list', '-j', 'runtimes'])).runtimes,
   devices: () => flat(JSON.parse(xc(['list', '-j', 'devices'])).devices),
@@ -49,6 +62,10 @@ const real = {
   shutdown: udid => quiet(['shutdown', udid]) || devState(real, udid) !== 'Booted',
   // For cleanup inside the state lock: start the shutdown and don't wait.
   shutdownLater: udid => { try { spawn('xcrun', ['simctl', 'shutdown', udid], { stdio: 'ignore', detached: true }).unref(); } catch {} },
+  tidy,
+  // One look at the state once a kept simulator's time is up, which shuts it down (src/simpool.mjs reapPool):
+  // on a Mac with nothing else going, no other dibs would come by. A sleeping sh, not a node, for those minutes.
+  later: wait => { try { spawn('sh', ['-c', 'sleep "$1"; exec "$2" "$3" _reap', 'sh', String(Math.ceil(wait / 1000)), process.execPath, DIBS], { stdio: 'ignore', detached: true }).unref(); } catch {} },
   erase: udid => { xc(['erase', udid]); },
   remove: udid => { xc(['delete', udid]); },
 };

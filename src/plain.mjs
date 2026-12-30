@@ -270,6 +270,9 @@ function waitingFor(s, q, v, cfg, hist, t, m, f) {
     case 'ram':
       return v.free != null ? `memory for another simulator (${GB(v.free)} free, it needs ${GB(v.need)})`
         : `more free memory (${m.memFree}% free, big jobs need ${cfg.minFreeMem}%)`;
+    case 'simstart':
+      return v.ahead ? `another simulator to finish starting (${who(v.ahead)}): they start one at a time, since a start keeps the whole machine busy for a minute or two`
+        : `the machine to settle after a simulator started (load ${v.load.toFixed(1)}); the next one starts by ${clock(v.by)} at the latest`;
     case 'load': return `${v.load != null ? `the machine to cool down (load ${v.load.toFixed(1)}; new work waits while it's over ${cfg.maxLoad})` : 'the machine to cool down'}`
       + `${v.since != null ? `. ${upper(heldByLoad(v))}, at background priority on the efficiency cores if the load is still high then` : ''}`;
     case 'idle':

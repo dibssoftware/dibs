@@ -390,7 +390,7 @@ export const nearest = (word, list) => list.find(k => edits(word, k) <= (word.le
 
 // A pool lease's own simulator, booted. If it can't be had, the lease is given back.
 async function simFor(lease, cfg, o) {
-  try { return await checkout(lease, cfg, undefined, { photos: !!o.photos }); } catch (e) {
+  try { return await checkout(lease, cfg, undefined, { photos: !!o.photos, fresh: !!o.fresh }); } catch (e) {
     withState(s => { s.leases = s.leases.filter(x => x.id !== lease.id); });
     die(`${e.message}. Your command did not run.`, 1);
   }

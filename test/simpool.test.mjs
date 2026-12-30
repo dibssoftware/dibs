@@ -6,8 +6,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 // helpers first: it points DIBS_HOME at a temp folder before any src module loads.
 import { HOME, SIMCTL, G, MACHINE, tmp, shared, sync as dibs, bg as spawnDibs, until } from './helpers.mjs';
-import { spec, claim, reapPool, poolRoom, poolBlock, simMem, checkout, checkin, PREFIX } from '../src/simpool.mjs';
-import { simctl, stopScans } from '../src/simctl.mjs';
+import { spec, claim, reapPool, dropKept, poolRoom, poolBlock, simMem, checkout, checkin, SETTLE, PREFIX } from '../src/simpool.mjs';
+import { simctl, stopScans, openApps } from '../src/simctl.mjs';
 import { DEFAULT_CONFIG } from '../src/config.mjs';
 import { withState } from '../src/state.mjs';
 import { verdict } from '../src/schedule.mjs';
@@ -28,17 +28,22 @@ const RUNTIMES = [
 const THEIRS = { udid: 'USER-0001', name: 'iPhone 17 Pro', state: 'Booted', runtime: RUNTIMES[1].identifier, type: RUNTIMES[1].supportedDeviceTypes[0].identifier, size: 5 * G };
 
 // A CoreSimulator of its own: a JSON file test/fake-simctl.mjs plays from.
-function world(t, extra = {}, file = path.join(tmp(t, 'simpool'), 'simctl.json')) {
+// keepUp: how long a simulator stays up after a job; not at all here, unless a test is about that.
+function world(t, { keepUp = 0, ...extra } = {}, file = path.join(tmp(t, 'simpool'), 'simctl.json')) {
   fs.writeFileSync(file, JSON.stringify({ runtimes: RUNTIMES, devices: [{ ...THEIRS }], log: [], ...extra }));
-  return { home: path.join(path.dirname(file), 'home'), file, read: () => JSON.parse(fs.readFileSync(file, 'utf8')) };
+  const home = path.join(path.dirname(file), 'home');
+  fs.mkdirSync(home, { recursive: true });
+  fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ resources: { 'sim-own': { pool: { keepUp } } } }));
+  return { home, file, read: () => JSON.parse(fs.readFileSync(file, 'utf8')) };
 }
 
 // The in-process tests use the home and fake simctl helpers.mjs set up before src loaded.
 const unit = world(shared(), {}, SIMCTL);
 Object.assign(process.env, { DIBS_FAKE_MACHINE: JSON.stringify(BIG_MAC) });
 
-const cfg = { ...DEFAULT_CONFIG, roomyMemFree: 101, resources: { ...DEFAULT_CONFIG.resources } };
-const POOL = cfg.resources['sim-own'].pool;
+const POOL = { ...DEFAULT_CONFIG.resources['sim-own'].pool, keepUp: 0 };
+const poolCfg = pool => ({ ...DEFAULT_CONFIG, roomyMemFree: 101, resources: { ...DEFAULT_CONFIG.resources, 'sim-own': { ...DEFAULT_CONFIG.resources['sim-own'], pool: { ...POOL, ...pool } } } });
+const cfg = poolCfg({});
 const SPEC = { type: 'T17', runtime: 'R26', typeName: 'iPhone 17', runtimeName: 'iOS 26.5' };
 
 test('new devices get the newest iOS runtime and an iPhone 17, unless the config names others', () => {
@@ -127,9 +132,12 @@ test('--mem counts the job; the simulator is added on top', () => {
   assert.equal(simMem(cfg, ['test']), 0);
 });
 
-test('checkout creates and boots, checkin shuts down; the same agent gets the device back unwiped, another gets it wiped', async () => {
+test('checkout creates and boots, checkin shuts down; the same agent gets the device back unwiped, another gets it wiped', async t => {
   const lease = (id, who) => withState(s => { const l = { id, res: ['sim-own'], who, kind: 'run', pid: process.pid, start: Date.now() }; s.leases.push(l); return l; });
   const drop = id => withState(s => { s.leases = s.leases.filter(l => l.id !== id); });
+  // Under 100 GB of disk free: with more, bob would get one of his own.
+  process.env.DIBS_FAKE_MACHINE = JSON.stringify({ ...BIG_MAC, diskFree: 60 * G });
+  t.after(() => { process.env.DIBS_FAKE_MACHINE = JSON.stringify(BIG_MAC); });
   const a = await checkout(lease(101, 'ann'), cfg);
   assert.equal(a.name, `${PREFIX}1`);
   assert.equal(unit.read().devices.find(d => d.udid === a.udid).state, 'Booted');
@@ -216,6 +224,88 @@ test("stopping the scanner only ever runs inside that simulator: the Mac's own l
   const all = stopScans('ABC-1');
   assert.deepEqual(all.map(a => a.at(-1)), ['system/com.apple.mediaanalysisd', 'system/com.apple.photoanalysisd']);
   for (const a of all) assert.deepEqual(a.slice(0, 4), ['spawn', 'ABC-1', 'launchctl', 'bootout']);
+});
+
+test("a simulator stays up for its agent's next job: no start, its apps closed, and another agent's job gets a clean one", t => {
+  const w = world(t, { keepUp: '5m' }), run = (who, ...flags) => { const r = sync(w, who, ['run', '-m', 'check how dibs handles this', 'sim-own', ...flags, '--', 'sh', '-c', 'echo $SIM_NAME']); assert.equal(r.code, 0, r.err); return r.out.trim(); };
+  const log = () => w.read().log.map(l => l.split(' ')[0]), starts = () => log().filter(x => x === 'boot').length;
+  const dev = n => w.read().devices.find(d => d.name === n);
+  const mine = run('ann');
+  assert.equal(dev(mine).state, 'Booted');
+  assert.deepEqual(log(), ['create', 'boot', 'tidy', 'later'], 'and one look later, to shut it down');
+  assert.match(sync(w, 'viewer', ['sims']).out, /kept up for ann until \d/);
+  assert.equal(run('ann'), mine);
+  assert.equal(starts(), 1, 'no second start');
+  // As new when it asks, or with the photo scanner it was started without: both need a start.
+  run('ann', '--fresh');
+  assert.deepEqual([starts(), log().filter(x => x === 'erase').length], [2, 1]);
+  run('ann', '--photos');
+  assert.deepEqual([starts(), log().filter(x => x === 'erase').length, dev(mine).scans], [3, 1, true]);
+  // The fake machine has room on its disk, so bob gets one of his own and ann's stays hers.
+  assert.notEqual(run('bob'), mine);
+  assert.equal(log().filter(x => x === 'erase').length, 1);
+  assert.equal(run('ann', '--photos'), mine);
+  assert.equal(starts(), 4, "ann's is still up");
+});
+
+test('a kept simulator goes down when its time is over, when memory is short, and when its job was killed', async t => {
+  const kept = { name: `${PREFIX}1`, udid: 'U', res: 'sim-own', type: 'T17', runtime: 'R26', lease: null, booted: true, lastWho: 'ann' };
+  const downs = [], ctl = { shutdownLater: u => downs.push(u) }, s = o => ({ leases: [], queue: [], pool: [{ ...kept, ...o }] });
+  const still = s({ upUntil: Date.now() + 6e4 });
+  reapPool(still, ctl);
+  assert.deepEqual([downs.length, still.pool[0].booted], [0, true]);
+  assert.equal(dropKept(still, ctl), 1, 'somebody waits for memory');
+  assert.deepEqual([downs.length, still.pool[0].booted], [1, false]);
+  reapPool(s({ upUntil: Date.now() - 1 }), ctl);
+  assert.equal(downs.length, 2);
+  const killed = { ...s({ lease: 7, who: 'ann' }) };
+  reapPool(killed, ctl);
+  assert.equal(downs.length, 3, 'a dead job keeps nothing up');
+  // And for real: the look dibs schedules is _reap.
+  const w = world(t, { keepUp: '1s' });
+  assert.equal(sync(w, 'ann', ['run', '-m', 'check how dibs handles this', 'sim-own', '--', 'true']).code, 0);
+  await new Promise(r => setTimeout(r, 1100));
+  assert.equal(sync(w, 'ann', ['_reap']).code, 0);
+  assert.equal(w.read().devices.find(d => d.name === `${PREFIX}1`).state, 'Shutdown');
+});
+
+test('with little memory free a simulator is shut down after its job as before', async () => {
+  const c = poolCfg({ keepUp: '5m' }), lease = id => withState(s => { const l = { id, res: ['sim-own'], who: 'mem', kind: 'run', pid: process.pid, start: Date.now() }; s.leases.push(l); return l; });
+  const turn = async (id, m) => { const l = lease(id); const d = await checkout(l, c); checkin(l, simctl(), m); withState(s => { s.leases = s.leases.filter(x => x.id !== id); }); return simctl().devices().find(x => x.udid === d.udid).state; };
+  assert.equal(await turn(701, { memFree: 20 }), 'Shutdown');
+  assert.equal(await turn(702, { memFree: 60, vmPressure: 1 }), 'Shutdown');
+  assert.equal(await turn(703, { memFree: 60, vmPressure: 0 }), 'Booted');
+  withState(s => { dropKept(s); });
+});
+
+test('simulators start one at a time, the next once the machine has settled; one still up needs no start', () => {
+  const T = Date.now(), m = { ...BIG_MAC, memFree: 80, cores: 12, load: 20 }, none = new Set();
+  const job = (id, o) => ({ id, res: ['sim-own'], who: `w${id}`, kind: 'run', pid: 1, start: T - 2e4, ...o });
+  const me = { id: 50, res: ['sim-own'], who: 'ann' }, ask = (s, x = me, load = 20) => poolBlock({ queue: [], pool: [], ...s }, x, cfg, none, { ...m, load }, T);
+  const v = ask({ leases: [job(1)] });
+  assert.deepEqual([v.rule, v.ahead.id], ['simstart', 1], 'granted, not up yet: also before it has claimed a device');
+  const up = { leases: [job(1)], pool: [{ name: 'a', udid: 'A', res: 'sim-own', lease: 1, who: 'w1', booted: true }] };
+  assert.equal(ask(up), null, 'up: the next may start');
+  assert.equal(ask({ leases: [job(1, { start: T - 7 * 6e4 })] }), null, 'one that never came up holds nobody for good');
+  assert.equal(ask({ leases: [job(1, { covered: ['sim-own'] })] }), null, 'a run under a hold starts nothing');
+  // Just started, and the load is high.
+  const after = (ago, load = 10) => ({ ...up, simStart: { at: T - ago, load } });
+  const wait = ask(after(3e4), me, 400);
+  assert.deepEqual([wait.rule, wait.by], ['simstart', T - 3e4 + SETTLE]);
+  assert.equal(ask(after(3e4), me, 23), null, 'under twice the cores');
+  assert.equal(ask(after(3e4, 60), me, 55), null, 'no busier than before the start');
+  assert.equal(ask(after(SETTLE + 1), me, 400), null, 'never longer than that');
+  assert.equal(ask(after(3e4), { ...me, prio: 'urgent' }, 400), null);
+  // Ann's own is still up.
+  const kept = { leases: [job(1)], pool: [{ name: 'b', udid: 'B', res: 'sim-own', lease: null, booted: true, upUntil: T + 6e4, lastWho: 'ann' }] };
+  assert.equal(ask(kept), null);
+  assert.equal(ask(kept, { ...me, who: 'bob' }).rule, 'simstart');
+  assert.equal(ask(kept, { ...me, newSim: true }).rule, 'simstart', '--fresh starts it again');
+});
+
+test('the apps to close are read from the list of what runs in the simulator', () => {
+  const list = '4711\t0\tUIKitApplication:com.example.Notes[9a3c][rb-legacy]\n4712\t0\tUIKitApplication:com.example.NotesUITests.xctrunner[11][rb-legacy]\n88\t0\tcom.apple.SpringBoard\n4711\t0\tUIKitApplication:com.example.Notes[9a3c][rb-legacy]\n';
+  assert.deepEqual(openApps(list), ['com.example.Notes', 'com.example.NotesUITests.xctrunner']);
 });
 
 test('two runs at once get two devices', async t => {

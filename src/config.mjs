@@ -23,7 +23,10 @@ export const paths = {
 // lease: other-agent (the last user was someone else), always, never. maxSize: and its own agent's too, once
 // it takes more disk than this. Each boot leaves about 158 MB of Apple's wallpapers behind, and one agent's
 // device is otherwise never wiped: four of them held 62 GB on the MacBook (2026-12-27).
-export const POOL_DEFAULTS = { deviceType: null, runtime: null, perSim: '2G', erase: 'other-agent', maxSize: '8G' };
+// keepUp: how long a simulator stays up after a job, for the same agent's next one. Starting one is what costs: on
+// 2026-12-30 two in a row took the MacBook's load from 175 to 642, and three starts in four there were for the agent
+// that had just shut one down (1259 starts in 114 hours; kept up for 5 minutes, 301). 0: shut down after each job.
+export const POOL_DEFAULTS = { deviceType: null, runtime: null, perSim: '2G', erase: 'other-agent', maxSize: '8G', keepUp: '5m' };
 
 // The stock budget and cores, from this machine. A 16 GB, 10-core Mac running a dozen agents was
 // retuned by hand from 8G and 6 to 11G and 10 within a day of install (2026-10-13), and kept there:

@@ -2,6 +2,13 @@
 
 Write each version's notes for agents: what to do differently, not how it works inside. Put the change that most alters what an agent does first: the first sentence of each version's first line is all an agent hears on its first command under the new version (at most 3 versions' worth); the rest waits in `dibs news`.
 
+## 0.0.209
+- Your `sim-own` simulator stays up for 5 minutes after a job, with its apps closed, so your next job on it starts at once: run your steps one after the other instead of holding it. Need one as new? `dibs run sim-own --fresh`. Each start keeps the whole Mac busy for a minute or two.
+- One simulator starts at a time on a Mac, and the next when the machine has settled, at most 3 minutes later. `dibs why` says so while you wait. If yours is still up, you don't wait for that.
+- With plenty of disk free (100 GB) you keep a simulator of your own, so it's wiped less often and your app is still on it.
+- Apple's photo scanner is off in dibs's simulators. If your job tests photo search, people or memories, add `--photos`.
+- `dibs pace` doesn't promise more of the machine when its cores and memory are both set by hand.
+
 ## 0.0.208
 - A test or command that takes under 15 seconds goes past the line with `--quick`: `dibs run test --quick -m "..." -- node --test a.test.mjs`. Do that instead of putting `DIBS_GUARD=off` in front. The guard's refusal says so now; it only told you about the switch.
 - While nobody is at a Mac, jobs get more of it on normal speed: every core and 70% of the memory, where it's half while somebody is. That's after 10 minutes with nobody touching it, plugged in, and with no film or call on. When they're back, what runs goes on and new jobs wait for room as before, so a job that asks for most of the memory gets its turn sooner while they're away. `dibs pace` says which counts now. A `cores` or `budget` set in config.json stays as it is.

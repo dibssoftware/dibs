@@ -34,6 +34,8 @@ export function fakeSimctl(file) {
       if (w.bootMs) await sleep(w.bootMs);
       op('boot', udid, (x, d) => { if (x.failBoot) throw new Error('Unable to boot device'); d.state = 'Booted'; d.size += 1024 ** 3; d.scans = photos; });
     },
+    tidy: udid => op('tidy', udid, (x, d) => d.state === 'Booted'),
+    later: wait => change(w => { w.log.push(`later ${wait}`); }),
     shutdown: udid => op('shutdown', udid, (x, d) => { d.state = 'Shutdown'; return true; }),
     shutdownLater: udid => { try { op('shutdown', udid, (x, d) => { d.state = 'Shutdown'; }); } catch {} },
     erase: udid => op('erase', udid, (x, d) => { if (d.state !== 'Shutdown') throw new Error('Unable to erase contents and settings in current state: Booted'); d.size = 1024 ** 2; }),
