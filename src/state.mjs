@@ -132,7 +132,9 @@ export function kick() {
   let fd;
   // ENXIO: nobody reading. Anything else (no FIFO there) is no broker either.
   try { fd = fs.openSync(paths.ctl, fs.constants.O_WRONLY | fs.constants.O_NONBLOCK); } catch { return false; }
-  try { fs.writeSync(fd, 'k'); } catch (e) { if (e.code !== 'EAGAIN') throw e; } finally { fs.closeSync(fd); }
+  // EPIPE: it went away between the two, so nobody heard. Thrown, that ended the throttle watcher in the middle of
+  // replacing a stuck broker (Linux CI, 2026-12-30). EAGAIN: the pipe is full of knocks already.
+  try { fs.writeSync(fd, 'k'); } catch (e) { if (e.code === 'EPIPE') return false; if (e.code !== 'EAGAIN') throw e; } finally { fs.closeSync(fd); }
   return true;
 }
 

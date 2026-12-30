@@ -6,6 +6,7 @@ Write each version's notes for agents: what to do differently, not how it works 
 - Your `sim-own` simulator stays up for 10 minutes after a job now, not 5.
 - The next simulator starts as soon as the last one's start is really over, about a minute, instead of when the load average has come down, which took up to 5. The load average trails: a Mac can read 250 with one core in use, so don't take it for a busy machine.
 - Two jobs of yours at once no longer both count on the one simulator that's still up: the second waits its turn to start another.
+- When the part of dibs that hands out turns gets stuck, the watcher that restarts it no longer risks stopping with it.
 
 ## 0.0.209
 - Your `sim-own` simulator stays up for 5 minutes after a job, with its apps closed, so your next job on it starts at once: run your steps one after the other instead of holding it. Need one as new? `dibs run sim-own --fresh`. Each start keeps the whole Mac busy for a minute or two.

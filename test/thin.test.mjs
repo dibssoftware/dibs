@@ -381,6 +381,17 @@ test('a broker that dies and cannot be restarted: its waiters move to Node withi
   assert.match(p.out, /ran/);
 });
 
+test('knocking on a broker that goes away just then says nobody is there, instead of ending the caller', async t => {
+  const { kick } = await import('../src/state.mjs');
+  let shut = 0;
+  const as = code => { t.mock.restoreAll(); t.mock.method(fs, 'openSync', () => 99); t.mock.method(fs, 'closeSync', () => { shut++; }); t.mock.method(fs, 'writeSync', () => { if (code) throw Object.assign(new Error(code), { code }); return 1; }); };
+  as(null); assert.equal(kick(), true);
+  as('EPIPE'); assert.equal(kick(), false);
+  as('EAGAIN'); assert.equal(kick(), true, 'full of knocks: it will hear');
+  as('EIO'); assert.throws(() => kick(), { code: 'EIO' });
+  assert.equal(shut, 4);
+});
+
 test('a stuck broker is replaced by the throttle watcher, and its waiters go on', async t => {
   const home = tmp(t);
   stopBroker(t, home);

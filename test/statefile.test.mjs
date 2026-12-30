@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { tmp, sync, bg, until, board, flat, AGENT } from './helpers.mjs';
+import { acquire } from '../src/lock.mjs';
 
 const MSG = ['-m', 'check how dibs survives a broken state file'];
 const alerts = h => JSON.parse(sync(h, ['alerts', '--json']).out);
@@ -31,7 +32,10 @@ for (const [how, breakIt] of [['cut short mid-write', cut], ['left empty, as a p
   test(`a state file ${how}: its last good copy comes back, the lease in it still holds, and the alerts say so`, async t => {
     const h = tmp(t);
     const a = await holder(t, h);
-    breakIt(path.join(h, 'state.json'));
+    // Under the lock, as no writer is between its read and its write then: the holder's own dibs measures it every few
+    // seconds, and once wrote the whole state over the broken file before anyone saw it (Windows CI, 2026-12-30).
+    const lock = acquire(path.join(h, 'lock'));
+    try { breakIt(path.join(h, 'state.json')); } finally { lock.release(); }
 
     // Started fresh, the state would have forgotten the lease, and this would run at once.
     const r = sync(h, [...MSG, 't', '--', 'true'], { agent: 'b', env: { DIBS_MAX_WAIT: '1s' } });
