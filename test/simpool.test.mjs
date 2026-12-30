@@ -316,7 +316,7 @@ test('--ios and --device: a job gets the kind it asks for, kept up for the next 
   assert.match(sync(w, 'viewer', ['sims']).out, /iPhone 16, iOS 18\.6; idle .* kept up for ann/);
   // A kind there isn't is said at once, with what there is, before any line.
   for (const [flags, why] of [[['--ios', '19'], /no iOS 19 simulators here\. Installed: iOS 26\.5, iOS 18\.6/], [['--device', 'iPhone SE'], /iOS 26\.5 has no simulator called "iPhone SE"\. It has: iPhone 17 Pro, iPhone 17, iPad Air/],
-    [['--device', 'iPhone'], /has 2 simulators whose name starts with "iPhone"/], [['--no-sim', '--fresh'], /--no-sim starts no simulator, so --fresh has nothing to go with/], [['--ios', '18.6', '--on', 'mini'], /--ios works for a job on this machine only/]]) {
+    [['--device', 'iPhone'], /has 2 simulators whose name starts with "iPhone"/], [['--no-sim', '--fresh'], /--no-sim starts no simulator, so --fresh has nothing to go with/]]) {
     const r = run(...flags); assert.equal(r.code, 2, r.err); assert.match(r.err, why);
   }
   // Scheduled, it asks for the same, and a kind there isn't is said when it's scheduled.

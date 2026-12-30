@@ -35,6 +35,7 @@ Without codes: `dibs invite <name>` on the coordinator prints a line to run on t
 ```bash
 dibs run test --anywhere -m "unit tests for the date fix" -- npm test   # whichever machine would start it soonest, maybe this one
 dibs run sim --on mini -m "check the onboarding screens" -- ./ui.sh   # that machine
+dibs run sim-own --on mini --ios 26.5 --device "iPhone SE" -m "check the onboarding screens on a small phone" -- ./ui.sh   # an iPhone of that kind there
 dibs run test --anywhere --bring coverage -m "coverage report for the API" -- npm run cover   # copy coverage/ back when it ends
 dibs run test --shards 2 -m "full unit suite before merging" -- npx vitest run   # split a suite across machines, output and exit codes merged
 ```
@@ -54,7 +55,9 @@ dibs run test --shards 2 -m "full unit suite before merging" -- npx vitest run  
 - **76, lost before it started.** The machine went quiet before picking it up and no other could take it, or the coordinator couldn't be reached. Nothing ran: send it again. With the coordinator unreachable, `--anywhere` runs here and `--on` another machine exits 76.
 - **77, lost after it started.** The machine running it stopped reporting for 35 seconds or restarted, it was removed from the group mid-job, or the coordinator restarted and no machine took the job back within 2 minutes. It may have run, partly or fully, and may still be running. Check before running it again, above all a deploy. It's stopped when its worker comes back.
 
-A coordinator restart (every dibs release does one) doesn't end jobs already running elsewhere: the worker keeps them going and holds their output and exit codes, and hands them over at its next check-in. Your `dibs run` says the coordinator restarted, waits up to 2 minutes, then carries on with every line once, in order. Jobs not yet started when it restarted are lost (76) and safe to send again.
+**Updates.** The coordinator and each worker notice a new dibs on their disk and restart into it by themselves (macOS and Linux, as services): a worker once it has no job, the coordinator once none is on its way. `dibs machines` shows a machine that still runs another version.
+
+A coordinator restart doesn't end jobs already running elsewhere: the worker keeps them going and holds their output and exit codes, and hands them over at its next check-in. Your `dibs run` says the coordinator restarted, waits up to 2 minutes, then carries on with every line once, in order. Jobs not yet started when it restarted are lost (76) and safe to send again.
 
 **One board.** Plain `dibs` shows this machine's board first, then every other machine's leases and lines (who, what, the `-m` reason, priority, how long), then the jobs moving between them. Each worker sends its board with every check-in; one older than 20 seconds says so, and a machine that stopped reporting gets one line. Only what the board shows goes along: no pids, environment or full commands. If the coordinator doesn't answer within 1.5 seconds, you get this machine's board and one line saying the others couldn't be reached.
 

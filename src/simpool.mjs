@@ -69,7 +69,7 @@ export function wanted(o, pool, ctl = simctl()) {
   const rts = ctl.runtimes().filter(r => r.isAvailable !== false && isIOS(r)).sort((a, b) => newer(b.version, a.version));
   const v = String(o.ios || '').replace(/^ios\s*/i, '');
   const asked = o.ios && (rts.find(r => r.version === v || r.name === `iOS ${v}`) || rts.find(r => r.version.startsWith(`${v}.`)));
-  if (o.ios && !asked) die(`no iOS ${v} simulators here. Installed: ${rts.map(r => r.name).join(', ') || 'none'}`);
+  if (o.ios && !asked) die(`no iOS ${v} simulators ${process.env.DIBS_REMOTE_ON ? `on ${process.env.DIBS_REMOTE_ON}` : 'here'}. Installed: ${rts.map(r => r.name).join(', ') || 'none'}`);
   // The version the config names may be gone since an Xcode update: no reason to refuse one that's here.
   const gone = asked && pool.runtime && !rts.some(r => [r.identifier, r.name, r.version].includes(pool.runtime));
   const own = spec(gone ? { ...pool, runtime: null } : pool, ctl), rt = asked || rts.find(r => r.identifier === own.runtime);
@@ -92,17 +92,25 @@ export function otherKind(s, outer, o) {
 }
 
 // The flags about a job's simulator, checked before it gets in line. simKind goes with its place, so that only a
-// job that wants the kind of a kept one counts on it (poolBlock).
-export function simFlags(o, cfg, ctl = simctl()) {
+// job that wants the kind of a kept one counts on it (poolBlock). A job for another machine is checked against
+// what that one has, by the dibs there: this one may have no simulators at all.
+export function simFlags(o, cfg, { here = !o.on && !o.anywhere, ctl } = {}) {
   const said = ['ios', 'device', 'fresh', 'photos', 'noSim'].filter(k => o[k]);
   if (!said.length) return o;
   const flag = { ios: '--ios', device: '--device', fresh: '--fresh', photos: '--photos', noSim: '--no-sim' };
   const res = o.res.find(r => resCfg(cfg, r).pool);
   if (!res) die(`${flag[said[0]]} is about the simulator dibs lends a job: it goes with sim-own, like dibs run sim-own ${flag[said[0]]}${o.ios && said[0] === 'ios' ? ` ${o.ios}` : ''} -m "..." -- <command>`);
-  if (o.on || o.anywhere) die(`${flag[said[0]]} works for a job on this machine only`);
   if (o.noSim && said.length > 1) die(`--no-sim starts no simulator, so ${flag[said.find(k => k !== 'noSim')]} has nothing to go with`);
-  if (o.ios || o.device) { o.sim = wanted(o, poolOf(cfg, res), ctl); o.simKind = kindOf(o.sim); }
+  if (here && (o.ios || o.device)) { o.sim = wanted(o, poolOf(cfg, res), ctl || simctl()); o.simKind = kindOf(o.sim); }
   return o;
+}
+// The same flags on their way to a run started for somebody: scheduled (src/later.mjs) or from another machine (src/worker.mjs).
+export const simAsk = o => { const a = Object.fromEntries(['ios', 'device', 'fresh', 'photos', 'noSim'].filter(k => o[k]).map(k => [k, o[k]])); return Object.keys(a).length ? a : null; };
+export function simArgs(a) {
+  const args = [];
+  for (const [k, f] of [['ios', '--ios'], ['device', '--device']]) if (a?.[k] && typeof a[k] === 'string') args.push(f, a[k]);
+  for (const [k, f] of [['fresh', '--fresh'], ['photos', '--photos'], ['noSim', '--no-sim']]) if (a?.[k] === true) args.push(f);
+  return args;
 }
 
 // Pick a free device for a lease, or a name for a new one. Called inside

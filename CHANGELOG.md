@@ -2,6 +2,12 @@
 
 Write each version's notes for agents: what to do differently, not how it works inside. Put the change that most alters what an agent does first: the first sentence of each version's first line is all an agent hears on its first command under the new version (at most 3 versions' worth); the rest waits in `dibs news`.
 
+## 0.0.212
+- `--ios`, `--device`, `--no-sim`, `--fresh` and `--photos` go along with a job for another machine now: `dibs run sim-own --on macbook --ios 26.5 --device "iPhone SE" -m "..." -- <command>`. That machine checks them against what it has, so yours needs no simulators.
+- If the other end is too old to know them, dibs says so and sends nothing, instead of lending you the usual iPhone.
+- The coordinator and the workers take a new version by themselves, at a moment that ends no job. Until now they kept running the old one until somebody restarted them.
+- `--ios` works on a Mac whose config names an iOS version that's gone since an Xcode update.
+
 ## 0.0.211
 - Need another iPhone or iOS version? Ask for it instead of making a simulator yourself: `dibs run sim-own --ios 26.5 --device "iPhone SE (3rd generation)" -m "..." -- <command>`. `$SIM` is that one, and it stays up 10 minutes for your next job that asks for the same.
 - Don't end a `sim-own` job by shutting its simulator down (`xcrun simctl shutdown`): leave `$SIM` running. dibs closes its apps, keeps it up for your next job, and shuts it down after that. It tells you when your command shut it down.

@@ -19,6 +19,8 @@ import { VERSION } from './version.mjs';
 import { runLater } from './later.mjs';
 import { unpatched } from './nodecheck.mjs';
 import { described } from './declare.mjs';
+import { simArgs } from './simpool.mjs';
+import { updated } from './service.mjs';
 
 const BIN = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'dibs.mjs');
 const PIDFILE = path.join(HOME, 'worker.pid');
@@ -146,11 +148,12 @@ export async function worker(o, cfg) {
   { const hole = unpatched(); if (hole) console.error(`warning: ${hole}. Then dibs service install worker on a fixed Node replaces this one.`); }
   // Scheduled jobs (dibs later) are this machine's own, so they run whether or not it ever joins a coordinator.
   runLater();
+  const newer = updated('worker'), LEAVE = 'dibs was updated: leaving, so the new version takes over';
   let rc = remoteConf();
   if (!rc) {
     // As a service it may start before dibs serve or dibs join has written the address.
     console.log('not connected to a coordinator yet; waiting for dibs join (or dibs serve on this machine)');
-    while (!(rc = remoteConf())) await sleep(5000);
+    while (!(rc = remoteConf())) { if (newer()) { log(LEAVE); process.exit(0); } await sleep(5000); }
   }
   let name = o.name || rc.name;
   await singleInstance(PIDFILE, 'a worker is already running here');
@@ -170,6 +173,8 @@ export async function worker(o, cfg) {
   log(`taking jobs as ${name} from ${rc.url}`);
   let down = 0;
   while (!quitting) {
+    // For a new version it leaves here only, between two check-ins and with no job: one can't be on its way to it.
+    if (!running.size && newer()) { log(LEAVE); quit(); break; }
     let r;
     try {
       // What each running job is, so a coordinator that restarted can pick it up again.
@@ -185,6 +190,7 @@ export async function worker(o, cfg) {
         const old = JSON.stringify(rc);
         while (!quitting) {
           await sleep(REJOIN_CHECK);
+          if (!running.size && newer()) { log(LEAVE); quit(); break; }
           const n = remoteConf();
           if (n && JSON.stringify(n) !== old) { rc = n; name = o.name || rc.name; log(`${REMOTE} changed; taking jobs as ${name} from ${rc.url}`); break; }
         }
@@ -220,7 +226,7 @@ export function runArgs(job) {
   if (job.wait) args.push('--wait');
   else if (job.maxWait != null) args.push(job.maxWait === 0 ? '--no-wait' : '--max-wait', ...(job.maxWait === 0 ? [] : [`${Math.round(job.maxWait / 1000)}s`]));
   for (const p of job.ports || []) args.push('--port', p);
-  args.push('--', ...job.cmd);
+  args.push(...simArgs(job.sim), '--', ...job.cmd);
   return args;
 }
 
@@ -310,7 +316,7 @@ function start(rc, job, running, cfg, name) {
     fs.mkdirSync(cwd, { recursive: true });
     // Through bin/dibs.mjs's sh lines, so the job waits thin here like a local one (Node on Windows).
     const argv = OS === 'windows' ? [process.execPath, ...LEAN, BIN] : ['/bin/sh', BIN];
-    const env = { ...process.env, DIBS_AGENT: `${job.agent || job.who}@${job.from}`, DIBS_NO_SESSION: '1', DIBS_REMOTE_JOB: String(job.id), ...(typeof job.repo === 'string' && job.repo && { DIBS_REPO: job.repo }) };
+    const env = { ...process.env, DIBS_AGENT: `${job.agent || job.who}@${job.from}`, DIBS_NO_SESSION: '1', DIBS_REMOTE_JOB: String(job.id), DIBS_REMOTE_ON: name, ...(typeof job.repo === 'string' && job.repo && { DIBS_REPO: job.repo }) };
     delete env.DIBS_AS;
     // An agent's job is that agent's here too (src/owner.mjs actor): with the worker's own environment
     // it would be the person's, who alone may answer a spend question or approve a secret's use.

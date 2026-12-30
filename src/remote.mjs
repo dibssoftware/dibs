@@ -17,7 +17,7 @@ import { VERSION } from './version.mjs';
 import { bold, dim } from './style.mjs';
 import { rulesAbove, readRules, ruleAllows, isRuleFile, isCode, normCode, codeKey, codeProof } from './trust.mjs';
 import { projectKey } from './files.mjs';
-import { jobSize } from './simpool.mjs';
+import { jobSize, simFlags, simAsk, simArgs } from './simpool.mjs';
 import { defaultMaxWait } from './acquire.mjs';
 import { logChange, AGENT_ENV } from './owner.mjs';
 import { ondemandOf } from './ondemand.mjs';
@@ -278,10 +278,11 @@ export function safeRel(p) {
 // dibs run <res> --anywhere | --on <machine>
 export async function remoteRun(o, cfg) {
   const rc = remoteConf();
+  const here = () => { simFlags(o, cfg, { here: true }); return run(o, cfg); };
   if (!rc) {
     if (o.on && o.on !== shortHost()) die(`this machine isn't connected to a coordinator, so it can't reach ${o.on}. Set one up: dibs join <url> <token>   (see dibs help)`);
     say('not connected to a coordinator (dibs join), so running here');
-    return run(o, cfg);
+    return here();
   }
   if (!o.cmd || !o.cmd.length) die('nothing to run. Use: dibs run <resource> --anywhere -m "..." -- <command>');
   // A credential never leaves this machine: not in the command's text, and not in the $NAME
@@ -292,7 +293,7 @@ export async function remoteRun(o, cfg) {
     const msg = `it runs with the secret ${process.env.DIBS_SECRET_NAMES} (dibs secret run), which never leaves this machine`;
     if (o.on && o.on !== rc.name) die(`${msg}, so it can't go to ${o.on}. Nothing was sent.`);
     say(`${msg}; running here`);
-    return run(o, cfg);
+    return here();
   }
   const res = [...new Set(o.res)];
   if (!res.length) die('name a resource, e.g. dibs run test --anywhere -m "run the unit tests" -- npm test');
@@ -304,7 +305,7 @@ export async function remoteRun(o, cfg) {
     const msg = `${rule.text}, so it can't go to ${machine}`;
     if (o.on) die(msg);
     say(`${msg}; running here`);
-    return run(o, cfg);
+    return here();
   };
   if (o.on && !ruleAllows(rule, o.on, rc.name)) return refuse(o.on, rule);
   const root = projectRoot();
@@ -314,7 +315,7 @@ export async function remoteRun(o, cfg) {
     const msg = `${root} is your home folder or above it, and dibs won't send all of that to another machine. Run from the project's folder`;
     if (o.on && o.on !== rc.name) die(msg);
     if (!o.on) say(`${msg}; running here`);
-    return run(o, cfg);
+    return here();
   }
   // Every .dibs.json that applies, including the ones inside the copy that
   // would be sent, makes the rule the coordinator and the worker enforce too.
@@ -328,22 +329,35 @@ export async function remoteRun(o, cfg) {
     ...(all.stayOn && { stayOn: all.stayOn, rule: all.text }),
   };
   let place;
-  try { place = await call(rc, 'POST', '/place', need, { timeout: 8000 }); }
+  // A coordinator that restarts for an update is gone for a second.
+  const ask = async (tries = o.on ? 3 : 0) => {
+    const t = now();
+    try { return await call(rc, 'POST', '/place', need, { timeout: 8000 }); }
+    catch (e) { if (e.status || !tries || now() - t > 1000) throw e; await sleep(1500); return ask(tries - 1); }
+  };
+  try { place = await ask(); }
   catch (e) {
-    if (e.status === 401 && !(o.on && o.on !== rc.name)) { say(`the coordinator refused this machine: ${e.message}. Running here`); return run(o, cfg); }
+    if (e.status === 401 && !(o.on && o.on !== rc.name)) { say(`the coordinator refused this machine: ${e.message}. Running here`); return here(); }
     if (e.status) die(e.message);
     if (o.on && o.on !== rc.name) die(`can't reach the coordinator at ${rc.url} (${e.message}), so the job didn't go to ${o.on}`, LOST);
     say(`can't reach the coordinator at ${rc.url} (${e.message}); running here`);
-    return run(o, cfg);
+    return here();
   }
   if (place.machine === rc.name) {
     // --on another machine that the coordinator sent back here says why (an on-demand VM it can't find).
     if (o.on !== rc.name) say(`running here: ${place.why}`);
-    return run(o, cfg);
+    return here();
   }
 
   // The coordinator honors the rule too, but the code is ours to keep.
   if (!ruleAllows(all, place.machine, rc.name)) return refuse(place.machine, all);
+  const sim = simAsk(o), old = sim && await tooOld(rc, place.machine);
+  if (old) {
+    const msg = `${simArgs(sim).find(a => a.startsWith('--'))} would be ignored: ${old}`;
+    if (o.on) die(`${msg}. Nothing was sent`);
+    say(`${msg}; running here`);
+    return here();
+  }
   const bring = o.bring.map(p => safeRel(p) ?? die(`--bring takes a path inside this folder, not ${p}`));
   let buf;
   try { buf = tarCreate(root, wc.files); }
@@ -354,6 +368,7 @@ export async function remoteRun(o, cfg) {
     ...need, machine: place.machine, cmd: o.cmd, cwdRel: wc.cwdRel, files: wc.files, bring,
     who: id.who, agent: id.agent, label: id.label, purpose: o.purpose || '', prio: o.prio, by: o.by, est: o.est, timeLimit: o.timeLimit,
     ...((AGENT_ENV.some(k => process.env[k]) || id.spid) && { byAgent: true }),   // the worker runs it as an agent's, never the person's
+    ...(sim && { sim }),
     disk: o.disk, ports: o.ports, repo: projectKey(process.cwd()),   // its project, which one-per-project resources go by there
     // Decided here: the worker isn't in a Claude Code session, but this end, which waits for it, may be.
     ...((o.maxWait ?? defaultMaxWait()) === Infinity ? { wait: true } : { maxWait: o.maxWait }),
@@ -363,6 +378,18 @@ export async function remoteRun(o, cfg) {
     .catch(e => die(`couldn't send the working copy: ${e.message}`, LOST));
   say(`job ${job.id} goes to ${job.machine}, ${place.why} (sent ${wc.files.length} files, ${size(buf.length)})`);
   return follow(rc, job.id, bring);
+}
+
+// The coordinator and the worker each hand on only what their own dibs knows, and both can be older than the files
+// on disk (src/service.mjs renew). One that would drop a job's --ios, and lend it another iPhone without a word, is said.
+const SIM_FLAGS = '0.0.212';
+async function tooOld(rc, name) {
+  const all = await call(rc, 'GET', '/machines').catch(e => die(`can't ask the coordinator which dibs ${name} runs: ${e.message}. Nothing was sent`, LOST));
+  const behind = v => !v || v.localeCompare(SIM_FLAGS, undefined, { numeric: true }) < 0;
+  const why = (what, kind, v, on) => `the ${what} still runs dibs ${v || 'from before that'}, and it takes ${SIM_FLAGS}. When no job goes through it, on ${on}: dibs service install ${kind}`;
+  if (behind(all.version)) return why('coordinator', 'serve', all.version, "the coordinator's machine");
+  const m = (all.machines || []).find(x => x.name === name);
+  return m && behind(m.version) ? why(`worker on ${name}`, 'worker', m.version, name) : null;
 }
 
 // Exiting right after a write to a pipe drops whatever hasn't drained yet.

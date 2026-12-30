@@ -102,20 +102,31 @@ function outdated(k) {
 // dibs that finds another version on disk leaves, and launchd or systemd starts that one. On 2026-12-27 a
 // throttle watcher two days old wrote the alerts its own way over the new version's every 15 s, and the
 // person's page listed 89 problems instead of 2. Seen twice before it leaves, so never onto half an install.
-// Only one the system keeps running: by hand, or on Windows, nothing would start it again. Not the worker or
-// the coordinator, which other agents' jobs run through.
+// Only one the system keeps running: by hand, or on Windows, nothing would start it again. The worker and the
+// coordinator, which other agents' jobs run through, leave at a moment that loses none (worker.mjs, serve.mjs): until
+// 0.0.212 they never did, and on 2026-12-30 a coordinator five days old didn't know the flags an agent sent.
 const RENEW_EVERY = Number(process.env.DIBS_RENEW_EVERY) || 5000;
 const keptUp = k => (OS === 'macos' ? process.env.XPC_SERVICE_NAME === label(k) : OS === 'linux' && Number(process.env.SYSTEMD_EXEC_PID) === process.pid);
-export function renew(k, leave = () => process.exit(0)) {
-  if (!keptUp(k)) return;
+export function updated(k) {
+  if (!keptUp(k)) return () => false;
   const read = () => { try { return fs.readFileSync(VERSION_FILE, 'utf8'); } catch { return null; } };
   const mine = read();
-  let seen = null;
-  setInterval(() => {
+  let seen = null, at = 0;
+  return () => {
     const is = read();
-    if (is && is !== mine && is === seen) { console.log(`${new Date().toISOString()} dibs was updated: leaving, so the new version takes over`); leave(); }
-    seen = is;
-  }, RENEW_EVERY).unref();
+    if (is !== seen) { seen = is; at = Date.now(); return false; }
+    return !!is && is !== mine && Date.now() - at >= RENEW_EVERY / 2;
+  };
+}
+export function renew(k, leave = () => process.exit(0), calm = () => true) {
+  if (!keptUp(k)) return;
+  const newer = updated(k);
+  const timer = setInterval(() => {
+    if (!newer() || !calm()) return;
+    clearInterval(timer);
+    console.log(`${new Date().toISOString()} dibs was updated: leaving, so the new version takes over`); leave();
+  }, RENEW_EVERY);
+  timer.unref();
 }
 export const notReady = kinds => kinds.filter(k => !/^(running|active|Running)/.test(state(k)) || outdated(k));
 // Starts those that aren't running, or run an older dibs, and says which it had to. Throws when the

@@ -12,7 +12,8 @@ import { HOME, machine } from './config.mjs';
 import { hogsOnce } from './hogs.mjs';
 import { watcherDown } from './diskwarn.mjs';
 import { FIND, TS_CLI, REMOTE, DEFAULT_PORT, LOST, MAYBE_RAN, MAX_BUNDLE, remoteConf, saveRemote, newToken, shortHost, copyKey } from './remote.mjs';
-import { die, now, log, dur, clock } from './util.mjs';
+import { die, now, log, dur, clock, sleep } from './util.mjs';
+import { renew } from './service.mjs';
 import { VERSION } from './version.mjs';
 import { makeTrust, allowed, NAME, MACHINES, newCode, codeKey, codeProof, CODE_LIFE } from './trust.mjs';
 import { logChange } from './owner.mjs';
@@ -20,13 +21,15 @@ import { loadConfig } from './config.mjs';
 import { ondemand, ondemandOf, worthWaking, wakePoints, cantWake } from './ondemand.mjs';
 import { unpatched } from './nodecheck.mjs';
 
+const BACK = 7e3;                // a worker that lost its coordinator tries again every 5 s
 const OUT_HOLD = 15e3;           // a client's read waits this long for output
 // Tests shorten these with DIBS_SERVE_TIMING.
 const {
   beatHold: BEAT_HOLD,           // a worker's check-in waits this long for work before answering
   workerLost: WORKER_LOST,       // no check-in for this long: the machine is gone
   clientLost: CLIENT_LOST,       // nobody reading a job for this long: the sender is gone, stop it
-} = { beatHold: 10e3, workerLost: 35e3, clientLost: 90e3, ...JSON.parse(process.env.DIBS_SERVE_TIMING || '{}') };
+  settled: SETTLED,              // this long after a job was picked up or its result came in, whoever wanted either has it
+} = { beatHold: 10e3, workerLost: 35e3, clientLost: 90e3, settled: 10e3, ...JSON.parse(process.env.DIBS_SERVE_TIMING || '{}') };
 const KEEP_DONE = 15 * 6e4;      // finished jobs stay this long for late readers and --bring
 // A little over the senders' own limit, so a bundle a sender accepted is never refused here.
 const MAX_UPLOAD = MAX_BUNDLE + 10 * 1024 ** 2;
@@ -423,6 +426,8 @@ export function makeServer({ token, log = () => {}, self = null, joinUrl = () =>
       const no = !who.admin && cannotSend(who.name, need.res);
       if (no && need.on && need.on !== need.from) throw fail(409, no);
       if (no) return { machine: need.from, why: no };
+      // Just restarted, it hears from its machines again within seconds.
+      while (need.on && need.on !== need.from && !workers.get(need.on) && trust.reg.machines[need.on]?.joined && now() - started < BACK) await sleep(200);
       const p = place(workers, { ...need, fromOs: workers.get(need.from)?.os ?? need.fromOs, claimed: claimed(need) });
       // Invited but never joined reads as "no machine named mini" to placement, while dibs machines lists it.
       if (p.error && need.on && !workers.get(need.on) && trust.has(need.on))
@@ -521,7 +526,7 @@ export function makeServer({ token, log = () => {}, self = null, joinUrl = () =>
         const give = ready ? w.pending.splice(0).map(id => jobs.get(id)).filter(j => j && j.state === 'queued') : [];
         for (const j of give) Object.assign(j, { state: 'running', started: now() });
         return { cancel, jobs: give.map(j => ({ ...pub(j), cwdRel: j.cwdRel, files: j.files, bring: j.bring, root: j.root, label: j.label,
-          prio: j.prio, by: j.by, est: j.est, timeLimit: j.timeLimit, mem: j.mem, askedMem: j.askedMem, cpu: j.cpu, disk: j.disk, ports: j.ports, wait: j.wait, maxWait: j.maxWait, stayOn: j.stayOn, rule: j.rule, repo: j.repo, ...(j.byAgent === true && { byAgent: true }) })) };
+          prio: j.prio, by: j.by, est: j.est, timeLimit: j.timeLimit, mem: j.mem, askedMem: j.askedMem, cpu: j.cpu, disk: j.disk, ports: j.ports, wait: j.wait, maxWait: j.maxWait, stayOn: j.stayOn, rule: j.rule, repo: j.repo, sim: j.sim, ...(j.byAgent === true && { byAgent: true }) })) };
       };
       hooks.up?.(w);
       let a = answer();
@@ -529,7 +534,7 @@ export function makeServer({ token, log = () => {}, self = null, joinUrl = () =>
       return a;
     },
 
-    'GET /jobs/:id/bundle': (req, j) => fs.readFileSync(path.join(jobDir(j.id), 'bundle.tgz')),
+    'GET /jobs/:id/bundle': (req, j) => { j.taken = now(); return fs.readFileSync(path.join(jobDir(j.id), 'bundle.tgz')); },
 
     'POST /jobs/:id/out': async (req, j) => {
       const { chunks } = await jsonBody(req);
@@ -683,7 +688,7 @@ export function makeServer({ token, log = () => {}, self = null, joinUrl = () =>
     w.assigned = (w.assigned || 0) + 1;
     wake(w);
   };
-  return { server, workers, jobs, trust, finish, move, fits, LOST, hooks, stop: () => { clearInterval(sweep); if (finder) { try { finder.close(); } catch {} finder = null; } } };
+  return { server, workers, jobs, trust, codesOpen: () => open().length, finish, move, fits, LOST, hooks, stop: () => { clearInterval(sweep); if (finder) { try { finder.close(); } catch {} finder = null; } } };
 }
 
 // dibs serve [--listen 7420] [--bind addr]
@@ -752,5 +757,9 @@ export async function serve(o) {
   }, BACKUP_EVERY);
   backup.unref();
   const stop = async () => { if (od) await od.close(); for (const s of listening.values()) s.close(); process.exit(0); };
+  // For a new version it leaves with jobs running: their workers hold them and hand them back (adopt). Not with one
+  // still on its way, a result its sender hasn't read, or a pairing code open, which only this process knows.
+  const over = j => (j.state === 'done' ? now() - j.doneAt > SETTLED : j.state === 'running' && (j.adopted || now() - j.taken > SETTLED));
+  renew('serve', stop, () => !made.codesOpen() && [...made.jobs.values()].every(over));
   process.on('SIGINT', stop); process.on('SIGTERM', stop);
 }

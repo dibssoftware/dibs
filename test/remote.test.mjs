@@ -3,14 +3,16 @@
 import test, { describe, before } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 // helpers first: it points DIBS_HOME at a temp folder before any src module loads.
-import { G, tmp, sync, bg, until, port, group, shared, alive, machinesOf, flat, PERSON, board, posixOnly, shPid } from './helpers.mjs';
+import { G, tmp, sync, bg, until, port, group, shared, alive, machinesOf, flat, PERSON, board, posixOnly, shPid, gitProject } from './helpers.mjs';
 import { place } from '../src/serve.mjs';
 import { SECRET, safeRel, newToken } from '../src/remote.mjs';
 import { cleanWork, runArgs } from '../src/worker.mjs';
 import { jobSize } from '../src/simpool.mjs';
 import { DEFAULT_CONFIG } from '../src/config.mjs';
+import { VERSION } from '../src/version.mjs';
 
 const T = Date.now();
 const w = (name, extra) => [name, { name, os: 'macos', cores: 10, load: 0, memFree: 80, memTotal: 16e9, seen: T, busy: {}, ...extra }];
@@ -431,4 +433,64 @@ test('a sender that waits as long as it takes: its job waits as long on the mach
   assert.equal(r.out, 'ran\n');
   assert.equal(await busy.done, 0);
   assert.equal(w.exitCode, null);
+});
+
+// Moda's lead, 2026-12-30: a job sent from the mini, which has no simulators, needed another iPhone on the MacBook.
+describe("a job on another machine asks for that machine's iPhones", () => {
+  const s = shared();
+  const sims = (file, list) => { fs.writeFileSync(file, JSON.stringify({ devices: [], log: [], runtimes: list.map(v => ({ name: `iOS ${v}`, version: v, isAvailable: true, identifier: `R-${v}`,
+    supportedDeviceTypes: ['iPhone 17', 'iPhone 16'].map(n => ({ name: n, identifier: `T.${n.replace(' ', '-')}`, productFamily: 'iPhone' })) })) })); return { DIBS_FAKE_SIMCTL: file }; };
+  let g, there, none;
+  const send = (...a) => sync(g.hc, ['run', '-m', 'check how dibs handles this', 'sim-own', '--on', 'alpha', ...a, '--', 'sh', '-c', 'echo "[$SIM_NAME]"'], { cwd: g.proj, env: none });
+  before(async () => {
+    const dir = tmp(s, 'sims'); there = path.join(dir, 'there.json');
+    none = sims(path.join(dir, 'none.json'), []);
+    g = await group(s, { alpha: { env: sims(there, ['26.5', '18.6']) } });
+    // Linux and Windows play a Mac here too.
+    for (const h of [g.h0, g.ha, g.hc]) fs.writeFileSync(path.join(h, 'config.json'), JSON.stringify({ resources: { 'sim-own': { os: null } } }));
+  });
+
+  test('--ios and --device lend that kind there, checked there', () => {
+    const r = send('--ios', '18.6', '--device', 'iPhone 16');
+    assert.equal(r.code, 0, r.err);
+    assert.match(r.out, /\[dibs-pool-1\]/);
+    const [d] = JSON.parse(fs.readFileSync(there, 'utf8')).devices;
+    assert.deepEqual([d.type, d.runtime], ['T.iPhone-16', 'R-18.6']);
+    const no = send('--ios', '19');
+    assert.equal(no.code, 2, no.err);
+    assert.match(no.err, /no iOS 19 simulators on alpha\. Installed: iOS 26\.5, iOS 18\.6/);
+  });
+
+  test('--no-sim goes along; a mistake in the flags is said before anything is sent', () => {
+    assert.match(send('--no-sim').out, /^\[\]$/m);
+    const r = send('--no-sim', '--fresh');
+    assert.equal(r.code, 2);
+    assert.match(r.err, /--fresh has nothing to go with/);
+    assert.doesNotMatch(r.err, /goes to alpha/);
+  });
+});
+
+test("a coordinator or a worker from before the simulator flags isn't sent a job that needs them", async t => {
+  const seen = [], home = tmp(t), p = await port(), v = { serve: '0.0.201', worker: '0.0.201' };
+  const old = http.createServer((q, a) => { seen.push(`${q.method} ${q.url}`); a.end(JSON.stringify(q.url === '/place' ? { machine: 'alpha', why: 'you asked for it' } : { version: v.serve, machines: [{ name: 'alpha', version: v.worker }], jobs: [] })); });
+  await new Promise(r => old.listen(p, '127.0.0.1', r));
+  t.after(() => old.close());
+  fs.writeFileSync(path.join(home, 'remote.json'), JSON.stringify({ url: `http://127.0.0.1:${p}`, token: 'x', name: 'gamma' }));
+  const send = async () => { const r = bg(t, home, ['run', '-m', 'check how dibs handles this', 'sim-own', '--on', 'alpha', '--ios', '18.6', '--', 'true'], { cwd: gitProject(t) }); return [await r.done, r.err]; };
+  let [code, err] = await send();
+  assert.equal(code, 2, err);
+  assert.match(err, /--ios would be ignored: the coordinator still runs dibs 0\.0\.201, and it takes 0\.0\.212.*dibs service install serve\. Nothing was sent/s);
+  v.serve = VERSION;
+  [code, err] = await send();
+  assert.equal(code, 2, err);
+  assert.match(err, /the worker on alpha still runs dibs 0\.0\.201.*on alpha: dibs service install worker\. Nothing was sent/s);
+  assert.ok(!seen.includes('POST /jobs'), seen.join('\n'));
+});
+
+test('a worker starts a job with the simulator flags its sender gave, and only as flags', () => {
+  const job = { res: ['sim-own'], cmd: ['x'], label: 'a', purpose: 'check how dibs handles this' };
+  const args = sim => { const a = runArgs({ ...job, sim }); return a.slice(a.indexOf('-m') + 2, -2); };
+  assert.deepEqual(args({ ios: '26.5', device: 'iPhone SE', fresh: true }), ['--ios', '26.5', '--device', 'iPhone SE', '--fresh']);
+  assert.deepEqual(args({ ios: ['--on', 'x'], noSim: 'yes', photos: 1 }), []);
+  assert.deepEqual(args(undefined), []);
 });

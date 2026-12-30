@@ -13,7 +13,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { simFlags } from './simpool.mjs';
+import { simFlags, simArgs } from './simpool.mjs';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { HOME, paths } from './config.mjs';
@@ -249,8 +249,7 @@ export function runArgs(j) {
   if (j.cpu != null) args.push('--cpu', String(j.cpu));
   if (j.disk) args.push('--disk', String(j.disk));
   for (const p of j.ports || []) args.push('--port', p);
-  for (const [k, f] of [['ios', '--ios'], ['device', '--device']]) if (j[k]) args.push(f, j[k]);
-  for (const [k, f] of [['fresh', '--fresh'], ['photos', '--photos'], ['noSim', '--no-sim']]) if (j[k]) args.push(f);
+  args.push(...simArgs(j));
   if (j.anywhere) args.push('--anywhere');
   if (j.on) args.push('--on', j.on);
   for (const b of j.bring || []) args.push('--bring', b);

@@ -79,7 +79,7 @@ export const MACHINE = { diskFree: 1e12, swapUsed: 0, memFree: 90, load: 0, memT
 // and long enough that a worker or sender that is only slow (the whole suite
 // at background priority, on the efficiency cores) isn't taken for gone.
 // Silence is what these measure, so there's no condition to wait on instead.
-const TIMING = JSON.stringify({ beatHold: 800, workerLost: 10e3, clientLost: 10e3 });
+const TIMING = JSON.stringify({ beatHold: 800, workerLost: 10e3, clientLost: 10e3, settled: 500 });
 // How long a process gets to exit on SIGTERM (and take its process tree with it) before SIGKILL.
 const TERM_GRACE = 5000;
 
@@ -278,7 +278,7 @@ export const machinesOf = (home, opts) => JSON.parse(sync(home, ['machines', '--
 // otherwise all three join with the group token. timing overrides the
 // coordinator's timeouts. If setup fails half way, the test's teardown still
 // stops whatever started.
-export async function group(t, { invite = false, files, timing } = {}) {
+export async function group(t, { invite = false, files, timing, alpha } = {}) {
   const g = { h0: tmp(t, 'coord'), ha: tmp(t, 'alpha'), hb: tmp(t, 'beta'), hc: tmp(t, 'gamma'), port: await port(), tok: {} };
   const env = timing && { DIBS_SERVE_TIMING: JSON.stringify({ ...JSON.parse(TIMING), ...timing }) };
   g.serve = bg(t, g.h0, ['serve', '--listen', String(g.port), '--bind', '127.0.0.1'], { env });
@@ -288,7 +288,7 @@ export async function group(t, { invite = false, files, timing } = {}) {
     if (invite) g.tok[name] = inviteAndJoin(g, h, name).token;
     else assert.equal(sync(h, ['join', `127.0.0.1:${g.port}`, g.token, '--name', name], AGENT).code, 0);
   }
-  g.wa = bg(t, g.ha, ['worker']);
+  g.wa = bg(t, g.ha, ['worker'], alpha);
   g.wb = bg(t, g.hb, ['worker'], { load: 7 });
   await until(() => { const r = sync(g.hc, ['machines', '--json']); return r.code === 0 && JSON.parse(r.out).machines.length === 2; });
   g.proj = gitProject(t, files);
