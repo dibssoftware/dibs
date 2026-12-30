@@ -311,6 +311,11 @@ test('simulators start one at a time, the next once the machine has settled; one
   assert.equal(ask(kept), null);
   assert.equal(ask(kept, { ...me, who: 'bob' }).rule, 'simstart');
   assert.equal(ask(kept, { ...me, newSim: true }).rule, 'simstart', '--fresh starts it again');
+  // Two jobs of hers at once: only the first has it. The second started another 90 s after the last (the MacBook, 2026-12-30).
+  const taken = { ...kept, leases: [job(2, { who: 'ann' })] };
+  assert.equal(ask(taken).rule, 'simstart');
+  taken.pool = [{ ...kept.pool[0], lease: 2, who: 'ann', upUntil: undefined }, { ...kept.pool[0], name: 'c', udid: 'C' }];
+  assert.equal(ask(taken), null, 'the first has its own now, and another of hers is up');
 });
 
 test('the apps to close are read from the list of what runs in the simulator', () => {

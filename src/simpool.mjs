@@ -170,7 +170,9 @@ export function poolBlock(s, me, cfg, mine, m = machine(), t = now()) {
   for (const r of me.res) {
     if (!resCfg(cfg, r).pool || mine.has(r)) continue;
     // Its own is still up: nothing to start, and its memory is already in the reading.
-    if (!me.newSim && (s.pool || []).some(d => d.res === r && !d.lease && d.booted && d.upUntil > t && d.lastWho === me.who)) continue;
+    // Not one that another of its agent's jobs, granted a moment ago, is about to take.
+    const kept = (s.pool || []).filter(d => d.res === r && !d.lease && d.booted && d.upUntil > t && d.lastWho === me.who).length;
+    if (!me.newSim && kept > s.leases.filter(l => l.who === me.who && l.id !== me.id && needsOne(s, l, cfg, t)).length) continue;
     const wait = startBlock(s, me, cfg, m, t);
     if (wait) return { ...wait, on: r };
     if (!s.leases.length) continue;
@@ -192,9 +194,10 @@ const calmAt = (last, m) => Math.max(2 * (m.cores || hardware().cores), last?.lo
 // had settled from the last keeps that one's load, or each start in a row would raise the bar for the next.
 export const noteStart = (last, before, t = now()) => ({ at: t, load: last && t - last.at < 2 * SETTLE && before.load > calmAt(last, before) ? last.load : before.load });
 const START_LIMIT = 6 * 6e4;   // a start is given up at 5 minutes (src/simctl.mjs BOOT_LIMIT)
+// Granted a simulator that isn't up for it yet.
+const needsOne = (s, l, cfg, t) => t - l.start < START_LIMIT && l.res.some(r => cfg.resources[r]?.pool && !l.covered?.includes(r)) && !(s.pool || []).some(d => d.lease === l.id && d.booted);
 function startBlock(s, me, cfg, m, t) {
-  const starting = s.leases.find(l => l.id !== me.id && t - l.start < START_LIMIT && l.res.some(r => cfg.resources[r]?.pool && !l.covered?.includes(r))
-    && !(s.pool || []).some(d => d.lease === l.id && d.booted));
+  const starting = s.leases.find(l => l.id !== me.id && needsOne(s, l, cfg, t));
   if (starting) return { rule: 'simstart', why: `one simulator starts at a time, and #${starting.id}'s is starting`, ahead: starting };
   const last = s.simStart, calm = calmAt(last, m);
   if (last && me.prio !== 'urgent' && t - last.at < SETTLE && m.load > calm)
