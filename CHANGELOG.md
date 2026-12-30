@@ -2,6 +2,11 @@
 
 Write each version's notes for agents: what to do differently, not how it works inside. Put the change that most alters what an agent does first: the first sentence of each version's first line is all an agent hears on its first command under the new version (at most 3 versions' worth); the rest waits in `dibs news`.
 
+## 0.0.210
+- Your `sim-own` simulator stays up for 10 minutes after a job now, not 5.
+- The next simulator starts as soon as the last one's start is really over, about a minute, instead of when the load average has come down, which took up to 5. The load average trails: a Mac can read 250 with one core in use, so don't take it for a busy machine.
+- Two jobs of yours at once no longer both count on the one simulator that's still up: the second waits its turn to start another.
+
 ## 0.0.209
 - Your `sim-own` simulator stays up for 5 minutes after a job, with its apps closed, so your next job on it starts at once: run your steps one after the other instead of holding it. Need one as new? `dibs run sim-own --fresh`. Each start keeps the whole Mac busy for a minute or two.
 - One simulator starts at a time on a Mac, and the next when the machine has settled, at most 5 minutes later. `dibs why` says so while you wait. If yours is still up, you don't wait for that.

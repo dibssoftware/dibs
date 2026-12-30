@@ -492,7 +492,7 @@ flags
                     it SIGUSR1 ($DIBS_CHECKPOINT_SIGNAL): save your progress and exit 0, and dibs runs the same
                     command again behind that job. Not out in 2 min, it's ended. Never done to a job without it
   --fresh           sim-own: a simulator as new, erased first. Otherwise yours from the last job, with its app, still up
-                    if that job ended under 5 min ago
+                    if that job ended under 10 min ago
   --photos          sim-own: leave Apple's photo scanner running in the simulator, for a job that tests photo search,
                     people or memories. Otherwise dibs stops it, since it can keep half the cores busy for minutes
   --cpu 2           cores the job keeps busy (default from the resource)
@@ -527,7 +527,7 @@ session here. A spawn past that is denied, unless the session has none running; 
 A profile is a name for a resource with its ports and sizes, set once in config.json "profiles":
 {"playwright:web": {"res": "playwright", "ports": ["WEB", "API"], "mem": "3G", "cpu": 2}}, then dibs run playwright:web -m "..." -- <command>.
 files:<path or glob> is a file lease: while you hold it, dibs guard turns away other sessions' edits and writes there.
-sim is the one shared booted simulator. sim-own gives your command a private one, and keeps it up 5 min for your next job: its udid is in $SIM, its name in $SIM_NAME.
+sim is the one shared booted simulator. sim-own gives your command a private one, and keeps it up 10 min for your next job: its udid is in $SIM, its name in $SIM_NAME.
 Exit codes: the command's own, or 75 gave up waiting (NOT a failure: your command never started; run the
 same command again within 2 minutes to keep your place; for dibs tell --wait and dibs question --wait: no answer in time;
 for --after and --after-ok: the job it waited on never ran, or with --after-ok failed, so nothing ran: see to that job first), 74 this run can't fit on this disk even empty of

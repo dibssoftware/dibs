@@ -13,6 +13,8 @@ import { withState } from './state.mjs';
 import { simctl } from './simctl.mjs';
 import { bytes, gb, size, dur, ms, clock, die, say, now } from './util.mjs';
 import { event } from './events.mjs';
+// schedule.mjs imports this too; only functions cross, so the cycle is safe.
+import { cpuLoad } from './schedule.mjs';
 
 export const PREFIX = 'dibs-pool-';
 const ERASE = new Set(['other-agent', 'always', 'never']);
@@ -184,24 +186,30 @@ export function poolBlock(s, me, cfg, mine, m = machine(), t = now()) {
   return null;
 }
 
-// One simulator starts at a time, and the next once the machine has settled: the load is back under twice
-// the cores, or where it was before the start on a Mac that was busier than that. At most SETTLE, so a
-// machine that stays busy with other work holds nobody for good. Urgent work doesn't wait for the settling.
-// Two starts put a 12-core Mac at 402 and 714, and 2.5 minutes after them it was still at 135.
+// One simulator starts at a time, and the next once the machine has settled. A start keeps every core busy for 60 to
+// 90 s with Apple's own programs in it (8 of 12 cores on the MacBook, 2026-12-30), and then it's over, but the
+// 1-minute load average still reads 250 with 1 core in use. So settled is: cores to spare again. Or, on a Mac other
+// work keeps full, the load back under twice the cores, or where it was before that start. At most SETTLE, so
+// nobody is held for good. Urgent work doesn't wait for the settling.
 export const SETTLE = 5 * 6e4;
-const calmAt = (last, m) => Math.max(2 * (m.cores || hardware().cores), last?.load || 0);
+const SPARE_CORES = 0.4;   // of the cores free: a dip in the middle of a start isn't its end
+const coresOf = m => m.cores || hardware().cores;
+const calmAt = (last, m) => Math.max(2 * coresOf(m), last?.load || 0);
+const settled = (last, m) => (m.busy != null && m.busy <= coresOf(m) * (1 - SPARE_CORES)) || m.load <= calmAt(last, m);
 // What to remember of a start: when it was up, and the load to come back to. One that began before the machine
 // had settled from the last keeps that one's load, or each start in a row would raise the bar for the next.
-export const noteStart = (last, before, t = now()) => ({ at: t, load: last && t - last.at < 2 * SETTLE && before.load > calmAt(last, before) ? last.load : before.load });
+export const noteStart = (last, before, t = now()) => ({ at: t, load: last && t - last.at < 2 * SETTLE && !settled(last, before) ? last.load : cpuLoad(before) });
 const START_LIMIT = 6 * 6e4;   // a start is given up at 5 minutes (src/simctl.mjs BOOT_LIMIT)
 // Granted a simulator that isn't up for it yet.
 const needsOne = (s, l, cfg, t) => t - l.start < START_LIMIT && l.res.some(r => cfg.resources[r]?.pool && !l.covered?.includes(r)) && !(s.pool || []).some(d => d.lease === l.id && d.booted);
 function startBlock(s, me, cfg, m, t) {
   const starting = s.leases.find(l => l.id !== me.id && needsOne(s, l, cfg, t));
   if (starting) return { rule: 'simstart', why: `one simulator starts at a time, and #${starting.id}'s is starting`, ahead: starting };
-  const last = s.simStart, calm = calmAt(last, m);
-  if (last && me.prio !== 'urgent' && t - last.at < SETTLE && m.load > calm)
-    return { rule: 'simstart', why: `the machine is settling after a simulator started (load ${m.load.toFixed(1)}, over ${calm.toFixed(0)}); the next one starts by ${clock(last.at + SETTLE)}`, load: m.load, by: last.at + SETTLE };
+  const last = s.simStart;
+  if (last && me.prio !== 'urgent' && t - last.at < SETTLE && !settled(last, m)) {
+    const busy = m.busy != null ? `${Math.round(m.busy)} of ${coresOf(m)} cores busy` : `load ${m.load.toFixed(1)}`;
+    return { rule: 'simstart', why: `the machine is settling after a simulator started (${busy}); the next one starts by ${clock(last.at + SETTLE)}`, busy, by: last.at + SETTLE };
+  }
   return null;
 }
 

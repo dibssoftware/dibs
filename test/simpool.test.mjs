@@ -303,8 +303,14 @@ test('simulators start one at a time, the next once the machine has settled; one
   const second = noteStart(first, mac(402), T + 6e4);
   assert.deepEqual(second, { at: T + 6e4, load: 6 });
   assert.equal(noteStart(second, mac(20), T + 12e4).load, 20, 'settled: the load it starts from now');
+  assert.equal(noteStart(second, { ...mac(250), busy: 1.3 }, T + 12e4).load, 1.3, 'an old load average is no bar to come back to');
   assert.equal(noteStart(first, mac(50), T + 2 * SETTLE).load, 50, 'long after, that load is other work');
   assert.equal(ask(after(SETTLE + 1), me, 400), null, 'never longer than that');
+  // The load average trails the work by minutes: 250 with 1 core in use. The cores say when the start is over.
+  const cores = busy => poolBlock({ queue: [], ...after(6e4, 6) }, me, cfg, none, { ...m, load: 250, busy }, T);
+  assert.match(cores(11.8).why, /12 of 12 cores busy/);
+  assert.equal(cores(9.5).rule, 'simstart', 'a dip is not the end of it');
+  assert.equal(cores(1.3), null);
   assert.equal(ask(after(3e4), { ...me, prio: 'urgent' }, 400), null);
   // Ann's own is still up.
   const kept = { leases: [job(1)], pool: [{ name: 'b', udid: 'B', res: 'sim-own', lease: null, booted: true, upUntil: T + 6e4, lastWho: 'ann' }] };
