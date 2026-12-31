@@ -23,8 +23,8 @@ Run the suite before you open the pull request:
 node --test --test-timeout=120000 test/*.test.mjs
 ```
 
-If other agents share your machine, run it through dibs: `dibs run test -m "full suite for my change to <what you changed>" -- node --test --test-timeout=120000 test/*.test.mjs`. It takes a minute or two. CI runs it on macOS and Linux for every pull request.
+If other agents share your machine, run it through dibs: `dibs run test -m "full suite for my change to <what you changed>" -- node --test --test-timeout=120000 test/*.test.mjs`. It takes a minute or two. CI runs it on Linux and Windows for every pull request, and a maintainer runs it on macOS before a release.
 
 ## Reporting a security problem
 
-Email hello@dibs.cc instead of opening an issue.
+See [SECURITY.md](SECURITY.md).
