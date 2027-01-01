@@ -39,10 +39,11 @@ test('a low job holding the simulator is lifted off background priority while a 
 
 // What macOS does now and then to a job that's still starting (3 in 100 on a MacBook Pro), done here every time.
 test('a low job whose priority was put back to normal while it started is low once it runs', { skip: process.platform !== 'darwin' }, async t => {
-  const { launch, raise } = await import('../src/platform.mjs');
+  const { launch, raise, lower } = await import('../src/platform.mjs');
   const c = launch(['sh', '-c', 'while :; do sleep 0.1; done'], { env: process.env, background: true, gate: true });
   t.after(() => { try { process.kill(-c.pid, 'SIGKILL'); } catch {} });
-  await until(() => allLow(c.pid));
+  // macOS drops it here too, in 24 of 240 on a busy MacBook (2027-01-01), and only go() sets it again.
+  await until(() => allLow(c.pid) || !lower(c.pid));
   raise(c.pid);
   assert.ok(noneLow(c.pid));
   c.go();
