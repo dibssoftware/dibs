@@ -24,7 +24,7 @@ dibs runs on this machine: agents take turns through it for the simulator, build
 | you're running | resource |
 |---|---|
 | an `xcodebuild` build or archive | `xcode-build` |
-| UI tests, or anything you install and drive on a simulator | `sim-own,xcode-build` (your private simulator's udid is in `$SIM`; `--ios 26.5`, `--device "iPhone SE"` for another kind) |
+| UI tests, or anything you install and drive on a simulator | `sim-own,xcode-build` (your private simulator's udid is in `$SIM`; `--ios 26.5`, `--device "iPhone SE"` for another kind; never `simctl create` or `erase` one) |
 | a look at the one shared booted simulator | `sim` |
 | jest, vitest, `node --test`, `swift test`, `npm test` | `test` |
 | Playwright | `playwright`, with `--port WEB` and `$WEB` in place of a fixed port |

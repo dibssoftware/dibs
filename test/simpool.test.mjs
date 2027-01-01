@@ -7,7 +7,7 @@ import path from 'node:path';
 // helpers first: it points DIBS_HOME at a temp folder before any src module loads.
 import { HOME, SIMCTL, G, MACHINE, tmp, shared, sync as dibs, bg as spawnDibs, until, BIN } from './helpers.mjs';
 import { inProcess } from '../src/util.mjs';
-import { spec, wanted, claim, reapPool, dropKept, shortOf, poolRoom, poolBlock, simMem, checkout, checkin, noteStart, SETTLE, PREFIX } from '../src/simpool.mjs';
+import { spec, wanted, choose, claim, reapPool, dropKept, shortOf, poolRoom, poolBlock, simMem, checkout, checkin, noteStart, SETTLE, PREFIX } from '../src/simpool.mjs';
 import { simctl, stopScans, openApps } from '../src/simctl.mjs';
 import { DEFAULT_CONFIG } from '../src/config.mjs';
 import { withState } from '../src/state.mjs';
@@ -57,51 +57,66 @@ test('new devices get the newest iOS runtime and an iPhone 17, unless the config
   assert.equal(old.type, 'com.apple.CoreSimulator.SimDeviceType.iPhone-16');
 });
 
-test("an agent's own device is wiped between two leases once it has grown past maxSize, and not before", async t => {
-  const w = world(shared(), {}, SIMCTL), small = { ...cfg, resources: { ...cfg.resources, 'sim-own': { ...cfg.resources['sim-own'], pool: { ...POOL, maxSize: '3G' } } } };
-  const turn = async (id, c = small) => {
-    const lease = { id, who: 'ann', kind: 'run', res: ['sim-own'], pid: process.pid, start: Date.now() };
+test('one simulator is opened and closed again, however big it gets: never erased, never made twice', async t => {
+  const w = world(shared(), {}, SIMCTL);
+  t.after(() => { withState(s => { s.pool = []; }); world(shared(), {}, SIMCTL); });
+  const names = new Set();
+  // The fake adds 1 GB a boot.
+  for (let id = 901; id < 913; id++) {
+    const lease = { id, who: id % 3 ? 'ann' : 'bob', kind: 'run', res: ['sim-own'], pid: process.pid, start: Date.now() };
     withState(s => { s.leases.push(lease); });
-    const d = await checkout(lease, c);
+    names.add((await checkout(lease, cfg, undefined, { fresh: id % 4 === 0 })).udid);
     checkin(lease);
     withState(s => { s.leases = s.leases.filter(l => l.id !== id); });
-    return d.udid;
-  };
-  t.after(() => { withState(s => { s.pool = []; }); world(shared(), {}, SIMCTL); });
-  // The fake adds 1 GB a boot, so the fourth lease finds just over 3 GB.
-  const first = await turn(901);
-  for (const id of [902, 903]) assert.equal(await turn(id), first);
-  const erased = () => w.read().log.filter(x => JSON.stringify(x).includes('erase')).length;
-  assert.equal(erased(), 0, 'its app stays while the device is a normal size');
-  assert.equal(await turn(904), first, 'the same device, wiped');
-  assert.equal(erased(), 1);
-  await turn(905);
-  assert.equal(erased(), 1, 'small again, so left alone');
-  // erase: never means never.
-  const never = { ...small, resources: { ...small.resources, 'sim-own': { ...small.resources['sim-own'], pool: { ...POOL, maxSize: '1G', erase: 'never' } } } };
-  await turn(906, never);
-  assert.equal(erased(), 1);
+  }
+  const log = w.read().log.map(l => l.split(' ')[0]), n = k => log.filter(x => x === k).length;
+  assert.deepEqual([names.size, n('create'), n('erase'), n('delete'), n('boot')], [1, 1, 0, 0, 12]);
+  assert.ok(n('clean') >= 7, 'cleaned between agents and for --fresh');
 });
 
 test('new devices are named dibs-pool-N, and a free one goes back to the agent that used it last', () => {
-  const s = { leases: [], queue: [] };
-  const a = claim(s, { id: 1, who: 'ann' }, 'sim-own', SPEC);
-  const b = claim(s, { id: 2, who: 'bob' }, 'sim-own', SPEC);
+  const s = { leases: [], queue: [] }, max = 4, free = () => { for (const d of s.pool) Object.assign(d, { lease: null, lastWho: d.who, lastUsed: Number(d.name.slice(-1)) }); };
+  const a = claim(s, { id: 1, who: 'ann' }, 'sim-own', SPEC, { max });
+  const b = claim(s, { id: 2, who: 'bob' }, 'sim-own', SPEC, { max });
   assert.deepEqual([a.dev.name, b.dev.name, a.create, b.create], [`${PREFIX}1`, `${PREFIX}2`, true, true]);
-  for (const d of s.pool) Object.assign(d, { lease: null, lastWho: d.who, lastUsed: d.name.endsWith('1') ? 1 : 2 });
-  const again = claim(s, { id: 3, who: 'bob' }, 'sim-own', SPEC);
-  assert.deepEqual([again.dev.name, again.create, again.erase], [`${PREFIX}2`, false, false]);
-  const other = claim(s, { id: 4, who: 'cat' }, 'sim-own', SPEC);
-  assert.deepEqual([other.dev.name, other.erase], [`${PREFIX}1`, true]);
+  free();
+  const again = claim(s, { id: 3, who: 'bob' }, 'sim-own', SPEC, { max });
+  assert.deepEqual([again.dev.name, again.create, again.clean], [`${PREFIX}2`, false, false]);
+  const other = claim(s, { id: 4, who: 'cat' }, 'sim-own', SPEC, { max });
+  assert.deepEqual([other.dev.name, other.clean], [`${PREFIX}1`, true]);
   // Another device type or runtime never shares a device.
-  assert.equal(claim(s, { id: 5, who: 'ann' }, 'sim-own', { ...SPEC, runtime: 'R18' }).dev.name, `${PREFIX}3`);
+  assert.equal(claim(s, { id: 5, who: 'ann' }, 'sim-own', { ...SPEC, runtime: 'R18', std: false }, { max }).dev.name, `${PREFIX}3`);
 });
 
-test('erase policy: always wipes any used device, never wipes none', () => {
+test('at most max simulators: a second of a kind leaves the last place for another kind, and past max a job waits or hears what there is', () => {
+  const dev = (n, o) => ({ name: `${PREFIX}${n}`, udid: `U${n}`, res: 'sim-own', type: 'T17', runtime: 'x.iOS-27-3', lease: null, ...o }), busy = { lease: 9, who: 'bob' };
+  const pick = (pool, how = {}) => { const r = choose({ pool }, 'sim-own', { max: 3, ...how }); return r.free ? r.free.map(d => d.name.slice(-1)).join('') : Object.keys(r)[0]; };
+  const old = { kind: 'T17|x.iOS-26-5' };
+  assert.equal(pick([]), 'make');
+  assert.equal(pick([dev(1)]), '1', 'a free one is opened again, not a second made');
+  assert.equal(pick([dev(1, busy)]), 'make');
+  assert.equal(pick([dev(1, busy), dev(2, busy)]), 'busy', 'the last place is for a kind there is none of');
+  assert.equal(pick([dev(1, busy), dev(2, busy)], old), 'make');
+  const full = [dev(1, busy), dev(2, busy), dev(3, { runtime: 'x.iOS-26-5', std: false })];
+  assert.equal(pick(full), 'busy', "a job that names no kind waits for its own, and doesn't get an older iOS at random");
+  assert.equal(pick(full, old), '3');
+  assert.equal(pick(full, { kind: 'SE|x.iOS-26-5' }), 'none');
+  // After an iOS update none is of the newest kind: a job that names none still gets one, on the newest there is.
+  assert.equal(pick([dev(1), dev(2), dev(3, { runtime: 'x.iOS-26-5' })], { own: 'T17|x.iOS-28-0' }), '12');
+  assert.equal(pick(Array.from({ length: 9 }, (_, i) => dev(i + 1, busy)), { max: 0 }), 'make', '0: no limit');
+});
+
+test('pool.clean: always, never, or when somebody else had it; nothing is erased, whatever an older config says', async t => {
   const used = () => ({ leases: [], queue: [], pool: [{ name: `${PREFIX}1`, udid: 'U', res: 'sim-own', type: 'T17', runtime: 'R26', lastWho: 'ann' }] });
-  assert.equal(claim(used(), { id: 1, who: 'ann' }, 'sim-own', SPEC, 'always').erase, true);
-  assert.equal(claim(used(), { id: 1, who: 'bob' }, 'sim-own', SPEC, 'never').erase, false);
-  assert.equal(claim(used(), { id: 1, who: 'ann' }, 'sim-own', SPEC, 'other-agent').erase, false);
+  const get = (who, clean, o) => claim(used(), { id: 1, who }, 'sim-own', SPEC, { clean, max: 3, ...o }).clean;
+  assert.deepEqual([get('ann', 'always'), get('bob', 'never'), get('ann', 'other-agent'), get('bob', 'other-agent'), get('ann', 'never', { fresh: true })], [true, false, false, true, true]);
+  const w = world(t), log = pool => {
+    fs.writeFileSync(path.join(w.home, 'config.json'), JSON.stringify({ resources: { 'sim-own': { pool: { keepUp: 0, ...pool } } } }));
+    const from = w.read().log.length;
+    for (const who of ['ann', 'bob']) assert.equal(sync(w, who, ['run', '-m', 'check how dibs handles this', 'sim-own', '--', 'true']).code, 0);
+    return w.read().log.slice(from).map(l => l.split(' ')[0]).filter(x => !['boot', 'shutdown'].includes(x)).join(' ');
+  };
+  assert.deepEqual([log({ erase: 'never' }), log({ erase: 'other-agent' }), log({ erase: 'always' }), log({ clean: 'never' })], ['create clean', 'clean clean', 'clean clean', '']);
 });
 
 test('free memory decides how many simulators boot, counting ones still booting', () => {
@@ -112,10 +127,12 @@ test('free memory decides how many simulators boot, counting ones still booting'
   assert.equal(poolRoom(s, cfg, 'sim-own', m).fits, 1);
   s.pool.push({ res: 'sim-own', lease: 10, booted: false });
   const me = { res: ['sim-own'] };
-  assert.equal(poolBlock(s, me, cfg, new Set(), m).rule, 'ram');
-  assert.equal(poolBlock(s, me, cfg, new Set(['sim-own']), m), null, 'your own hold covers you');
-  assert.equal(poolBlock({ ...s, leases: [] }, me, cfg, new Set(), m), null, 'nothing running: nothing to wait for');
-  assert.equal(poolBlock(s, { res: ['test'] }, cfg, new Set(), m), null);
+  assert.equal(poolBlock(s, me, cfg, new Set(), m).rule, 'simbusy', 'two are in use, and the third place is for another kind');
+  const any = poolCfg({ max: 0 });
+  assert.equal(poolBlock(s, me, any, new Set(), m).rule, 'ram');
+  assert.equal(poolBlock(s, me, any, new Set(['sim-own']), m), null, 'your own hold covers you');
+  assert.equal(poolBlock({ ...s, leases: [] }, me, any, new Set(), m), null, 'nothing running: nothing to wait for');
+  assert.equal(poolBlock(s, { res: ['test'] }, any, new Set(), m), null);
 });
 
 test("a sim-own run waits when free memory can't fit another simulator", () => {
@@ -135,12 +152,9 @@ test('--mem counts the job; the simulator is added on top', () => {
   assert.equal(simMem(cfg, ['test']), 0);
 });
 
-test('checkout creates and boots, checkin shuts down; the same agent gets the device back unwiped, another gets it wiped', async t => {
+test('checkout creates and boots, checkin shuts down; the same agent gets the device back as it was, another gets it cleaned', async t => {
   const lease = (id, who) => withState(s => { const l = { id, res: ['sim-own'], who, kind: 'run', pid: process.pid, start: Date.now() }; s.leases.push(l); return l; });
   const drop = id => withState(s => { s.leases = s.leases.filter(l => l.id !== id); });
-  // Under 100 GB of disk free: with more, bob would get one of his own.
-  process.env.DIBS_FAKE_MACHINE = JSON.stringify({ ...BIG_MAC, diskFree: 60 * G });
-  t.after(() => { process.env.DIBS_FAKE_MACHINE = JSON.stringify(BIG_MAC); });
   const a = await checkout(lease(101, 'ann'), cfg);
   assert.equal(a.name, `${PREFIX}1`);
   assert.equal(unit.read().devices.find(d => d.udid === a.udid).state, 'Booted');
@@ -154,7 +168,7 @@ test('checkout creates and boots, checkin shuts down; the same agent gets the de
   assert.equal(other.udid, a.udid);
   const log = unit.read().log;
   assert.equal(log.filter(l => l.startsWith('create')).length, 1, 'one device, reused');
-  assert.deepEqual(log.filter(l => l.startsWith('erase')), [`erase ${a.udid}`], 'wiped once, for the other agent');
+  assert.deepEqual(log.filter(l => /^(erase|clean|delete)/.test(l)), [`clean ${a.udid}`], 'cleaned once, for the other agent');
   assert.equal(unit.read().devices.find(d => d.udid === THEIRS.udid).state, 'Booted', "someone else's simulator is untouched");
 });
 
@@ -251,16 +265,16 @@ test("a simulator stays up for its agent's next job: no start, its apps closed, 
   assert.match(sync(w, 'viewer', ['sims']).out, /kept up for ann until \d/);
   assert.equal(run('ann'), mine);
   assert.equal(starts(), 1, 'no second start');
-  // As new when it asks, or with the photo scanner it was started without: both need a start.
+  // Without the last job's apps when it asks: cleaned while it's up, so that's no start either.
   run('ann', '--fresh');
-  assert.deepEqual([starts(), log().filter(x => x === 'erase').length], [2, 1]);
+  assert.deepEqual([starts(), log().filter(x => x === 'clean').length], [1, 1]);
+  // With the photo scanner it was started without, it has to start again.
   run('ann', '--photos');
-  assert.deepEqual([starts(), log().filter(x => x === 'erase').length, dev(mine).scans], [3, 1, true]);
-  // The fake machine has room on its disk, so bob gets one of his own and ann's stays hers.
-  assert.notEqual(run('bob'), mine);
-  assert.equal(log().filter(x => x === 'erase').length, 1);
-  assert.equal(run('ann', '--photos'), mine);
-  assert.equal(starts(), 4, "ann's is still up");
+  assert.deepEqual([starts(), dev(mine).scans], [2, true]);
+  run('ann');
+  // Another agent gets the same one, cleaned and still up. Nothing is made for it.
+  assert.equal(run('bob'), mine);
+  assert.deepEqual([starts(), log().filter(x => x === 'clean').length, log().filter(x => x === 'create' || x === 'erase').length], [3, 2, 1]);
 });
 
 test('a kept simulator goes down when its time is over, when memory is short, and when its job was killed', async t => {
@@ -363,15 +377,66 @@ test('--no-sim: a turn and no simulator, for a script that makes its own; the ne
   assert.equal(ask({ ...one, noSim: true }), null);
 });
 
-test('past as many simulators as there may be, a new kind takes the place of the one idle longest, never one in use or kept up', t => {
-  const w = world(t), dev = (n, o) => ({ name: `${PREFIX}${n}`, udid: `U${n}`, res: 'sim-own', type: 'T', runtime: 'R', what: `Kind ${n}`, lease: null, lastWho: 'x', lastUsed: n * 1000, booted: false, ...o });
-  const pool = [1, 2, 3, 4, 5, 6, 7, 8].map(n => dev(n, n === 1 ? { booted: true, upUntil: Date.now() + 6e5 } : {}));
-  fs.writeFileSync(path.join(w.home, 'state.json'), JSON.stringify({ seq: 20, leases: [], queue: [], pool }));
-  const raw = w.read(); raw.devices.push(...pool.map(d => ({ udid: d.udid, name: d.name, state: d.booted ? 'Booted' : 'Shutdown', runtime: 'R', type: 'T', size: G }))); fs.writeFileSync(w.file, JSON.stringify(raw));
-  const r = sync(w, 'ann', ['run', '-m', 'check how dibs handles this', 'sim-own', '--ios', '18.6', '--', 'true']);
+test('with as many as there may be, nothing is made or deleted for another kind; only the person swaps one', async t => {
+  const w = world(t), run = (...a) => sync(w, 'ann', ['run', '-m', 'check how dibs handles this', 'sim-own', ...a, '--', 'sh', '-c', 'echo $SIM_NAME']);
+  for (const f of [[], ['--ios', '18.6'], ['--device', 'iPad Air']]) assert.equal(run(...f).code, 0);
+  const before = w.read().log.length, no = run('--device', 'iPhone 17 Pro');
+  assert.equal(no.code, 2);
+  assert.match(no.err, /this Mac keeps 3 simulators and makes no more, and none of them is an iPhone 17 Pro, iOS 26\.5\. It has: iPhone 17, iOS 26\.5; iPhone 16, iOS 18\.6; iPad Air 11-inch \(M3\), iOS 26\.5\. Use one of those/);
+  const line = no.err.match(/dibs (sims swap \S+) --device "([^"]+)" --ios (\S+)/);
+  assert.equal(w.read().log.length, before, 'said before the line, and nothing was touched');
+  // That line, run by an agent and by the person.
+  const swap = o => dibs(w.home, [...line[1].split(' '), '--device', line[2], '--ios', line[3]], { ...opts(w, 'ann'), ...o });
+  const agent = swap({ env: { ...opts(w, 'ann').env, CLAUDECODE: '1' } });
+  assert.equal(agent.code, 2);
+  assert.match(agent.err, /only the person at this computer swaps a simulator/);
+  const prune = dibs(w.home, ['sims', 'prune'], { ...opts(w, 'ann'), env: { ...opts(w, 'ann').env, CLAUDECODE: '1' } });
+  assert.match(prune.err, /only the person at this computer deletes simulators/);
+  assert.equal(w.read().devices.filter(d => d.name.startsWith(PREFIX)).length, 3);
+  assert.equal(swap().code, 0);
+  assert.equal(run('--device', 'iPhone 17 Pro').code, 0);
+  assert.equal(w.read().devices.filter(d => d.name.startsWith(PREFIX)).length, 3, 'still three');
+  assert.match(sync(w, 'viewer', ['sims', 'swap', 'dibs-pool-9', '--ios', '18.6']).err, /no simulator called dibs-pool-9/);
+});
+
+test('more jobs at once than there are simulators: each waits for one, and two are made', async t => {
+  const w = world(t, { keepUp: '10m' });
+  const jobs = ['ann', 'bob', 'cat', 'dan', 'eve'].map(who => bg(t, w, who, ['run', '-m', 'check how dibs handles this', 'sim-own', '--', 'sh', '-c', 'echo $SIM_NAME; sleep 0.4']));
+  assert.deepEqual(await Promise.all(jobs.map(j => j.done)), [0, 0, 0, 0, 0], jobs.map(j => j.err).join('\n'));
+  const log = w.read().log.map(l => l.split(' ')[0]), n = k => log.filter(x => x === k).length;
+  assert.ok(n('create') <= 2, `made ${n('create')}`);
+  assert.deepEqual([n('erase'), n('delete')], [0, 0]);
+});
+
+test('two let through together for one simulator: the second waits for it, and doesn\'t fail or make another', async t => {
+  const w = world(shared(), {}, SIMCTL), one = poolCfg({ max: 1 });
+  process.env.DIBS_SIM_TURN = '50';
+  t.after(() => { withState(s => { s.pool = []; s.leases = s.leases.filter(l => ![921, 922, 923].includes(l.id)); }); world(shared(), {}, SIMCTL); });
+  const lease = (id, who) => { const l = { id, who, kind: 'run', res: ['sim-own'], pid: process.pid, start: Date.now() }; withState(s => { s.leases.push(l); }); return l; };
+  const a = lease(921, 'ann'), got = await checkout(a, one);
+  let second = null;
+  const wait = checkout(lease(922, 'bob'), one).then(d => { second = d; });
+  await new Promise(r => setTimeout(r, 300));
+  assert.equal(second, null);
+  assert.equal(withState(s => s).leases.find(l => l.id === 922).waitsSim, true);
+  checkin(a); withState(s => { s.leases = s.leases.filter(l => l.id !== 921); });
+  await wait;
+  assert.equal(second.udid, got.udid);
+  assert.equal(w.read().log.filter(l => l.startsWith('create')).length, 1);
+  // Stopped while it waits, it doesn't wait on.
+  const third = checkout(lease(923, 'cat'), one);
+  withState(s => { s.leases = s.leases.filter(l => l.id !== 923); });
+  await assert.rejects(third, /its turn ended while it waited/);
+});
+
+test("a simulator whose iOS version is gone gives its place to one that's installed", t => {
+  const w = world(t), run = (...a) => sync(w, 'ann', ['run', '-m', 'check how dibs handles this', 'sim-own', ...a, '--', 'true']);
+  assert.equal(run('--ios', '18.6').code, 0);
+  const raw = w.read(); raw.devices.find(d => d.name.startsWith(PREFIX)).gone = true; fs.writeFileSync(w.file, JSON.stringify(raw));
+  const r = run();
   assert.equal(r.code, 0, r.err);
-  assert.match(r.err, /deleting dibs-pool-2 \(Kind 2\), idle the longest, to make room/);
-  assert.deepEqual(w.read().log.filter(l => l.startsWith('delete')), ['delete U2']);
+  assert.match(r.err, /deleting dibs-pool-1: its iOS version isn't installed anymore/);
+  assert.deepEqual(w.read().devices.filter(d => d.name.startsWith(PREFIX)).map(d => d.runtime.split('.').pop()), ['iOS-26-5']);
 });
 
 test("a build that names a kept simulator leaves it up; one that started it itself still has it shut down", t => {
@@ -550,23 +615,13 @@ test('a pool simulator a sim run names is shut down when the run ends', t => {
   assert.equal(w.read().devices.find(d => d.udid === THEIRS.udid).state, 'Booted', 'a simulator dibs did not make stays booted');
 });
 
-test('under twice the disk floor, the pool\'s idle simulators are shut down and erased; one in use is not', async () => {
+test('a nearly full disk never costs a simulator: erasing one only has the next job write it all again', async () => {
   const { clean } = await import('../src/diskwarn.mjs');
-  const ctl = simctl();
-  const idle = ctl.create(`${PREFIX}31`, 'T', 'R'), busy = ctl.create(`${PREFIX}32`, 'T', 'R');
-  await ctl.boot(idle); await ctl.boot(busy);
-  withState(s => {
-    s.leases.push({ id: 9031, kind: 'run', res: ['sim-own'], who: 'bob', pid: process.pid, start: Date.now() });
-    s.pool = [{ name: `${PREFIX}31`, udid: idle, res: 'sim-own', lease: null, lastWho: 'ann', lastUsed: Date.now() - 3600e3, booted: false },
-      { name: `${PREFIX}32`, udid: busy, res: 'sim-own', lease: 9031, who: 'bob', booted: true }];
-  });
+  const ctl = simctl(), idle = ctl.create(`${PREFIX}31`, 'T', 'R');
+  await ctl.boot(idle); ctl.shutdown(idle);
+  withState(s => { s.pool = [{ name: `${PREFIX}31`, udid: idle, res: 'sim-own', lease: null, lastWho: 'ann', lastUsed: Date.now() - 3600e3, booted: false }]; });
   const r = await clean();
-  const dev = u => ctl.devices().find(d => d.udid === u);
-  assert.equal(dev(idle).state, 'Shutdown');
-  assert.equal(dev(idle).size, 1024 ** 2, 'erased');
-  assert.equal(dev(busy).state, 'Booted');
-  assert.ok(r.steps.find(x => x.label === 'idle pool simulators').freed >= G);
-  const s = withState(s => s);
-  assert.equal(s.pool.find(d => d.udid === idle).lastWho, null, 'nobody\'s data is left on it, so the next lease needn\'t erase it');
-  withState(s => { s.leases = s.leases.filter(l => l.id !== 9031); s.pool = []; });
+  assert.ok(ctl.devices().find(d => d.udid === idle).size > G);
+  assert.ok(!r.steps.some(x => /simulator/.test(x.label)));
+  withState(s => { s.pool = []; });
 });

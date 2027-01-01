@@ -12,6 +12,7 @@ import { withState, withStateIfRoom, history, record, peakOf, peek, pidsOf, KEEP
 import { acquire, markIdle, tableFirst, idleFor, describeLease, commandKey, holdUntil, outerLease, defaultMaxWait, HOLD_CAP } from './acquire.mjs';
 import { rank, rankParts, byRank, forecast, verdict, remaining, used, sum, lent, pausedFor, overLoad, loadWhy, loadAhead, holdingOf, swapping, swapWhy, diskSqueeze, keptFree, BACKGROUND, roomFor, halted, haltUntil, haltBy, fairShare } from './schedule.mjs';
 import { noticeHandler, YIELD_GRACE } from './preempt.mjs';
+import { shim } from './newsim.mjs';
 import { checkout, checkin, jobSize, shutNamed, otherKind } from './simpool.mjs';
 import { bytes, dur, gb, clock, die, say, now, ms, sleep, SIGNALS, signalExit, noSpace, inClaudeCode, OFF_LIMITS, KILL_HINT } from './util.mjs';
 import { jsonLines } from './durable.mjs';
@@ -138,6 +139,7 @@ export async function run(o, cfg) {
   const sim = await simFor(lease, cfg, o);
   if (sim?.none) noSimIn(env);
   else if (sim) { Object.assign(env, { SIM: sim.udid, SIM_NAME: sim.name }); say(`SIM=${sim.udid} SIM_NAME=${sim.name}`); }
+  shim(env, cfg);
   await addPorts(env, o.ports);
   const child = launch(cfg.enforce ? scoped(o.cmd, lease) : o.cmd, { env, background: BACKGROUND.has(lease.prio) || !!lease.loadPast, gate: true });
   // Children that split off into their own process group still belong to the

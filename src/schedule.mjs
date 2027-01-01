@@ -922,7 +922,7 @@ const HARD_FLOOR = 3 * 1024 ** 3;
 // dibs run sim by the guard, waited for 5.1 GB of free disk it was about to help free. It still
 // takes its turn on the resource: shutting down a simulator another agent is testing on breaks
 // that agent's run. argv, or one sh -c string with nothing chained to it.
-const FREES = /^(?:\S*\/)?(?:xcrun\s+)?simctl\s+(?:--set\s+\S+\s+)?(?:shutdown|delete|erase|runtime\s+delete)(?:\s+[^\s;&|<>`$()]+)*\s*$/;
+const FREES = /^(?:\S*\/)?(?:xcrun\s+)?simctl\s+(?:--set\s+\S+\s+)?(?:shutdown|delete|runtime\s+delete)(?:\s+[^\s;&|<>`$()]+)*\s*$/;
 export function freesOnly(cmd) {
   if (!Array.isArray(cmd) || !cmd.length) return false;
   const shell = /^(?:\S*\/)?(?:ba|z)?sh$/.test(cmd[0]) && cmd[1] === '-c' && cmd.length === 3;

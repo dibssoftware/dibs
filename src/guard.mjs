@@ -407,6 +407,7 @@ const TRAIL_HINT = /\bgit\b[^\n;|&]*\b(commit|push|merge|tag)\b|\bgh\s+(release|
 // A Bash command that may merge or push: the review gate (src/reviewgate.mjs, loaded only for these)
 // checks whether the project asks for an approving review first. Loose on purpose: a near miss costs
 // one small module and a few file reads, a miss lets an unreviewed change into main.
+export const SIM_HINT = /\bsimctl\b[^\n]*\b(create|clone|erase)\b/;
 const MERGE_HINT = /\bgit\b[^\n;|&]*\b(merge|push)\b|\bgh\b[^\n;|&]*\bpr\s+merge\b/;
 // A Bash command that may be a one-way door (src/doors.mjs, loaded only for these, and only when the
 // person turned dibs doors on). Loose on purpose: a near miss costs one small module.
@@ -616,6 +617,10 @@ export async function decide(input) {
   // A pkill, a killall or a kill with a looked-up list that would end processes this session didn't start.
   try {
     if (cmd && KILL_HINT.test(cmd) && !denied() && gcfg().kills !== false) out = (await import('./kills.mjs')).gate(input) || out;
+  } catch (e) { logError(e, input); }
+  // Making or erasing a simulator, where dibs keeps a few to borrow.
+  try {
+    if (cmd && SIM_HINT.test(cmd) && !denied() && gcfg().sims !== false) out = (await import('./newsim.mjs')).gate(input, split) || out;
   } catch (e) { logError(e, input); }
   // A merge into main, or a push to it, with no approving review, where the project asks for one, is turned away
   // before it runs. A call already turned away stays as it is.

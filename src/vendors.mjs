@@ -19,7 +19,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { respond, guardConfig, dibsConfig, dibsCommand, logError, installed, install, remove, isComplete, HOOK_COMMAND, split, DOOR_HINT } from './guard.mjs';
+import { respond, guardConfig, dibsConfig, dibsCommand, logError, installed, install, remove, isComplete, HOOK_COMMAND, split, DOOR_HINT, SIM_HINT } from './guard.mjs';
 import { KILL_HINT } from './util.mjs';
 
 const DIBS_HOME = process.env.DIBS_HOME || path.join(os.homedir(), '.dibs');
@@ -73,6 +73,7 @@ async function judge(call, vendor) {
   let h = respond(call, guardConfig(), dibsCommand())?.hookSpecificOutput;
   const cmd = call.tool_name === 'Bash' ? call.tool_input?.command || '' : '';
   if (!h && cmd && KILL_HINT.test(cmd) && guardConfig()?.kills !== false) { try { h = (await import('./kills.mjs')).gate(call)?.hookSpecificOutput; } catch (e) { logError(e, call); } }
+  if (!h && cmd && SIM_HINT.test(cmd) && guardConfig()?.sims !== false) { try { h = (await import('./newsim.mjs')).gate(call, split)?.hookSpecificOutput; } catch (e) { logError(e, call); } }
   if (!h && cmd && DOOR_HINT.test(cmd) && dibsConfig().doors?.on === true) h = (await import('./doors.mjs')).gate(call, split, dibsConfig(), { vendor })?.hookSpecificOutput;
   if (h?.permissionDecision === 'deny') return { deny: outside(h.permissionDecisionReason) };
   if (typeof h?.updatedInput?.command === 'string') return { command: h.updatedInput.command };

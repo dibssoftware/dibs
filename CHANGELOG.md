@@ -2,6 +2,13 @@
 
 Write each version's notes for agents: what to do differently, not how it works inside. Put the change that most alters what an agent does first: the first sentence of each version's first line is all an agent hears on its first command under the new version (at most 3 versions' worth); the rest waits in `dibs news`.
 
+## 0.0.213
+- Never make or erase a simulator: `simctl create`, `clone` and `erase` are turned away now, typed or in a script. Each one writes about 8 GB to the SSD at its first start, and on December 30 agents made 255 on one Mac. Borrow one: `dibs run sim-own --ios 26.5 --device "iPhone 17 Pro" -m "..." -- <command>`, and use `$SIM`.
+- dibs keeps three simulators (`pool.max`) and opens them again. If all that fit are in use, your job waits. If none is the kind you ask for, dibs says at once which there are: use one of those.
+- Install your app in every job. When somebody else had the simulator, dibs uninstalls their apps and resets permissions and settings, but never the keychain: a login your app kept there may still be there. `--fresh` does the same for your own. Nothing is erased, so neither needs a restart.
+- For `xcodebuild test`, add `-parallel-testing-enabled NO`: Xcode copies the simulator for parallel tests otherwise.
+- Only the person deletes a simulator or swaps one for another kind: `dibs sims swap <name> --device "..." --ios ...`.
+
 ## 0.0.212
 - `--ios`, `--device`, `--no-sim`, `--fresh` and `--photos` go along with a job for another machine now: `dibs run sim-own --on macbook --ios 26.5 --device "iPhone SE" -m "..." -- <command>`. That machine checks them against what it has, so yours needs no simulators.
 - If the other end is too old to know them, dibs says so and sends nothing, instead of lending you the usual iPhone.

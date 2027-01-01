@@ -452,7 +452,8 @@ priorities and pauses (ids are the #numbers beside each job on the board; anyone
 
 other
   dibs port                                print a free port
-  dibs sims [prune]                        the simulators behind sim-own; prune deletes the idle ones
+  dibs sims [swap <name>|prune]            the simulators behind sim-own: 3 at most, opened and closed again. swap makes one
+                                           another kind (--device, --ios), prune deletes the idle ones; both only by the person
   dibs pace [quiet|normal|max|off]         how hard dibs drives this machine: quiet keeps the fan calm, max finishes fast
             [--away on|off]                on normal, jobs may use more of a Mac while nobody's at it (on unless you say)
   dibs throttle [--watch]                  move CPU hogs running outside dibs to background priority when the machine is hot
@@ -492,11 +493,11 @@ flags
                     it SIGUSR1 ($DIBS_CHECKPOINT_SIGNAL): save your progress and exit 0, and dibs runs the same
                     command again behind that job. Not out in 2 min, it's ended. Never done to a job without it
   --ios 26.5        sim-own: a simulator on that iOS version, instead of the newest one installed
-  --device "iPhone SE"   sim-own: that model, instead of an iPhone 17. Use these rather than making a simulator
-                    yourself: dibs starts them one at a time and keeps yours up for your next job
-  --no-sim          sim-own: your turn and its memory, but no simulator, for a script that has to make its own
-  --fresh           sim-own: a simulator as new, erased first. Otherwise yours from the last job, with its app, still up
-                    if that job ended under 10 min ago
+  --device "iPhone SE"   sim-own: that model, instead of an iPhone 17. dibs keeps 3
+                    simulators at most and opens them again; it makes no others, and neither should you
+  --no-sim          sim-own: your turn and its memory, but dibs opens no simulator, for a script that opens one itself
+  --fresh           sim-own: a simulator without the last job's apps and permissions. Otherwise yours from your
+                    last job, with its app, still up if that job ended under 10 min ago
   --photos          sim-own: leave Apple's photo scanner running in the simulator, for a job that tests photo search,
                     people or memories. Otherwise dibs stops it, since it can keep half the cores busy for minutes
   --cpu 2           cores the job keeps busy (default from the resource)

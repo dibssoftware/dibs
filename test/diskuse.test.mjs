@@ -281,11 +281,11 @@ test('dibs run --disk 50M starts at 4.4 GB free after runs of the same command r
 
 // 2026-11-26: with 3.1 GB free and swap at 8.3 GB, an agent's xcrun simctl shutdown, wrapped in
 // dibs run sim by the guard, waited for 5.1 GB of free disk.
-test('a command that only frees (simctl shutdown, delete, erase, runtime delete) never waits on the disk floor or swap', async t => {
+test('a command that only frees (simctl shutdown, delete, runtime delete) never waits on the disk floor or swap', async t => {
   const { freesOnly } = await import('../src/schedule.mjs');
   assert.deepEqual([['xcrun', 'simctl', 'shutdown', 'ABCD'], ['xcrun', 'simctl', 'delete', 'unavailable'], ['/usr/bin/xcrun', 'simctl', 'erase', 'all'],
     ['xcrun', 'simctl', 'runtime', 'delete', 'X'], ['sh', '-c', 'xcrun simctl shutdown "$SIM"'], ['sh', '-c', 'xcrun simctl shutdown X && make']].map(freesOnly),
-  [true, true, true, true, false, false], 'a variable or anything chained to it might do more');
+  [true, true, false, true, false, false], 'an erased simulator writes it all again at its next start; a variable or anything chained to it might do more');
   assert.equal(freesOnly(['xcrun', 'simctl', 'boot', 'X']), false);
   const h = tmp(t), bin = tmp(t, 'bin');
   // simctl itself never runs in a test: this xcrun only says what it was asked.

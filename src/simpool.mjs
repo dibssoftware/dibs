@@ -11,17 +11,18 @@ import path from 'node:path';
 import { resCfg, machine, hardware, paths, HOME, POOL_DEFAULTS } from './config.mjs';
 import { withState, peek } from './state.mjs';
 import { simctl } from './simctl.mjs';
-import { bytes, gb, size, dur, ms, clock, die, say, now } from './util.mjs';
+import { bytes, gb, size, dur, ms, clock, die, say, now, sleep } from './util.mjs';
 import { event } from './events.mjs';
+import { actor } from './owner.mjs';
 // schedule.mjs imports this too; only functions cross, so the cycle is safe.
 import { cpuLoad } from './schedule.mjs';
 
 export const PREFIX = 'dibs-pool-';
-const ERASE = new Set(['other-agent', 'always', 'never']);
+const CLEAN = new Set(['other-agent', 'always', 'never']);
 // Device types tried in order when none is configured: an iPhone 17-class phone.
 const PREFERRED = ['iPhone-17', 'iPhone-17-Pro', 'iPhone-16', 'iPhone-16-Pro'];
 
-const poolOf = (cfg, r) => { const p = resCfg(cfg, r).pool; return p ? { ...POOL_DEFAULTS, ...p } : null; };
+const poolOf = (cfg, r) => { const p = resCfg(cfg, r).pool; return p ? { ...POOL_DEFAULTS, ...p, ...(p.erase === 'always' && { clean: 'always' }) } : null; };
 const poolRes = cfg => Object.keys(cfg.resources).filter(r => cfg.resources[r].pool);
 const ours = name => typeof name === 'string' && name.startsWith(PREFIX);
 
@@ -101,7 +102,12 @@ export function simFlags(o, cfg, { here = !o.on && !o.anywhere, ctl } = {}) {
   const res = o.res.find(r => resCfg(cfg, r).pool);
   if (!res) die(`${flag[said[0]]} is about the simulator dibs lends a job: it goes with sim-own, like dibs run sim-own ${flag[said[0]]}${o.ios && said[0] === 'ios' ? ` ${o.ios}` : ''} -m "..." -- <command>`);
   if (o.noSim && said.length > 1) die(`--no-sim starts no simulator, so ${flag[said.find(k => k !== 'noSim')]} has nothing to go with`);
-  if (here && (o.ios || o.device)) { o.sim = wanted(o, poolOf(cfg, res), ctl || simctl()); o.simKind = kindOf(o.sim); }
+  if (here && (o.ios || o.device)) {
+    const pool = poolOf(cfg, res), s = peek();
+    o.sim = wanted(o, pool, ctl || simctl());
+    o.simKind = o.sim.std ? undefined : kindOf(o.sim);
+    if (o.simKind && choose(s, res, { kind: o.simKind, max: pool.max }).none) die(noKind(s, res, o.sim, pool.max));
+  }
   return o;
 }
 // The same flags on their way to a run started for somebody: scheduled (src/later.mjs) or from another machine (src/worker.mjs).
@@ -113,17 +119,38 @@ export function simArgs(a) {
   return args;
 }
 
-// Pick a free device for a lease, or a name for a new one. Called inside
-// withState. Prefers the device this agent used last (no erase needed), still up if
-// it can be, then one nobody has used, then a new one while there are fewer than spare,
-// then the one idle longest. up: it's running and as this job wants it, so there's nothing to start.
-export function claim(s, lease, res, sp, policy = 'other-agent', { spare = 0, fresh = false, photos = false } = {}) {
+// A pool simulator's kind in words: "iPhone 17, iOS 26.5". One from before dibs noted it has only the ids.
+const words = d => d.what || `${String(d.type).split('.').pop().replace(/-/g, ' ')}, ${String(d.runtime).split('.').pop().replace('-', ' ').replace(/-/g, '.')}`;
+const iosOf = d => (String(d.runtime).match(/\d+/g) || []).slice(-3).join('.');
+
+// Which simulator a job gets: dev, one nobody has; make, a new one, while there are fewer than max; busy, those it
+// could have and has to wait for; none, when there's none of its kind and there won't be. kind: what it asked for.
+// own: the kind a job gets that asks for nothing, when it's known (the line doesn't ask simctl); a job like that
+// takes any other once there can be no more of its own, as after an iOS update.
+// The last place stays free for a kind there isn't yet: a second of one that's in use never takes it.
+export function choose(s, res, { kind = null, own = null, max = 0 } = {}) {
+  const all = (s.pool || []).filter(d => d.res === res), room = !max || all.length < max;
+  let right = all.filter(d => (kind || own ? kindOf(d) === (kind || own) : d.std !== false));
+  if (!right.length) {
+    if (room) return { make: true };
+    if (kind) return { none: true };
+    const free = all.filter(d => !d.lease), newest = [...(free.length ? free : all)].sort((a, b) => newer(iosOf(b), iosOf(a)))[0];
+    right = all.filter(d => newest && d.runtime === newest.runtime);
+  }
+  const free = right.filter(d => !d.lease).sort((a, b) => (a.failed || 0) - (b.failed || 0) || (a.lastUsed || 0) - (b.lastUsed || 0));
+  if (free.length) return { free };
+  return !max || all.length < max - 1 ? { make: true } : { busy: right };
+}
+
+// Take a simulator for a lease, or a name for a new one (choose). Called inside withState. Prefers the one this agent
+// used last, still up if it can be, then one nobody has used, then the one idle longest. clean: the last job's apps
+// and settings have to go first. up: it's running and as this job wants it, so there's nothing to start.
+export function claim(s, lease, res, sp, { clean = 'other-agent', max = 0, fresh = false, photos = false } = {}) {
   s.pool ||= [];
-  const fits = d => !d.lease && d.res === res && d.type === sp.type && d.runtime === sp.runtime;
-  const free = s.pool.filter(fits).sort((a, b) => (a.lastUsed || 0) - (b.lastUsed || 0));
-  const mine = free.filter(d => d.lastWho === lease.who);
-  let dev = mine.find(d => d.booted) || mine[0] || free.find(d => !d.lastWho);
-  if (!dev && s.pool.filter(d => d.res === res).length >= spare) dev = free.find(d => !d.booted) || free[0];
+  const named = sp.std === false, got = choose(s, res, { [named ? 'kind' : 'own']: kindOf(sp), max });
+  if (got.busy || got.none) return got;
+  const mine = (got.free || []).filter(d => d.lastWho === lease.who);
+  let dev = got.free && (mine.find(d => d.booted) || mine[0] || got.free.find(d => !d.lastWho) || got.free.find(d => !d.booted) || got.free[0]);
   const create = !dev;
   if (create) {
     let n = 1;
@@ -131,11 +158,20 @@ export function claim(s, lease, res, sp, policy = 'other-agent', { spare = 0, fr
     dev = { name: `${PREFIX}${n}`, udid: null, res, type: sp.type, runtime: sp.runtime, what: `${sp.typeName}, ${sp.runtimeName}`, created: now() };
     s.pool.push(dev);
   }
-  const erase = !create && !!dev.lastWho && (fresh || policy === 'always' || (policy === 'other-agent' && dev.lastWho !== lease.who));
-  const was = !!dev.booted, up = was && !erase && dev.lastWho === lease.who && !!dev.photos === photos;
-  Object.assign(dev, { lease: lease.id, who: lease.who, since: now(), booted: up, std: sp.std !== false });
+  const wipe = !create && !!dev.lastWho && (fresh || clean === 'always' || (clean === 'other-agent' && dev.lastWho !== lease.who));
+  const was = !!dev.booted, up = was && !!dev.photos === photos;
+  Object.assign(dev, { lease: lease.id, who: lease.who, since: now(), booted: up, std: !named && kindOf(dev) === kindOf(sp) });
   delete dev.upUntil;
-  return { dev: { ...dev }, create, erase, up, was };
+  return { dev: { ...dev }, create, clean: wipe, up, was };
+}
+
+// What a job hears that asks for a kind there isn't and won't be.
+function noKind(s, res, sp, max) {
+  const all = (s.pool || []).filter(d => d.res === res), n = new Map();
+  for (const d of all) n.set(words(d), (n.get(words(d)) || 0) + 1);
+  const spare = all.filter(d => !d.lease).sort((a, b) => n.get(words(b)) - n.get(words(a)) || (a.lastUsed || 0) - (b.lastUsed || 0))[0] || all[0];
+  return `this Mac keeps ${max} simulators and makes no more, and none of them is an ${sp.typeName}, ${sp.runtimeName}. It has: ${[...n].map(([k, c]) => (c > 1 ? `${k} (${c})` : k)).join('; ')}. Use one of those. `
+    + `If it has to be that one, ask the person to swap one: dibs sims swap ${spare.name} --device "${sp.typeName}" --ios ${sp.runtimeName.replace(/^iOS /, '')}`;
 }
 
 // Free the devices of leases that are gone, and shut down any free device
@@ -191,32 +227,6 @@ export function shutNamed(s, lease, ctl = null) {
   for (const d of namedFree(s, lease)) { (ctl ||= simctl()).shutdownLater(d.udid); d.booted = false; }
 }
 
-// Under twice the disk floor (src/diskwarn.mjs clean): shut down and erase the
-// pool's free devices no live lease names, idle at least ERASE_IDLE. The next lease
-// erases one anyway when it goes to another agent, and boots it either way. Not
-// while anyone holds sim: a hold has no command to say which simulator it uses.
-// Returns the bytes freed.
-const ERASE_IDLE = 10 * 6e4;   // an agent between two runs on its device gets it back as it was
-export function eraseIdle(ctl = simctl(), t = now()) {
-  const idle = withState(s => {
-    if ((s.leases || []).some(l => l.kind === 'hold' && l.res.includes('sim'))) return [];
-    const live = (s.leases || []).map(cmdText);
-    return (s.pool || []).filter(d => !d.lease && d.udid && ours(d.name) && t - (d.lastUsed || 0) >= ERASE_IDLE && !live.some(o => names(o, d))).map(d => ({ ...d }));
-  });
-  if (!idle.length) return 0;
-  const sizeOf = () => new Map(ctl.devices().map(d => [d.udid, d.size || 0]));
-  const before = sizeOf();
-  const done = [];
-  for (const d of idle) {
-    if (!before.has(d.udid)) continue;
-    try { ctl.shutdown(d.udid); ctl.erase(d.udid); done.push(d.name); } catch {}
-  }
-  // Erased, a device has nobody's data: the next lease takes it without erasing it again.
-  withState(s => { for (const d of s.pool || []) if (done.includes(d.name) && !d.lease) Object.assign(d, { booted: false, lastWho: null }); });
-  const after = sizeOf();
-  return idle.reduce((a, d) => a + Math.max(0, (before.get(d.udid) || 0) - (after.get(d.udid) || 0)), 0);
-}
-
 // Memory one more simulator needs, and how many fit now. Devices still
 // booting haven't taken their memory yet, so they're counted here.
 export function poolRoom(s, cfg, r, m = machine()) {
@@ -239,6 +249,8 @@ export function poolBlock(s, me, cfg, mine, m = machine(), t = now()) {
     // Not one that another of its agent's jobs, granted a moment ago, is about to take.
     const kept = (s.pool || []).filter(d => d.res === r && !d.lease && d.booted && d.upUntil > t && d.lastWho === me.who && (me.simKind ? kindOf(d) === me.simKind : d.std !== false)).length;
     if (!me.newSim && kept > s.leases.filter(l => l.who === me.who && l.id !== me.id && needsOne(s, l, cfg, t)).length) continue;
+    const { max } = poolOf(cfg, r), got = me.noSim ? {} : choose(s, r, { kind: me.simKind, max });
+    if (got.busy) return { rule: 'simbusy', why: `${r}: ${got.busy.map(d => `${d.name} (${words(d)})`).join(', ')} in use, and this Mac keeps ${max} simulators`, on: r, ahead: s.leases.find(l => got.busy.some(d => d.lease === l.id)) };
     const wait = startBlock(s, me, cfg, m, t);
     if (wait) return { ...wait, on: r };
     if (!s.leases.length) continue;
@@ -265,7 +277,7 @@ const settled = (last, m) => (m.busy != null && m.busy <= coresOf(m) * (1 - SPAR
 export const noteStart = (last, before, t = now()) => ({ at: t, load: last && t - last.at < 2 * SETTLE && !settled(last, before) ? last.load : cpuLoad(before) });
 const START_LIMIT = 6 * 6e4;   // a start is given up at 5 minutes (src/simctl.mjs BOOT_LIMIT)
 // Granted a simulator that isn't up for it yet.
-const needsOne = (s, l, cfg, t) => !l.noSim && t - l.start < START_LIMIT && l.res.some(r => cfg.resources[r]?.pool && !l.covered?.includes(r)) && !(s.pool || []).some(d => d.lease === l.id && d.booted);
+const needsOne = (s, l, cfg, t) => !l.noSim && !l.waitsSim && t - l.start < START_LIMIT && l.res.some(r => cfg.resources[r]?.pool && !l.covered?.includes(r)) && !(s.pool || []).some(d => d.lease === l.id && d.booted);
 function startBlock(s, me, cfg, m, t) {
   const starting = s.leases.find(l => l.id !== me.id && needsOne(s, l, cfg, t));
   if (starting) return { rule: 'simstart', why: `one simulator starts at a time, and #${starting.id}'s is starting`, ahead: starting };
@@ -293,11 +305,10 @@ export function jobSize(cfg, res, o = {}) {
   };
 }
 
-// Give a lease its simulator: claim one, create or erase it if needed, boot
-// it. Returns { udid, name }, { none: true } for a job that makes its own (--no-sim), or
-// null when the lease has no pool resource. A run covered by its own session's hold uses the hold's device.
-// photos: leave Apple's photo scanner on. fresh: a simulator as new, whoever used it last.
-const SPARE_DISK = 100 * 1024 ** 3;   // with this much free, an agent gets a simulator of its own before anybody's is wiped, up to twice the slots
+// Give a lease its simulator: claim one, make it while there may be more, boot it, and take the last job's apps off.
+// Returns { udid, name }, { none: true } for a job that opens one itself (--no-sim), or null when the lease has no
+// pool resource. A run covered by its own session's hold uses the hold's device.
+// photos: leave Apple's photo scanner on. fresh: no apps but Apple's, whoever used it last.
 export async function checkout(lease, cfg, ctl = simctl(), { photos = false, fresh = false, sim = null, noSim = false } = {}) {
   const res = lease.res.find(r => resCfg(cfg, r).pool);
   if (!res) return null;
@@ -311,59 +322,73 @@ export async function checkout(lease, cfg, ctl = simctl(), { photos = false, fre
     if (d?.udid) return { udid: d.udid, name: d.name };
   }
   const pool = poolOf(cfg, res);
-  if (!ERASE.has(pool.erase)) die(`pool.erase is one of ${[...ERASE].join(', ')}`);
-  const sp = sim || { ...spec(pool, ctl), std: true };
-  const before = machine(), spare = before.diskFree > SPARE_DISK ? 2 * resCfg(cfg, res).slots : 0;
-  const c = withState(s => claim(s, lease, res, sp, pool.erase, { spare, fresh, photos }));
+  if (!CLEAN.has(pool.clean)) die(`pool.clean is one of ${[...CLEAN].join(', ')}`);
+  const sp = sim || { ...spec(pool, ctl), std: true }, before = machine();
+  let devs = ctl.devices();
+  // One whose iOS version is no longer installed can't be opened again: its place is free.
+  const gone = withState(s => { const g = (s.pool || []).filter(d => d.res === res && !d.lease && devs.find(x => x.udid === d.udid)?.gone); if (g.length) s.pool = s.pool.filter(d => !g.includes(d)); return g; });
+  for (const d of gone) { say(`${res}: deleting ${d.name}: its iOS version isn't installed anymore`); try { ctl.remove(d.udid); } catch {} }
+  const c = await turn(lease, res, sp, pool, { fresh, photos });
   const save = o => withState(s => { const d = (s.pool || []).find(x => x.name === c.dev.name); if (d && d.lease === lease.id) Object.assign(d, o); });
-  // Each kind asked for makes one more: past as many as there may be, the one idle longest goes, so they don't fill the disk.
-  const extra = c.create && withState(s => {
-    const all = s.pool.filter(d => d.res === res);
-    if (all.length <= Math.max(spare, resCfg(cfg, res).slots)) return null;
-    const old = all.filter(d => !d.lease && d.udid && !(d.upUntil > now())).sort((a, b) => (a.lastUsed || 0) - (b.lastUsed || 0))[0];
-    if (old) s.pool = s.pool.filter(d => d !== old);
-    return old || null;
-  });
-  if (extra) { say(`${res}: deleting ${extra.name}${extra.what ? ` (${extra.what})` : ''}, idle the longest, to make room`); ctl.shutdown(extra.udid); try { ctl.remove(extra.udid); } catch {} }
   try {
-    let { udid } = c.dev, erase = c.erase;
-    const devs = ctl.devices();
+    let { udid } = c.dev, { clean } = c;
+    devs = ctl.devices();
     if (!udid || !devs.some(d => d.udid === udid)) {
-      // A device of ours that the state file lost track of is adopted, and wiped since its last user is unknown.
+      // A device of ours that the state file lost track of is adopted, and cleaned since its last user is unknown.
       const mine = madeHere();
-      const stray = devs.find(d => d.name === c.dev.name && d.type === sp.type && d.runtime === sp.runtime && mine.has(d.udid));
-      if (stray) { udid = stray.udid; erase = pool.erase !== 'never'; }
-      else { say(`${res}: creating ${c.dev.name} (${sp.typeName}, ${sp.runtimeName})`); udid = ctl.create(c.dev.name, sp.type, sp.runtime); noteMade(udid); }
+      const stray = devs.find(d => d.name === c.dev.name && d.type === c.dev.type && d.runtime === c.dev.runtime && mine.has(d.udid));
+      if (stray) { udid = stray.udid; clean = pool.clean !== 'never'; }
+      else { say(`${res}: making ${c.dev.name} (${words(c.dev)})${pool.max ? `, one of at most ${pool.max}` : ''}`); udid = ctl.create(c.dev.name, c.dev.type, c.dev.runtime); noteMade(udid); }
       save({ udid });
     }
-    // Here nobody holds it: claimed just now, and not booted yet.
-    const held = devs.find(d => d.udid === udid)?.size || 0, big = !erase && pool.erase !== 'never' && held > bytes(pool.maxSize);
-    if (erase || big) {
-      if (c.up) save({ booted: false });
-      say(big ? `${res}: erasing ${c.dev.name}, which had grown to ${gb(held).replace(/G$/, ' GB')} (over pool.maxSize, ${pool.maxSize}). Your app isn't on it anymore: install it again`
-        : `${res}: erasing ${c.dev.name}${c.dev.lastWho === lease.who ? '' : ', last used by another agent'}`);
-      ctl.shutdown(udid);
-      ctl.erase(udid);
-    }
-    else if (c.up && devs.some(d => d.udid === udid && d.state === 'Booted')) {
+    const wipe = async () => {
+      if (!clean) return;
+      const r = await ctl.clean(udid);
+      say(r.left.length ? `${res}: couldn't take ${r.left.join(', ')} off ${c.dev.name}, so it's still there from the last job`
+        : `${res}: took the last job's apps and settings off ${c.dev.name}${c.dev.lastWho === lease.who ? '' : ', last used by another agent'}. Install your app`);
+    };
+    if (c.up && devs.some(d => d.udid === udid && d.state === 'Booted')) {
+      await wipe();
       event({ kind: 'sim', act: 'kept', id: lease.id, name: c.dev.name });
       return { udid, name: c.dev.name };
     }
-    else if (c.up) save({ booted: false });   // somebody shut it down meanwhile
+    if (c.up) save({ booted: false });   // somebody shut it down meanwhile
     else if (c.was) ctl.shutdown(udid);       // up, but not as this job wants it
+    const at = devs.find(d => d.udid === udid)?.data, freed = at && !c.was ? ctl.trim(at) : 0;
+    if (freed) say(`${res}: cleared ${size(freed)} of Apple's old wallpapers out of ${c.dev.name}`);
     const t = now();
     await ctl.boot(udid, { photos });
     if (now() - t > 3000) say(`${res}: booted ${c.dev.name} in ${dur(now() - t)}`);
     save({ booted: true, photos, keepUp: ms(pool.keepUp || 0) });
-    withState(s => { s.simStart = noteStart(s.simStart, before); });
-    event({ kind: 'sim', act: 'start', id: lease.id, name: c.dev.name, what: c.dev.what, fresh: fresh || undefined, ms: now() - t, load: before.load });
+    withState(s => { s.simStart = noteStart(s.simStart, before); const d = s.pool.find(x => x.name === c.dev.name); if (d) delete d.failed; });
+    event({ kind: 'sim', act: 'start', id: lease.id, name: c.dev.name, what: words(c.dev), made: c.create || undefined, fresh: fresh || undefined, ms: now() - t, load: before.load });
+    await wipe();
     return { udid, name: c.dev.name };
   } catch (e) {
     // Let it go; reapPool shuts it down if it got as far as booting.
-    withState(s => { const d = (s.pool || []).find(x => x.name === c.dev.name); if (d && d.lease === lease.id) Object.assign(d, { lease: null, lastWho: d.who, lastUsed: now(), booted: !!d.udid }); });
+    withState(s => { const d = (s.pool || []).find(x => x.name === c.dev.name); if (d && d.lease === lease.id) Object.assign(d, { lease: null, lastWho: d.who, lastUsed: now(), booted: !!d.udid, failed: now() }); });
     throw new Error(`couldn't get ${c.dev.name} ready: ${e.message}`);
   }
 }
+
+// Its turn at a simulator. The line lets a job through only when one is free (poolBlock), but two can come through
+// together, and then the second waits here rather than failing.
+async function turn(lease, res, sp, pool, how) {
+  for (let told = false; ; told = true) {
+    const c = withState(s => {
+      const got = claim(s, lease, res, sp, { ...how, clean: pool.clean, max: pool.max }), l = s.leases.find(x => x.id === lease.id);
+      if (got.none) got.why = noKind(s, res, sp, pool.max);
+      if (l && got.busy) l.waitsSim = true; else if (l) delete l.waitsSim;
+      return { ...got, ended: !l };
+    });
+    if (c.none) throw new Error(c.why);
+    if (!c.busy) return c;
+    if (told && c.ended) throw new Error('its turn ended while it waited for a simulator');
+    if (!told) say(`${res}: waiting for ${c.busy.map(d => `${d.name} (${words(d)})`).join(' or ')}, in use by ${[...new Set(c.busy.map(d => d.who))].join(', ')}. This Mac keeps ${pool.max} simulators and makes no more`);
+    await sleep(TURN());
+  }
+}
+const TURN = () => Number(process.env.DIBS_SIM_TURN) || 2000;
 
 // Put a lease's simulator back in the pool: kept up for this agent's next job, its apps closed, while the
 // machine has memory to spare, else shut down. If the shutdown fails, the device stays marked booted and the
@@ -408,7 +433,8 @@ export function sims(o, args, cfg, ctl = simctl()) {
   const strays = devs.filter(d => ours(d.name) && !tracked.has(d.udid) && mine.has(d.udid));
   const others = devs.filter(d => ours(d.name) && !tracked.has(d.udid) && !mine.has(d.udid));
   if (args[0] === 'prune') return prune(ctl, byUdid, strays);
-  if (args[0]) die(`dibs sims lists the pool; dibs sims prune deletes its idle devices. Unknown: ${args[0]}`);
+  if (args[0] === 'swap') return swap(o, args[1], cfg, ctl);
+  if (args[0]) die(`dibs sims lists the simulators; dibs sims swap <name> makes one another kind, dibs sims prune deletes the idle ones. Unknown: ${args[0]}`);
   const t = now();
   const rows = s.pool.map(d => {
     const real = byUdid.get(d.udid) || {};
@@ -421,7 +447,7 @@ export function sims(o, args, cfg, ctl = simctl()) {
   for (const r of poolRes(cfg)) {
     const room = poolRoom(s, cfg, r);
     const inUse = rows.filter(d => d.res === r && d.lease).length;
-    console.log(`${r}: ${inUse} in use, at most ${resCfg(cfg, r).slots} at once; memory fits ${room.fits} more now `
+    console.log(`${r}: ${inUse} in use, at most ${Math.min(resCfg(cfg, r).slots, poolOf(cfg, r).max || Infinity)} at once; memory fits ${room.fits} more now `
       + `(${gb(Math.max(room.free, 0))} free, ${gb(room.keep)} kept free, ${gb(room.per)} each)`);
   }
   for (const d of others) console.log(`  ${d.name.padEnd(13)} ${d.udid.padEnd(36)} ${d.state.padEnd(9)} not made by this dibs (${HOME}); another dibs on this Mac may be using it, so prune leaves it alone`);
@@ -431,14 +457,18 @@ export function sims(o, args, cfg, ctl = simctl()) {
     console.log(`  ${d.name.padEnd(13)} ${String(d.udid || '').padEnd(36)} ${d.state.padEnd(9)} ${d.what ? `${d.what}; ` : ''}${use}${d.disk != null ? `, ${size(d.disk)} on disk` : ''}`);
   }
   for (const d of strays) console.log(`  ${d.name.padEnd(13)} ${d.udid.padEnd(36)} ${d.state.padEnd(9)} not tracked (left from an older state file); prune deletes it`);
-  console.log('dibs only creates and deletes devices named dibs-pool-*. Delete idle ones: dibs sims prune');
+  console.log('dibs opens and closes these, and makes no others once there are as many as pool.max. Another kind: dibs sims swap <name> --device "..." --ios ...');
 }
 
+const COSTLY = 'A new one writes about 8 GB to the SSD at its first start';
 function prune(ctl, byUdid, strays) {
+  // An agent making room would have the next job make them all again.
+  if (actor().agent && !strays.length) die(`only the person at this computer deletes simulators. ${COSTLY}, so dibs keeps the ones there are`);
+  const all = !actor().agent;
   const gone = withState(s => {
-    const idle = (s.pool || []).filter(d => !d.lease);
-    s.pool = (s.pool || []).filter(d => d.lease);
-    return { idle, busy: s.pool.map(d => d.name) };
+    const idle = all ? (s.pool || []).filter(d => !d.lease) : [];
+    s.pool = (s.pool || []).filter(d => !idle.includes(d));
+    return { idle, busy: s.pool.filter(d => d.lease).map(d => d.name) };
   });
   let freed = 0;
   const done = [];
@@ -450,4 +480,20 @@ function prune(ctl, byUdid, strays) {
   }
   console.log(done.length ? `deleted ${done.join(', ')}, about ${size(freed)} freed` : 'no idle pool devices to delete');
   if (gone.busy.length) console.log(`kept ${gone.busy.join(', ')}: in use`);
+}
+
+// dibs sims swap dibs-pool-2 --device "iPhone SE" --ios 26.5: the one way a simulator becomes another kind.
+function swap(o, name, cfg, ctl) {
+  if (actor().agent) die(`only the person at this computer swaps a simulator for another kind. ${COSTLY}. Ask them to run this line, or use a kind there is: dibs sims`);
+  const old = (peek().pool || []).find(d => d.name === name);
+  if (!old) die(`${name ? `no simulator called ${name}` : 'say which one'}. dibs sims lists them`);
+  const sp = wanted(o, poolOf(cfg, old.res), ctl);
+  if (kindOf(sp) === kindOf(old)) die(`${name} is an ${words(old)} already`);
+  const taken = withState(s => { const d = s.pool.find(x => x.name === name); if (!d || d.lease) return d || {}; s.pool = s.pool.filter(x => x !== d); return null; });
+  if (taken) die(`${name} is in use${taken.who ? ` by ${taken.who}` : ''}. Try again when it's free`);
+  if (old.udid) { ctl.shutdown(old.udid); try { ctl.remove(old.udid); } catch {} }
+  const udid = ctl.create(name, sp.type, sp.runtime);
+  noteMade(udid);
+  withState(s => { (s.pool ||= []).push({ name, udid, res: old.res, type: sp.type, runtime: sp.runtime, what: `${sp.typeName}, ${sp.runtimeName}`, std: !!sp.std, created: now(), lease: null, booted: false }); });
+  console.log(`${name} is an ${sp.typeName}, ${sp.runtimeName} now. Its first start takes longer`);
 }

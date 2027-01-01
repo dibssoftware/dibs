@@ -21,7 +21,6 @@ import { gb, bytes, now } from './util.mjs';
 import { makeAlive } from './proc.mjs';
 import { withState } from './state.mjs';
 import { described } from './declare.mjs';
-import { eraseIdle } from './simpool.mjs';
 import { reportHint } from './diskreport.mjs';
 
 const GB = b => gb(b).replace(/G$/, ' GB');
@@ -86,11 +85,6 @@ async function staleDerived(dir, t) {
   return was || 0;
 }
 
-// Whether the pool has a device no lease holds, read without the lock or a simctl call.
-function poolIdle() {
-  try { return (JSON.parse(fs.readFileSync(paths.state, 'utf8')).pool || []).some(d => !d.lease && d.udid); } catch { return false; }
-}
-
 // One clearing: each step in turn, what it freed by free disk before and after, logged under dibs's name.
 export async function clean(t = now(), where = HOME) {
   const done = [];
@@ -104,8 +98,6 @@ export async function clean(t = now(), where = HOME) {
     const by = before != null && after != null ? (st.dir ? before - after : after - before) : 0;
     done.push({ label: st.label, freed: Math.max(0, by) });
   }
-  // The pool's idle simulators are this dibs's own (src/simpool.mjs), so a test's DIBS_HOME clears its own too.
-  try { if (poolIdle()) done.push({ label: 'idle pool simulators', freed: eraseIdle() }); } catch {}
   const freed = done.reduce((a, d) => a + d.freed, 0);
   // The room this freed hides what running jobs wrote meanwhile, so their runs don't count
   // toward being small (src/schedule.mjs tinyDisk). A clean that freed next to nothing hides

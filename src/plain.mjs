@@ -270,6 +270,7 @@ function waitingFor(s, q, v, cfg, hist, t, m, f) {
     case 'ram':
       return v.free != null ? `memory for another simulator (${GB(v.free)} free, it needs ${GB(v.need)})`
         : `more free memory (${m.memFree}% free, big jobs need ${cfg.minFreeMem}%)`;
+    case 'simbusy': return `a simulator to come free${v.ahead ? ` (${who(v.ahead)} has it)` : ''}: dibs keeps a few and opens them again, and never makes another`;
     case 'simstart':
       return v.ahead ? `another simulator to finish starting (${who(v.ahead)}): they start one at a time, since a start keeps the whole machine busy for a minute or two`
         : `the machine to settle after a simulator started (${v.busy}); the next one starts by ${clock(v.by)} at the latest`;

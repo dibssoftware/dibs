@@ -10,7 +10,7 @@ Everything below is reference. Read the part you need when it comes up.
 
 ```bash
 dibs run xcode-build -m "build the app to check the new settings screen compiles" -- xcodebuild -scheme App build
-dibs run sim-own -m "install today's build on a fresh simulator" -- sh -c 'xcrun simctl install "$SIM" App.app'    # $SIM is the private simulator's udid
+dibs run sim-own -m "install today's build on the simulator" -- sh -c 'xcrun simctl install "$SIM" App.app'    # $SIM is the private simulator's udid
 dibs run sim-own,xcode-build -m "run the UI tests for the checkout flow" -- sh -c 'xcodebuild test -scheme App -destination "id=$SIM"'
 dibs run playwright --port WEB -m "browser tests for the signup page" -- npx playwright test   # a free port in $WEB
 dibs run test --after #42 -m "end-to-end tests once the API deploy is up" -- npm run e2e   # joins the line once job #42 has ended
@@ -20,7 +20,7 @@ dibs run test -m "build, then run the unit tests after the date fix" -- sh -c 'n
 
 - `-m` is required on every `dibs run`, `dibs hold` and `dibs later`: what this does and why, in plain words. The person reads it on the board and their phone in place of your command, and doesn't think in commands. At least 3 words, and not the command again: `-m "run the login tests after fixing the redirect"`, never `-m "npm test"` or `-m "tests"`. Without it dibs exits 2 before anything gets in line, and prints your command back with `-m "..."` to fill in. Asking again for a hold you already have needs no `-m`.
 
-- `sim` is the one shared booted simulator. `sim-own` gives your command a private one (its udid in `$SIM`). Don't shut it down yourself: it stays up for 10 minutes after, so your next job on it starts at once; `--fresh` if it has to be as new. `--ios 26.5` and `--device "iPhone SE"` lend you another kind.
+- `sim` is the one shared booted simulator. `sim-own` lends your command one nobody else touches (its udid in `$SIM`). Don't make or erase simulators: each one writes about 8 GB to the SSD, so dibs keeps three, opens them again, and turns away `simctl create`, `clone` and `erase`. Install your app each time. Don't shut it down yourself: it stays up for 10 minutes, so your next job starts at once. `--ios 26.5` and `--device "iPhone SE"` lend you another kind, `--fresh` one without the last job's apps.
 - `$SIM` and `--port` variables are set inside the run, so put them in single-quoted `sh -c '...'`. Use `$WEB` (or whatever you named the port), never a fixed port.
 - Need two resources? Ask for both in one `dibs run a,b`. Never hold one while waiting for another.
 - The turn lasts exactly as long as the command: when it exits or crashes, the turn is given back and its whole process tree is killed. Don't add keepalives, `timeout` wrappers or lock files of your own.
