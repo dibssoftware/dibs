@@ -171,6 +171,8 @@ export function split(src) {
   const segs = [], docs = [];
   let seg = [], w = null, redir = false, depth = 0, pipe = false;
   const word = i => (w ||= { text: '', start: i, quoted: false, opaque: false });
+  // What a $(...) or a pair of backticks in the word runs. One in single quotes, escaped or in a heredoc is only text.
+  const ran = (a, b) => { (w.runs ||= []).push(src.slice(a + (src[a] === '`' ? 1 : 2), b)); };
   const end = () => {
     if (!w) return;
     // A group's brace ends the simple command before it. The word is dropped
@@ -205,7 +207,7 @@ export function split(src) {
         else if (src[j] === '`' || (src[j] === '$' && src[j + 1] === '(')) {
           const k = src[j] === '`' ? src.indexOf('`', j + 1) : closing(src, j + 1);
           if (k < 0) return null;
-          w.opaque = true; w.text += src.slice(j, k + 1); j = k;
+          w.opaque = true; w.text += src.slice(j, k + 1); ran(j, k); j = k;
         }
         else { if (src[j] === '$') w.opaque = true; w.text += src[j]; }
       }
@@ -214,7 +216,7 @@ export function split(src) {
     else if (c === '`' || (c === '$' && d === '(') || ((c === '<' || c === '>') && d === '(')) {
       const k = c === '`' ? src.indexOf('`', i + 1) : closing(src, i + 1);
       if (k < 0) return null;
-      word(i).opaque = true; w.text += src.slice(i, k + 1); i = k;
+      word(i).opaque = true; w.text += src.slice(i, k + 1); ran(i, k); i = k;
     }
     else if (c === '$') { word(i).opaque = true; w.text += c; }
     else if (c === '(' || c === ')' || c === ';') { cut(); depth = Math.max(0, depth + (c === '(') - (c === ')')); }

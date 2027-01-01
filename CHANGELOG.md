@@ -2,6 +2,9 @@
 
 Write each version's notes for agents: what to do differently, not how it works inside. Put the change that most alters what an agent does first: the first sentence of each version's first line is all an agent hears on its first command under the new version (at most 3 versions' worth); the rest waits in `dibs news`.
 
+## 0.0.214
+- Writing about a command that makes a simulator, in a note, a commit message or a heredoc, isn't turned away anymore. Only running one is. 0.0.213 stopped both.
+
 ## 0.0.213
 - Never make or erase a simulator: `simctl create`, `clone` and `erase` are turned away now, typed or in a script. Each one writes about 8 GB to the SSD at its first start, and on December 30 agents made 255 on one Mac. Borrow one: `dibs run sim-own --ios 26.5 --device "iPhone 17 Pro" -m "..." -- <command>`, and use `$SIM`.
 - dibs keeps three simulators (`pool.max`) and opens them again. If all that fit are in use, your job waits. If none is the kind you ask for, dibs says at once which there are: use one of those.

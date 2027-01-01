@@ -13,9 +13,13 @@ import { userApps, resets, trim } from '../src/simctl.mjs';
 test('which commands make or erase a simulator', () => {
   for (const [cmd, sub] of [['xcrun simctl create "Test 16" "iPhone 16"', 'create'], ['cd app && xcrun simctl erase all', 'erase'], ['xcrun simctl --set /tmp/d clone A B', 'clone'],
     ['U=$(xcrun simctl create t "iPhone 17")', 'create'], ['dibs run sim-own -m "make one for the test" -- xcrun simctl create t "iPhone 17"', 'create'], ['/usr/bin/xcrun simctl erase $SIM', 'erase'],
-    ["dibs run sim-own -m 'one of my own' -- sh -c 'U=$(xcrun simctl create t x); xcrun simctl boot $U'", 'create'], ['bash -lc "xcrun simctl erase all"', 'erase'], ['echo `xcrun simctl clone A B`', 'clone']])
+    ["dibs run sim-own -m 'one of my own' -- sh -c 'U=$(xcrun simctl create t x); xcrun simctl boot $U'", 'create'], ['bash -lc "xcrun simctl erase all"', 'erase'], ['echo `xcrun simctl clone A B`', 'clone'],
+    ['echo "made $(xcrun simctl create t x)"', 'create'], ['DEV=/x xcrun simctl erase all', 'erase'], ['if xcrun simctl create t x; then echo ok; fi', 'create']])
     assert.equal(makes(cmd, split), sub, cmd);
-  for (const cmd of ['xcrun simctl list', 'xcrun simctl delete unavailable', 'grep -n "simctl create" run.sh', 'echo simctl create', 'xcrun simctl launch booted create', 'git commit -m "no simctl erase"'])
+  for (const cmd of ['xcrun simctl list', 'xcrun simctl delete unavailable', 'grep -n "simctl create" run.sh', 'echo simctl create', 'xcrun simctl launch booted create', 'git commit -m "no simctl erase"',
+    // Text that only mentions it, as in a note, a commit message or a search.
+    "python3 - <<'E'\ntext = '''`simctl create` and $(xcrun simctl erase all) are turned away'''\nE", "cat > notes.md <<'E'\nNever run `xcrun simctl create`.\nxcrun simctl erase all\nE",
+    "git commit -m 'turn away `xcrun simctl create`'", 'git commit -m "turn away \\`xcrun simctl create\\` in $PWD"', 'rg -n -- simctl create', "echo 'U=$(xcrun simctl create t x)' >> doc.md", '# xcrun simctl create t x'])
     assert.equal(makes(cmd, split), null, cmd);
 });
 

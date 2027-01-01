@@ -12,17 +12,21 @@ export const why = (sub, max) => `simctl ${sub} is turned away: a new or erased 
   + `This Mac keeps ${max} and opens them again. Borrow one: dibs run sim-own -m "..." -- <command>, and use $SIM. `
   + 'Add --ios 26.5 or --device "iPhone 17 Pro" for another kind, --fresh for one without the last job\'s apps. Which there are: dibs sims';
 
-// The simctl subcommand in a command line that makes or erases a simulator, or null. Inside a dibs run too, and in
-// $(...) and sh -c '...', which is how an agent keeps the new one's udid.
+// The simctl subcommand that makes or erases a simulator when this command line runs, or null. Inside a dibs run too,
+// and in $(...) and sh -c '...', which is how an agent keeps the new one's udid. Text that only mentions one is left
+// alone: on 2027-01-01 the first agent this stopped was writing a note about it, in a heredoc.
+const STARTS = /(^|\/)(xcrun|simctl|dibs|sudo|env|time|command|nohup|exec|if|while|then|do|else|!)$/;
 export function makes(cmd, split, deep = 0) {
   if (deep > 3) return null;
-  for (const m of cmd.matchAll(/\$\(([^()]*(?:\([^()]*\)[^()]*)*)\)|`([^`]*)`/g)) { const sub = makes(m[1] ?? m[2], split, deep + 1); if (sub) return sub; }
   for (const seg of split(cmd) || []) {
-    const w = seg.filter(x => !x.redir).map(x => x.text);
-    const c = w.findIndex((x, k) => /(^|\/)(sh|bash|zsh)$/.test(x) && /^-\w*c$/.test(w[k + 1] || '')), inner = c >= 0 && w[c + 2] && makes(w[c + 2], split, deep + 1);
-    if (inner) return inner;
-    const i = w.findIndex(x => x === 'simctl' || x.endsWith('/simctl'));
-    if (i < 0 || !(i === 0 || /(^|\/)(xcrun|dibs|dibs\.mjs|sudo|env|time|command)$/.test(w[0]) || w.includes('--'))) continue;
+    for (const inner of seg.flatMap(w => w.runs || [])) { const sub = makes(inner, split, deep + 1); if (sub) return sub; }
+    const words = seg.filter(x => !x.redir).map(x => x.text), from = words.findIndex(x => !/^[A-Za-z_]\w*=/.test(x));
+    if (from < 0) continue;
+    const w = words.slice(from);
+    const c = w.findIndex((x, k) => /(^|\/)(sh|bash|zsh)$/.test(x) && /^-\w*c$/.test(w[k + 1] || '')), sh = c >= 0 && w[c + 2] && makes(w[c + 2], split, deep + 1);
+    if (sh) return sh;
+    const i = w.findIndex(x => /(^|\/)simctl$/.test(x));
+    if (i < 0 || !STARTS.test(w[0])) continue;
     const sub = w[w[i + 1] === '--set' ? i + 3 : i + 1];
     if (MAKES.has(sub)) return sub;
   }
